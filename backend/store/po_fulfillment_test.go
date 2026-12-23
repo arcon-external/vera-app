@@ -489,6 +489,12 @@ func fulfillmentItem(
 
 // ageFulfillmentRevision moves a quotation's only revision into the past, so the
 // expiry boundary is exercised without waiting for a real month.
+//
+// The age is measured from fulfillmentNow(), the report's pinned as-of
+// instant, never the wall clock: the report is read at that pinned instant, so
+// a wall-clock age drifts toward it as real days pass and an "expired"
+// revision silently becomes "open" (#709). The API test ages from the stored
+// created_at instead, because its handler reads the real clock.
 func ageFulfillmentRevision(t *testing.T, database *Store, quotationID int64, days int) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -497,7 +503,7 @@ func ageFulfillmentRevision(t *testing.T, database *Store, quotationID int64, da
 	}
 	if _, err := pool.Exec(poContext(t, database), fmt.Sprintf(`
 		UPDATE %s.quotation_revisions SET created_at = $2 WHERE quotation_id = $1`,
-		database.configSchema()), quotationID, time.Now().AddDate(0, 0, -days)); err != nil {
+		database.configSchema()), quotationID, fulfillmentNow().AddDate(0, 0, -days)); err != nil {
 		t.Fatalf("age quotation %d revision: %v", quotationID, err)
 	}
 }
