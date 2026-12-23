@@ -2,6 +2,10 @@
 
 Vera is a professional, high-performance desktop application for generating business quotations. By leveraging the power of Go for the backend and React for the frontend, Vera provides a lightning-fast, native experience with a modern, responsive interface.
 
+![Vera's quotation editor with a quotation loaded and its summary panel](docs/screenshots/vera.png)
+
+<sub>Screenshot from a local test database; every company and figure in it is made up.</sub>
+
 ## ✨ Features
 
 - **Automated Quotation Generation** — Quickly create structured professional quotes
@@ -34,8 +38,8 @@ Before you begin, ensure you have the following installed:
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/your-username/vera.git
-   cd vera
+   git clone https://github.com/arcon-external/vera-app.git
+   cd vera-app
    ```
 
 2. Install frontend dependencies:
@@ -125,7 +129,11 @@ session (`docs/cli.md`).
 
 ## 📄 License
 
-Distributed under the MIT License. See [LICENSE](./LICENSE) for more information.
+Copyright © 2026 PT Arcon Penta Persada. All rights reserved.
+
+Vera is proprietary software. The source is visible here for reference only: no
+licence is granted to use, copy, modify or distribute it, in whole or in part,
+without prior written permission from PT Arcon Penta Persada.
 
 ---
 
