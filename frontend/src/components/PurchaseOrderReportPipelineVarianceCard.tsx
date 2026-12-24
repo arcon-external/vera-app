@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderReportData } from "../poReport";
 import { formatReportBps } from "../poReportPage";
-import { reportBps, reportMoney } from "../poReportSigned";
+import { ratioBps, reportBps, reportMoney } from "../poReportSigned";
 import { Card, SectionHeading } from "./ui";
 
 /**
@@ -57,7 +57,7 @@ function AmountRow({
 function CardSummary({ children }: { children: ReactNode }) {
   return (
     <div
-      className="mt-auto border-t border-rule pt-3"
+      className="mt-auto min-h-24 border-t border-rule pt-3"
       data-card-summary=""
     >
       <dl className="space-y-1.5">{children}</dl>
@@ -85,24 +85,35 @@ export function PurchaseOrderReportPipelineVarianceCards({
         <p className="text-small text-ink-500">
           Unsold is not a loss and is not added to Actual.
         </p>
-        <dl className="mt-4 space-y-1.5 pb-4">
-          <AmountRow
-            label="Unsold amount"
-            value={money(currency, pipeline.unsoldAmountMinor)}
-          />
-          <AmountRow
-            label="Unsold margin"
-            value={money(currency, pipeline.unsoldMarginMinor)}
-            negative={pipeline.unsoldMarginMinor < 0}
-          />
-        </dl>
+        <div
+          className="flex flex-1 flex-col justify-center py-6"
+          data-unsold-kpi=""
+        >
+          <p className="text-caption font-medium uppercase tracking-[0.12em] text-ink-500">
+            Unsold amount
+          </p>
+          <p className="tnum mt-1 whitespace-nowrap text-display font-semibold text-ink-950">
+            {money(currency, pipeline.unsoldAmountMinor)}
+          </p>
+          <p
+            className={`tnum mt-1 whitespace-nowrap text-small ${
+              pipeline.unsoldMarginMinor < 0 ? "text-danger-700" : "text-ink-500"
+            }`}
+            data-unsold-margin=""
+          >
+            margin {money(currency, pipeline.unsoldMarginMinor)} ·{" "}
+            {reportBps(
+              ratioBps(pipeline.unsoldMarginMinor, pipeline.unsoldAmountMinor)
+            )}
+          </p>
+        </div>
         <CardSummary>
           <AmountRow
             label="Fulfillment"
             value={formatReportBps(pipeline.fulfillmentBps)}
             strong
           />
-          <div className="flex h-5 items-center">
+          <div className="flex h-3 items-center">
             <div
               role="progressbar"
               aria-label="Fulfillment"
@@ -116,15 +127,10 @@ export function PurchaseOrderReportPipelineVarianceCards({
                 style={{ width: `${fulfillmentPct}%` }}
               />
             </div>
-            <button
-              type="button"
-              aria-label="About fulfillment"
-              title="Fulfillment is the bought share of the quoted quantity: its own ratio, not cost coverage and never part of margin."
-              className="ml-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-rule text-caption text-ink-500 hover:text-ink-900"
-            >
-              ?
-            </button>
           </div>
+          <p className="text-caption text-ink-500">
+            of quoted quantity bought
+          </p>
         </CardSummary>
       </Card>
 

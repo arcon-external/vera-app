@@ -857,7 +857,14 @@ describe("PurchaseOrderReportOverview cards (issue #732)", () => {
     ).toContain("mt-auto");
     const bar = pipeline.querySelector('[role="progressbar"]');
     expect(bar?.getAttribute("aria-valuenow")).toBe("60");
-    expect(pipeline.querySelector('button[aria-label="About fulfillment"]')).not.toBeNull();
+    expect(pipeline.querySelector('button[aria-label="About fulfillment"]')).toBeNull();
+    expect(pipeline.textContent).toContain("of quoted quantity bought");
+    const kpi = pipeline.querySelector("[data-unsold-kpi]");
+    expect(kpi?.textContent).toContain("Unsold amount");
+    // margin % = unsoldMargin / unsoldAmount in basis points, from the fixture.
+    expect(kpi?.querySelector("[data-unsold-margin]")?.textContent).toMatch(
+      /^margin .+ · \d+\.\d{2}%$/
+    );
   });
 });
 

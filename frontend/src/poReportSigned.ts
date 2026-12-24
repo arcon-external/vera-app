@@ -21,3 +21,20 @@ export function reportBps(value: number | null | undefined): string {
   }
   return formatReportBps(value);
 }
+
+/**
+ * numerator/denominator in basis points, rounded half away from zero, matching
+ * the Go report's `RatioBps`. A denominator that is not positive has no ratio:
+ * null (shown "–"), never zero. BigInt keeps the x10000 exact.
+ */
+export function ratioBps(numerator: number, denominator: number): number | null {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator)) return null;
+  if (denominator <= 0) return null;
+  const n = BigInt(Math.trunc(numerator)) * 10000n;
+  const d = BigInt(Math.trunc(denominator));
+  const quotient = n / d; // truncates toward zero
+  const remainder = n % d;
+  const twice = (remainder < 0n ? -remainder : remainder) * 2n;
+  if (twice < d) return Number(quotient);
+  return Number(quotient + (n < 0n ? -1n : 1n));
+}
