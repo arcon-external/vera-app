@@ -8,7 +8,7 @@
 // disclosure or unrelated parent state cannot remount or rebuild it.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportBps, reportMoney } from "../poReportSigned";
 import type { PurchaseOrderReportData } from "../poReport";
 import {
   REPORT_BUCKET_OPTIONS,
@@ -64,7 +64,7 @@ export interface PurchaseOrderReportOverviewProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 export function PurchaseOrderReportOverview({
@@ -131,7 +131,7 @@ export function PurchaseOrderReportOverview({
             value: money(entry, totals.marginMinor),
             negative: totals.marginMinor < 0,
           },
-          { label: "PO margin %", value: formatReportBps(totals.marginBps) },
+          { label: "PO margin %", value: reportBps(totals.marginBps) },
         ];
 
   return (

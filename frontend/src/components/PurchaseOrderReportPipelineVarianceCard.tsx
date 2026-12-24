@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
 import type { PurchaseOrderReportData } from "../poReport";
 import { formatReportBps } from "../poReportPage";
+import { reportBps, reportMoney } from "../poReportSigned";
 import { Card, SectionHeading } from "./ui";
 
 /**
@@ -19,7 +20,12 @@ export interface PurchaseOrderReportPipelineVarianceCardsProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
+}
+
+/** A loss is a negative contribution: it prints with the true minus. */
+function loss(entry: CurrencyInfo | null, magnitudeMinor: number): string {
+  return reportMoney(entry, -Math.abs(magnitudeMinor));
 }
 
 function AmountRow({
@@ -47,27 +53,39 @@ function AmountRow({
   );
 }
 
+/** The bottom block both cards share: a divider, then two lines at one height. */
+function CardSummary({ children }: { children: ReactNode }) {
+  return (
+    <div
+      className="mt-auto border-t border-rule pt-3"
+      data-card-summary=""
+    >
+      <dl className="space-y-1.5">{children}</dl>
+    </div>
+  );
+}
+
 export function PurchaseOrderReportPipelineVarianceCards({
   report,
   currency,
 }: PurchaseOrderReportPipelineVarianceCardsProps) {
   const { pipeline, variance } = report;
+  const fulfillmentPct = Math.max(
+    0,
+    Math.min(100, Math.round(pipeline.fulfillmentBps / 100))
+  );
   return (
     <div
       className="grid min-w-0 gap-4 lg:grid-cols-2"
       data-report-pipeline-variance=""
       data-report-section="pipeline"
     >
-      <Card className="min-w-0 p-5" data-report-pipeline-card="">
+      <Card className="flex min-w-0 flex-col p-5" data-report-pipeline-card="">
         <SectionHeading title="Pipeline — Unsold" hint="Still orderable" />
-        <p className="text-small leading-relaxed text-ink-500">
+        <p className="text-small text-ink-500">
           Unsold is not a loss and is not added to Actual.
         </p>
-        <p className="mt-1 text-small leading-relaxed text-ink-500">
-          Fulfillment is the bought share of the quoted quantity: its own
-          ratio, not cost coverage and never part of margin.
-        </p>
-        <dl className="mt-4 space-y-1.5">
+        <dl className="mt-4 space-y-1.5 pb-4">
           <AmountRow
             label="Unsold amount"
             value={money(currency, pipeline.unsoldAmountMinor)}
@@ -77,26 +95,54 @@ export function PurchaseOrderReportPipelineVarianceCards({
             value={money(currency, pipeline.unsoldMarginMinor)}
             negative={pipeline.unsoldMarginMinor < 0}
           />
+        </dl>
+        <CardSummary>
           <AmountRow
             label="Fulfillment"
             value={formatReportBps(pipeline.fulfillmentBps)}
+            strong
           />
-        </dl>
+          <div className="flex h-5 items-center">
+            <div
+              role="progressbar"
+              aria-label="Fulfillment"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={fulfillmentPct}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-rule"
+            >
+              <div
+                className="h-full rounded-full bg-accent-600"
+                style={{ width: `${fulfillmentPct}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              aria-label="About fulfillment"
+              title="Fulfillment is the bought share of the quoted quantity: its own ratio, not cost coverage and never part of margin."
+              className="ml-2 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-rule text-caption text-ink-500 hover:text-ink-900"
+            >
+              ?
+            </button>
+          </div>
+        </CardSummary>
       </Card>
 
-      <Card className="min-w-0 p-5" data-report-variance-card="">
+      <Card className="flex min-w-0 flex-col p-5" data-report-variance-card="">
         <SectionHeading title="Realized Variance" hint="vs quotation" />
-        <p className="text-small leading-relaxed text-ink-500">
-          A comparison, not revenue. Open Unsold is excluded from net realized.
+        <p className="text-small text-ink-500">
+          A comparison, not revenue. Open Unsold is excluded.
         </p>
-        <dl className="mt-4 space-y-1.5">
+        <dl className="mt-4 space-y-1.5 pb-4">
           <AmountRow
             label="Quantity extra income"
-            value={`${money(currency, variance.quantityExtraIncomeAmountMinor)} · margin ${money(
-              currency,
-              variance.quantityExtraIncomeMarginMinor
-            )}`}
+            value={money(currency, variance.quantityExtraIncomeAmountMinor)}
             negative={variance.quantityExtraIncomeAmountMinor < 0}
+          />
+          <AmountRow
+            label="Quantity extra margin"
+            value={money(currency, variance.quantityExtraIncomeMarginMinor)}
+            negative={variance.quantityExtraIncomeMarginMinor < 0}
           />
           <AmountRow
             label="Price extra income"
@@ -104,32 +150,28 @@ export function PurchaseOrderReportPipelineVarianceCards({
           />
           <AmountRow
             label="Price loss"
-            value={
-              variance.priceLossMinor === 0
-                ? money(currency, 0)
-                : `−${money(currency, variance.priceLossMinor)}`
-            }
+            value={loss(currency, variance.priceLossMinor)}
             negative={variance.priceLossMinor > 0}
           />
           <AmountRow
             label="Closed loss"
-            value={money(currency, variance.closedLossAmountMinor)}
+            value={loss(currency, variance.closedLossAmountMinor)}
             negative={variance.closedLossAmountMinor > 0}
           />
-          <div className="border-t border-rule pt-2">
-            <AmountRow
-              label="Net realized variance"
-              value={money(currency, variance.netRealizedVarianceAmountMinor)}
-              negative={variance.netRealizedVarianceAmountMinor < 0}
-              strong
-            />
-            <AmountRow
-              label="Net realized margin"
-              value={money(currency, variance.netRealizedVarianceMarginMinor)}
-              negative={variance.netRealizedVarianceMarginMinor < 0}
-            />
-          </div>
         </dl>
+        <CardSummary>
+          <AmountRow
+            label="Net realized variance"
+            value={money(currency, variance.netRealizedVarianceAmountMinor)}
+            negative={variance.netRealizedVarianceAmountMinor < 0}
+            strong
+          />
+          <AmountRow
+            label="Net realized margin"
+            value={money(currency, variance.netRealizedVarianceMarginMinor)}
+            negative={variance.netRealizedVarianceMarginMinor < 0}
+          />
+        </CardSummary>
       </Card>
     </div>
   );
