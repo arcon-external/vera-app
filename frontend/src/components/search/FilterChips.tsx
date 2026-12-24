@@ -19,10 +19,10 @@ export interface FilterChipsProps {
 export function FilterChips({ chips, onClearAll }: FilterChipsProps) {
   if (chips.length === 0) return null;
   return (
-    <div data-filter-chips="" className="flex flex-wrap items-center gap-2">
-      <ul aria-label="Active filters" className="flex flex-wrap items-center gap-2">
+    <div data-filter-chips="" className="flex min-w-0 flex-wrap items-center gap-2">
+      <ul aria-label="Active filters" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         {chips.map((chip) => (
-          <li key={chip.key} className="min-w-0">
+          <li key={chip.key} className="min-w-0 max-w-full">
             <button
               type="button"
               aria-label={`Remove ${chip.label} filter`}
@@ -30,7 +30,7 @@ export function FilterChips({ chips, onClearAll }: FilterChipsProps) {
               onClick={chip.onRemove}
               className="inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-rule bg-paper-subtle pl-3 pr-2 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 max-sm:h-9"
             >
-              <span className="max-w-[16rem] truncate">{chip.label}</span>
+              <span className="min-w-0 max-w-[16rem] truncate">{chip.label}</span>
               <svg
                 width="12"
                 height="12"

@@ -36,7 +36,7 @@ export interface FilterFieldProps {
 /** One labelled control inside the panel. */
 export function FilterField({ label, hint, children }: FilterFieldProps) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid min-w-0 grid-cols-1 gap-1.5">
       <span className="text-small font-medium text-ink-700">{label}</span>
       {children}
       {hint !== undefined ? <span className="text-caption text-ink-400">{hint}</span> : null}
@@ -143,8 +143,10 @@ export function FiltersPopover({
             close(true);
           }
         }}
-        className={`absolute top-full z-30 mt-2 w-[min(26rem,calc(100vw-3rem))] rounded-xl border border-rule bg-white shadow-pop ${
-          align === "end" ? "right-0" : "left-0"
+        // Wide: a panel under the button. Narrow: a sheet pinned to the
+        // bottom of the viewport, so it can never run off the right edge.
+        className={`z-30 rounded-xl border border-rule bg-white shadow-pop max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 sm:absolute sm:top-full sm:mt-2 sm:w-[28rem] ${
+          align === "end" ? "sm:right-0" : "sm:left-0"
         }`}
       >
         <div className="grid max-h-[min(65vh,34rem)] gap-4 overflow-y-auto scroll-thin p-4">

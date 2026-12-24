@@ -12,7 +12,7 @@ export type SearchFieldSize = "list" | "picker";
 export interface SearchFieldProps {
   /** Accessible name, e.g. "Search quotations". Visible only with showLabel. */
   label: string;
-  /** "Search <fields>", e.g. "Search number, customer, subject" (≤ 34 chars). */
+  /** The searchable fields, e.g. "Number, customer, subject" (≤ 28 chars). */
   placeholder: string;
   value: string;
   /** Every keystroke, immediately. */

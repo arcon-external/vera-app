@@ -30,6 +30,8 @@ export interface FacetChecklistProps {
   emptyText?: string;
   /** Options above this count get a search field. Default 6. */
   searchThreshold?: number;
+  /** The search field's placeholder (the fields it matches). Default "Name". */
+  searchPlaceholder?: string;
 }
 
 export function FacetChecklist({
@@ -42,6 +44,7 @@ export function FacetChecklist({
   optionAriaLabel,
   emptyText,
   searchThreshold = 6,
+  searchPlaceholder,
 }: FacetChecklistProps) {
   const [query, setQuery] = useState("");
   const searchable = options.length > searchThreshold;
@@ -77,7 +80,7 @@ export function FacetChecklist({
               <SearchField
                 size="picker"
                 label={`Search ${noun}`}
-                placeholder={`Search ${noun}`}
+                placeholder={searchPlaceholder ?? "Name"}
                 value={query}
                 onChange={setQuery}
               />
