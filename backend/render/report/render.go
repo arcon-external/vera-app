@@ -92,7 +92,7 @@ func (r *reportRenderer) draw() {
 	} else {
 		r.drawCategoryTable()
 	}
-	if r.view != nil {
+	if r.periodsScope() == ViewPeriodsScopeSelection {
 		r.drawSelectedMonthSections()
 	} else {
 		r.drawPeriodTable()
@@ -101,6 +101,19 @@ func (r *reportRenderer) draw() {
 	r.drawReportNotes()
 	r.drawDefinitions()
 	r.drawFooters()
+}
+
+// periodsScope resolves the PDF's period composition. A legacy snapshot (no
+// view) prints the bucket-following actual table, exactly like an overview
+// scope; only an explicit view selection prints the selected-month section.
+func (r *reportRenderer) periodsScope() string {
+	if r.resolved == nil {
+		return ViewPeriodsScopeOverview
+	}
+	if r.resolved.PeriodsScope == ViewPeriodsScopeOverview {
+		return ViewPeriodsScopeOverview
+	}
+	return ViewPeriodsScopeSelection
 }
 
 func (r *reportRenderer) currency() string {
@@ -352,7 +365,7 @@ func (r *reportRenderer) drawDefinitions() {
 	// month rows, so the legacy partial/in-progress marker sentence would be
 	// false there. The legacy composition keeps it unchanged.
 	periodDefinition := "Partial and in-progress periods are marked in the period table. They should not be compared with complete periods as if the same amount of time had passed."
-	if r.view != nil {
+	if r.view != nil && r.periodsScope() == ViewPeriodsScopeSelection {
 		periodDefinition = "Selected-month rows are not marked partial or in progress. The current month is actual to date (month-to-date); a future month is recorded evidence or a forecast, not a complete month."
 	}
 	definitions := []string{

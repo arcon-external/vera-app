@@ -545,6 +545,12 @@ function retainedSourceState(
 export interface POReportMonthComparison {
   /** Canonical chronological selected months; the explicit empty state is []. */
   months: string[];
+  /**
+   * The user's explicit month selection, or null while the default view is
+   * showing. Null means the default export uses the report's overview scope
+   * (visible periods); any non-null array is an explicit selection scope.
+   */
+  explicitMonths: string[] | null;
   /** The focused card. Arrows move this in subset/All-Individual mode. */
   activeMonth: string | null;
   /** The remembered All display preference (Aggregate by default). */
@@ -798,7 +804,11 @@ export function usePOReportMonthComparison(
   const clearNotice = useCallback(() => setNotice(""), []);
 
   const aggregateMode = allYear !== null && layout === "aggregate";
-  const exportReady =
+  // The default view (no explicit month selection) exports the report's
+  // overview scope: it needs only the ready overview, never an annual month
+  // source that may still be loading for the comparison cards.
+  const overviewScope = explicitMonths === null;
+  const selectionReady =
     overview !== null &&
     (months.length === 0
       ? true
@@ -815,11 +825,16 @@ export function usePOReportMonthComparison(
               readout.status === "ready" &&
               monthReadoutExportable(readout, overview)
           ));
+  const exportReady =
+    overview !== null && (overviewScope || selectionReady);
 
   const exportSelection = useMemo<PurchaseOrderReportViewSelection | null>(() => {
     if (!exportReady || overview === null) return null;
+    if (overviewScope) {
+      return { scope: "overview", months: [], layout: "individual" };
+    }
     if (months.length === 0) {
-      return { months: [], layout: "individual" };
+      return { scope: "selection", months: [], layout: "individual" };
     }
     if (aggregateMode && allYear !== null) {
       const entry = annualEntryFor(`${allYear}-01`);
@@ -830,6 +845,7 @@ export function usePOReportMonthComparison(
           : null;
       if (source === null) return null;
       return {
+        scope: "selection",
         months: months.map((month) => ({
           month,
           source,
@@ -854,6 +870,7 @@ export function usePOReportMonthComparison(
     });
     if (selection.some((entry) => entry === null)) return null;
     return {
+      scope: "selection",
       months: selection.filter(
         (entry): entry is NonNullable<typeof entry> => entry !== null
       ),
@@ -866,6 +883,7 @@ export function usePOReportMonthComparison(
     exportReady,
     months,
     overview,
+    overviewScope,
     readouts,
   ]);
 
@@ -877,6 +895,7 @@ export function usePOReportMonthComparison(
 
   return {
     months,
+    explicitMonths,
     activeMonth: effectiveActive,
     layout,
     allYear,
@@ -950,6 +969,10 @@ export function usePOReportCategoryComparison(
   const sourceRegistry = registry ?? ownRegistry;
   const { ensure, get, retry, isStale, generation } = sourceRegistry;
   const [explicitCodes, setExplicitCodes] = useState<string[] | null>(null);
+  // Until the user touches the category picker, the category section exports
+  // the overview's own category rows and does not wait for the unrestricted
+  // all-category source. Any explicit choice overrides that default.
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [layout, setLayout] = useState<ReportComparisonLayout>("aggregate");
 
@@ -1003,6 +1026,8 @@ export function usePOReportCategoryComparison(
 
   const selectAll = useCallback(() => {
     // All is select-all, not an implicit clear: a repeat press is a no-op.
+    // The click is still an explicit category choice over the overview default.
+    setCategoryTouched(true);
     if (allSelected) return;
     const change = selectAllCategories(suppliedCodes);
     setExplicitCodes(change.explicitCodes);
@@ -1012,6 +1037,7 @@ export function usePOReportCategoryComparison(
   const toggleCategory = useCallback(
     (code: string) => {
       if (!suppliedCodes.includes(code)) return;
+      setCategoryTouched(true);
       const change = toggleCategoryInSelection(
         explicitCodes,
         suppliedCodes,
@@ -1058,7 +1084,8 @@ export function usePOReportCategoryComparison(
   const emptySelected = explicitCodes !== null && explicitCodes.length === 0;
   const canExport =
     overview !== null &&
-    (emptySelected ||
+    (!categoryTouched ||
+      emptySelected ||
       (source !== null &&
         readout.status === "ready" &&
         readout.scopeMatchesOverview &&
@@ -1073,6 +1100,15 @@ export function usePOReportCategoryComparison(
   const exportSelection =
     useMemo<PurchaseOrderReportViewCategorySelection | null>(() => {
       if (!canExport || overview === null) return null;
+      if (!categoryTouched) {
+        // Default to the overview's own categories: the export needs only the
+        // overview snapshot, never the unrestricted all-category source.
+        return {
+          source: overview,
+          codes: overview.categories.map((row) => row.businessCategory),
+          layout: "aggregate",
+        };
+      }
       if (emptySelected) {
         // An explicit empty section needs no financial source; the builder
         // normalizes this to source 0 with no extra snapshot.
@@ -1087,6 +1123,7 @@ export function usePOReportCategoryComparison(
     }, [
       allSelected,
       canExport,
+      categoryTouched,
       emptySelected,
       layout,
       overview,

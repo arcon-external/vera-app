@@ -1,0 +1,931 @@
+package report
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xuri/excelize/v2"
+
+	"vera-app/backend/currency"
+	"vera-app/backend/poreport"
+)
+
+// --- helpers for the rc3 workbook spec tests -------------------------------
+
+func worksheetXML(t *testing.T, parts map[string]string, sheet string) string {
+	t.Helper()
+	workbook := parts["xl/workbook.xml"]
+	sheetPattern := regexp.MustCompile(`<sheet[^>]*name="` + regexp.QuoteMeta(sheet) + `"[^>]*r:id="([^"]+)"`)
+	match := sheetPattern.FindStringSubmatch(workbook)
+	if match == nil {
+		// Some writers put r:id before name; try the other attribute order.
+		sheetPattern = regexp.MustCompile(`<sheet[^>]*r:id="([^"]+)"[^>]*name="` + regexp.QuoteMeta(sheet) + `"`)
+		match = sheetPattern.FindStringSubmatch(workbook)
+	}
+	if match == nil {
+		t.Fatalf("workbook.xml has no sheet %q: %s", sheet, workbook)
+	}
+	rels := parts["xl/_rels/workbook.xml.rels"]
+	relPattern := regexp.MustCompile(`<Relationship[^>]*Id="` + regexp.QuoteMeta(match[1]) + `"[^>]*Target="([^"]+)"`)
+	rel := relPattern.FindStringSubmatch(rels)
+	if rel == nil {
+		relPattern = regexp.MustCompile(`<Relationship[^>]*Target="([^"]+)"[^>]*Id="` + regexp.QuoteMeta(match[1]) + `"`)
+		rel = relPattern.FindStringSubmatch(rels)
+	}
+	if rel == nil {
+		t.Fatalf("workbook rels have no target for %s (%s)", sheet, match[1])
+	}
+	target := strings.TrimPrefix(rel[1], "/")
+	if !strings.HasPrefix(target, "xl/") {
+		target = "xl/" + target
+	}
+	content, ok := parts[target]
+	if !ok {
+		t.Fatalf("workbook has no part %s for sheet %s", target, sheet)
+	}
+	return content
+}
+
+func autoFilterRef(t *testing.T, parts map[string]string, sheet string) string {
+	t.Helper()
+	xml := worksheetXML(t, parts, sheet)
+	match := regexp.MustCompile(`<autoFilter ref="([^"]+)"`).FindStringSubmatch(xml)
+	if match == nil {
+		t.Fatalf("%s has no autoFilter element", sheet)
+	}
+	return match[1]
+}
+
+func maxMoneyText(t *testing.T, code string) string {
+	t.Helper()
+	info, ok := currency.Lookup(code)
+	if !ok {
+		t.Fatalf("currency %q not in catalogue", code)
+	}
+	// Build the widest formatted accounting string this currency can render:
+	// the maximum major amount with the currency's own symbol placement,
+	// grouping, decimal separator and parentheses for a negative loss.
+	bare := formatMajorDigits(9_007_199_254_740_991, info.Exponent, info.GroupSep, info.DecimalSep)
+	switch {
+	case info.SymbolAfter && info.SymbolSpaced:
+		return "(" + bare + " " + info.Symbol + ")"
+	case info.SymbolAfter:
+		return "(" + bare + info.Symbol + ")"
+	default:
+		return "(" + info.Symbol + bare + ")"
+	}
+}
+
+func formatMajorDigits(minor int64, exponent int, groupSep, decimalSep string) string {
+	if exponent == 0 {
+		return groupDigits(strconv.FormatInt(minor, 10), groupSep)
+	}
+	divisor := int64(1)
+	for index := 0; index < exponent; index++ {
+		divisor *= 10
+	}
+	whole := strconv.FormatInt(minor/divisor, 10)
+	fraction := fmt.Sprintf("%0*d", exponent, minor%divisor)
+	return groupDigits(whole, groupSep) + decimalSep + fraction
+}
+
+func groupDigits(digits, sep string) string {
+	if len(digits) <= 3 {
+		return digits
+	}
+	var parts []string
+	for len(digits) > 3 {
+		parts = append([]string{digits[len(digits)-3:]}, parts...)
+		digits = digits[:len(digits)-3]
+	}
+	parts = append([]string{digits}, parts...)
+	return strings.Join(parts, sep)
+}
+
+func assertColWidth(t *testing.T, workbook *excelize.File, sheet, col string, want float64) {
+	t.Helper()
+	got, err := workbook.GetColWidth(sheet, col)
+	if err != nil {
+		t.Fatalf("GetColWidth(%s, %s): %v", sheet, col, err)
+	}
+	if got != want {
+		t.Errorf("%s!%s width = %v, want %v", sheet, col, got, want)
+	}
+}
+
+// findRowWithLabel is rowWithLabel without the failure: used to assert that a
+// row is absent.
+func findRowWithLabel(t *testing.T, workbook *excelize.File, sheet, label string) []string {
+	t.Helper()
+	rows, err := workbook.GetRows(sheet)
+	if err != nil {
+		t.Fatalf("read %s rows: %v", sheet, err)
+	}
+	for _, row := range rows {
+		if len(row) > 0 && strings.TrimSpace(row[0]) == label {
+			return row
+		}
+	}
+	return nil
+}
+
+func chartContentForSheet(t *testing.T, parts map[string]string, sheet string) []string {
+	t.Helper()
+	var found []string
+	for _, name := range chartParts(parts) {
+		if strings.Contains(parts[name], sheet+"!") {
+			found = append(found, parts[name])
+		}
+	}
+	return found
+}
+
+// --- B2: widths ------------------------------------------------------------
+
+func TestXLSXWidthsCoverMoneyCountsPercentStatusAndLabels(t *testing.T) {
+	raw := renderXLSXSnapshot(t, currentYearReport())
+	workbook := openWorkbook(t, raw)
+
+	for col, want := range map[string]float64{
+		"A": 24, "B": 10, "C": 28, "D": 28, "E": 28, "F": 28,
+		"G": 12, "H": 12, "I": 28, "J": 16,
+	} {
+		assertColWidth(t, workbook, "Periods", col, want)
+	}
+	for col, want := range map[string]float64{
+		"A": 14, "B": 28, "C": 10, "D": 28, "E": 28, "F": 28,
+		"G": 28, "H": 12, "I": 12, "J": 28,
+	} {
+		assertColWidth(t, workbook, "Categories", col, want)
+	}
+	for col, want := range map[string]float64{
+		"A": 24, "B": 28, "C": 28, "D": 28, "E": 28, "F": 28, "G": 12,
+	} {
+		assertColWidth(t, workbook, "Forecast", col, want)
+	}
+	assertColWidth(t, workbook, "Notes", "A", 24)
+
+	// Proxy guard only: manual Excel open is the ### proof. Every configured
+	// money column is wide enough for the widest formatted currency string
+	// plus two characters of breathing room.
+	moneyColumns := map[string][]string{
+		"Periods":    {"C", "D", "E", "F", "I"},
+		"Categories": {"D", "E", "F", "G", "J"},
+		"Forecast":   {"B", "C", "D", "E", "F"},
+	}
+	for _, code := range []string{"IDR", "USD", "EUR"} {
+		snapshot := currentYearReport()
+		snapshot.Filter.Currency = code
+		book := openWorkbook(t, renderXLSXSnapshot(t, snapshot))
+		needed := float64(len([]rune(maxMoneyText(t, code))) + 2)
+		for sheet, columns := range moneyColumns {
+			for _, col := range columns {
+				width, err := book.GetColWidth(sheet, col)
+				if err != nil {
+					t.Fatalf("GetColWidth(%s, %s): %v", sheet, col, err)
+				}
+				if width < needed {
+					t.Errorf("%s %s %s width = %v < formatted max %q + 2 = %v",
+						code, sheet, col, width, maxMoneyText(t, code), needed)
+				}
+			}
+		}
+	}
+	// The notes code column holds the longest legacy note code.
+	noteCode := "legacy_order_adjustment"
+	width, err := workbook.GetColWidth("Notes", "A")
+	if err != nil {
+		t.Fatalf("GetColWidth Notes A: %v", err)
+	}
+	if width < float64(len(noteCode)) || width != 24 {
+		t.Errorf("Notes A width = %v; want 24 covering %d-char %q", width, len(noteCode), noteCode)
+	}
+}
+
+// --- B3: chart types, axes and labels --------------------------------------
+
+func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
+	raw := renderXLSXSnapshot(t, currentYearReport())
+	parts := workbookParts(t, raw)
+	book := openWorkbook(t, raw)
+
+	// No "Overall" wording anywhere in the workbook: cells or chart parts.
+	for name, content := range parts {
+		if strings.Contains(content, "Overall") {
+			t.Errorf("workbook part %s contains the forbidden Overall wording", name)
+		}
+	}
+	for _, sheet := range book.GetSheetList() {
+		rows, err := book.GetRows(sheet)
+		if err != nil {
+			t.Fatalf("read %s: %v", sheet, err)
+		}
+		for index, row := range rows {
+			for column, cell := range row {
+				if strings.Contains(cell, "Overall") {
+					t.Errorf("%s row %d col %d contains Overall: %q", sheet, index+1, column+1, cell)
+				}
+			}
+		}
+	}
+
+	// Headers name PO margin % (the chart series name references these cells).
+	if got := cellAt(rowWithLabel(t, book, "Periods", "Period"), 6); got != "PO margin %" {
+		t.Errorf("Periods margin header = %q; want PO margin %%", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Categories", "Code"), 7); got != "PO margin %" {
+		t.Errorf("Categories margin header = %q; want PO margin %%", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Period"), 6); got != "PO margin %" {
+		t.Errorf("Forecast margin header = %q; want PO margin %%", got)
+	}
+
+	charts := chartParts(parts)
+	if len(charts) == 0 {
+		t.Fatal("workbook has no charts")
+	}
+	var periodMoney, periodMargin, category string
+	for _, name := range charts {
+		content := parts[name]
+		if strings.Contains(content, `<barDir val="bar"`) {
+			t.Errorf("chart %s is a horizontal bar chart; want a column chart", name)
+		}
+		if !strings.Contains(content, `<barDir val="col"`) && !strings.Contains(content, "<lineChart") {
+			t.Errorf("chart %s is neither a column nor a line chart", name)
+		}
+		if !strings.Contains(content, `<orientation val="minMax"`) {
+			t.Errorf("chart %s has no minMax orientation", name)
+		}
+		switch {
+		case strings.Contains(content, "Periods!$L$"):
+			periodMargin = content
+		case strings.Contains(content, "Periods!"):
+			periodMoney = content
+		case strings.Contains(content, "Categories!"):
+			category = content
+		}
+	}
+	if periodMoney == "" {
+		t.Fatalf("no Periods money chart in %v", charts)
+	}
+	if !strings.Contains(periodMoney, "Amount (IDR millions)") {
+		t.Errorf("periods money chart y-axis title is not Amount (IDR millions)")
+	}
+	if !strings.Contains(periodMoney, "#,##0,,") {
+		t.Errorf("periods money chart y-axis has no millions number format")
+	}
+	if !strings.Contains(periodMoney, "Periods!$C$4") || !strings.Contains(periodMoney, "Periods!$F$4") {
+		t.Errorf("periods money chart does not name its series from the header cells")
+	}
+	if periodMargin == "" {
+		t.Fatalf("no Periods margin chart in %v", charts)
+	}
+	if !strings.Contains(periodMargin, "Periods!$G$4") {
+		t.Errorf("periods margin chart series name does not reference the PO margin %% header")
+	}
+	if !strings.Contains(periodMargin, "0.00%") {
+		t.Errorf("periods margin chart axis has no percent format")
+	}
+	if category == "" {
+		t.Fatalf("no Categories chart in %v", charts)
+	}
+	if !strings.Contains(category, `<barDir val="col"`) {
+		t.Errorf("categories chart is not a column chart")
+	}
+	if !strings.Contains(category, "Amount (IDR)") {
+		t.Errorf("categories chart y-axis title is not Amount (IDR)")
+	}
+	if !strings.Contains(category, "Categories!$B$") || !strings.Contains(category, "Categories!$D$") {
+		t.Errorf("categories chart does not plot category label B against amount D")
+	}
+	if !strings.Contains(category, `<showVal val="1">`) {
+		t.Errorf("categories chart has no data labels enabled")
+	}
+	if strings.Contains(category, "showVal val=\"1\"") && !strings.Contains(category, "Rp") {
+		t.Errorf("categories chart data labels do not carry the currency number format")
+	}
+}
+
+func TestXLSXUnknownMarginCell(t *testing.T) {
+	raw := renderXLSXSnapshot(t, sampleReport())
+	book := openWorkbook(t, raw)
+	june := rowNumberWithFirstCell(t, book, "Periods", "2025-06-01")
+	if got := rawCell(t, book, "Periods", june, 6); got != "-" {
+		t.Errorf("June margin %% table cell = %q; want a dash", got)
+	}
+	// Hidden helper column L feeds the chart: an unknown margin must be blank
+	// (no false zero).
+	visible, err := book.GetColVisible("Periods", "L")
+	if err != nil {
+		t.Fatalf("GetColVisible Periods L: %v", err)
+	}
+	if visible {
+		t.Errorf("Periods chart helper column L is visible")
+	}
+	if got := rawCell(t, book, "Periods", june, 11); got != "" {
+		t.Errorf("June chart helper cell = %q; want blank for unknown margin", got)
+	}
+	january := rowNumberWithFirstCell(t, book, "Periods", "2025-01-01")
+	if got := rawCell(t, book, "Periods", january, 11); got == "" {
+		t.Errorf("January chart helper cell is blank; want the known margin")
+	}
+	unassigned := rowNumberWithLabel(t, book, "Categories", "UNASSIGNED")
+	if got := rawCell(t, book, "Categories", unassigned, 7); got != "-" {
+		t.Errorf("UNASSIGNED margin %% = %q; want a dash", got)
+	}
+}
+
+// --- B4: forecast from CurrentProjection ------------------------------------
+
+func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testing.T) {
+	snapshot := currentYearReport()
+	// Give the retired monthly series a value that must never reach the sheet.
+	snapshot.Projection.Monthly = poreport.ProjectionSeries{
+		Status: poreport.ProjectionStatusAvailable,
+		Method: poreport.MethodMonthly,
+		Basis:  poreport.ProjectionBasis{AsOf: snapshot.AsOf},
+		Buckets: []poreport.ProjectedBucket{{
+			PeriodStart:     "2031-01-01",
+			AmountLowMinor:  999_000_000,
+			AmountBaseMinor: 999_000_000,
+			AmountHighMinor: 999_000_000,
+			CapitalMinor:    999_000_000,
+			MarginMinor:     999_000_000,
+			MarginBps:       fixtureRatio(1, 2),
+		}},
+	}
+	raw := renderXLSXSnapshot(t, snapshot)
+	book := openWorkbook(t, raw)
+
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Available" {
+		t.Errorf("forecast status = %q; want Available", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Mode"), 1); !strings.Contains(got, "Month") || !strings.Contains(got, "month by month") {
+		t.Errorf("forecast mode = %q; want month mode", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Method"), 1); !strings.Contains(got, "Median of the complete months") {
+		t.Errorf("forecast method = %q", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Basis"), 1); !strings.Contains(got, "complete months") {
+		t.Errorf("forecast basis = %q; want complete months wording", got)
+	}
+	header := rowWithLabel(t, book, "Forecast", "Period")
+	for column, want := range []string{
+		"Period", "Amount low", "Amount base", "Amount high", "Capital", "Margin", "PO margin %",
+	} {
+		if got := cellAt(header, column); got != want {
+			t.Errorf("Forecast header column %d = %q, want %q", column, got, want)
+		}
+	}
+	december := rowNumberWithFirstCell(t, book, "Forecast", "2026-12-01")
+	assertNumber(t, "forecast low", numberAt(t, book, "Forecast", december, 1), 80_000_000)
+	assertNumber(t, "forecast base", numberAt(t, book, "Forecast", december, 2), 100_000_000)
+	assertNumber(t, "forecast high", numberAt(t, book, "Forecast", december, 3), 120_000_000)
+	assertNumber(t, "forecast capital", numberAt(t, book, "Forecast", december, 4), 70_000_000)
+	assertNumber(t, "forecast margin", numberAt(t, book, "Forecast", december, 5), 30_000_000)
+	assertNumber(t, "forecast margin %", numberAt(t, book, "Forecast", december, 6), 0.4286)
+
+	// The current-month actual/remainder block is labelled and never in the
+	// chart data range.
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Month to date"), 1); !strings.Contains(got, "Amount") {
+		t.Errorf("month-to-date row = %q", got)
+	}
+	if got := cellAt(rowWithLabel(t, book, "Forecast", "Current month remainder"), 1); !strings.Contains(got, "base") {
+		t.Errorf("current-month remainder row = %q", got)
+	}
+	rows, err := book.GetRows("Forecast")
+	if err != nil {
+		t.Fatalf("read Forecast: %v", err)
+	}
+	for _, row := range rows {
+		for _, cell := range row {
+			if strings.Contains(cell, "999,000,000") || strings.Contains(cell, "2031-01-01") {
+				t.Errorf("Forecast printed the retired Projection.Monthly series: %q", cell)
+			}
+		}
+	}
+
+	parts := workbookParts(t, raw)
+	office := chartContentForSheet(t, parts, "Forecast")
+	if len(office) != 1 {
+		t.Fatalf("forecast charts = %d; want 1", len(office))
+	}
+	content := office[0]
+	if !strings.Contains(content, "Forecast amount") {
+		t.Errorf("forecast chart has no forecast title")
+	}
+	for _, column := range []string{"$B$", "$C$", "$D$"} {
+		if !strings.Contains(content, "Forecast!"+column) {
+			t.Errorf("forecast chart does not plot the %s bucket column", column)
+		}
+	}
+	// Only the bucket row (9) is plotted: not the current-month block below.
+	if !strings.Contains(content, "Forecast!$B$9:$B$9") || !strings.Contains(content, "Forecast!$C$9:$C$9") {
+		t.Errorf("forecast chart does not plot only CurrentProjection.Buckets")
+	}
+	if strings.Contains(content, "Forecast!$B$1") || strings.Contains(content, "Periods!") {
+		t.Errorf("forecast chart plots actual or current-month rows")
+	}
+}
+
+func TestXLSXForecastDayModeAndUnavailableModes(t *testing.T) {
+	t.Run("day mode", func(t *testing.T) {
+		raw := renderXLSXSnapshot(t, dayReport())
+		book := openWorkbook(t, raw)
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Mode"), 1); !strings.Contains(got, "Day") || !strings.Contains(got, "day by day") {
+			t.Errorf("forecast mode = %q; want day mode", got)
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Available" {
+			t.Errorf("day forecast status = %q; want Available", got)
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Per remaining day"), 1); !strings.Contains(got, "low") {
+			t.Errorf("per-remaining-day summary = %q", got)
+		}
+		dates := datedRows(t, book, "Forecast")
+		if len(dates) != 11 || dates[0] != "2026-11-20" || dates[10] != "2026-11-30" {
+			t.Errorf("day forecast rows = %v; want the 11 current-projection days", dates)
+		}
+		if row := findRowWithLabel(t, book, "Forecast", "Month to date"); row != nil {
+			t.Errorf("day forecast printed a month-mode block: %v", row)
+		}
+	})
+
+	t.Run("mode none", func(t *testing.T) {
+		raw := renderXLSXSnapshot(t, sampleReport())
+		book := openWorkbook(t, raw)
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Unavailable" {
+			t.Errorf("forecast status = %q; want Unavailable", got)
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Mode"), 1); !strings.Contains(got, "None") || !strings.Contains(got, "not the current month or year") {
+			t.Errorf("forecast mode = %q; want none mode", got)
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Reason"), 1); !strings.Contains(got, "not the current month or year") {
+			t.Errorf("forecast reason = %q", got)
+		}
+		if charts := chartContentForSheet(t, workbookParts(t, raw), "Forecast"); len(charts) != 0 {
+			t.Errorf("mode-none forecast drew a chart")
+		}
+	})
+
+	t.Run("absent", func(t *testing.T) {
+		snapshot := currentYearReport()
+		snapshot.CurrentProjection = poreport.CurrentProjection{}
+		raw := renderXLSXSnapshot(t, snapshot)
+		book := openWorkbook(t, raw)
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Unavailable" {
+			t.Errorf("absent forecast status = %q; want Unavailable", got)
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Reason"), 1); !strings.Contains(got, "No current-period projection is available") {
+			t.Errorf("absent forecast reason = %q", got)
+		}
+		if charts := chartContentForSheet(t, workbookParts(t, raw), "Forecast"); len(charts) != 0 {
+			t.Errorf("absent forecast drew a chart")
+		}
+	})
+
+	t.Run("zero buckets remains available", func(t *testing.T) {
+		snapshot := currentYearReport()
+		snapshot.CurrentProjection.Buckets = nil
+		raw := renderXLSXSnapshot(t, snapshot)
+		book := openWorkbook(t, raw)
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Available" {
+			t.Errorf("zero-bucket forecast status = %q; want Available", got)
+		}
+		rows, err := book.GetRows("Forecast")
+		if err != nil {
+			t.Fatalf("read Forecast: %v", err)
+		}
+		if !sheetSays(rows, "No remaining months in the current period") {
+			t.Errorf("zero-bucket forecast does not explain the empty bucket list: %v", rows)
+		}
+		if sheetSays(rows, "Unavailable") {
+			t.Errorf("zero-bucket forecast is labelled Unavailable")
+		}
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Month to date"), 1); !strings.Contains(got, "Amount") {
+			t.Errorf("zero-bucket month forecast lost its current-month block: %q", got)
+		}
+		if charts := chartContentForSheet(t, workbookParts(t, raw), "Forecast"); len(charts) != 0 {
+			t.Errorf("zero-bucket forecast drew a chart")
+		}
+	})
+
+	t.Run("unavailable reasons in plain words", func(t *testing.T) {
+		reasons := []string{
+			poreport.ReasonNoData,
+			poreport.ReasonInsufficientDays,
+			poreport.ReasonInsufficientMonths,
+			poreport.ReasonIncompleteCostBasis,
+			poreport.ReasonValueOutOfRange,
+			poreport.ReasonNotCurrentPeriod,
+			poreport.ReasonInvalidQuery,
+		}
+		for _, reason := range reasons {
+			snapshot := currentYearReport()
+			snapshot.CurrentProjection = unavailableCurrentProjection(
+				poreport.ProjectionModeMonth, reason, poreport.MethodCurrentMonth,
+				poreport.CurrentProjectionBasis{From: "2025-12-01", To: "2026-11-01", Units: 3, PoCount: 5, AsOf: snapshot.AsOf})
+			book := openWorkbook(t, renderXLSXSnapshot(t, snapshot))
+			if got := cellAt(rowWithLabel(t, book, "Forecast", "Reason"), 1); got != projectionReasonLabel(reason) {
+				t.Errorf("reason %s label = %q, want %q", reason, got, projectionReasonLabel(reason))
+			}
+		}
+	})
+}
+
+// --- B5/B6: styling, print, panes, autofilter, formulas ---------------------
+
+func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
+	snapshot := currentYearReport()
+	raw := renderXLSXSnapshot(t, snapshot)
+	parts := workbookParts(t, raw)
+	book := openWorkbook(t, raw)
+
+	// Freeze panes: Periods/Categories row 4, Forecast row 8, Notes row 4,
+	// Summary none.
+	expectPanes := map[string]struct {
+		topLeft string
+		ySplit  int
+	}{
+		"Periods":    {"A4", 3},
+		"Categories": {"A4", 3},
+		"Forecast":   {"A8", 7},
+		"Notes":      {"A4", 3},
+	}
+	for sheet, want := range expectPanes {
+		panes, err := book.GetPanes(sheet)
+		if err != nil {
+			t.Fatalf("GetPanes(%s): %v", sheet, err)
+		}
+		if !panes.Freeze || panes.TopLeftCell != want.topLeft || panes.YSplit != want.ySplit {
+			t.Errorf("%s panes = %+v; want freeze topLeft=%s ySplit=%d", sheet, panes, want.topLeft, want.ySplit)
+		}
+	}
+	if panes, err := book.GetPanes("Summary"); err != nil {
+		t.Fatalf("GetPanes(Summary): %v", err)
+	} else if panes.Freeze {
+		t.Errorf("Summary has freeze panes: %+v", panes)
+	}
+
+	// AutoFilter excludes the total row.
+	// currentYearReport: Periods rows 5..15 (11 months), total row 16;
+	// Categories rows 5..9, total row 10; Forecast bucket row 9.
+	normalizeRef := func(value string) string { return strings.ReplaceAll(value, "$", "") }
+	if got := normalizeRef(autoFilterRef(t, parts, "Periods")); got != "A4:J15" {
+		t.Errorf("Periods autoFilter = %q; want A4:J15 (excludes the total row)", got)
+	}
+	if got := normalizeRef(autoFilterRef(t, parts, "Categories")); got != "A4:J9" {
+		t.Errorf("Categories autoFilter = %q; want A4:J9 (excludes the total row)", got)
+	}
+	if got := normalizeRef(autoFilterRef(t, parts, "Forecast")); got != "A8:G9" {
+		t.Errorf("Forecast autoFilter = %q; want A8:G9", got)
+	}
+
+	// Page setup: landscape fit-to-width, margins, print titles and print area.
+	for _, sheet := range []string{"Periods", "Categories", "Forecast", "Notes", "Summary"} {
+		layout, err := book.GetPageLayout(sheet)
+		if err != nil {
+			t.Fatalf("GetPageLayout(%s): %v", sheet, err)
+		}
+		if layout.Orientation == nil || *layout.Orientation != "landscape" {
+			t.Errorf("%s orientation = %v; want landscape", sheet, layout.Orientation)
+		}
+		if layout.FitToWidth == nil || *layout.FitToWidth != 1 {
+			t.Errorf("%s FitToWidth = %v; want 1", sheet, layout.FitToWidth)
+		}
+		if layout.FitToHeight == nil || *layout.FitToHeight != 0 {
+			t.Errorf("%s FitToHeight = %v; want 0", sheet, layout.FitToHeight)
+		}
+		props, err := book.GetSheetProps(sheet)
+		if err != nil {
+			t.Fatalf("GetSheetProps(%s): %v", sheet, err)
+		}
+		if props.FitToPage == nil || !*props.FitToPage {
+			t.Errorf("%s FitToPage is not enabled", sheet)
+		}
+		if props.TabColorRGB == nil || *props.TabColorRGB == "" {
+			t.Errorf("%s has no tab colour", sheet)
+		}
+		footer, err := book.GetHeaderFooter(sheet)
+		if err != nil || footer == nil || footer.OddFooter == "" {
+			t.Errorf("%s has no print footer: %+v (%v)", sheet, footer, err)
+		}
+	}
+	titles, areas := 0, 0
+	for _, name := range book.GetDefinedName() {
+		if name.Name == "_xlnm.Print_Titles" {
+			titles++
+		}
+		if name.Name == "_xlnm.Print_Area" {
+			areas++
+		}
+	}
+	if titles == 0 {
+		t.Error("workbook has no print titles defined name")
+	}
+	if areas == 0 {
+		t.Error("workbook has no print area defined name")
+	}
+
+	// Document properties come from the snapshot's GeneratedAt, never a clock.
+	docProps, err := book.GetDocProps()
+	if err != nil {
+		t.Fatalf("GetDocProps: %v", err)
+	}
+	if docProps.Title != "Purchase Order Performance Report" {
+		t.Errorf("doc props title = %q", docProps.Title)
+	}
+	if docProps.Created != snapshot.GeneratedAt || docProps.Modified != snapshot.GeneratedAt {
+		t.Errorf("doc props created/modified = %q/%q; want %q", docProps.Created, docProps.Modified, snapshot.GeneratedAt)
+	}
+	appProps, err := book.GetAppProps()
+	if err != nil {
+		t.Fatalf("GetAppProps: %v", err)
+	}
+	if appProps.Company != snapshot.Company.Name {
+		t.Errorf("app props company = %q; want %q", appProps.Company, snapshot.Company.Name)
+	}
+
+	// Title/subtitle/section/header bands and wrapped note rows have heights.
+	for _, sheet := range []string{"Summary", "Periods", "Categories", "Forecast", "Notes"} {
+		height, err := book.GetRowHeight(sheet, 1)
+		if err != nil {
+			t.Fatalf("GetRowHeight(%s, 1): %v", sheet, err)
+		}
+		if height <= 15 {
+			t.Errorf("%s title row height = %v; want a band taller than default", sheet, height)
+		}
+		merges, err := book.GetMergeCells(sheet)
+		if err != nil {
+			t.Fatalf("GetMergeCells(%s): %v", sheet, err)
+		}
+		if len(merges) == 0 {
+			t.Errorf("%s has no merged title/subtitle/band cells", sheet)
+		}
+	}
+	for _, sheet := range []string{"Periods", "Categories", "Forecast", "Notes"} {
+		height, err := book.GetRowHeight(sheet, 2)
+		if err != nil {
+			t.Fatalf("GetRowHeight(%s, 2): %v", sheet, err)
+		}
+		if height < 28 {
+			t.Errorf("%s subtitle row height = %v; want a wrapped note band", sheet, height)
+		}
+	}
+	noteRows, err := book.GetRows("Notes")
+	if err != nil {
+		t.Fatalf("read Notes: %v", err)
+	}
+	noteRow := 0
+	for index, row := range noteRows {
+		if cellAt(row, 0) == "legacy_order_adjustment" {
+			noteRow = index + 1
+		}
+	}
+	if noteRow == 0 {
+		t.Fatal("Notes sheet has no legacy_order_adjustment row")
+	}
+	noteHeight, err := book.GetRowHeight("Notes", noteRow)
+	if err != nil {
+		t.Fatalf("GetRowHeight(Notes, noteRow): %v", err)
+	}
+	if noteHeight < 30 || noteHeight > 45 {
+		t.Errorf("wrapped note row height = %v; want 30..45", noteHeight)
+	}
+
+	// Alternating table rows use different fills, and every data cell has a
+	// border. Styles are reused: a fixed small style table, not one per cell.
+	first := rowNumberWithFirstCell(t, book, "Periods", "2026-01-01")
+	second := first + 1
+	styleA, err := book.GetCellStyle("Periods", fmt.Sprintf("A%d", first))
+	if err != nil {
+		t.Fatalf("style A: %v", err)
+	}
+	styleB, err := book.GetCellStyle("Periods", fmt.Sprintf("A%d", second))
+	if err != nil {
+		t.Fatalf("style B: %v", err)
+	}
+	if styleA == styleB {
+		t.Errorf("adjacent Periods rows share style %d; want alternating fills", styleA)
+	}
+	recordA, err := book.GetStyle(styleA)
+	if err != nil {
+		t.Fatalf("GetStyle A: %v", err)
+	}
+	if recordA.Border == nil || len(recordA.Border) == 0 {
+		t.Errorf("Periods data cell has no border")
+	}
+	stylesXML := parts["xl/styles.xml"]
+	cellXfs := regexp.MustCompile(`<cellXfs count="(\d+)"`).FindStringSubmatch(stylesXML)
+	if cellXfs == nil {
+		t.Fatal("styles.xml has no cellXfs")
+	}
+	styleCount, _ := strconv.Atoi(cellXfs[1])
+	if styleCount > 40 {
+		t.Errorf("style table has %d cell formats; want a reusable small set", styleCount)
+	}
+
+	// Variance loses are red, ordinary money is not.
+	varianceFormat := cellNumberFormat(t, book, "Summary",
+		fmt.Sprintf("B%d", rowNumberWithLabel(t, book, "Summary", "Net realized amount")))
+	if !strings.Contains(varianceFormat, "[Red]") {
+		t.Errorf("variance money format = %q; want red negatives", varianceFormat)
+	}
+	amountFormat := cellNumberFormat(t, book, "Summary",
+		fmt.Sprintf("B%d", rowNumberWithLabel(t, book, "Summary", "PO amount")))
+	if strings.Contains(amountFormat, "[Red]") {
+		t.Errorf("ordinary money format = %q; want no red", amountFormat)
+	}
+
+	// Charts sit below their tables (anchored at column A, past the table).
+	drawingRows := regexp.MustCompile(`<xdr:from><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>`)
+	for name, content := range parts {
+		if !strings.HasPrefix(name, "xl/drawings/drawing") || !strings.HasSuffix(name, ".xml") {
+			continue
+		}
+		for _, match := range drawingRows.FindAllStringSubmatch(content, -1) {
+			col, _ := strconv.Atoi(match[1])
+			row, _ := strconv.Atoi(match[2])
+			if col != 0 {
+				t.Errorf("%s anchors a chart at column index %d; want column A below the table", name, col)
+			}
+			if row < 8 {
+				t.Errorf("%s anchors a chart at row index %d; want below the table header", name, row)
+			}
+		}
+	}
+
+	// No formulas, no cached errors.
+	for name, content := range parts {
+		if strings.HasPrefix(name, "xl/worksheets/") && strings.Contains(content, "<f>") {
+			t.Errorf("worksheet %s carries a formula; the workbook is value-only", name)
+		}
+		for _, marker := range []string{"#REF!", "#VALUE!", "#DIV/0!"} {
+			if strings.Contains(content, marker) {
+				t.Errorf("workbook part %s contains %s", name, marker)
+			}
+		}
+	}
+}
+
+func TestXLSX31RowWorkbookWithFourChartsIsFastAndSmall(t *testing.T) {
+	snapshot := longReport(31)
+	// Make the current projection available so the workbook carries four charts:
+	// periods money, periods margin, categories, forecast.
+	snapshot.AsOf = "2026-12-31"
+	snapshot.CurrentProjection = poreport.CurrentProjection{
+		Mode:   poreport.ProjectionModeMonth,
+		Status: poreport.ProjectionStatusAvailable,
+		Method: poreport.MethodCurrentMonth,
+		Basis: poreport.CurrentProjectionBasis{
+			From: "2024-01-01", To: "2026-12-01", Units: 11, PoCount: 22, AsOf: "2026-12-31",
+		},
+		Buckets: []poreport.ProjectedBucket{{
+			PeriodStart:     "2026-12-01",
+			AmountLowMinor:  80_000_000,
+			AmountBaseMinor: 100_000_000,
+			AmountHighMinor: 120_000_000,
+			CapitalMinor:    70_000_000,
+			MarginMinor:     30_000_000,
+			MarginBps:       fixtureRatio(30_000_000, 70_000_000),
+			SampleSize:      11,
+			Source:          poreport.SourceTrailingCompleteMonths,
+		}},
+	}
+	if err := ValidateSnapshot(snapshot); err != nil {
+		t.Fatalf("31-row fixture no longer validates: %v", err)
+	}
+	start := time.Now()
+	raw, err := RenderXLSX(ExportDocument{Legacy: &snapshot})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("RenderXLSX(31 rows): %v", err)
+	}
+	t.Logf("31-row workbook with 4 charts: %d bytes in %s", len(raw), elapsed)
+	if elapsed >= time.Second {
+		t.Errorf("31-row workbook took %s; want < 1s", elapsed)
+	}
+	if len(raw) >= 1_000_000 {
+		t.Errorf("31-row workbook is %d bytes; want < 1MB", len(raw))
+	}
+	parts := workbookParts(t, raw)
+	if charts := chartParts(parts); len(charts) != 4 {
+		t.Fatalf("31-row workbook has %d charts (%v); want 4", len(charts), charts)
+	}
+	if dates := datedRows(t, openWorkbook(t, raw), "Periods"); len(dates) != 31 {
+		t.Errorf("31-row workbook printed %d period rows; want 31", len(dates))
+	}
+}
+
+// --- B4: realistic sample workbook artifact --------------------------------
+
+// fourCategoryYearReport is a realistic current-year-November fixture with the
+// four business categories, available month-mode projection and a stacked
+// current-month actual/remainder.
+func fourCategoryYearReport() poreport.Report {
+	snapshot := currentYearReport()
+	base := make([]poreport.Metrics, 0, 12)
+	for month := 1; month <= 12; month++ {
+		metrics := poreport.Metrics{}
+		if month <= 11 {
+			metrics = poreport.Metrics{
+				PoCount:       2,
+				AmountMinor:   100_000_000,
+				CostedMinor:   90_000_000,
+				UncostedMinor: 10_000_000,
+				CapitalMinor:  70_000_000,
+				MarginMinor:   20_000_000,
+			}
+		}
+		base = append(base, metrics)
+	}
+	weights := []int64{45, 25, 20, 10}
+	capitalWeights := []int64{40, 30, 20, 10}
+	grid := make([][]fixtureCell, len(base))
+	for index, metrics := range base {
+		amount := distribute(metrics.AmountMinor, weights)
+		uncosted := distribute(metrics.UncostedMinor, weights)
+		capital := distribute(metrics.CapitalMinor, capitalWeights)
+		cells := make([]fixtureCell, len(weights))
+		for category := range weights {
+			costed := amount[category] - uncosted[category]
+			cells[category] = fixtureCell{
+				amount: amount[category], costed: costed, uncosted: uncosted[category],
+				capital: capital[category], margin: costed - capital[category],
+			}
+		}
+		grid[index] = cells
+	}
+	codes := fixtureCategoryCodes[:4]
+	labels := fixtureCategoryLabels[:4]
+	periods := make([]poreport.Period, 0, len(base))
+	for index, metrics := range base {
+		periods = append(periods, poreport.Period{
+			PeriodStart: monthStart(2026, time.Month(index+1)),
+			InProgress:  index == 10,
+			Metrics:     fixtureMetrics(metrics.PoCount, grid[index]),
+		})
+	}
+	snapshot.Periods = periods
+	counts := []int64{8, 6, 4, 4}
+	categories := make([]poreport.Category, 0, len(codes))
+	for category, code := range codes {
+		cells := make([]fixtureCell, 0, len(grid))
+		for _, row := range grid {
+			cells = append(cells, row[category])
+		}
+		categories = append(categories, poreport.Category{
+			BusinessCategory: code,
+			Label:            labels[category],
+			Metrics:          fixtureMetrics(counts[category], cells),
+		})
+	}
+	snapshot.Categories = categories
+	series := make([]poreport.CategorySeries, 0, len(codes))
+	for category, code := range codes {
+		points := make([]*int64, 0, len(grid))
+		for _, row := range grid {
+			points = append(points, fixtureRatio(row[category].margin, row[category].capital))
+		}
+		series = append(series, poreport.CategorySeries{BusinessCategory: code, MarginBps: points})
+	}
+	snapshot.CategorySeries = series
+	totalCells := make([]fixtureCell, 0, len(grid)*len(codes))
+	for _, row := range grid {
+		totalCells = append(totalCells, row...)
+	}
+	snapshot.Totals = fixtureMetrics(22, totalCells)
+	snapshot.CurrentProjection.CurrentMonth = &poreport.CurrentMonthProjection{
+		Actual: periods[10].Metrics,
+		Remainder: poreport.CurrentProjectionRemainder{
+			LowMinor: 44_000_000, BaseMinor: 55_000_000, HighMinor: 66_000_000,
+			CapitalMinor: 44_000_000, MarginMinor: 11_000_000,
+			MarginBps:  fixtureRatio(11_000_000, 44_000_000),
+			SampleSize: 19, Source: poreport.SourceElapsedDays,
+		},
+	}
+	return snapshot
+}
+
+func TestWriteSampleReportWorkbook(t *testing.T) {
+	path := os.Getenv("VERA_WRITE_SAMPLE_XLSX")
+	if path == "" {
+		t.Skip("set VERA_WRITE_SAMPLE_XLSX=/path/sample-report.xlsx to write the sample workbook")
+	}
+	snapshot := fourCategoryYearReport()
+	if err := ValidateSnapshot(snapshot); err != nil {
+		t.Fatalf("sample fixture does not validate: %v", err)
+	}
+	raw, err := RenderXLSX(ExportDocument{Legacy: &snapshot})
+	if err != nil {
+		t.Fatalf("RenderXLSX(sample): %v", err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatalf("write sample workbook: %v", err)
+	}
+	t.Logf("wrote %s (%d bytes)", path, len(raw))
+}

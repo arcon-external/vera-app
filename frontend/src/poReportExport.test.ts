@@ -75,6 +75,7 @@ describe("version-1 export envelope (issue #641/#642)", () => {
     expect(view.sources).toEqual([overview]);
     expect(view.overview).toBe(0);
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [0],
       months: ["2026-11"],
       layout: "individual",
@@ -96,6 +97,7 @@ describe("version-1 export envelope (issue #641/#642)", () => {
     });
     expect(view.sources).toEqual([overview, annual]);
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [1],
       months: ["2026-10"],
       layout: "individual",
@@ -188,6 +190,7 @@ describe("version-1 export envelope (issue #641/#642)", () => {
     });
     expect(view.sources).toEqual([overview]);
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -378,6 +381,7 @@ describe("category comparison export envelope (issue #643)", () => {
     });
     expect(view.sources).toEqual([overview]);
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -618,5 +622,92 @@ describe("category comparison export envelope (issue #643)", () => {
       "sources",
       "version",
     ]);
+  });
+});
+
+describe("overview period scope (v0.24.0-rc3)", () => {
+  it("builds the default overview scope with no month selection or month source", () => {
+    const overview = purchaseOrderReportYearFixture();
+    const view = buildPurchaseOrderReportView(overview, {
+      scope: "overview",
+      months: [],
+      layout: "individual",
+    });
+    expect(view.sources).toEqual([overview]);
+    expect(view.overview).toBe(0);
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
+    expect(view.categories).toEqual({
+      source: 0,
+      codes: overview.categories.map((row) => row.businessCategory),
+      layout: "aggregate",
+    });
+    const parsed = JSON.parse(JSON.stringify(view)) as {
+      periods: Record<string, unknown>;
+    };
+    expect(parsed.periods.scope).toBe("overview");
+    expect(Object.keys(parsed.periods).sort()).toEqual([
+      "layout",
+      "months",
+      "scope",
+      "sources",
+    ]);
+  });
+
+  it("refuses an overview scope that also names selected months", () => {
+    const overview = purchaseOrderReportYearFixture();
+    expect(() =>
+      buildPurchaseOrderReportView(overview, {
+        scope: "overview",
+        months: [
+          {
+            month: "2026-11",
+            source: overview,
+            usesOverviewMonthSummary: false,
+          },
+        ],
+        layout: "individual",
+      })
+    ).toThrow(/overview-scope export/);
+  });
+
+  it("keeps an explicit category selection beside the overview period scope", () => {
+    const { overview, universe } = restrictedCategoryOverview("FM");
+    const view = buildPurchaseOrderReportView(overview, {
+      scope: "overview",
+      months: [],
+      layout: "individual",
+      categories: categorySelection(universe, ["FAB"], "individual"),
+    });
+    expect(view.sources).toEqual([overview, universe]);
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
+    expect(view.categories).toEqual({
+      source: 1,
+      codes: ["FAB"],
+      layout: "individual",
+    });
+  });
+
+  it("defaults categories to the overview's own categories without an explicit choice", () => {
+    const overview = purchaseOrderReportFixture();
+    const view = buildPurchaseOrderReportView(overview, {
+      scope: "overview",
+      months: [],
+      layout: "individual",
+    });
+    expect(view.categories).toEqual({
+      source: 0,
+      codes: overview.categories.map((row) => row.businessCategory),
+      layout: "aggregate",
+    });
   });
 });

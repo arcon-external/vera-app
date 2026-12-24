@@ -341,7 +341,7 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 
 	periodsHeader := rowWithLabel(t, workbook, "Periods", "Period")
 	for column, want := range []string{
-		"Period", "PO count", "Amount", "Costed", "Capital", "Margin", "Margin %", "Coverage %", "Uncosted", "Status",
+		"Period", "PO count", "Amount", "Costed", "Capital", "Margin", "PO margin %", "Coverage %", "Uncosted", "Status",
 	} {
 		if got := cellAt(periodsHeader, column); got != want {
 			t.Errorf("Periods header column %d = %q, want %q", column, got, want)
@@ -371,7 +371,7 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 
 	categoriesHeader := rowWithLabel(t, workbook, "Categories", "Code")
 	for column, want := range []string{
-		"Code", "Category", "PO count", "Amount", "Costed", "Capital", "Margin", "Margin %", "Coverage %", "Uncosted",
+		"Code", "Category", "PO count", "Amount", "Costed", "Capital", "Margin", "PO margin %", "Coverage %", "Uncosted",
 	} {
 		if got := cellAt(categoriesHeader, column); got != want {
 			t.Errorf("Categories header column %d = %q, want %q", column, got, want)
@@ -414,11 +414,11 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 			lines++
 		}
 	}
-	if columns < 1 {
-		t.Errorf("no clustered-column chart in %v", charts)
+	if columns < 2 {
+		t.Errorf("want clustered-column charts for periods and categories in %v", charts)
 	}
-	if bars < 1 {
-		t.Errorf("no category bar chart in %v", charts)
+	if bars != 0 {
+		t.Errorf("found %d horizontal bar chart(s) in %v; every category chart is a column chart", bars, charts)
 	}
 	if lines < 1 {
 		t.Errorf("no margin-%% line chart in %v", charts)
@@ -435,39 +435,47 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 	}
 }
 
-// The Forecast sheet keeps the projection in its own place and never mixes it
-// into the actual tables. When the monthly series is available the workbook
-// carries a projection chart of the low/base/high band; when it is not, the
-// sheet states the stable reason and draws no forecast chart at all.
+// The Forecast sheet keeps the current-period projection in its own place and
+// never mixes it into the actual tables. When the projection is available the
+// workbook carries a projection chart of the low/base/high band; when it is
+// not, the sheet states the stable reason in plain words and draws no forecast
+// chart at all.
 func TestRenderXLSXForecastWritesBucketsAndTheProjectionChart(t *testing.T) {
-	raw := renderXLSXSnapshot(t, sampleReport())
+	raw := renderXLSXSnapshot(t, currentYearReport())
 	workbook := openWorkbook(t, raw)
 
 	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Status"), 1); got != "Available" {
 		t.Errorf("forecast status = %q; want Available", got)
 	}
-	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Method"), 1); !strings.Contains(got, "Median of the same calendar month") {
+	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Method"), 1); !strings.Contains(got, "Median of the complete months") {
 		t.Errorf("forecast method = %q", got)
 	}
-	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Basis"), 1); !strings.Contains(got, "17 complete months") {
-		t.Errorf("forecast basis = %q; want 17 complete months", got)
+	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Basis"), 1); !strings.Contains(got, "11 complete months") {
+		t.Errorf("forecast basis = %q; want 11 complete months", got)
 	}
 
 	header := rowWithLabel(t, workbook, "Forecast", "Period")
 	for column, want := range []string{
-		"Period", "Amount low", "Amount base", "Amount high", "Capital", "Margin", "Margin %",
+		"Period", "Amount low", "Amount base", "Amount high", "Capital", "Margin", "PO margin %",
 	} {
 		if got := cellAt(header, column); got != want {
 			t.Errorf("Forecast header column %d = %q, want %q", column, got, want)
 		}
 	}
-	january := rowNumberWithFirstCell(t, workbook, "Forecast", "2026-01-01")
-	assertNumber(t, "forecast low", numberAt(t, workbook, "Forecast", january, 1), 8_000_000)
-	assertNumber(t, "forecast base", numberAt(t, workbook, "Forecast", january, 2), 10_000_000)
-	assertNumber(t, "forecast high", numberAt(t, workbook, "Forecast", january, 3), 13_000_000)
-	assertNumber(t, "forecast capital", numberAt(t, workbook, "Forecast", january, 4), 7_500_000)
-	assertNumber(t, "forecast margin", numberAt(t, workbook, "Forecast", january, 5), 2_500_000)
-	assertNumber(t, "forecast margin %", numberAt(t, workbook, "Forecast", january, 6), 0.3333)
+	december := rowNumberWithFirstCell(t, workbook, "Forecast", "2026-12-01")
+	assertNumber(t, "forecast low", numberAt(t, workbook, "Forecast", december, 1), 80_000_000)
+	assertNumber(t, "forecast base", numberAt(t, workbook, "Forecast", december, 2), 100_000_000)
+	assertNumber(t, "forecast high", numberAt(t, workbook, "Forecast", december, 3), 120_000_000)
+	assertNumber(t, "forecast capital", numberAt(t, workbook, "Forecast", december, 4), 70_000_000)
+	assertNumber(t, "forecast margin", numberAt(t, workbook, "Forecast", december, 5), 30_000_000)
+	assertNumber(t, "forecast margin %", numberAt(t, workbook, "Forecast", december, 6), 0.4286)
+	// The month-mode current-month actual/remainder block is clearly labelled.
+	if row := rowWithLabel(t, workbook, "Forecast", "Month to date"); len(row) < 2 {
+		t.Errorf("Forecast has no current-month actual row")
+	}
+	if row := rowWithLabel(t, workbook, "Forecast", "Current month remainder"); len(row) < 2 {
+		t.Errorf("Forecast has no current-month remainder row")
+	}
 
 	parts := workbookParts(t, raw)
 	charts := chartParts(parts)
@@ -496,13 +504,19 @@ func TestRenderXLSXForecastWritesBucketsAndTheProjectionChart(t *testing.T) {
 }
 
 func TestRenderXLSXUnavailableForecastWritesTheReasonAndNoChart(t *testing.T) {
-	raw := renderXLSXSnapshot(t, unavailableProjectionReport())
+	snapshot := currentYearReport()
+	snapshot.CurrentProjection = unavailableCurrentProjection(
+		poreport.ProjectionModeMonth, poreport.ReasonInsufficientMonths, poreport.MethodCurrentMonth,
+		poreport.CurrentProjectionBasis{
+			From: "2026-01-01", To: "2026-11-01", Units: 3, PoCount: 5, AsOf: snapshot.AsOf,
+		})
+	raw := renderXLSXSnapshot(t, snapshot)
 	workbook := openWorkbook(t, raw)
 
 	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Status"), 1); got != "Unavailable" {
 		t.Errorf("forecast status = %q; want Unavailable", got)
 	}
-	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Reason"), 1); !strings.Contains(got, "Not enough complete history") {
+	if got := cellAt(rowWithLabel(t, workbook, "Forecast", "Reason"), 1); !strings.Contains(got, "Not enough complete months") {
 		t.Errorf("forecast reason = %q", got)
 	}
 
@@ -661,9 +675,9 @@ func datedRows(t *testing.T, workbook *excelize.File, sheet string) []string {
 }
 
 // Issue #683, F2. The Forecast sheet is projection territory: its chart plots
-// the projected buckets only. A future day is never a zero actual, and one row
-// never carries both a daily actual and a monthly forecast, because the sheet
-// has no actual series at all. The Periods sheet carries the actual chart.
+// the current-projection buckets only. A future day is never a zero actual, and
+// one row never carries both a daily actual and a monthly forecast, because the
+// sheet has no actual series at all. The Periods sheet carries the actual chart.
 func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -685,20 +699,17 @@ func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 			}
 
 			dates := datedRows(t, workbook, "Forecast")
-			want := len(test.snapshot.Projection.Monthly.Buckets)
-			if len(dates) != want {
-				t.Fatalf("Forecast dated rows = %v; want the %d projected buckets", dates, want)
+			buckets := test.snapshot.CurrentProjection.Buckets
+			if len(dates) != len(buckets) {
+				t.Fatalf("Forecast dated rows = %v; want the %d current-projection buckets", dates, len(buckets))
 			}
-			buckets := make(map[string]struct{}, want)
-			for _, bucket := range test.snapshot.Projection.Monthly.Buckets {
-				buckets[bucket.PeriodStart] = struct{}{}
+			expected := make(map[string]struct{}, len(buckets))
+			for _, bucket := range buckets {
+				expected[bucket.PeriodStart] = struct{}{}
 			}
 			for _, date := range dates {
-				if _, ok := buckets[date]; !ok {
-					t.Errorf("Forecast plotted %q, which is not a projected bucket", date)
-				}
-				if !strings.HasSuffix(date, "-01") {
-					t.Errorf("Forecast plotted %q on a month axis; want a month start", date)
+				if _, ok := expected[date]; !ok {
+					t.Errorf("Forecast plotted %q, which is not a current-projection bucket", date)
 				}
 			}
 
