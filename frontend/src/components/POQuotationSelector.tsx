@@ -203,7 +203,7 @@ function StepOne({
     <div className="grid gap-4">
       {/* Pinned above the scrolling list: the field and the used-filter share
           one row, and the row stays put while the quotations scroll. */}
-      <div className="sticky top-0 z-10 -mx-6 -mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule bg-white px-6 pb-3 pt-5">
+      <div className="sticky -top-5 z-10 -mx-6 -mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule bg-white px-6 pb-3 pt-5">
         <SearchField
           size="picker"
           label="Search quotations"

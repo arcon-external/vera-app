@@ -3977,6 +3977,122 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // rc5 (#733): Quotation Drafts mid-search: highlights in the rows.
+    name: "QuotationDraftsSearch",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList(
+          QUOTATION_DRAFT_ROWS.filter((row) => row.CustomerName.includes("Infineon")),
+          { searchText: "infineon tower", committed: "infineon tower", page: 1, total: 1, totalPages: 1, pageSize: 25 }
+        )}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Quotation Drafts' shared no-match state.
+    name: "QuotationDraftsNoMatch",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList<DraftSummaryDTO>([], {
+          searchText: "jakarta",
+          committed: "jakarta",
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Fulfillment with a typed search, status filter and the
+    // shared pager below the rows.
+    name: "ReportsFulfillmentSearch",
+    element: (
+      <PurchaseOrderFulfillmentCardView
+        page={{
+          ...FULFILLMENT_SNAPSHOT_PAGE,
+          filter: { ...FULFILLMENT_SNAPSHOT_PAGE.filter, search: "infineon", status: "open" },
+        }}
+        currency="IDR"
+        catalogue={REPORT_CATALOGUE}
+        status="open"
+        searchDraft="infineon"
+        search="infineon"
+        pageNumber={1}
+        loading={false}
+        error=""
+        onStatusChange={() => undefined}
+        onSearchDraftChange={() => undefined}
+        onSearchSubmit={() => undefined}
+        onClearFilters={() => undefined}
+        onPreviousPage={() => undefined}
+        onNextPage={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Fulfillment's shared no-match state with a status filter.
+    name: "ReportsFulfillmentNoMatch",
+    element: (
+      <PurchaseOrderFulfillmentCardView
+        page={{
+          ...FULFILLMENT_SNAPSHOT_PAGE,
+          quotations: [],
+          total: 0,
+          totalPages: 1,
+          filter: { ...FULFILLMENT_SNAPSHOT_PAGE.filter, search: "zzz", status: "closed" },
+        }}
+        currency="IDR"
+        catalogue={REPORT_CATALOGUE}
+        status="closed"
+        searchDraft="zzz"
+        search="zzz"
+        pageNumber={1}
+        loading={false}
+        error=""
+        onStatusChange={() => undefined}
+        onSearchDraftChange={() => undefined}
+        onSearchSubmit={() => undefined}
+        onClearFilters={() => undefined}
+        onPreviousPage={() => undefined}
+        onNextPage={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the PO source selector with a typed search (the field and
+    // the used-filter share the pinned row), and its compact no-match state.
+    name: "POSelectorSearch",
+    element: (
+      <POQuotationSelectorView
+        state={{ ...PO_SELECTOR_STEP_ONE, search: "infineon" }}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+        onOpenDraft={() => undefined}
+      />
+    ),
+  },
+  {
+    name: "POSelectorNoMatch",
+    element: (
+      <POQuotationSelectorView
+        state={{ ...PO_SELECTOR_STEP_ONE, rows: [], total: 0, totalPages: 1, search: "zzz" }}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
     // rc5 (#733): every state of the shared search pattern on one page, in
     // list cards at the real shell width: idle with the / hint, typing,
     // in-flight, filters with chips, no match, picker size, Filters open.
