@@ -3086,11 +3086,11 @@ export function PurchaseOrderEditorView({
           onDelete={deleteSelection}
           onClear={clearSelected}
         />
-        {state.lines.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-rule px-4 py-8 text-center text-small text-ink-500">
-            No lines yet. Add the customer's first line.
-          </p>
-        ) : (
+        {/* #722: one container-query root for the line grid and any orphan
+            aggregate header, so both use the same columns at the same width.
+            The empty state is the line editor's own (header-less card with
+            its Add line footer), so a new PO and a filled one share a frame. */}
+        <div className="@container">
           <ItemEditor
             items={cachedEditorItems}
             currency={activeCurrency}
@@ -3129,43 +3129,43 @@ export function PurchaseOrderEditorView({
             onSubBulletChange={stableEditorActions.onSubBulletChange}
             onPasteItems={noop}
           />
-        )}
 
-        {orphanAggregateGroups().map((group) => {
-          const index = state.aggregateGroups.findIndex(
-            (entry) => entry.key === group.key
-          );
-          const key = String(group.key);
-          const collapsed = collapsedAggregateKeys.has(key);
-          return (
-            <div
-              key={`orphan-aggregate:${group.key}`}
-              className="mt-2 overflow-hidden rounded-xl border border-dashed border-rule bg-white"
-            >
-              <PurchaseOrderAggregateHeader
-                group={group}
-                index={index}
-                childCount={0}
-                totalMinor={0}
-                displayUnitPriceMinor={null}
-                currency={activeCurrency}
-                uomOptions={uomOptions}
-                onChange={(patch) =>
-                  dispatch({ type: "aggregateChanged", key: group.key, patch })
-                }
-                onUngroup={() =>
-                  dispatch({ type: "aggregateUngrouped", key: group.key })
-                }
-                collapsed={collapsed}
-                onToggleCollapsed={() => toggleCollapsedAggregate(key)}
-                invalid
-              />
-              <p className="border-t border-rule bg-paper-subtle px-3 py-2 text-caption text-ink-500">
-                This saved aggregate has no lines left. Ungroup it to clear it.
-              </p>
-            </div>
-          );
-        })}
+          {orphanAggregateGroups().map((group) => {
+            const index = state.aggregateGroups.findIndex(
+              (entry) => entry.key === group.key
+            );
+            const key = String(group.key);
+            const collapsed = collapsedAggregateKeys.has(key);
+            return (
+              <div
+                key={`orphan-aggregate:${group.key}`}
+                className="mt-2 overflow-hidden rounded-xl border border-dashed border-rule bg-white"
+              >
+                <PurchaseOrderAggregateHeader
+                  group={group}
+                  index={index}
+                  childCount={0}
+                  totalMinor={0}
+                  displayUnitPriceMinor={null}
+                  currency={activeCurrency}
+                  uomOptions={uomOptions}
+                  onChange={(patch) =>
+                    dispatch({ type: "aggregateChanged", key: group.key, patch })
+                  }
+                  onUngroup={() =>
+                    dispatch({ type: "aggregateUngrouped", key: group.key })
+                  }
+                  collapsed={collapsed}
+                  onToggleCollapsed={() => toggleCollapsedAggregate(key)}
+                  invalid
+                />
+                <p className="border-t border-rule bg-paper-subtle px-3 py-2 text-caption text-ink-500">
+                  This saved aggregate has no lines left. Ungroup it to clear it.
+                </p>
+              </div>
+            );
+          })}
+        </div>
 
         {ghostPanel}
       </div>
