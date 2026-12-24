@@ -196,23 +196,6 @@ function atStepTwo(revisionList = TWO_REVISIONS) {
   ]);
 }
 
-function atStepThree(revision = 1) {
-  return reducerState([
-    { type: "rowsLoaded", page: { quotations: [QUOTATION], page: 1, pageSize: 15, total: 1, totalPages: 1 } },
-    { type: "quotationSelected", quotation: QUOTATION },
-    { type: "revisionsLoaded", quotationId: QUOTATION.id, revisions: TWO_REVISIONS },
-    { type: "revisionSelected", revision },
-    { type: "continue" },
-    { type: "availabilityLoading" },
-    {
-      type: "availabilityLoaded",
-      quotationId: QUOTATION.id,
-      revision,
-      availability: { ...AVAILABILITY, revisionNumber: revision },
-    },
-  ]);
-}
-
 function render(
   state: POSourceSelectorState,
   mode: "entry" | "repair" | "link" = "entry",

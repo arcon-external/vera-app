@@ -283,13 +283,6 @@ const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
     ],
   }
 );
-const PO_SELECTOR_STEP_THREE = poSourceSelectorReducer(
-  poSourceSelectorReducer(PO_SELECTOR_STEP_TWO, {
-    type: "revisionSelected",
-    revision: 2,
-  }),
-  { type: "continue" }
-);
 
 // The manual PO draft editor (issue #468): the copied quotation lines, the
 // editable header fields and the dirty-cancel state. Currency is the PO's own
@@ -1662,14 +1655,17 @@ const REPORT_CATALOGUE: CurrencyInfo[] = [
   },
 ];
 
-// Issue #657: the Fulfillment drill-down's settled page. It is the view's own
-// shape, not the server type, because the harness renders the presentational
-// View. The facts are chosen to exercise every block a reader must judge at
-// both widths: an open quotation with a grouped depth-1 child and a depth-3
-// child under one title, a closed quotation whose remainder is Closed Loss and
-// whose Unsold is exactly zero, a standalone extra expense line, saved PO
-// contributions on every priced leaf, and one price loss beside one price
-// extra so the variance column is not a single sample.
+// Issue #657: the Fulfillment drill-down's settled page with rc3 pagination,
+// search summary and collapsible quotation rows. It is the view's own shape,
+// not the server type, because the harness renders the presentational View.
+// The view sends the default 10-row page size and echoes 10 in the page. The
+// facts are chosen to exercise every block a reader must judge at both widths:
+// an open quotation with an added subject, a grouped depth-1 child and a
+// depth-3 child under one title, a closed quotation whose remainder is Closed
+// Loss and whose Unsold is exactly zero, a standalone extra expense line, saved
+// PO contributions on every priced leaf, and one price loss beside one price
+// extra so the variance column is not a single sample. Rows are collapsed by
+// default; one case expands quotation 7 through expandedQuotationIds.
 const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
   asOf: "2026-11-19",
   filter: {
@@ -1677,13 +1673,14 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
     status: "all",
     search: "",
     page: 1,
-    pageSize: 25,
+    pageSize: 10,
   },
   quotations: [
     {
       quotationId: 7,
       quoteNumber: "1502260007",
       customerName: "PT. Infineon Technologies Batam",
+      subject: "Supply and installation of electrical and mechanical systems",
       currency: "IDR",
       latestRevision: 2,
       issuedAt: "2026-10-20",
@@ -1777,6 +1774,7 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
       quotationId: 8,
       quoteNumber: "1502260008",
       customerName: "PT. Datalec Global Solution",
+      subject: "Cooling package delivery and installation",
       currency: "IDR",
       latestRevision: 0,
       issuedAt: "2026-09-15",
@@ -1819,7 +1817,7 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
     },
   ],
   page: 1,
-  pageSize: 25,
+  pageSize: 10,
   total: 2,
   totalPages: 1,
 };
@@ -2555,17 +2553,72 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // v0.24.0-rc3: the Reports toolbar and Performance | Fulfillment tabs with
+    // both export actions enabled. The same presentational view carries the
+    // one filter toolbar (preset dates, bucket, category, currency and the
+    // exports at the right) above the Performance overview; the tablist sits
+    // above both panels. Interaction, tab switching and keyboard focus remain
+    // hand/DOM-driven and are covered by PurchaseOrderReportsPage.shell.test.
+    name: "ReportsToolbarTabs",
+    element: (
+      <PurchaseOrderReportsView
+        filters={{
+          preset: "this-year",
+          period: null,
+          from: "2026-01-01",
+          to: "2026-11-19",
+          bucket: "month",
+          category: "all",
+          currency: "IDR",
+        }}
+        report={purchaseOrderReportFixture()}
+        loading={false}
+        stale={false}
+        error=""
+        validation=""
+        catalogue={REPORT_CATALOGUE}
+        exporting={false}
+        canExport
+        onPresetChange={() => undefined}
+        onPeriodChange={() => undefined}
+        onFromChange={() => undefined}
+        onToChange={() => undefined}
+        onBucketChange={() => undefined}
+        onCategoryChange={() => undefined}
+        onCurrencyChange={() => undefined}
+        onRetry={() => undefined}
+        onExport={() => undefined}
+        onExportXLSX={() => undefined}
+        monthBrowser={{
+          months: ["2026-11"],
+          activeMonth: "2026-11",
+          allYear: null,
+          layout: "individual",
+          notice: "",
+          readouts: [REPORT_MONTH_CURRENT_READOUT],
+          aggregate: null,
+          triggerRef: createRef<HTMLButtonElement>(),
+          onOpenPicker: () => undefined,
+          onLayoutChange: () => undefined,
+          onPrevious: () => undefined,
+          onNext: () => undefined,
+          onRetryMonth: () => undefined,
+        }}
+      />
+    ),
+  },
+  {
     // #657: the Fulfillment drill-down with a settled page, rendered through
-    // the presentational View because renderToString runs no effects. The 360
-    // read shows the stacked per-item layout: every quantity and value is in
-    // the card, no horizontal table. The 1280 read shows the fixed-column
-    // table with both quotations, the group heading above its two children,
-    // the standalone extra and the closed loss.
+    // the presentational View because renderToString runs no effects. Rows are
+    // collapsed by default (rc3), so this case shows the quotation header
+    // summary rows: quote number, status, customer, subject, leaf progress and
+    // realized/unsold/closed-loss totals. The closed quotation sits below the
+    // 900px fold at 360; the 1280 read is the evidence for it.
     //
     // What this case cannot show: loading, error and empty states, status and
-    // search interactions, paging, and the epoch-driven refresh (all covered by
-    // the card and page DOM suites). The closed quotation sits below the 900px
-    // fold at 360; the 1280 read is the evidence for it.
+    // search interactions, paging controls, row expansion and the refresh
+    // epoch (all covered by the card and page DOM suites). The separate
+    // ReportsFulfillmentAdmin case covers expanded rows and closure actions.
     name: "ReportsFulfillment",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -2588,8 +2641,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #648: the admin variant, so the Close/Reopen actions are visible at
-    // both widths beside the open and closed quotations.
+    // #648 + rc3: the admin variant with quotation 7 expanded through
+    // expandedQuotationIds, so one screenshot shows both an expanded row (the
+    // grouped children, standalone extra and per-leaf purchase orders) and the
+    // still-collapsed closed quotation beneath it. The Close/Reopen actions are
+    // visible on the header rows at both widths.
     name: "ReportsFulfillmentAdmin",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -2608,6 +2664,8 @@ const CASES: SnapshotCase[] = [
         onPreviousPage={() => undefined}
         onNextPage={() => undefined}
         onRetry={() => undefined}
+        expandedQuotationIds={new Set([7])}
+        onToggleQuotation={() => undefined}
         isAdmin
         onCloseQuotation={() => undefined}
         onReopenQuotation={() => undefined}
@@ -3100,7 +3158,7 @@ const CASES: SnapshotCase[] = [
     element: (
       <>
         <ReconciliationSheetTrigger
-          unresolvedCount={1}
+          blockingCount={1}
           sourceLabel="QT-2026-018 · revision 02"
           expanded={false}
           onOpen={() => undefined}
@@ -3231,7 +3289,7 @@ const CASES: SnapshotCase[] = [
   {
     // Ticket 04: the live reconciliation pane with an unresolved difference,
     // a kept resolution and the link-time tax basis. Unresolved first, then
-    // resolved; the count reads 1 to resolve. What this case cannot show is
+    // resolved; under D4 the count reads 1 for reports. What this case cannot show is
     // committing, keep/use and the Final Save gate: those are interaction and
     // stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationPane",
@@ -3291,8 +3349,6 @@ const CASES: SnapshotCase[] = [
         onUse={() => undefined}
         onRetry={() => undefined}
         onAddLineFromSource={() => undefined}
-        onAcknowledgeMissing={() => undefined}
-        onAcknowledgeExtra={() => undefined}
         onFixMatch={() => undefined}
         currency={PO_EDITOR_IDR}
         actorNameFor={() => null}
@@ -3429,7 +3485,7 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Step 2 (issue #467): three issued revisions, newest first, with the
-    // Continue action disabled until one is chosen.
+    // Link revision action disabled until one is chosen.
     name: "POSelectorStepTwo",
     element: (
       <POQuotationSelectorView
@@ -3442,21 +3498,7 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Step 3 (issue #467): the exact pair, with Confirm enabled because the
-    // reducer produced a complete selection.
-    name: "POSelectorStepThree",
-    element: (
-      <POQuotationSelectorView
-        state={PO_SELECTOR_STEP_THREE}
-        dispatch={() => undefined}
-        onClose={() => undefined}
-        onConfirm={() => undefined}
-        onOpenDraft={() => undefined}
-      />
-    ),
-  },
-  {
-    // The selector in repair mode (issue #475): the same three steps with the
+    // The selector in repair mode (issue #475): the same two steps with the
     // repair wording. The server has already exempted the repaired record's
     // own Quotation, so the remaining occupied rows are still disabled and no
     // "Open draft" shortcut is offered.

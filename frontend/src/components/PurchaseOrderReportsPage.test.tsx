@@ -1200,7 +1200,14 @@ describe("current period toggle (issue #638)", () => {
     expect(
       yearView.sources[0].currentProjection.currentMonth?.remainder.base
     ).toBe(110_000_000);
-    expect(yearView.periods.months).toEqual(["2026-11"]);
+    // rc3: the default view exports the report's overview period scope, not
+    // the one-month comparison card the screen also shows.
+    expect(yearView.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
     expect("currentMonthSource" in yearView.periods).toBe(false);
 
     await act(async () => {
@@ -1216,8 +1223,13 @@ describe("current period toggle (issue #638)", () => {
     expect(monthView.sources[0].currentProjection.mode).toBe("day");
     expect(monthView.sources[0].currentProjection.buckets).toHaveLength(11);
     expect(monthView.sources[0].filter).toEqual(calls().at(-1));
-    expect(monthView.periods.currentMonthSource).toBe(0);
-    expect(monthView.periods.sources).toEqual([0]);
+    expect(monthView.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
+    expect("currentMonthSource" in monthView.periods).toBe(false);
   });
 });
 
@@ -3016,6 +3028,7 @@ describe("month comparison (issue #642)", () => {
     expect(onExport).toHaveBeenCalledTimes(1);
     const view = onExport.mock.calls[0][0];
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -3226,7 +3239,9 @@ describe("month comparison (issue #642)", () => {
     });
     expect(cards()[0].textContent).toContain("Loading November 2026");
     expect(cards()[0].textContent).not.toContain("Rp190.000.000");
-    expect(button("Export PDF").disabled).toBe(true);
+    // rc3: the default overview-scope export needs only the ready overview;
+    // the comparison card's in-flight annual source does not gate it.
+    expect(button("Export PDF").disabled).toBe(false);
 
     await act(async () => {
       pendingAnnual.reject(new Error("The monthly API is unreachable."));
@@ -3235,7 +3250,7 @@ describe("month comparison (issue #642)", () => {
     expect(cards()[0].textContent).toContain("The monthly API is unreachable.");
     expect(cards()[0].textContent).not.toContain("Rp190.000.000");
     expect(button("Retry month")).not.toBeNull();
-    expect(button("Export PDF").disabled).toBe(true);
+    expect(button("Export PDF").disabled).toBe(false);
 
     const beforeRetry = reportMock.mock.calls.length;
     reportMock.mockImplementation(async (query: Query) => respond(query));
@@ -3328,6 +3343,7 @@ describe("month comparison (issue #642)", () => {
     await flush();
     const aggregateView = onExport.mock.calls[0][0];
     expect(aggregateView.periods).toEqual({
+      scope: "selection",
       sources: [0],
       months: Array.from({ length: 12 }, (_, index) =>
         `2026-${String(index + 1).padStart(2, "0")}`
@@ -4037,12 +4053,19 @@ describe("category comparison (issue #643)", () => {
     expect(button("Retry categories")).not.toBeNull();
   });
 
-  it("shows a business-date notice and refuses export for a stale category snapshot", async () => {
+  it("shows a business-date notice and refuses export for a stale category snapshot once categories are explicitly chosen", async () => {
     const onExport = vi.fn(async () => "/tmp/opencode/stale-category.pdf");
     reportMock.mockImplementation(async (query: Query) => reportFor(query));
     await renderPage({ onExport });
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
+
+    // An explicit category choice binds the section to the unrestricted
+    // all-category source; the untouched default would export the overview's
+    // own categories.
+    await openCategoryPicker();
+    await clickPickerNode(categoryAll());
+    await clickPickerNode(categoryClose());
 
     reportMock.mockImplementation(async (query: Query) => {
       if (query.category === "all" && query.currency === "USD") {
@@ -4061,6 +4084,53 @@ describe("category comparison (issue #643)", () => {
     expect(button("Export PDF").disabled).toBe(true);
     await exportPdf();
     expect(onExport).not.toHaveBeenCalled();
+  });
+
+  it("exports the overview's own fresh categories by default without waiting for a stale all-category snapshot", async () => {
+    const onExport = vi.fn(
+      async (_view: PurchaseOrderReportView) =>
+        "/tmp/opencode/default-category.pdf"
+    );
+    reportMock.mockImplementation(async (query: Query) => reportFor(query));
+    await renderPage({ onExport });
+    await choose("Category", "Facility Management");
+    expect(reportMock).toHaveBeenCalledTimes(2);
+
+    reportMock.mockImplementation(async (query: Query) => {
+      if (query.category === "all" && query.currency === "USD") {
+        const report = reportFor(query);
+        report.asOf = "2026-11-20";
+        return report;
+      }
+      return reportFor(query);
+    });
+    await choose("Currency", "USD");
+    expect(reportMock).toHaveBeenCalledTimes(4);
+    expect(document.body.textContent).toContain(
+      "different business date from the overview"
+    );
+    // The default export does not read the stale all-category snapshot: it
+    // carries the overview's own fresh category rows.
+    expect(button("Export PDF").disabled).toBe(false);
+    await exportPdf();
+    expect(onExport).toHaveBeenCalledTimes(1);
+    const view = onExport.mock.calls[0][0];
+    expect(view.sources).toHaveLength(1);
+    expect(view.sources[0].filter).toMatchObject({
+      category: "FM",
+      currency: "USD",
+    });
+    expect(view.categories).toEqual({
+      source: 0,
+      codes: view.sources[0].categories.map((row) => row.businessCategory),
+      layout: "aggregate",
+    });
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
   });
 
   it("keeps the local category selection and makes zero requests on cached navigation", async () => {
@@ -4603,7 +4673,9 @@ describe("report freshness lifecycle (issue #645)", () => {
     await flush();
     expect(calls()).toHaveLength(beforeReportRetry + 1);
     expect(calls().at(-1)).toEqual(thisYearFM);
-    expect(button("Export PDF").disabled).toBe(true);
+    // rc3: the default overview/month/category export needs only the ready
+    // overview; the failed comparison sources no longer gate it.
+    expect(button("Export PDF").disabled).toBe(false);
 
     const beforeCategoryRetry = calls().length;
     await act(async () => {
@@ -4849,6 +4921,7 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(onExport).toHaveBeenCalledTimes(1);
     const view = onExport.mock.calls[0][0] as PurchaseOrderReportView;
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -4878,7 +4951,12 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(frozen.sources[0].totals.amountMinor).toBe(
       original.totals.amountMinor
     );
-    expect(frozen.periods.months).toEqual(["2026-11"]);
+    expect(frozen.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
 
     // A Refresh and local selection changes start while the save is pending.
     const refreshReplies = new Map<
@@ -4935,7 +5013,12 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(frozen.sources[0].totals.amountMinor).toBe(
       original.totals.amountMinor
     );
-    expect(frozen.periods.months).toEqual(["2026-11"]);
+    expect(frozen.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
     expect(frozen.categories.codes).toEqual(
       original.categories.map((row) => row.businessCategory)
     );
