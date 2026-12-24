@@ -51,6 +51,9 @@ function subTotal(sub: SourceSubItem): number {
 }
 
 /**
+ * @deprecated rc3: replaced by `sourceLeaves`/`ghostGroups` in
+ * `poSourceMatch.ts`; kept until wave 2 rewires the editor.
+ *
  * Groups the frozen source lines into one item per quotation item number.
  * Priced parts stay inside the item; a plain line is an item of one.
  */
@@ -167,6 +170,9 @@ function subDescriptionItemNo(sub: SourceSubItem): number {
 }
 
 /**
+ * @deprecated rc3: replaced by quotation-reference claims in
+ * `poSourceMatch.ts`; kept until wave 2 rewires the editor.
+ *
  * True when the purchase order already carries exactly this quotation item:
  * every priced part is present with the same quantity, negotiated price and
  * description lines. A changed value reopens the ghost, because the order no
@@ -204,6 +210,9 @@ export function sourceItemApplied(
 }
 
 /**
+ * @deprecated rc3: replaced by `lineFromLeaf` in `poSourceMatch.ts`; kept
+ * until wave 2 rewires the editor.
+ *
  * Converts one quotation item into the flat PO rows the store expects. A split
  * item has no parent row; its priced parts carry the shared group key.
  *
