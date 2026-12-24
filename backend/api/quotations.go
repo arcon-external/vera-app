@@ -311,15 +311,81 @@ func (s *Server) nextSequence(context echo.Context) error {
 }
 
 func (s *Server) listEndpoint(context echo.Context) error {
-	rows, err := s.database.ListQuotations(context.Request().Context())
+	query, paged, message := listPageParams(context)
+	if !paged {
+		rows, err := s.database.ListQuotations(context.Request().Context())
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "list quotations"})
+		}
+		return context.JSON(http.StatusOK, map[string]any{"quotations": mapSummaryRows(rows)})
+	}
+	if message != "" {
+		return listQueryError(context, apicontract.QuotationListInvalidCode, message)
+	}
+	result, err := s.database.ListQuotationsPage(context.Request().Context(), query)
+	if errors.Is(err, store.ErrListQueryInvalid) {
+		return listQueryError(context, apicontract.QuotationListInvalidCode, err.Error())
+	}
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "list quotations"})
 	}
+	return context.JSON(http.StatusOK, apicontract.QuotationListPageResponse{
+		Quotations: mapSummaryRows(result.Quotations),
+		Page:       result.Page,
+		PageSize:   result.PageSize,
+		Total:      result.Total,
+		TotalPages: result.TotalPages,
+	})
+}
+
+// listPageParams parses the #725 paging query shared by the quotation archive
+// and drafts list. present is false only when the caller named none of page,
+// page_size or search, which keeps the original unpaged response shape.
+func listPageParams(context echo.Context) (query store.ListQuery, present bool, message string) {
+	params := context.QueryParams()
+	if !params.Has(apicontract.ListPageParam) &&
+		!params.Has(apicontract.ListPageSizeParam) &&
+		!params.Has(apicontract.ListSearchParam) {
+		return store.ListQuery{}, false, ""
+	}
+	page := 1
+	if params.Has(apicontract.ListPageParam) {
+		parsed, err := strconv.Atoi(strings.TrimSpace(params.Get(apicontract.ListPageParam)))
+		if err != nil || parsed < 1 {
+			return store.ListQuery{}, true, "invalid page"
+		}
+		page = parsed
+	}
+	pageSize := apicontract.ListPageSizeDefault
+	if params.Has(apicontract.ListPageSizeParam) {
+		parsed, err := strconv.Atoi(strings.TrimSpace(params.Get(apicontract.ListPageSizeParam)))
+		if err != nil || parsed < 1 || parsed > apicontract.ListPageSizeMax {
+			return store.ListQuery{}, true, "invalid page_size"
+		}
+		pageSize = parsed
+	}
+	return store.ListQuery{
+		Page:     page,
+		PageSize: pageSize,
+		Search:   params.Get(apicontract.ListSearchParam),
+	}, true, ""
+}
+
+// listQueryError writes the stable 400 refusal body for a malformed paged
+// list query.
+func listQueryError(context echo.Context, code, message string) error {
+	return context.JSON(http.StatusBadRequest, map[string]string{
+		"error": message,
+		"code":  code,
+	})
+}
+
+func mapSummaryRows(rows []store.QuotationSummary) []apicontract.QuotationSummaryRow {
 	summaries := make([]apicontract.QuotationSummaryRow, 0, len(rows))
 	for _, row := range rows {
 		summaries = append(summaries, mapSummaryRow(row))
 	}
-	return context.JSON(http.StatusOK, map[string]any{"quotations": summaries})
+	return summaries
 }
 
 // mapSummaryRow renders one archive row. The currency travels with the money

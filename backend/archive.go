@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"net/url"
 	"strconv"
+	"strings"
 
 	"vera-app/backend/apicontract"
 	"vera-app/backend/currency"
@@ -144,6 +146,59 @@ type ArchivedQuotation struct {
 	ExpiredUnclosed bool
 }
 
+// ListPageQuery is one paged list request shared by the quotation archive and
+// the drafts list (#725). The wrapper always sends page and page_size (a zero
+// page keeps 1 and a zero size keeps 25) and search only when non-empty.
+type ListPageQuery struct {
+	Page     int
+	PageSize int
+	Search   string
+}
+
+// QuotationListPage is one page of the archive plus the matching count. A
+// page past the end carries no rows and still reports the true Total.
+type QuotationListPage struct {
+	Quotations []ArchivedQuotationSummary
+	Page       int
+	PageSize   int
+	Total      int
+	TotalPages int
+}
+
+// pagedListParams builds the always-paged query string from a ListPageQuery.
+func pagedListParams(query ListPageQuery) url.Values {
+	page := query.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := query.PageSize
+	if pageSize == 0 {
+		pageSize = apicontract.ListPageSizeDefault
+	}
+	params := url.Values{}
+	params.Set(apicontract.ListPageParam, strconv.Itoa(page))
+	params.Set(apicontract.ListPageSizeParam, strconv.Itoa(pageSize))
+	if search := strings.TrimSpace(query.Search); search != "" {
+		params.Set(apicontract.ListSearchParam, search)
+	}
+	return params
+}
+
+func archivedQuotationSummary(row apicontract.QuotationSummaryRow) ArchivedQuotationSummary {
+	return ArchivedQuotationSummary{
+		ID:             row.ID,
+		QuoteNumber:    row.QuoteNumber,
+		RevisionNumber: row.RevisionNumber,
+		CustomerName:   row.CustomerName,
+		Subject:        row.Subject,
+		Currency:       row.Currency,
+		CreatedAt:      row.CreatedAt,
+		GrandTotal:     row.GrandTotal,
+		DisplayGrand:   row.DisplayGrand,
+		Closed:         row.Closed,
+	}
+}
+
 func (q *Quotation) ListQuotations() ([]ArchivedQuotationSummary, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return nil, err
@@ -160,20 +215,37 @@ func (q *Quotation) ListQuotations() ([]ArchivedQuotationSummary, error) {
 	}
 	result := make([]ArchivedQuotationSummary, 0, len(response.Quotations))
 	for _, row := range response.Quotations {
-		result = append(result, ArchivedQuotationSummary{
-			ID:             row.ID,
-			QuoteNumber:    row.QuoteNumber,
-			RevisionNumber: row.RevisionNumber,
-			CustomerName:   row.CustomerName,
-			Subject:        row.Subject,
-			Currency:       row.Currency,
-			CreatedAt:      row.CreatedAt,
-			GrandTotal:     row.GrandTotal,
-			DisplayGrand:   row.DisplayGrand,
-			Closed:         row.Closed,
-		})
+		result = append(result, archivedQuotationSummary(row))
 	}
 	return result, nil
+}
+
+// ListQuotationsPage fetches one page of the quotation archive. The server
+// receives page and page_size every time and search when non-empty, and
+// answers the paged shape with the matching total.
+func (q *Quotation) ListQuotationsPage(query ListPageQuery) (QuotationListPage, error) {
+	if err := q.requireUser(q.ctx); err != nil {
+		return QuotationListPage{}, err
+	}
+	client, err := api()
+	if err != nil {
+		return QuotationListPage{}, err
+	}
+	var response apicontract.QuotationListPageResponse
+	if err := client.Get("/v1/quotations?"+pagedListParams(query).Encode(), &response); err != nil {
+		return QuotationListPage{}, err
+	}
+	result := make([]ArchivedQuotationSummary, 0, len(response.Quotations))
+	for _, row := range response.Quotations {
+		result = append(result, archivedQuotationSummary(row))
+	}
+	return QuotationListPage{
+		Quotations: result,
+		Page:       response.Page,
+		PageSize:   response.PageSize,
+		Total:      response.Total,
+		TotalPages: response.TotalPages,
+	}, nil
 }
 
 func (q *Quotation) GetQuotation(id int64) (ArchivedQuotation, error) {

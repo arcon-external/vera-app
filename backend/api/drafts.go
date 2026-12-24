@@ -9,6 +9,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"vera-app/backend/apicontract"
 	"vera-app/backend/store"
 )
 
@@ -47,15 +48,47 @@ func draftDTO(draft store.DraftSummary) map[string]any {
 // reach another account's list.
 func (s *Server) listDrafts(context echo.Context) error {
 	user, _ := context.Get("user").(store.AuthUser)
-	drafts, err := s.database.ListDrafts(context.Request().Context(), user.ID)
+	query, paged, message := listPageParams(context)
+	if !paged {
+		drafts, err := s.database.ListDrafts(context.Request().Context(), user.ID)
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "list drafts"})
+		}
+		result := make([]map[string]any, 0, len(drafts))
+		for _, draft := range drafts {
+			result = append(result, draftDTO(draft))
+		}
+		return context.JSON(http.StatusOK, map[string]any{"drafts": result})
+	}
+	if message != "" {
+		return listQueryError(context, apicontract.DraftListInvalidCode, message)
+	}
+	result, err := s.database.ListDraftsPage(context.Request().Context(), user.ID, query)
+	if errors.Is(err, store.ErrListQueryInvalid) {
+		return listQueryError(context, apicontract.DraftListInvalidCode, err.Error())
+	}
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "list drafts"})
 	}
-	result := make([]map[string]any, 0, len(drafts))
-	for _, draft := range drafts {
-		result = append(result, draftDTO(draft))
+	rows := make([]apicontract.DraftSummaryRow, 0, len(result.Drafts))
+	for _, draft := range result.Drafts {
+		rows = append(rows, apicontract.DraftSummaryRow{
+			ID:           draft.ID,
+			Label:        draft.Label,
+			Subject:      draft.Subject,
+			CustomerName: draft.CustomerName,
+			ItemCount:    draft.ItemCount,
+			UpdatedAt:    draft.UpdatedAt.Format(time.RFC3339),
+			DisplayName:  store.DraftDisplayName(draft.Label, draft.Subject, draft.CustomerName),
+		})
 	}
-	return context.JSON(http.StatusOK, map[string]any{"drafts": result})
+	return context.JSON(http.StatusOK, apicontract.DraftListPageResponse{
+		Drafts:     rows,
+		Page:       result.Page,
+		PageSize:   result.PageSize,
+		Total:      result.Total,
+		TotalPages: result.TotalPages,
+	})
 }
 
 // saveDraft creates or overwrites a draft. Both are the same endpoint because
