@@ -244,7 +244,7 @@ describe("ItemEditor PO selection rail", () => {
     });
   });
 
-  it("styles a selected row with data-selected, accent background and inset bar; rail is visible when anything is selected", () => {
+  it("styles a selected row with data-selected, accent background and inset bar; the checkbox takes the number's place", () => {
     mount({
       items: [editorItem({ key: 0 }), editorItem({ key: 1 })],
       selectedItemKeys: new Set<number>([0]),
@@ -260,12 +260,27 @@ describe("ItemEditor PO selection rail", () => {
 
     expect(row(1).getAttribute("data-selected")).toBeNull();
 
+    // #722: the checkbox shares the lead cell with the row number. A selected
+    // row shows its checked box in place of the number; an unselected row
+    // keeps its number while something else is selected and reveals the box
+    // on hover or keyboard focus.
+    const selectedBox = host.querySelector<HTMLInputElement>(
+      'input[type="checkbox"][aria-label="Select line 1"]'
+    );
+    expect(selectedBox?.checked).toBe(true);
+    expect(selectedBox?.className).toContain("opacity-100");
+    expect(
+      selected.querySelector("[data-po-row-number]")?.className
+    ).toContain("invisible");
+
     const checkbox = host.querySelector<HTMLInputElement>(
       'input[type="checkbox"][aria-label="Select line 2"]'
     );
     if (checkbox === null) throw new Error("no selection checkbox");
     expect(checkbox.checked).toBe(false);
-    expect(checkbox.className).toContain("opacity-100");
+    expect(checkbox.className).toContain("opacity-0");
+    expect(checkbox.className).toContain("focus-visible:opacity-100");
+    expect(row(1).querySelector("[data-po-row-number]")?.textContent).toBe("2");
 
     mount({
       items: [editorItem({ key: 0 }), editorItem({ key: 1 })],
@@ -278,7 +293,7 @@ describe("ItemEditor PO selection rail", () => {
     if (idleCheckbox === null) throw new Error("no selection checkbox");
     expect(idleCheckbox.className).toContain("opacity-0");
     expect(idleCheckbox.className).toContain("group-hover/row:opacity-100");
-    expect(idleCheckbox.className).toContain("[@media(hover:none)]:opacity-100");
+    expect(idleCheckbox.className).toContain("[@media(pointer:coarse)]:opacity-100");
   });
 });
 
@@ -302,23 +317,26 @@ describe("ItemEditor aggregate tree", () => {
     });
   }
 
-  it("renders one bordered container with role=group, labelled by the header, children indented under a left rule, and a data-in-aggregate marker", () => {
+  it("renders one tinted band with role=group, labelled by the header, children on the same columns under a tree guide, and a data-in-aggregate marker", () => {
     mountAggregate();
     const wrapper = host.querySelector<HTMLElement>('[data-aggregate-key="7"]');
     if (wrapper === null) throw new Error("no aggregate container");
     expect(wrapper.getAttribute("role")).toBe("group");
     expect(wrapper.getAttribute("aria-labelledby")).toBe("po-aggregate-title-7");
-    expect(wrapper.className).toContain("rounded-xl");
-    expect(wrapper.className).toContain("border-accent-200");
-    expect(wrapper.className).toContain("bg-accent-50/25");
+    // #722: a band in the list, not a card inside it -- a second border and
+    // a left margin would shift every child column off the header row's.
+    expect(wrapper.className).toContain("bg-accent-50/40");
+    expect(wrapper.className).not.toContain("border");
 
     const header = wrapper.querySelector<HTMLElement>("[data-aggregate-header]");
     if (header === null) throw new Error("no aggregate header wrapper");
     const children = header.nextElementSibling as HTMLElement | null;
     expect(children).not.toBeNull();
-    expect(children?.className).toContain("ml-5");
-    expect(children?.className).toContain("border-l-2");
-    expect(children?.className).toContain("border-accent-300");
+    expect(children?.hasAttribute("data-aggregate-children")).toBe(true);
+    expect(children?.className).not.toContain("ml-");
+    const guide = children?.firstElementChild as HTMLElement | null;
+    expect(guide?.getAttribute("aria-hidden")).toBe("true");
+    expect(guide?.className).toContain("bg-accent-300");
 
     const containedDescriptions = Array.from(
       children?.querySelectorAll<HTMLInputElement>(

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorItem, EditorSubItem } from "./ItemEditor";
 import { ItemEditor } from "./ItemEditor";
+import { PO_LINE_GRID } from "./poLineGrid";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -183,7 +184,7 @@ describe("PO line grid header", () => {
     });
     const row = host.querySelector<HTMLElement>('[data-item-key="0"]');
     expect(row?.className).toContain("@3xl:grid");
-    expect(row?.className).toContain("@3xl:grid-cols-[20px_32px_minmax(0,1fr)_84px_72px_132px_128px_32px]");
+    expect(row?.className).toContain(PO_LINE_GRID);
   });
 });
 
@@ -312,9 +313,7 @@ describe("PO split line and sub-item grid rows", () => {
     expect(subRows).toHaveLength(2);
     for (const subRow of subRows) {
       expect(subRow.className).toContain("@3xl:grid");
-      expect(subRow.className).toContain(
-        "@3xl:grid-cols-[20px_32px_minmax(0,1fr)_84px_72px_132px_128px_32px]"
-      );
+      expect(subRow.className).toContain(PO_LINE_GRID);
     }
     // The old sub-item panel banner is replaced by the tree itself.
     expect(host.textContent).not.toContain("Sub-items: priced individually");
@@ -415,5 +414,99 @@ describe("PO split line and sub-item grid rows", () => {
       (node) => node.textContent === "Unit price"
     );
     expect(caption?.className).toContain("@3xl:sr-only");
+  });
+});
+
+describe("PO line grid composition (#722 rc4)", () => {
+  it("shares one lead cell between the row number and the selection checkbox", () => {
+    mount({
+      items: [editorItem({ key: 0 }), editorItem({ key: 1, no: 2 })],
+      selectedItemKeys: new Set<number>(),
+      onItemSelect: noop,
+    });
+    const rail = host
+      .querySelector('[data-item-key="1"]')
+      ?.querySelector<HTMLElement>("[data-selection-rail]");
+    if (rail === null || rail === undefined) throw new Error("no lead cell");
+    expect(rail.className).toContain("@3xl:col-start-1");
+    expect(rail.querySelector('input[aria-label="Select line 2"]')).not.toBeNull();
+    // Unpadded, so line 2 and sub-item 2.1 read in one numbering system.
+    expect(rail.querySelector("[data-po-row-number]")?.textContent).toBe("2");
+    expect(
+      rail.querySelector("[data-po-row-number]")?.className
+    ).toContain("group-hover/row:invisible");
+  });
+
+  it("numbers sub-items N.M in the lead column and keeps the split parent's money columns empty", () => {
+    mount({ items: [splitItem()] });
+    const numbers = Array.from(
+      host.querySelectorAll("[data-po-row-number]")
+    ).map((node) => node.textContent);
+    expect(numbers).toEqual(["1", "1.1", "1.2"]);
+
+    const parent = host.querySelector<HTMLElement>('[data-item-key="1"]');
+    if (parent === null) throw new Error("no split parent");
+    // Only the sub-items carry UoM / Qty / Unit price; the parent shows its
+    // summed total and no "—" placeholders in three different alignments.
+    expect(
+      parent.querySelector('select[aria-label="Unit of measure for line 1"]')
+    ).toBeNull();
+    expect(
+      parent.querySelector('input[aria-label="Quantity for line 1"]')
+    ).toBeNull();
+    expect(parent.textContent).not.toContain("—");
+  });
+
+  it("lists a row's validation messages in one strip under the inputs", () => {
+    mount({
+      items: [editorItem({ key: 0, qty: "0", unitPrice: "" })],
+      fieldError: (_item, _sub, field) =>
+        field === "quantity"
+          ? "Enter a quantity greater than 0."
+          : field === "unitPrice"
+            ? "Enter a unit price."
+            : null,
+    });
+    const strip = host.querySelector<HTMLElement>("[data-po-row-errors]");
+    if (strip === null) throw new Error("no error strip");
+    expect(strip.className).toContain("@3xl:col-start-2");
+    expect(strip.className).toContain("@3xl:col-end-7");
+    expect(
+      Array.from(strip.querySelectorAll("p")).map((node) => node.textContent)
+    ).toEqual(["Enter a quantity greater than 0.", "Enter a unit price."]);
+    const qty = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Quantity for line 1"]'
+    );
+    const describedBy = qty?.getAttribute("aria-describedby") ?? "";
+    expect(strip.querySelector(`[id="${describedBy}"]`)).not.toBeNull();
+    // The quantity cell itself holds only its input: no message inside it.
+    expect(qty?.parentElement?.querySelector("p")).toBeNull();
+  });
+
+  it("shows the empty state inside the same card, with Add line and no column header", () => {
+    const onAddItem = vi.fn();
+    mount({ items: [], allowEmpty: true, onAddItem });
+    expect(host.querySelector("[data-po-line-header]")).toBeNull();
+    expect(host.querySelector("[data-po-lines-empty]")?.textContent).toBe(
+      "No lines yet. Add the customer's first line."
+    );
+    const add = Array.from(host.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.trim() === "Add line"
+    );
+    if (add === undefined) throw new Error("no Add line");
+    act(() => add.click());
+    expect(onAddItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders detail lines as a quiet list whose remove buttons appear on hover or focus", () => {
+    mount({ items: [splitItem()] });
+    const list = host.querySelector<HTMLElement>("[data-po-detail-lines]");
+    if (list === null) throw new Error("no detail list");
+    const remove = list.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove Sub-sub-item 1 for sub-item 2 of line 1"]'
+    );
+    expect(remove?.className).toContain("opacity-0");
+    expect(remove?.className).toContain("group-hover/detail:opacity-100");
+    expect(remove?.className).toContain("focus-visible:opacity-100");
   });
 });
