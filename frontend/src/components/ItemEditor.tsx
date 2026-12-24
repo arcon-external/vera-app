@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { Button } from "./ui";
 import {
@@ -285,6 +285,14 @@ export type EditorLineField =
   | "unitPrice"
   | "discount";
 
+export type ItemTone = "error" | "warning" | "matched";
+export type ItemField = "description" | "quantity" | "unitPrice" | "uom";
+export type ItemFieldError = (
+  item: EditorItem,
+  sub: EditorSubItem | null,
+  field: ItemField
+) => string | null;
+
 interface ItemEditorProps {
   items: EditorItem[];
   /** The live profile currency: money inputs display and parse in it. Qty
@@ -411,6 +419,21 @@ interface ItemEditorProps {
     value: string
   ) => void;
   onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  /** Display-group keys (EditorItem.key) currently selected. */
+  selectedItemKeys?: ReadonlySet<number>;
+  /** Pointer/keyboard selection gesture on a row's rail or background. */
+  onItemSelect?: (
+    itemKey: number,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
+  /** Row tone: red for blocking problems, amber for advisory, green when matched to the quotation. */
+  itemTone?: (item: EditorItem) => ItemTone | undefined;
+  /** Per-field error text for a plain line or a sub-item row; null = valid. */
+  fieldError?: ItemFieldError;
+  /** Aggregate keys whose children are collapsed. */
+  collapsedAggregateKeys?: ReadonlySet<string>;
+  onToggleAggregate?: (key: string) => void;
 }
 
 export function ItemEditor({
@@ -449,8 +472,18 @@ export function ItemEditor({
   onRemoveSubBullet,
   onSubBulletChange,
   onPasteItems,
+  selectedItemKeys,
+  onItemSelect,
+  itemTone,
+  fieldError,
+  collapsedAggregateKeys,
+  onToggleAggregate,
 }: ItemEditorProps) {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const selectionActive = (selectedItemKeys?.size ?? 0) > 0;
+  const selectionEnabled =
+    mode === "purchase-order" &&
+    (onItemSelect !== undefined || selectedItemKeys !== undefined);
 
   const filledLines = useMemo(
     () =>
@@ -568,9 +601,18 @@ export function ItemEditor({
   // grouped one. A Fragment keeps the existing DOM shape (no extra element).
   // #648: a bought quantity belongs to a numbered leaf; an unnumbered row (0)
   // must never inherit a count from a "0" key.
-  const boughtFor = (no: number, subNo = 0): number | undefined =>
-    no > 0 ? boughtQuantities?.get(boughtLeafKey(no, subNo)) : undefined;
-  const renderRow = (item: EditorItem, index: number) => (
+  const boughtFor = useCallback(
+    (no: number, subNo = 0): number | undefined =>
+      no > 0 ? boughtQuantities?.get(boughtLeafKey(no, subNo)) : undefined,
+    [boughtQuantities]
+  );
+  const togglePanel = useCallback((key: number, defaultOpen: boolean) => {
+    setExpanded((prev) => ({
+      ...prev,
+      [key]: !(prev[key] ?? defaultOpen),
+    }));
+  }, []);
+  const renderRow = (item: EditorItem, index: number, inAggregate = false) => (
     <Fragment key={item.key}>
       <ItemRow
         key={item.key}
@@ -581,9 +623,15 @@ export function ItemEditor({
         uomOptions={uomOptions}
         uomPendingLabel={uomPendingLabel}
         mode={mode}
-        meta={renderItemMeta?.(item, index)}
+        renderItemMeta={renderItemMeta}
+        selectionEnabled={selectionEnabled}
+        selected={selectedItemKeys?.has(item.key) ?? false}
+        onItemSelect={onItemSelect}
+        itemTone={itemTone}
+        fieldError={fieldError}
+        inAggregate={inAggregate}
         boughtQuantityScaled={boughtFor(item.no)}
-        boughtSubQuantityScaled={(sub) => boughtFor(item.no, sub.no)}
+        boughtFor={boughtFor}
         renderSubItemMeta={renderSubItemMeta}
         allowMergeSubItems={allowMergeSubItems}
         tutorialAnchors={tutorialAnchors}
@@ -595,15 +643,7 @@ export function ItemEditor({
           expanded[item.key] ??
           (item.subItems.length > 0 || item.bullets.length > 0)
         }
-        onTogglePanel={() =>
-          setExpanded((prev) => ({
-            ...prev,
-            [item.key]: !(
-              prev[item.key] ??
-              (item.subItems.length > 0 || item.bullets.length > 0)
-            ),
-          }))
-        }
+        onTogglePanel={togglePanel}
         onRemoveItem={onRemoveItem}
         onChange={onChange}
         onAddBullet={onAddBullet}
@@ -632,7 +672,7 @@ export function ItemEditor({
   // with no aggregates looks exactly like it always did.
   let lineRows: React.ReactNode;
   if (aggregateKeyOf === undefined || renderAggregateHeader === undefined) {
-    lineRows = items.map(renderRow);
+    lineRows = items.map((item, index) => renderRow(item, index));
   } else {
     const runs: Array<{ key: string; start: number; items: EditorItem[] }> = [];
     items.forEach((item, index) => {
@@ -664,11 +704,15 @@ export function ItemEditor({
       // above must not remount the aggregate's children and drop focus.
       const occurrence = runOccurrences.get(run.key) ?? 0;
       runOccurrences.set(run.key, occurrence + 1);
+      const collapsed = collapsedAggregateKeys?.has(run.key) ?? false;
       rows.push(
         <div
           key={`aggregate:${run.key}:${occurrence}`}
           data-aggregate-key={run.key}
-          className="divide-y divide-rule"
+          data-collapsed={collapsed ? "true" : undefined}
+          role="group"
+          aria-labelledby={`po-aggregate-title-${run.key}`}
+          className="my-2 overflow-hidden rounded-xl border border-accent-200 bg-accent-50/25"
         >
           {/* The header's own inputs must never feed the line grid's arrow /
               Enter handler: typing a title or quantity is not moving a cell. */}
@@ -678,7 +722,23 @@ export function ItemEditor({
           >
             {renderAggregateHeader(run.key, run.items)}
           </div>
-          {run.items.map((item, offset) => renderRow(item, run.start + offset))}
+          {collapsed ? (
+            <button
+              type="button"
+              data-aggregate-hidden-summary=""
+              onClick={() => onToggleAggregate?.(run.key)}
+              className="block w-full cursor-pointer border-t border-accent-200/70 px-3 py-2 text-left text-caption text-ink-500 transition-colors duration-150 hover:bg-accent-50 hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+            >
+              <span className="tnum tabular-nums">{run.items.length}</span> item
+              {run.items.length === 1 ? "" : "s"} hidden
+            </button>
+          ) : (
+            <div className="ml-5 border-l-2 border-accent-300">
+              {run.items.map((item, offset) =>
+                renderRow(item, run.start + offset, true)
+              )}
+            </div>
+          )}
         </div>
       );
     }
@@ -691,7 +751,11 @@ export function ItemEditor({
           control sits on the second with a persistent caption, so there is no
           header row to keep aligned and no breakpoint where labels appear or
           vanish. */}
-      <div ref={gridRef} onKeyDown={gridKeyDown} className="divide-y divide-rule">
+      <div
+        ref={gridRef}
+        onKeyDown={gridKeyDown}
+        className={`divide-y divide-rule${selectionActive ? " has-selection" : ""}`}
+      >
         {lineRows}
       </div>
 
@@ -886,6 +950,41 @@ const subCellClass =
 const miniButtonClass =
   "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
 
+/** The same input shape with the invalid-state border and focus ring. */
+function invalidCellClass(base: string): string {
+  return base
+    .replace("border-rule", "border-danger-400")
+    .replace("hover:border-ink-300", "hover:border-danger-400")
+    .replace("focus:border-accent-400", "focus:border-danger-400")
+    .replace("focus:ring-accent-500/20", "focus:ring-danger-400/30");
+}
+
+function invalidFieldAttrs(error: string | null, invalidField?: string) {
+  if (error === null || invalidField === undefined) return {};
+  return {
+    "aria-invalid": "true" as const,
+    "aria-describedby": `${invalidField}-error`,
+    "data-invalid-field": invalidField,
+  };
+}
+
+function FieldErrorMessage({
+  invalidField,
+  message,
+}: {
+  invalidField: string;
+  message: string;
+}) {
+  return (
+    <p
+      id={`${invalidField}-error`}
+      className="mt-1 text-caption text-danger-600"
+    >
+      {message}
+    </p>
+  );
+}
+
 // The xmlns attribute is load-bearing, not decoration: a data-URI SVG used as
 // a background image is parsed in image mode, which has no HTML parser to
 // imply the SVG namespace — without the attribute Chrome paints nothing at
@@ -913,6 +1012,8 @@ function UoMSelect({
   dense,
   dataAttrs,
   pendingLabel,
+  error = null,
+  invalidField,
 }: {
   value: string;
   options: readonly { value: string; label: string }[];
@@ -928,22 +1029,28 @@ function UoMSelect({
    *  units": a company always has at least one, so an empty list means the
    *  read hasn't landed (or failed) yet. */
   pendingLabel?: string;
+  error?: string | null;
+  invalidField?: string;
 }) {
   // An empty options list is the loading/unavailable window, not a real empty
   // catalog. The control is disabled and shows the pending label rather than
   // the "(not recognised)" fallback, which would look like a stored fault.
   const loading = options.length === 0;
   const known = options.some((option) => option.value === value);
+  const selectClass = `${
+    error === null ? (dense ? subCellClass : cellClass) : invalidCellClass(dense ? subCellClass : cellClass)
+  } cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`;
   return (
     <select
       {...dataAttrs}
+      {...invalidFieldAttrs(error, invalidField)}
       aria-label={ariaLabel}
       value={loading ? "" : value}
       disabled={disabled || loading}
       onFocus={onFocus}
       onBlur={onBlur}
       onChange={(event) => onChange(event.target.value)}
-      className={`${dense ? subCellClass : cellClass} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
+      className={selectClass}
       style={uomChevronStyle}
     >
       {loading ? (
@@ -962,7 +1069,7 @@ function UoMSelect({
   );
 }
 
-export function ItemRow({
+export const ItemRow = memo(function ItemRow({
   item,
   index,
   canRemove,
@@ -971,8 +1078,16 @@ export function ItemRow({
   uomPendingLabel,
   mode,
   meta,
+  renderItemMeta,
   boughtQuantityScaled,
   boughtSubQuantityScaled,
+  boughtFor,
+  selectionEnabled = false,
+  selected = false,
+  onItemSelect,
+  itemTone,
+  fieldError,
+  inAggregate = false,
   renderSubItemMeta,
   allowMergeSubItems,
   tutorialAnchors = false,
@@ -1007,11 +1122,26 @@ export function ItemRow({
   uomPendingLabel?: string;
   mode: "quotation" | "purchase-order";
   meta?: React.ReactNode;
+  /** Row metadata renderer, called inside the memoized row. */
+  renderItemMeta?: (item: EditorItem, index: number) => React.ReactNode;
   /** #648: bought quantity for this line's stable number; undefined when the
    *  availability answer has no entry for it. */
   boughtQuantityScaled?: number;
   /** #648: bought quantity lookup for this line's sub-items. */
   boughtSubQuantityScaled?: (sub: EditorSubItem) => number | undefined;
+  /** Stable bought-quantity lookup used by sub-rows. */
+  boughtFor?: (no: number, subNo?: number) => number | undefined;
+  /** PO selection rail: rendered only when the PO editor passes selection props. */
+  selectionEnabled?: boolean;
+  selected?: boolean;
+  onItemSelect?: (
+    itemKey: number,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
+  itemTone?: (item: EditorItem) => ItemTone | undefined;
+  fieldError?: ItemFieldError;
+  inAggregate?: boolean;
   renderSubItemMeta?: (
     item: EditorItem,
     sub: EditorSubItem,
@@ -1043,7 +1173,7 @@ export function ItemRow({
     subId?: number
   ) => void;
   showPanel: boolean;
-  onTogglePanel: () => void;
+  onTogglePanel: (key: number, defaultOpen: boolean) => void;
   onRemoveItem: (key: number) => void;
   onChange: (key: number, field: keyof EditorItem, value: string | string[] | boolean) => void;
   onAddBullet: (key: number) => void;
@@ -1077,6 +1207,64 @@ export function ItemRow({
   // Signed: a discount below cost is a loss, and hiding that is worse than
   // showing an ugly number.
   const marginAmount = sellUnit - unitCost;
+  const resolvedMeta =
+    meta !== undefined ? meta : renderItemMeta?.(item, index);
+  const tone = itemTone?.(item);
+  const lineError = (field: ItemField): string | null =>
+    fieldError?.(item, null, field) ?? null;
+  const lineInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${field}`;
+  const descriptionError = lineError("description");
+  const quantityError = lineError("quantity");
+  const unitPriceError = lineError("unitPrice");
+  const uomError = lineError("uom");
+  const handleRowClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!selectionEnabled || onItemSelect === undefined) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest?.("input, select, textarea, button, a")) return;
+    const selection =
+      typeof window !== "undefined" && typeof window.getSelection === "function"
+        ? window.getSelection()
+        : null;
+    if (
+      selection !== null &&
+      typeof selection.toString === "function" &&
+      selection.toString() !== ""
+    ) {
+      return;
+    }
+    onItemSelect(item.key, index, {
+      shift: event.shiftKey,
+      toggle: event.metaKey || event.ctrlKey,
+    });
+  };
+  const checkboxGesture = (event: {
+    shiftKey: boolean;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+  }): { shift: boolean; toggle: boolean } => {
+    if (event.shiftKey) {
+      return { shift: true, toggle: Boolean(event.metaKey || event.ctrlKey) };
+    }
+    return { shift: false, toggle: true };
+  };
+  const handleSelectGesture = (event: React.MouseEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    onItemSelect?.(item.key, index, checkboxGesture(event));
+  };
+  const handleSelectKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    if (event.key !== " " && event.key !== "Spacebar") return;
+    event.preventDefault();
+    onItemSelect?.(item.key, index, checkboxGesture(event));
+  };
+  let rowClassName =
+    "animate-item-in px-4 py-3.5 transition-colors duration-150 hover:bg-paper-subtle/50";
+  if (selected) rowClassName += " bg-accent-50/60 hover:bg-accent-50/60";
+  if (tone === "error") rowClassName += " ring-1 ring-inset ring-danger-300";
+  if (selected || tone !== undefined) rowClassName += " relative";
+  if (selectionEnabled) rowClassName += " group/row";
 
   // The six control cells live in one fragment: the description takes the
   // whole first line and the cells take the full-width grid below it.
@@ -1158,6 +1346,8 @@ export function ItemRow({
           options={uomOptions}
           pendingLabel={uomPendingLabel}
           ariaLabel={`Unit of measure for line ${index + 1}`}
+          error={uomError}
+          invalidField={lineInvalidField("uom")}
           onChange={(value) => {
             onChange(item.key, "uom", value);
             onLineSelectCommit?.(item.key, "uom", value);
@@ -1166,6 +1356,12 @@ export function ItemRow({
           onBlur={() => onLineFieldBlur?.(item.key, "uom")}
           dataAttrs={{ "data-grid-cell": "", "data-grid-row": index, "data-grid-col": 1 }}
         />
+        {uomError === null ? null : (
+          <FieldErrorMessage
+            invalidField={lineInvalidField("uom")}
+            message={uomError}
+          />
+        )}
       </Captioned>
 
       <Captioned label="Qty">
@@ -1180,6 +1376,7 @@ export function ItemRow({
           aria-label={`Quantity for line ${index + 1}`}
           placeholder="1"
           value={item.qty}
+          {...invalidFieldAttrs(quantityError, lineInvalidField("quantity"))}
           onChange={(event) =>
             onChange(
               item.key,
@@ -1189,10 +1386,29 @@ export function ItemRow({
                 : event.target.value.replace(/\D/g, "")
             )
           }
+          onPaste={(event) => {
+            event.preventDefault();
+            const raw = event.clipboardData?.getData("text") ?? "";
+            onChange(
+              item.key,
+              "qty",
+              purchaseOrder
+                ? sanitizeQuantityInput(raw)
+                : raw.replace(/\D/g, "")
+            );
+          }}
           onFocus={() => onLineFieldFocus?.(item.key, "quantity")}
           onBlur={() => onLineFieldBlur?.(item.key, "quantity")}
-          className={`${cellClass} text-right tnum`}
+          className={`${
+            quantityError === null ? cellClass : invalidCellClass(cellClass)
+          } text-right tnum`}
         />
+        {quantityError === null ? null : (
+          <FieldErrorMessage
+            invalidField={lineInvalidField("quantity")}
+            message={quantityError}
+          />
+        )}
       </Captioned>
 
       <Captioned label={purchaseOrder ? "Unit price" : "Unit cost"}>
@@ -1206,13 +1422,27 @@ export function ItemRow({
           aria-label={`Unit price for line ${index + 1}`}
           placeholder="0"
           value={formatMoneyInput(currency, item.unitPrice)}
+          {...invalidFieldAttrs(unitPriceError, lineInvalidField("unitPrice"))}
           onChange={(event) =>
             onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, event.target.value))
           }
+          onPaste={(event) => {
+            event.preventDefault();
+            const raw = event.clipboardData?.getData("text") ?? "";
+            onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, raw));
+          }}
           onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
           onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
-          className={`${cellClass} text-right tnum`}
+          className={`${
+            unitPriceError === null ? cellClass : invalidCellClass(cellClass)
+          } text-right tnum`}
         />
+        {unitPriceError === null ? null : (
+          <FieldErrorMessage
+            invalidField={lineInvalidField("unitPrice")}
+            message={unitPriceError}
+          />
+        )}
       </Captioned>
 
       {purchaseOrder ? null : (
@@ -1360,10 +1590,60 @@ export function ItemRow({
 
   return (
     <div
-      className="animate-item-in px-4 py-3.5 transition-colors duration-150 hover:bg-paper-subtle/50"
+      className={rowClassName}
       data-tutorial={tourLine ? "quotation-line-row" : undefined}
+      data-item-key={purchaseOrder ? item.key : undefined}
+      data-selected={selected ? "true" : undefined}
+      data-tone={tone}
+      onClick={selectionEnabled ? handleRowClick : undefined}
     >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
+      {tone === "error" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="error"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-danger-500"
+        />
+      ) : tone === "warning" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="warning"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-internal-400"
+        />
+      ) : tone === "matched" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="matched"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-success-500"
+        />
+      ) : null}
       <div className="flex items-start gap-3">
+        {selectionEnabled ? (
+          <div
+            data-selection-rail=""
+            className="flex w-7 shrink-0 items-start justify-center pt-0.5"
+          >
+            <input
+              type="checkbox"
+              aria-label={`Select line ${index + 1}`}
+              checked={selected}
+              onChange={() => undefined}
+              onClick={handleSelectGesture}
+              onKeyDown={handleSelectKeyDown}
+              className={`size-4 cursor-pointer rounded border-rule-strong accent-accent-700 transition-opacity duration-150 ${
+                selected
+                  ? "opacity-100"
+                  : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [.has-selection_&]:opacity-100"
+              }`}
+            />
+          </div>
+        ) : null}
         <div className="min-w-0 flex-1">
         <div className="relative">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-caption tnum text-ink-400">
@@ -1377,20 +1657,34 @@ export function ItemRow({
             aria-label={`Description for line ${index + 1}`}
             placeholder="Service or product description, or paste from Excel for multiple lines"
             value={item.description}
+            {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
             onChange={(event) =>
               onChange(item.key, "description", event.target.value)
             }
             onPaste={(event) => onPasteItems(item.key, event)}
             onFocus={() => onLineFieldFocus?.(item.key, "description")}
             onBlur={() => onLineFieldBlur?.(item.key, "description")}
-            className={`${cellClass} pl-9`}
+            className={`${
+              descriptionError === null ? cellClass : invalidCellClass(cellClass)
+            } pl-9`}
           />
         </div>
+        {descriptionError === null ? null : (
+          <FieldErrorMessage
+            invalidField={lineInvalidField("description")}
+            message={descriptionError}
+          />
+        )}
 
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-ink-400">
           <button
             type="button"
-            onClick={onTogglePanel}
+            onClick={() =>
+              onTogglePanel(
+                item.key,
+                item.subItems.length > 0 || item.bullets.length > 0
+              )
+            }
             className={`${miniButtonClass} gap-1`}
           >
             <svg
@@ -1457,7 +1751,19 @@ export function ItemRow({
             <span className="text-ink-400">No margin</span>
           )}
         </div>
-        {meta === undefined ? null : <div className="mt-1.5">{meta}</div>}
+        {inAggregate ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span
+              data-in-aggregate=""
+              className="inline-flex items-center rounded border border-accent-200 bg-accent-50 px-1.5 py-0.5 text-micro font-medium uppercase tracking-[0.08em] text-accent-700"
+            >
+              In aggregate
+            </span>
+            {resolvedMeta}
+          </div>
+        ) : resolvedMeta === undefined ? null : (
+          <div className="mt-1.5">{resolvedMeta}</div>
+        )}
 
       </div>
 
@@ -1550,6 +1856,7 @@ export function ItemRow({
               <SubRow
                 key={sub.id}
                 itemKey={item.key}
+                item={item}
                 sub={sub}
                 subIndex={subIndex}
                 index={index}
@@ -1560,7 +1867,12 @@ export function ItemRow({
                 uomPendingLabel={uomPendingLabel}
                 mode={mode}
                 meta={renderSubItemMeta?.(item, sub, index, subIndex)}
-                boughtQuantityScaled={boughtSubQuantityScaled?.(sub)}
+                fieldError={fieldError}
+                boughtQuantityScaled={
+                  boughtFor !== undefined
+                    ? boughtFor(item.no, sub.no)
+                    : boughtSubQuantityScaled?.(sub)
+                }
                 onFieldFocus={onLineFieldFocus}
                 onFieldBlur={onLineFieldBlur}
                 onDiscountCommit={onLineDiscountCommit}
@@ -1615,10 +1927,11 @@ export function ItemRow({
       ) : null}
     </div>
   );
-}
+});
 
 function SubRow({
   itemKey,
+  item,
   sub,
   subIndex,
   index,
@@ -1629,6 +1942,7 @@ function SubRow({
   uomPendingLabel,
   mode,
   meta,
+  fieldError,
   boughtQuantityScaled,
   onFieldFocus,
   onFieldBlur,
@@ -1642,6 +1956,7 @@ function SubRow({
   onBulletChange,
 }: {
   itemKey: number;
+  item: EditorItem;
   sub: EditorSubItem;
   subIndex: number;
   index: number;
@@ -1652,6 +1967,7 @@ function SubRow({
   uomPendingLabel?: string;
   mode: "quotation" | "purchase-order";
   meta?: React.ReactNode;
+  fieldError?: ItemFieldError;
   /** #648: bought quantity for this sub-item's stable number. */
   boughtQuantityScaled?: number;
   onFieldFocus?: (
@@ -1701,6 +2017,14 @@ function SubRow({
           boughtQuantityScaled
         )}; the sub-item keeps its number so the bought history stays with this product.`
       : `Remove ${label}`;
+  const subError = (field: ItemField): string | null =>
+    fieldError?.(item, sub, field) ?? null;
+  const subInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${sub.no}-${field}`;
+  const descriptionError = subError("description");
+  const quantityError = subError("quantity");
+  const unitPriceError = subError("unitPrice");
+  const uomError = subError("uom");
 
   return (
     <div className="rounded-md border border-rule/70 bg-white px-2.5 py-2">
@@ -1711,11 +2035,22 @@ function SubRow({
             aria-label={`Description for ${label}`}
             placeholder="Sub-item description"
             value={sub.description}
+            {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
             onChange={(event) => onPatch({ description: event.target.value })}
             onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
-            className={subCellClass}
+            className={
+              descriptionError === null
+                ? subCellClass
+                : invalidCellClass(subCellClass)
+            }
           />
+          {descriptionError === null ? null : (
+            <FieldErrorMessage
+              invalidField={subInvalidField("description")}
+              message={descriptionError}
+            />
+          )}
         </div>
         <div className="flex shrink-0 items-start gap-0.5">
           <button
@@ -1800,6 +2135,7 @@ function SubRow({
             aria-label={`Quantity for ${label}`}
             placeholder="1"
             value={sub.qty}
+            {...invalidFieldAttrs(quantityError, subInvalidField("quantity"))}
             onChange={(event) =>
               onPatch({
                 qty: purchaseOrder
@@ -1807,10 +2143,29 @@ function SubRow({
                   : event.target.value.replace(/\D/g, ""),
               })
             }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({
+                qty: purchaseOrder
+                  ? sanitizeQuantityInput(raw)
+                  : raw.replace(/\D/g, ""),
+              });
+            }}
             onFocus={() => onFieldFocus?.(itemKey, "quantity", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "quantity", sub.id)}
-            className={`${subCellClass} text-right tnum`}
+            className={`${
+              quantityError === null
+                ? subCellClass
+                : invalidCellClass(subCellClass)
+            } text-right tnum`}
           />
+          {quantityError === null ? null : (
+            <FieldErrorMessage
+              invalidField={subInvalidField("quantity")}
+              message={quantityError}
+            />
+          )}
         </Captioned>
 
         <Captioned label="UoM">
@@ -1820,6 +2175,8 @@ function SubRow({
             options={uomOptions}
             pendingLabel={uomPendingLabel}
             ariaLabel={`Unit of measure for ${label}`}
+            error={uomError}
+            invalidField={subInvalidField("uom")}
             onChange={(value) => {
               onPatch({ uom: value });
               onSelectCommit?.(itemKey, "uom", value, sub.id);
@@ -1827,6 +2184,12 @@ function SubRow({
             onFocus={() => onFieldFocus?.(itemKey, "uom", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "uom", sub.id)}
           />
+          {uomError === null ? null : (
+            <FieldErrorMessage
+              invalidField={subInvalidField("uom")}
+              message={uomError}
+            />
+          )}
         </Captioned>
 
         <Captioned label={purchaseOrder ? "Unit price" : "Unit cost"}>
@@ -1838,13 +2201,29 @@ function SubRow({
             }
             placeholder="0"
             value={formatMoneyInput(currency, sub.unitCost)}
+            {...invalidFieldAttrs(unitPriceError, subInvalidField("unitPrice"))}
             onChange={(event) =>
               onPatch({ unitCost: parseMoneyKeystroke(currency, event.target.value) })
             }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({ unitCost: parseMoneyKeystroke(currency, raw) });
+            }}
             onFocus={() => onFieldFocus?.(itemKey, "unitPrice", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
-            className={`${subCellClass} text-right tnum`}
+            className={`${
+              unitPriceError === null
+                ? subCellClass
+                : invalidCellClass(subCellClass)
+            } text-right tnum`}
           />
+          {unitPriceError === null ? null : (
+            <FieldErrorMessage
+              invalidField={subInvalidField("unitPrice")}
+              message={unitPriceError}
+            />
+          )}
         </Captioned>
 
         {purchaseOrder ? null : (
