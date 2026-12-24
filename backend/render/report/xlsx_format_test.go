@@ -522,6 +522,60 @@ func TestXLSXPeriodLabelsAreHumanReadable(t *testing.T) {
 	})
 }
 
+// --- #715 round 2 finding 1: indent a text column after a numeric one -------
+
+func TestXLSXTextColumnAfterNumericGetsIndentAndExtraWidth(t *testing.T) {
+	raw := renderXLSXSnapshot(t, currentYearReport())
+	book := openWorkbook(t, raw)
+
+	// Periods: J (Status) follows I (Uncosted, right-aligned).
+	for _, cell := range []string{"J4", "J5", "J15"} {
+		align := cellAlignment(t, book, "Periods", cell)
+		if align.Horizontal != "left" || align.Indent != 1 {
+			t.Errorf("Periods!%s alignment = %+v; want left indent 1 after numeric column I", cell, align)
+		}
+	}
+	// Text columns without a numeric left neighbour stay unindented, and
+	// numeric columns stay right-aligned without indent.
+	for _, sheetCell := range []struct{ sheet, cell string }{
+		{"Periods", "A4"}, {"Periods", "A5"}, {"Periods", "C4"}, {"Periods", "C5"},
+		{"Categories", "A4"}, {"Categories", "B4"}, {"Categories", "B5"}, {"Categories", "D4"},
+		{"Forecast", "A8"}, {"Forecast", "A9"}, {"Forecast", "B8"}, {"Forecast", "B9"},
+		{"Forecast", "A12"}, {"Forecast", "B12"},
+		{"Notes", "A4"}, {"Notes", "B4"}, {"Notes", "B5"},
+	} {
+		align := cellAlignment(t, book, sheetCell.sheet, sheetCell.cell)
+		if align.Indent != 0 {
+			t.Errorf("%s!%s indent = %d; want 0 (no numeric column immediately to its left)",
+				sheetCell.sheet, sheetCell.cell, align.Indent)
+		}
+	}
+
+	// Fitted width carries +2 for the indent: "In progress" (11) + 3 + 2 = 16.
+	rows, err := book.GetRows("Periods")
+	if err != nil {
+		t.Fatalf("read Periods: %v", err)
+	}
+	longest := 0
+	for _, row := range rows {
+		if len(row) > 9 {
+			if length := len([]rune(cellAt(row, 9))); length > longest {
+				longest = length
+			}
+		}
+	}
+	if longest != len("In progress") {
+		t.Fatalf("longest Periods status = %d chars; want %d", longest, len("In progress"))
+	}
+	width, err := book.GetColWidth("Periods", "J")
+	if err != nil {
+		t.Fatalf("GetColWidth Periods J: %v", err)
+	}
+	if want := math.Min(30, math.Max(10, float64(longest+3+2))); width != want {
+		t.Errorf("Periods J width = %v; want %v (longest %d + 3 + 2 indent)", width, want, longest)
+	}
+}
+
 // --- B3: chart types, axes and labels --------------------------------------
 
 func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {

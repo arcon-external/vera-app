@@ -79,29 +79,32 @@ func RenderXLSX(document ExportDocument) ([]byte, error) {
 // of these few formats; no per-cell style is ever created, so the workbook's
 // style part stays small however many rows a report carries.
 type workbookStyles struct {
-	title        int
-	subtitle     int
-	section      int
-	headerText   int
-	headerNumber int
-	label        int
-	strong       int
-	text         int
-	textAlt      int
-	meta         int
-	wrapped      int
-	wrapAlt      int
-	money        int
-	moneyAlt     int
-	percent      int
-	percentAlt   int
-	count        int
-	countAlt     int
-	variance     int
-	totalText    int
-	totalMoney   int
-	totalPct     int
-	totalCount   int
+	title            int
+	subtitle         int
+	section          int
+	headerText       int
+	headerTextIndent int
+	headerNumber     int
+	label            int
+	strong           int
+	text             int
+	textIndent       int
+	textAlt          int
+	textAltIndent    int
+	meta             int
+	wrapped          int
+	wrapAlt          int
+	money            int
+	moneyAlt         int
+	percent          int
+	percentAlt       int
+	count            int
+	countAlt         int
+	variance         int
+	totalText        int
+	totalMoney       int
+	totalPct         int
+	totalCount       int
 }
 
 type reportWorkbook struct {
@@ -115,14 +118,19 @@ type reportWorkbook struct {
 	// maxWidth records the longest display text written per sheet column, so
 	// table columns are content-fitted instead of a fixed sparse gulf.
 	maxWidth map[string]map[int]int
+	// indentColumns marks text columns whose left neighbour is numeric; their
+	// cells are indented and their fitted width gains two characters.
+	indentColumns map[string]map[int]bool
 }
 
 // Minimum and maximum content-fitted column width. Width is the longest
 // display string in the column plus three characters, clamped into this band.
+// An indented text column after a numeric column adds two more characters.
 const (
 	xlsxMinColumnWidth = 10
 	xlsxMaxColumnWidth = 30
 	xlsxColumnPadding  = 3
+	xlsxIndentPadding  = 2
 )
 
 func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
@@ -133,13 +141,14 @@ func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
 	}
 	file := excelize.NewFile()
 	book := &reportWorkbook{
-		file:        file,
-		info:        info,
-		moneyFmt:    moneyNumberFormat(info),
-		varianceFmt: varianceMoneyNumberFormat(info),
-		percentFmt:  "0.00%;(0.00%);\"-\"",
-		countFmt:    "#,##0;(#,##0);\"-\"",
-		maxWidth:    map[string]map[int]int{},
+		file:          file,
+		info:          info,
+		moneyFmt:      moneyNumberFormat(info),
+		varianceFmt:   varianceMoneyNumberFormat(info),
+		percentFmt:    "0.00%;(0.00%);\"-\"",
+		countFmt:      "#,##0;(#,##0);\"-\"",
+		maxWidth:      map[string]map[int]int{},
+		indentColumns: map[string]map[int]bool{},
 	}
 	if err := file.SetSheetName("Sheet1", xlsxSummarySheet); err != nil {
 		return nil, fmt.Errorf("name the summary sheet: %w", err)
@@ -259,6 +268,10 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 	if styles.headerText, err = style(base(true, 10, "111827"), "", headerFill, headerBorder, wrapLeft); err != nil {
 		return styles, err
 	}
+	if styles.headerTextIndent, err = style(base(true, 10, "111827"), "", headerFill, headerBorder,
+		&excelize.Alignment{Horizontal: "left", Indent: 1, WrapText: true, Vertical: "center"}); err != nil {
+		return styles, err
+	}
 	if styles.headerNumber, err = style(base(true, 10, "111827"), "", headerFill, headerBorder, &excelize.Alignment{Horizontal: "right", WrapText: true, Vertical: "center"}); err != nil {
 		return styles, err
 	}
@@ -271,7 +284,15 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 	if styles.text, err = style(base(false, 10, "111827"), "", nil, rowBorder, left); err != nil {
 		return styles, err
 	}
+	if styles.textIndent, err = style(base(false, 10, "111827"), "", nil, rowBorder,
+		&excelize.Alignment{Horizontal: "left", Indent: 1, Vertical: "center"}); err != nil {
+		return styles, err
+	}
 	if styles.textAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, left); err != nil {
+		return styles, err
+	}
+	if styles.textAltIndent, err = style(base(false, 10, "111827"), "", altFill, rowBorder,
+		&excelize.Alignment{Horizontal: "left", Indent: 1, Vertical: "center"}); err != nil {
 		return styles, err
 	}
 	if styles.meta, err = style(base(false, 10, "111827"), "", nil, rowBorder, wrapLeft); err != nil {
@@ -360,19 +381,51 @@ func (b *reportWorkbook) noteColumn(sheet string, column int, display string) {
 	}
 }
 
-// fitColumns applies the content-fitted width rule: longest display string in
-// the column (including header and total) + 3, clamped to 10..30.
+// noteColumnIndent marks a text column that immediately follows a numeric
+// column: its header/data cells get horizontal indent 1 and its fitted width
+// gains two characters of separation.
+func (b *reportWorkbook) noteColumnIndent(sheet string, column int) {
+	columns := b.indentColumns[sheet]
+	if columns == nil {
+		columns = map[int]bool{}
+		b.indentColumns[sheet] = columns
+	}
+	columns[column] = true
+}
+
+// indentedTextColumns derives the text columns whose left neighbour is numeric.
+func indentedTextColumns(numeric []bool) []bool {
+	indents := make([]bool, len(numeric))
+	for index := 1; index < len(numeric); index++ {
+		if !numeric[index] && numeric[index-1] {
+			indents[index] = true
+		}
+	}
+	return indents
+}
+
+// columnWidth is the content-fitted width of one tracked column: longest
+// display string (header, rows and total) + 3, plus 2 for an indented text
+// column after a numeric one, clamped to 10..30.
+func (b *reportWorkbook) columnWidth(sheet string, column int) float64 {
+	width := float64(b.maxWidth[sheet][column] + xlsxColumnPadding)
+	if b.indentColumns[sheet][column] {
+		width += xlsxIndentPadding
+	}
+	if width < xlsxMinColumnWidth {
+		width = xlsxMinColumnWidth
+	}
+	if width > xlsxMaxColumnWidth {
+		width = xlsxMaxColumnWidth
+	}
+	return width
+}
+
+// fitColumns applies the content-fitted width rule to every tracked column.
 func (b *reportWorkbook) fitColumns(sheet string) error {
-	for column, longest := range b.maxWidth[sheet] {
-		width := float64(longest + xlsxColumnPadding)
-		if width < xlsxMinColumnWidth {
-			width = xlsxMinColumnWidth
-		}
-		if width > xlsxMaxColumnWidth {
-			width = xlsxMaxColumnWidth
-		}
+	for column := range b.maxWidth[sheet] {
 		letter := columnLetter(column)
-		if err := b.file.SetColWidth(sheet, letter, letter, width); err != nil {
+		if err := b.file.SetColWidth(sheet, letter, letter, b.columnWidth(sheet, column)); err != nil {
 			return fmt.Errorf("size %s column %s: %w", sheet, letter, err)
 		}
 	}
@@ -473,10 +526,14 @@ func (b *reportWorkbook) setTrackedPercent(sheet string, column int, cell string
 // writeHeaderRow writes one header band whose alignment matches each column's
 // data alignment: text headers left, numeric/money/percent headers right.
 func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string, numeric []bool) error {
+	indents := indentedTextColumns(numeric)
 	for index, header := range headers {
 		style := b.styles.headerText
 		if index < len(numeric) && numeric[index] {
 			style = b.styles.headerNumber
+		} else if index < len(indents) && indents[index] {
+			style = b.styles.headerTextIndent
+			b.noteColumnIndent(sheet, index)
 		}
 		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), row), header, style); err != nil {
 			return err
@@ -1058,9 +1115,11 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 	headers := []string{
 		"Period", "PO count", "Amount", "Costed", "Capital", "Margin", "PO margin %", "Coverage %", "Uncosted", "Status",
 	}
-	if err := b.writeHeaderRow(sheet, headerRow, headers, []bool{
+	periodNumeric := []bool{
 		false, true, true, true, true, true, true, true, true, false,
-	}); err != nil {
+	}
+	periodIndents := indentedTextColumns(periodNumeric)
+	if err := b.writeHeaderRow(sheet, headerRow, headers, periodNumeric); err != nil {
 		return err
 	}
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
@@ -1085,6 +1144,10 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 	firstDataRow := row
 	for index, period := range section.rows {
 		textStyle := b.alternating(b.styles.text, b.styles.textAlt, index)
+		statusStyle := textStyle
+		if periodIndents[9] {
+			statusStyle = b.alternating(b.styles.textIndent, b.styles.textAltIndent, index)
+		}
 		moneyStyle := b.alternating(b.styles.money, b.styles.moneyAlt, index)
 		percentStyle := b.alternating(b.styles.percent, b.styles.percentAlt, index)
 		countStyle := b.alternating(b.styles.count, b.styles.countAlt, index)
@@ -1112,7 +1175,7 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 			if err := b.set(sheet, fmt.Sprintf("I%d", row), nil, moneyStyle); err != nil {
 				return err
 			}
-			if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), period.Status, textStyle, period.Status); err != nil {
+			if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), period.Status, statusStyle, period.Status); err != nil {
 				return err
 			}
 			row++
@@ -1151,7 +1214,7 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 				status = "Partial"
 			}
 		}
-		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), status, textStyle, status); err != nil {
+		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), status, statusStyle, status); err != nil {
 			return err
 		}
 		// Hidden helper column for the margin chart: a known margin is a
