@@ -410,9 +410,8 @@ func TestPOReconciliationImmutability(t *testing.T) {
 		Key: "header:paymentTerms", Field: "header:paymentTerms",
 		Kind: POReconciliationKindDifference, Label: "Payment terms",
 		POValue: mustMarshalValue(t, "45 days"), SourceValue: mustMarshalValue(t, "45 days"),
-		// Final Save refuses an unresolved item (P1-1), so the immutability
-		// case starts from a resolved decision. TestPOReconciliationFinalSaveRefusesUnresolved
-		// owns the refusal proof.
+		// Final Save treats an unresolved advisory item as evidence (D4), and
+		// the immutability case starts from a resolved decision.
 		Status:     POReconciliationStatusResolved,
 		Resolution: strPointer(POReconciliationResolutionKeptPO),
 	}}

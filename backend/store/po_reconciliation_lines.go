@@ -851,21 +851,3 @@ func canonicalReconciliationLineValue(field string, line PurchaseOrderItem) (jso
 	}
 	return nil, fmt.Errorf("no canonical submitted value for %q", field)
 }
-
-// canonicalReconciliationStoredDiscount canonicalizes a stored discount value
-// the same way: a disabled discount carries Percent 0 whatever dormant
-// percentage the editor holds.
-func canonicalReconciliationStoredDiscount(raw json.RawMessage) json.RawMessage {
-	var discount POReconciliationDiscount
-	if err := json.Unmarshal(raw, &discount); err != nil {
-		return raw
-	}
-	if !discount.Enabled {
-		discount.Percent = 0
-	}
-	canonical, err := json.Marshal(discount)
-	if err != nil {
-		return raw
-	}
-	return canonical
-}

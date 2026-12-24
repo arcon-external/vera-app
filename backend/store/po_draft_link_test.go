@@ -712,23 +712,29 @@ func TestDraftLinkTaxChoiceKeepsOrUsesTheSourceAndRecomputesPPN(t *testing.T) {
 	}
 }
 
-func TestDraftLinkRequiresExplicitLineMatchingAndRefusesDuplicates(t *testing.T) {
+func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 	database := openTestSchema(t, "vera_po_497_lines")
 	staff := poTestUser(t, database)
 	ctx := poContext(t, database)
 	quotation := seedTenLineQuotation(t, database, ctx, "Ten line link")
 	matchedQuotation := seedTenLineQuotation(t, database, ctx, "Ten line link matched")
 	duplicateQuotation := seedTenLineQuotation(t, database, ctx, "Ten line link duplicate")
-	draft := seedTenLineManualDraft(t, database, ctx, staff)
 
-	// Nothing acknowledged: the link is blocked by the difference review.
-	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
-		draft, quotation, staff, nil, nil, nil, "")); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("link without acknowledgements = %v; want ErrPurchaseOrderUnresolvedDifference", err)
+	// Missing source lines and extra manual lines are advisory: the link
+	// commits with no decisions and no acknowledgements.
+	unacknowledged := seedTenLineManualDraft(t, database, ctx, staff)
+	linkedNoAcks, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
+		unacknowledged, quotation, staff, nil, nil, nil, ""))
+	if err != nil {
+		t.Fatalf("link without decisions or acknowledgements = %v; want success", err)
+	}
+	if linkedNoAcks.SourceState != PurchaseOrderSourceStateLive {
+		t.Errorf("source state = %q; want live", linkedNoAcks.SourceState)
 	}
 
-	// Every manual line is extra and every source line is missing until the
-	// reviewer acknowledges or matches them.
+	// Older desktops still send the explicit acknowledgements; they are
+	// accepted and the manual lines keep their null references.
+	draft := seedTenLineManualDraft(t, database, ctx, staff)
 	allExtra := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	allMissing := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
 	acknowledged, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
@@ -916,22 +922,13 @@ func TestDraftLinkIsNotAFinalizeReview(t *testing.T) {
 		t.Fatalf("link before finalize: %v", err)
 	}
 
-	// The link's decisions are not the final save's decisions: finalize still
-	// runs its own review against the stored values.
-	unresolved := finalizeInput(linked, staff, "PO-497-FINAL")
-	unresolved.DocumentConfirmed = true
-	if _, err := database.FinalizePurchaseOrder(ctx, unresolved); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("finalize without its own review = %v; want ErrPurchaseOrderUnresolvedDifference", err)
-	}
-
-	withReview := finalizeInput(linked, staff, "PO-497-FINAL")
-	withReview.DocumentConfirmed = true
-	withReview.Decisions = decisions
-	withReview.AcknowledgedMissing = []string{"1", "3"}
-	withReview.AcknowledgedExtra = []int{1}
-	saved, err := database.FinalizePurchaseOrder(ctx, withReview)
+	// The link's advisory decisions are not a prerequisite for Final Save: the
+	// comparison outcomes no longer need a fresh acknowledgement or choice.
+	plain := finalizeInput(linked, staff, "PO-497-FINAL")
+	plain.DocumentConfirmed = true
+	saved, err := database.FinalizePurchaseOrder(ctx, plain)
 	if err != nil {
-		t.Fatalf("finalize after its own review: %v", err)
+		t.Fatalf("finalize after link without a fresh review: %v", err)
 	}
 	if saved.State != PurchaseOrderStateSaved || saved.QuotationID != quotation.ID {
 		t.Errorf("finalized record = %+v; want a saved live record", saved)

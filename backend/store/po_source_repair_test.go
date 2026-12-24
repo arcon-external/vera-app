@@ -697,6 +697,32 @@ func TestRepairPurchaseOrderSourceRecordsTheSelectedDifferences(t *testing.T) {
 	}
 }
 
+func TestRepairPurchaseOrderSourceKeepsTheStrictAcknowledgementGate(t *testing.T) {
+	database := openTestSchema(t, "vera_po_475_strict_ack")
+	ctx := poContext(t, database)
+	staff := poTestUser(t, database)
+	admin := poRepairAdmin(t, database)
+	original := seedRepairQuotation(t, database, 2, "PT. Buyer", "Original", "Jl. Billing A", 100, 45)
+	target := seedRepairQuotation(t, database, 2, "PT. Buyer", "Target", "Jl. Billing A", 100, 45)
+	saved := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-STRICT-ACK")
+
+	// Dropping source line 3 makes it a missing line the admin must explicitly
+	// acknowledge; repair stays on the strict gate.
+	input := repairInput(t, saved, admin, target, "drop the zero-value line")
+	input.Items = input.Items[:1]
+	if _, err := database.RepairPurchaseOrderSource(ctx, input); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
+		t.Fatalf("unacknowledged missing line repair = %v; want ErrPurchaseOrderUnresolvedDifference", err)
+	}
+	if after, err := database.GetPurchaseOrder(ctx, saved.ID); err != nil || after.Version != saved.Version {
+		t.Fatalf("refused repair wrote the record: version %d, err %v", after.Version, err)
+	}
+
+	input.AcknowledgedMissing = []string{"3"}
+	if _, err := database.RepairPurchaseOrderSource(ctx, input); err != nil {
+		t.Fatalf("acknowledged missing line repair: %v", err)
+	}
+}
+
 func TestRepairPurchaseOrderSourceRefreshesTheSourceDerivedValues(t *testing.T) {
 	database := openTestSchema(t, "vera_po_475_tax")
 	ctx := poContext(t, database)

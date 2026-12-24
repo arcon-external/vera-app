@@ -7,12 +7,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #658: the strict cutover has three server gates, all behind one switch
+// Issue #658: the strict cutover has two server gates, all behind one switch
 // (Config.StrictPOAllocations). Compatibility mode runs none of them, so the
-// code path an older desktop uses is unchanged.
+// code path an older desktop uses is unchanged. A source-less blank draft stays
+// allowed in strict mode too; Final Save's requirePurchaseOrderSource is the
+// live-source boundary.
 //
 // The gates are deliberately "new or changed", not "any occurrence":
-//   - a source-less blank draft is creation-only, so the whole entry is gone;
 //   - a quotation-kind line must name a leaf unless it is the already-stored
 //     nil-reference line a pre-cutover record carries. That keeps a historical
 //     purchase order correctable, which is the anti-data-loss requirement;

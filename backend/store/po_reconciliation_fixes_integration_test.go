@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -37,7 +36,7 @@ func headerItem(key, label string, poValue, sourceValue any) POReconciliationIte
 	}
 }
 
-func TestPOReconciliationFinalSaveRefusesUnresolved(t *testing.T) {
+func TestPOReconciliationFinalSaveTreatsUnresolvedAdvisoryItemAsEvidence(t *testing.T) {
 	database := openTestSchema(t, "vera_po_recon_gate")
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Recon gate")
 	user := poTestUser(t, database)
@@ -52,41 +51,32 @@ func TestPOReconciliationFinalSaveRefusesUnresolved(t *testing.T) {
 	}
 	item := headerItem("header:paymentTerms", "Payment terms", "45 days", "45 days")
 	saved := saveHeaderItem(t, database, ctx, draft.ID, user.ID, item)
+	if saved.ID == 0 {
+		t.Fatal("the saved session has no id")
+	}
 
 	fresh, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen draft: %v", err)
 	}
-	if _, err := database.FinalizePurchaseOrder(ctx, finalizeInput(fresh, user, "PO-GATE-1")); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("finalize with an unresolved item = %v; want ErrPurchaseOrderUnresolvedDifference", err)
+	finalized, err := database.FinalizePurchaseOrder(ctx, finalizeInput(fresh, user, "PO-GATE-1"))
+	if err != nil {
+		t.Fatalf("finalize with an unresolved advisory item = %v; want success", err)
 	}
-	if saved.ID == 0 {
-		t.Fatal("the saved session has no id")
+	if finalized.State != PurchaseOrderStateSaved {
+		t.Errorf("state = %q; want saved", finalized.State)
 	}
 
 	again, err := database.GetPOReconciliation(ctx, draft.ID)
 	if err != nil {
-		t.Fatalf("reload after refusal: %v", err)
+		t.Fatalf("reload after finalize: %v", err)
+	}
+	if !again.ReadOnly {
+		t.Error("finalized session is still writable")
 	}
 	header := findSessionItem(t, again.Items, "header:paymentTerms")
 	if header.Status != POReconciliationStatusUnresolved {
-		t.Fatalf("the refused finalize changed the session: %+v", again.Items)
-	}
-	for i := range again.Items {
-		if again.Items[i].Key == "header:paymentTerms" {
-			again.Items[i].Status = POReconciliationStatusResolved
-			again.Items[i].Resolution = strPointer(POReconciliationResolutionKeptPO)
-		}
-	}
-	if _, err := database.SavePOReconciliation(ctx, again, user.ID); err != nil {
-		t.Fatalf("resolve item: %v", err)
-	}
-	fresh, err = database.GetPurchaseOrder(ctx, draft.ID)
-	if err != nil {
-		t.Fatalf("reopen after resolve: %v", err)
-	}
-	if _, err := database.FinalizePurchaseOrder(ctx, finalizeInput(fresh, user, "PO-GATE-2")); err != nil {
-		t.Fatalf("finalize with a resolved item: %v", err)
+		t.Errorf("advisory item status = %q; want the unresolved evidence retained", header.Status)
 	}
 }
 
@@ -434,7 +424,7 @@ func TestPOReconciliationDatabaseGuards(t *testing.T) {
 	}
 }
 
-func TestPOReconciliationFinalReceiptMustMatchSubmittedValues(t *testing.T) {
+func TestPOReconciliationFinalSaveIgnoresAStaleRecordedDecision(t *testing.T) {
 	database := openTestSchema(t, "vera_po_recon_receipt")
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Recon receipt")
 	user := poTestUser(t, database)
@@ -462,8 +452,7 @@ func TestPOReconciliationFinalReceiptMustMatchSubmittedValues(t *testing.T) {
 		ExpectedVersion: draft.Version,
 		Items:           items,
 	}
-	updated, err := database.UpdatePurchaseOrderDraft(ctx, update)
-	if err != nil {
+	if _, err := database.UpdatePurchaseOrderDraft(ctx, update); err != nil {
 		t.Fatalf("set payment terms: %v", err)
 	}
 	item := headerItem("header:paymentTerms", "Payment terms", "40 days", "45 days")
@@ -480,20 +469,12 @@ func TestPOReconciliationFinalReceiptMustMatchSubmittedValues(t *testing.T) {
 	changed := finalizeInput(fresh, user, "PO-RECEIPT-1")
 	changed.PaymentTerms = "60 days"
 	changed.Decisions = []PurchaseOrderDecision{{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO}}
-	if _, err := database.FinalizePurchaseOrder(ctx, changed); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("finalize with a stale kept-PO receipt = %v; want ErrPurchaseOrderUnresolvedDifference", err)
-	} else if !strings.Contains(err.Error(), "recorded decision") {
-		t.Fatalf("finalize refused for the wrong reason: %v; want the stale recorded decision", err)
-	}
-	fresh, err = database.GetPurchaseOrder(ctx, draft.ID)
+	saved, err := database.FinalizePurchaseOrder(ctx, changed)
 	if err != nil {
-		t.Fatalf("reopen after refusal: %v", err)
+		t.Fatalf("finalize with a stale recorded decision = %v; want it ignored", err)
 	}
-	_ = updated
-	kept := finalizeInput(fresh, user, "PO-RECEIPT-2")
-	kept.Decisions = []PurchaseOrderDecision{{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO}}
-	if _, err := database.FinalizePurchaseOrder(ctx, kept); err != nil {
-		t.Fatalf("finalize with the recorded value: %v", err)
+	if saved.PaymentTerms != "60 days" {
+		t.Errorf("saved terms = %q; want the submitted 60 days", saved.PaymentTerms)
 	}
 }
 

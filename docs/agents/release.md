@@ -140,9 +140,10 @@ right-click-to-open notes from `AGENTS.md` §14.
 ## Allocation rollout (v0.24.0)
 
 The quotation-to-purchase-order allocation model (#648) is deployed in two
-stages, and the order is not a preference. Strict mode refuses the payloads a
-pre-v0.24.0 desktop still sends, so the compatible server must be live and the
-v0.24.0 desktop must be in use **before** the flag is flipped.
+stages, and the order is not a preference. Strict mode refuses the new free
+quotation lines and new discounts a pre-v0.24.0 desktop still sends (blank
+drafts remain allowed), so the compatible server must be live and the v0.24.0
+desktop must be in use **before** the flag is flipped.
 
 The switch is `VERA_PO_ALLOCATIONS_STRICT`, read once by `store.LoadConfig` on
 the API server. Unset, `false` or `0` is compatibility mode; `true` or `1` is
@@ -211,14 +212,16 @@ variable.
      --update-env-vars VERA_PO_ALLOCATIONS_STRICT=true
    ```
 
-6. Verify the cutover: a blank draft returns `409 po_blank_draft_retired`; a new
-   free line returns `422 po_free_line_retired`; a row discount or a header
-   discount/adjustment returns `422 po_discount_forbidden`. A v0.24.0 desktop
-   creates only quotation-backed drafts and explicit extra lines, so it saves
-   normally. The v0.24.0 purchase-order editor still shows its row-discount
-   control; strict mode is what retires the value, so a staff member who sets
-   one receives `po_discount_forbidden` and must clear it. That refusal is the
-   cutover working, not a defect.
+6. Verify the cutover: a new free line returns `422 po_free_line_retired`; a
+   row discount or a header discount/adjustment returns `422 po_discount_forbidden`.
+   A source-less blank draft is still allowed in strict mode on create and edit;
+   its Final Save without a live linked quotation returns `409 po_source_missing`.
+   A v0.24.0 desktop creates quotation-backed or blank drafts and explicit extra
+   lines, so it saves normally. The purchase-order row-discount control is
+   retired regardless of the strict flag (a legacy row shows a read-only
+   `Legacy row discount` badge); strict mode is only the server-side backstop
+   that refuses an old client still sending one with `po_discount_forbidden`.
+   That refusal is the cutover working, not a defect.
 
 ### Rollback
 

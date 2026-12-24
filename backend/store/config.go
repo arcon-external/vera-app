@@ -21,9 +21,10 @@ type Config struct {
 	Schema string
 	// StrictPOAllocations is the #658 cutover: false (the zero value) is the
 	// compatibility server that accepts every pre-v0.24.0 payload, true refuses
-	// new source-less blank drafts, free quotation lines and purchase-order
-	// discounts. It is read once, from VERA_PO_ALLOCATIONS_STRICT, so the API
-	// layer carries no second copy that could disagree.
+	// new free quotation lines and purchase-order discounts while still allowing
+	// source-less blank drafts (Final Save requires a live source). It is read
+	// once, from VERA_PO_ALLOCATIONS_STRICT, so the API layer carries no second
+	// copy that could disagree.
 	StrictPOAllocations bool
 	// Tracer, when set, observes every statement the store runs. It is nil in
 	// production and exists so a test can assert what a path does -- and does not

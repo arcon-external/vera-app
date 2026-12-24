@@ -14,9 +14,10 @@ import (
 
 // Issue #658: the allocation cutover has two modes. Compatibility mode is
 // today's server and must keep accepting every payload an older desktop sends.
-// Strict mode is the post-cutover server: a source-less blank draft, a new free
-// quotation line, and any new purchase-order discount are refused, while every
-// record created before the flip stays readable, reportable and correctable.
+// Strict mode is the post-cutover server: a new free quotation line and any
+// new purchase-order discount are refused, while a source-less blank draft
+// stays allowed (Final Save still requires a live source) and every record
+// created before the flip stays readable, reportable and correctable.
 //
 // The two modes share one store; VERA_PO_ALLOCATIONS_STRICT is the only switch,
 // read once by LoadConfig. These tests drive the real store against a
@@ -69,30 +70,42 @@ func TestCompatibilityModeAcceptsTheLegacyPurchaseOrderPayload(t *testing.T) {
 	}
 }
 
-// TestStrictModeRefusesABlankPurchaseOrderDraft proves the first strict gate:
-// a source-less draft cannot start after the cutover, and the refusal leaves no
-// row behind.
-func TestStrictModeRefusesABlankPurchaseOrderDraft(t *testing.T) {
+// TestStrictModeAllowsABlankPurchaseOrderDraft proves blank drafts remain legal
+// in strict mode on create and edit, while Final Save still requires a live
+// source link.
+func TestStrictModeAllowsABlankPurchaseOrderDraft(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_blank")
 	strict := strictStore(database)
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
 
-	_, err := strict.CreatePurchaseOrderBlankDraft(ctx, PurchaseOrderBlankCreate{
+	draft, err := strict.CreatePurchaseOrderBlankDraft(ctx, PurchaseOrderBlankCreate{
 		TaxZone:   "FTZ",
 		TaxType:   "Goods",
 		CreatedBy: user.ID,
 	})
-	if !errors.Is(err, ErrPurchaseOrderBlankDraftRetired) {
-		t.Fatalf("strict blank draft error = %v; want ErrPurchaseOrderBlankDraftRetired", err)
+	if err != nil {
+		t.Fatalf("strict blank draft create = %v; want it allowed", err)
 	}
-	var count int
-	if err := database.pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s.purchase_orders`, database.configSchema())).Scan(&count); err != nil {
-		t.Fatalf("count purchase orders: %v", err)
+	if draft.ID < 1 || draft.SourceState != PurchaseOrderSourceStateNever {
+		t.Fatalf("strict blank draft = %+v; want a never-linked draft", draft)
 	}
-	if count != 0 {
-		t.Errorf("refused blank draft wrote %d row(s)", count)
+
+	update := blankDraftUpdate(draft, draft.Version, user)
+	update.Items[0].Description = "Freight"
+	update.Items[0].LineKind = PurchaseOrderLineKindExtra
+	saved, err := strict.UpdatePurchaseOrderDraft(ctx, update)
+	if err != nil {
+		t.Fatalf("strict blank draft update = %v; want it allowed", err)
+	}
+	if len(saved.Items) != 1 || saved.Items[0].LineKind != PurchaseOrderLineKindExtra {
+		t.Fatalf("saved blank draft lines = %+v; want the extra line", saved.Items)
+	}
+
+	final := finalizeInput(saved, user, "PO-658-BLANK")
+	final.DocumentConfirmed = true
+	if _, err := strict.FinalizePurchaseOrder(ctx, final); !errors.Is(err, ErrPurchaseOrderSourceMissing) {
+		t.Fatalf("source-less final save = %v; want ErrPurchaseOrderSourceMissing", err)
 	}
 }
 
@@ -435,6 +448,15 @@ func TestAllocationRolloutRunbookNamesTheFloorAndUptakeChecks(t *testing.T) {
 	} {
 		if !strings.Contains(runbook, want) {
 			t.Errorf("release runbook is missing %q", want)
+		}
+	}
+
+	if strings.Contains(runbook, "po_blank_draft_retired") {
+		t.Error("release runbook still says strict mode retires a blank draft")
+	}
+	for _, want := range []string{"blank draft", "po_source_missing"} {
+		if !strings.Contains(runbook, want) {
+			t.Errorf("release runbook is missing the blank-draft rule %q", want)
 		}
 	}
 

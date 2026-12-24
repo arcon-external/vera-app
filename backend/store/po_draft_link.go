@@ -60,9 +60,9 @@ var (
 // the working copy is saved as an ordinary draft first, and the link commits
 // only identity, the chosen tax basis and the recorded review.
 //
-// AcknowledgedMissing and AcknowledgedExtra are the same explicit line
-// acknowledgements a final save requires; a manual line is extra and an
-// unclaimed source line is missing until the reviewer decides each one.
+// Decisions, AcknowledgedMissing and AcknowledgedExtra are accepted for older
+// desktops but are advisory under D4; a stale value is ignored rather than
+// refused.
 type PurchaseOrderDraftLinkInput struct {
 	ID                  int64
 	ExpectedVersion     int64
@@ -178,6 +178,20 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	if source.DiscountPercent > 0 {
 		return PurchaseOrderDraftLinkReview{}, ErrPurchaseOrderLegacyHeaderDiscount
 	}
+	// A new link may not land on a closed or fully bought target: the draft
+	// could never be saved from that state. Drafts reserve no quantity, so
+	// only saved POs count toward the remaining quantity here.
+	availability, err := getQuotationAvailability(
+		ctx, pool, schema, org.ID, quotationID, revision)
+	if err != nil {
+		return PurchaseOrderDraftLinkReview{}, err
+	}
+	if availability.Closed {
+		return PurchaseOrderDraftLinkReview{}, ErrQuotationClosed
+	}
+	if availability.AllBought {
+		return PurchaseOrderDraftLinkReview{}, ErrQuotationFullyBought
+	}
 	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
 	if err != nil {
 		return PurchaseOrderDraftLinkReview{}, err
@@ -204,8 +218,9 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 // Everything the write depends on is read and checked inside one transaction:
 // the record's version and draft state, the no-live-source rule, the target's
 // existence and occupancy (with the unique index as the race backstop), the
-// currency, the line references, the explicit tax choice, and the full
-// difference review. The row's version moves forward through the same trigger
+// target's safety (not closed, not fully bought), the currency, the line
+// references, the explicit tax choice, and the advisory comparison review. The
+// row's version moves forward through the same trigger
 // every draft write uses, and no history row is written: this is not a
 // correction and not the admin repair.
 func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input PurchaseOrderDraftLinkInput) (PurchaseOrder, error) {
@@ -268,6 +283,20 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	}
 	if source.DiscountPercent > 0 {
 		return PurchaseOrder{}, ErrPurchaseOrderLegacyHeaderDiscount
+	}
+	// Safe link: a closed quotation or a fully bought target revision can never
+	// be saved, so a draft may not be linked into that trap. The draft's own
+	// allocations (none) do not count; only saved POs consume remaining qty.
+	availability, err := getQuotationAvailability(
+		ctx, tx, schema, org.ID, input.QuotationID, input.RevisionNumber)
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
+	if availability.Closed {
+		return PurchaseOrder{}, ErrQuotationClosed
+	}
+	if availability.AllBought {
+		return PurchaseOrder{}, ErrQuotationFullyBought
 	}
 	// Currency is structural: the two sides are only one money when they are
 	// the same currency. No conversion exists anywhere in this path.
