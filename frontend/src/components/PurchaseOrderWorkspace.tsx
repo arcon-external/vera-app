@@ -72,6 +72,8 @@ export interface PurchaseOrderWorkspacePageProps {
    * loads, because the archive is server-paged.
    */
   pageSize?: number;
+  /** rc4 (#725): the account chose a new rows-per-page for the PO lists. */
+  onPageSizeChange?: (pageSize: number) => void;
   /** Starts a new PO through the shared source selector. */
   onAdd: () => void;
   /** Whether the signed-in user may repair a saved record's source link. */
@@ -128,6 +130,7 @@ export function PurchaseOrderWorkspacePage({
   tab,
   blankDraft = null,
   pageSize,
+  onPageSizeChange,
   currencyOptions = [],
   onLinkQuotation,
   loadAvailability,
@@ -258,6 +261,7 @@ export function PurchaseOrderWorkspacePage({
             key="drafts"
             mode="drafts"
             pageSize={pageSize}
+            onPageSizeChange={onPageSizeChange}
             onAdd={onAdd}
             onOpen={onOpen}
             isAdmin={isAdmin}
@@ -273,6 +277,7 @@ export function PurchaseOrderWorkspacePage({
             key="archive"
             mode="archive"
             pageSize={pageSize}
+            onPageSizeChange={onPageSizeChange}
             onAdd={onAdd}
             onOpen={onOpen}
             isAdmin={isAdmin}

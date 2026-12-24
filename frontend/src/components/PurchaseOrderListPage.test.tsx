@@ -405,14 +405,17 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     const first = render({
       state: state({ rows: [row()], total: 31, totalPages: 3, page: 1 }),
     });
-    expect(first).toContain("31 purchase orders");
-    expect(first).toContain("page 1 of 3");
+    // rc4 (#725): the shared Pager replaced "N purchase orders · page X of Y".
+    expect(first).toContain("Showing 1–15 of 31 purchase orders");
+    expect(first).toContain('aria-current="page"');
+    expect(first).toContain('aria-label="Page 3"');
     expect(buttonTagFor(first, "Previous page")).toContain(" disabled=");
     expect(buttonTagFor(first, "Next page")).not.toContain(" disabled=");
 
     const last = render({
       state: state({ rows: [row()], total: 31, totalPages: 3, page: 3 }),
     });
+    expect(last).toContain("Showing 31–31 of 31 purchase orders");
     expect(buttonTagFor(last, "Previous page")).not.toContain(" disabled=");
     expect(buttonTagFor(last, "Next page")).toContain(" disabled=");
   });

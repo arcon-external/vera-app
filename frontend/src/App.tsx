@@ -3367,6 +3367,12 @@ function App() {
                 : purchaseOrderTab(preservedPOPage ?? "po")
             }
           pageSize={workspaceSettings.purchaseOrder.listPageSize}
+          onPageSizeChange={(listPageSize) =>
+            savePurchaseOrderSettings({
+              ...workspaceSettings.purchaseOrder,
+              listPageSize,
+            })
+          }
           blankDraft={blankPODraft}
           currencyOptions={currencyCatalogue ?? []}
           onLinkQuotation={() => {

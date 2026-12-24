@@ -26,6 +26,7 @@ import {
   type POListStateFilter,
 } from "../poList";
 import { DeletionDialog } from "./DeletionDialog";
+import { Pager } from "./Pager";
 import { Select } from "./Select";
 import { Badge, Button, Card, fieldClass } from "./ui";
 import {
@@ -68,6 +69,11 @@ export interface PurchaseOrderListPageProps {
    * evidence, so a deleted draft stays silent.
    */
   onDeleted?: () => void;
+  /**
+   * rc4 (#725): the account chose a new rows-per-page. The list returns to
+   * page 1 itself; the caller persists the choice as the workspace preference.
+   */
+  onPageSizeChange?: (pageSize: number) => void;
 }
 
 export interface PurchaseOrderListViewProps {
@@ -85,7 +91,11 @@ export interface PurchaseOrderListViewProps {
   mode?: POListMode;
   /** Present only for an admin; absent renders no ⋯ menu column at all. */
   onDelete?: (row: POListRowDTO) => void;
+  /** Called after a rows-per-page change, to remember the choice. */
+  onPageSizeChange?: (pageSize: number) => void;
 }
+
+const PO_NOUN = { one: "purchase order", other: "purchase orders" };
 
 const STATE_OPTIONS = [
   { value: "", label: "All states" },
@@ -202,6 +212,7 @@ export function PurchaseOrderListView({
   onRetry,
   mode,
   onDelete,
+  onPageSizeChange,
 }: PurchaseOrderListViewProps) {
   const pinnedState = mode === undefined ? null : modeState(mode);
   const filterCount =
@@ -650,25 +661,31 @@ export function PurchaseOrderListView({
             >
               <table className="w-full table-fixed text-left text-body">
                 <caption className="sr-only">Purchase orders</caption>
+                <colgroup>
+                  <col className="w-[18%]" />
+                  <col className="w-[19%]" />
+                  <col />
+                  <col className="w-[14%]" />
+                  <col className="w-28" />
+                  <col className="w-24" />
+                  <col className="w-24" />
+                  {showAdmin ? <col className="w-14" /> : null}
+                </colgroup>
                 <thead>
                   <tr className="h-10 border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
-                    <th className="w-[22%] px-5 py-3 font-medium">
-                      Customer PO
+                    <th className="px-5 py-3 font-medium">Customer PO</th>
+                    <th className="px-4 py-3 font-medium">Quotation</th>
+                    <th className="px-4 py-3 font-medium">Customer</th>
+                    <th className="px-4 py-3 font-medium">Category</th>
+                    <th className="px-4 py-3 text-right font-medium">
+                      Received
                     </th>
-                    <th className="w-[23%] px-4 py-3 font-medium">
-                      Quotation
-                    </th>
-                    <th className="w-[17%] px-4 py-3 font-medium">Customer</th>
-                    <th className="w-[17%] px-4 py-3 font-medium">
-                      Category
-                    </th>
-                    <th className="w-[12%] px-4 py-3 font-medium">Received</th>
-                    <th className="w-[8%] px-4 py-3 font-medium">State</th>
-                    <th className="w-20 px-4 py-3">
+                    <th className="px-4 py-3 font-medium">State</th>
+                    <th className="px-4 py-3">
                       <span className="sr-only">Open</span>
                     </th>
                     {showAdmin ? (
-                      <th className="w-12 py-3 pl-0 pr-4">
+                      <th className="py-3 pl-0 pr-4">
                         <span className="sr-only">More actions</span>
                       </th>
                     ) : null}
@@ -707,7 +724,10 @@ export function PurchaseOrderListView({
                           {row.SourceMissing ? <SourceMissingBadge /> : null}
                         </td>
                         <td className="px-4 py-3 align-middle text-body text-ink-700">
-                          <span className="block max-w-full truncate">
+                          <span
+                            className="block max-w-full truncate"
+                            title={customerCellLabel(row)}
+                          >
                             {customerCellLabel(row)}
                           </span>
                         </td>
@@ -728,7 +748,7 @@ export function PurchaseOrderListView({
                             )}
                           </span>
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3 align-middle text-body text-ink-700">
+                        <td className="tnum whitespace-nowrap px-4 py-3 text-right align-middle text-body text-ink-700">
                           {formatReceivedDate(row.ReceivedDate)}
                         </td>
                         <td className="px-4 py-3 align-middle">
@@ -738,7 +758,7 @@ export function PurchaseOrderListView({
                             {row.State === "draft" ? "Draft" : "Saved"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-4 py-3 text-right align-middle">
                           <Button
                             size="xs"
                             className="h-8 w-16 px-0"
@@ -859,34 +879,20 @@ export function PurchaseOrderListView({
         )}
       </Card>
 
-      {state.rows.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-caption text-ink-500">
-            {state.total} purchase{" "}
-            {state.total === 1 ? "order" : "orders"} · page {state.page} of{" "}
-            {state.totalPages}
-          </p>
-          <div className="flex items-center gap-2 [&_button]:max-lg:min-h-11">
-            <Button
-              aria-label="Previous page"
-              disabled={state.loading || state.page <= 1}
-              onClick={() =>
-                dispatch({ type: "pageChanged", page: state.page - 1 })
-              }
-            >
-              Previous
-            </Button>
-            <Button
-              aria-label="Next page"
-              disabled={state.loading || state.page >= state.totalPages}
-              onClick={() =>
-                dispatch({ type: "pageChanged", page: state.page + 1 })
-              }
-            >
-              Next
-            </Button>
-          </div>
-        </div>
+      {state.total > 0 || state.rows.length > 0 ? (
+        <Pager
+          ariaLabel="Purchase order pages"
+          noun={PO_NOUN}
+          page={state.page}
+          pageSize={state.pageSize}
+          total={state.total}
+          busy={state.loading}
+          onPageChange={(page) => dispatch({ type: "pageChanged", page })}
+          onPageSizeChange={(size) => {
+            dispatch({ type: "pageSizeChanged", pageSize: size });
+            onPageSizeChange?.(size);
+          }}
+        />
       ) : null}
     </section>
   );
@@ -899,6 +905,7 @@ export function PurchaseOrderListPage({
   mode,
   pageSize,
   onDeleted,
+  onPageSizeChange,
 }: PurchaseOrderListPageProps) {
   const [state, dispatch] = useReducer(poListReducer, undefined, () =>
     mode === undefined
@@ -972,6 +979,7 @@ export function PurchaseOrderListPage({
         onOpen={onOpen}
         onAdd={onAdd}
         mode={mode}
+        onPageSizeChange={onPageSizeChange}
         onRetry={() => setReload((current) => current + 1)}
         onDelete={
           isAdmin
