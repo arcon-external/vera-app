@@ -29,6 +29,9 @@ import type {
   RefObject,
 } from "react";
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -45,6 +48,7 @@ import type {
 } from "../poReport";
 import {
   buildReportChart,
+  CHART_CATEGORY_ORDER,
   compactChartMoney,
   formatPercentTick,
   layoutReportChart,
@@ -91,9 +95,8 @@ export interface PurchaseOrderReportChartProps {
    */
   marginScopeLabel?: string;
   /**
-   * Issue #724: category lines to draw on first render. The chart's own chips
-   * remain the toggles; snapshots and embedded previews can start with a
-   * visible set instead of every line hidden.
+   * Issue #724: category lines to draw on first render. Omitted means every
+   * category line is drawn; the chart's own chips remain the toggles.
    */
   initialVisibleCategories?: readonly string[];
 }
@@ -112,6 +115,8 @@ const SERIES = {
   bandEdge: "#7fbfbc",
   projection: "#2f6fb0",
   paper: "#ffffff",
+  title: "#3d3c37",
+  projectedRegion: "#f2f7f6",
 } as const;
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -146,14 +151,30 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
+/**
+ * The width the chart lays out at before it can measure its container: the
+ * server-rendered/static markup and the first client render. The app never
+ * sets it; the UI snapshot harness provides the real container width for
+ * each viewport, because a static page cannot run the measurement.
+ */
+export const ReportChartInitialWidthContext = createContext(960);
+
 function useMeasuredWidth(): {
   width: number;
   surfaceRef: RefObject<HTMLDivElement | null>;
+  attachSurface: (node: HTMLDivElement | null) => void;
 } {
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(960);
-  useIsomorphicLayoutEffect(() => {
-    const node = surfaceRef.current;
+  const initialWidth = useContext(ReportChartInitialWidthContext);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
+  const [width, setWidth] = useState(initialWidth);
+  // A callback ref, not a mount-only effect: the surface can appear after the
+  // first render (an unknown currency resolving, a tab becoming visible), and
+  // it must be measured and observed whenever it does.
+  const attachSurface = useCallback((node: HTMLDivElement | null) => {
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    surfaceRef.current = node;
     if (node === null) return;
     const measure = () => {
       const next = Math.round(
@@ -165,9 +186,10 @@ function useMeasuredWidth(): {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return () => observer.disconnect();
+    observerRef.current = observer;
   }, []);
-  return { width, surfaceRef };
+  useEffect(() => () => observerRef.current?.disconnect(), []);
+  return { width, surfaceRef, attachSurface };
 }
 
 function bucketTitle(bucket: string): string {
@@ -194,6 +216,24 @@ function nearestBucket(layout: ReportChartLayout, contentX: number): number | nu
     0,
     Math.min(layout.centers.length - 1, Math.round(relative))
   );
+}
+
+// A label beside the projected divider reads to its right, unless that would
+// run off the drawing; then it ends just left of the divider instead.
+function dividerLabelFits(layout: ReportChartLayout, text: string): boolean {
+  return (layout.dividerX ?? 0) + 6 + text.length * 6.4 <= layout.width - 2;
+}
+
+function dividerLabelX(layout: ReportChartLayout, text: string): number {
+  const x = layout.dividerX ?? 0;
+  return dividerLabelFits(layout, text) ? x + 6 : x - 6;
+}
+
+function dividerLabelAnchor(
+  layout: ReportChartLayout,
+  text: string
+): "start" | "end" {
+  return dividerLabelFits(layout, text) ? "start" : "end";
 }
 
 function clampArrowPath(
@@ -502,152 +542,155 @@ function categorySwatch(category: ReportChartCategory) {
   );
 }
 
+const LEGEND_ROW_LABEL =
+  "flex h-7 items-center text-micro font-medium uppercase tracking-[0.12em] text-ink-500";
+const LEGEND_ITEM =
+  "inline-flex h-7 items-center gap-1.5 whitespace-nowrap text-caption text-ink-600";
+
 function ChartLegend({
   model,
   marginLabel,
   onToggle,
   highlightedCategory,
   onHighlight,
+  forecast,
 }: {
   model: ReportChartModel;
   marginLabel: string;
   onToggle: (code: string) => void;
   highlightedCategory: string | null;
   onHighlight: (code: string | null) => void;
+  /** Embedded mode: the forecast status row, first in the same grid. */
+  forecast?: ReactNode;
 }) {
   const moneyItems = [
     { label: "Amount", color: SERIES.amount },
     { label: "Capital", color: SERIES.capital },
     { label: "Margin", color: SERIES.marginPositive },
   ];
+  const projected = model.projectedCount > 0 || model.hasRemainder;
+  // One grid: the row labels share a column and every item is one 28px row
+  // high, so "Money" and "Margin %" sit on the same line as their first item
+  // and the category toggles are exactly as tall as the static keys.
   return (
     <div
       role="group"
       aria-label="Chart legend"
-      className="mb-3 grid gap-2"
+      className="mb-4 grid grid-cols-1 items-start gap-x-3 gap-y-1 sm:grid-cols-[4.5rem_minmax(0,1fr)]"
     >
-      <div className="flex items-start gap-x-3 gap-y-2">
-        <span className="w-20 shrink-0 pt-1 text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
-          Money
-        </span>
+      {forecast !== undefined ? (
+        <>
+          <span className={LEGEND_ROW_LABEL}>Forecast</span>
+          <div className="flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-1">
+            {forecast}
+          </div>
+        </>
+      ) : null}
+      <span className={LEGEND_ROW_LABEL}>Money</span>
+      <ul
+        aria-label="Money key"
+        className="flex min-w-0 flex-wrap items-center gap-x-4"
+      >
+        {moneyItems.map((item) => (
+          <li key={item.label} className={LEGEND_ITEM}>
+            <LegendSwatch color={item.color} />
+            {item.label}
+          </li>
+        ))}
+        {model.hasNegativeMargin ? (
+          <li className={LEGEND_ITEM}>
+            <LegendSwatch color={SERIES.marginNegative} />
+            Negative margin
+          </li>
+        ) : null}
+        {model.hasUncosted ? (
+          <li className={LEGEND_ITEM}>
+            <LegendSwatch color={SERIES.amount} hatched />
+            Uncosted
+          </li>
+        ) : null}
+        {projected ? (
+          <li className={LEGEND_ITEM}>
+            <LegendSwatch color={SERIES.accent} hatched outlined />
+            Projected
+          </li>
+        ) : null}
+        {projected ? (
+          <li className={LEGEND_ITEM}>
+            <svg width="14" height="12" aria-hidden="true" className="shrink-0">
+              <line x1="7" y1="1" x2="7" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" strokeDasharray="3 2" />
+              <line x1="3" y1="1" x2="11" y2="1" stroke={SERIES.bandEdge} strokeWidth="1.2" />
+              <line x1="3" y1="11" x2="11" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" />
+            </svg>
+            Low-high range
+          </li>
+        ) : null}
+        {model.projectedCount > 0 ? (
+          <li className={LEGEND_ITEM}>
+            <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+              <line
+                x1="0"
+                y1="4"
+                x2="18"
+                y2="4"
+                stroke={SERIES.projection}
+                strokeWidth="2"
+                strokeDasharray="4 3"
+              />
+            </svg>
+            Projected (base)
+          </li>
+        ) : null}
+      </ul>
+
+      <span className={LEGEND_ROW_LABEL}>Margin %</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <ul
-          aria-label="Money key"
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2"
+          aria-label="Margin percentage key"
+          className="flex flex-wrap items-center gap-x-4"
         >
-          {moneyItems.map((item) => (
-            <li
-              key={item.label}
-              className="inline-flex items-center gap-1.5 text-caption text-ink-600"
-            >
-              <LegendSwatch color={item.color} />
-              {item.label}
-            </li>
-          ))}
-          {model.hasNegativeMargin ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-              <LegendSwatch color={SERIES.marginNegative} />
-              Negative margin
-            </li>
-          ) : null}
-          {model.hasUncosted ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-              <LegendSwatch color={SERIES.amount} hatched />
-              Uncosted
-            </li>
-          ) : null}
-          {model.projectedCount > 0 || model.hasRemainder ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-              <LegendSwatch color={SERIES.accent} hatched outlined />
-              Projected
-            </li>
-          ) : null}
-          {model.projectedCount > 0 || model.hasRemainder ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-              <span
-                aria-hidden="true"
-                className="relative inline-block h-3 w-3.5 shrink-0"
-              >
-                <svg width="14" height="12" aria-hidden="true">
-                  <line x1="7" y1="1" x2="7" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" strokeDasharray="3 2" />
-                  <line x1="3" y1="1" x2="11" y2="1" stroke={SERIES.bandEdge} strokeWidth="1.2" />
-                  <line x1="3" y1="11" x2="11" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" />
-                </svg>
-              </span>
-              Low-high range
-            </li>
-          ) : null}
-          {model.projectedCount > 0 ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-                <line
-                  x1="0"
-                  y1="4"
-                  x2="18"
-                  y2="4"
-                  stroke={SERIES.projection}
-                  strokeWidth="2"
-                  strokeDasharray="4 3"
-                />
-              </svg>
-              Projected (base)
-            </li>
-          ) : null}
-        </ul>
-      </div>
-      <div className="flex items-start gap-x-3 gap-y-2">
-        <span className="w-20 shrink-0 pt-1 text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
-          Margin %
-        </span>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
-          <ul
-            aria-label="Margin percentage key"
-            className="flex flex-wrap items-center gap-x-4 gap-y-2"
-          >
           {model.percentScale !== null ? (
-            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+            <li className={LEGEND_ITEM}>
               <span
                 aria-hidden="true"
-                className="inline-block h-0.5 w-5 shrink-0 rounded-full bg-ink-950"
+                className="inline-block h-[2.5px] w-[18px] shrink-0 rounded-full bg-ink-950"
               />
               {marginLabel}
             </li>
           ) : (
-            <li className="text-caption text-ink-500">
+            <li className={`${LEGEND_ITEM} text-ink-500`}>
               No margin % in this range
             </li>
           )}
           {model.hasPartial ? (
-            <li
-              data-chart-partial-key=""
-              className="inline-flex items-center gap-1.5 text-caption text-ink-600"
-            >
-              <svg width="20" height="12" aria-hidden="true" className="shrink-0">
+            <li data-chart-partial-key="" className={LEGEND_ITEM}>
+              <svg width="18" height="10" aria-hidden="true" className="shrink-0">
                 <line
                   x1="0"
-                  y1="6"
-                  x2="20"
-                  y2="6"
+                  y1="5"
+                  x2="18"
+                  y2="5"
                   stroke={SERIES.marginLine}
                   strokeWidth="1.5"
-                  strokeDasharray="4 3"
+                  strokeDasharray="3 2.5"
                 />
                 <circle
-                  cx="10"
-                  cy="6"
+                  cx="9"
+                  cy="5"
                   r="3"
                   fill={SERIES.paper}
                   stroke={SERIES.marginLine}
                   strokeWidth="1.5"
                 />
               </svg>
-              current period, partial
+              To date (partial)
             </li>
           ) : null}
         </ul>
         {model.categories.length > 0 ? (
           <ul
             aria-label="Category margin lines"
-            className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+            className="flex flex-wrap items-center gap-1.5"
           >
             {model.categories.map((category) => (
               <li key={category.code}>
@@ -656,29 +699,43 @@ function ChartLegend({
                   data-category-toggle={category.code}
                   aria-pressed={category.visible}
                   aria-label={`Show or hide the ${category.label} (${category.code}) category margin line`}
+                  title={`${category.label} (${category.code})`}
                   onClick={() => onToggle(category.code)}
                   onMouseEnter={() => onHighlight(category.code)}
                   onMouseLeave={() => onHighlight(null)}
                   onFocus={() => onHighlight(category.code)}
                   onBlur={() => onHighlight(null)}
-                  className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors ${
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
                     category.visible
-                      ? "border-accent-300 bg-accent-50 text-accent-800"
-                      : "border-rule bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900"
+                      ? "border-rule-strong bg-white text-ink-800"
+                      : "border-dashed border-rule bg-transparent text-ink-400 hover:text-ink-700"
                   } ${
                     highlightedCategory === category.code
-                      ? "ring-2 ring-accent-400/60"
+                      ? "border-ink-300"
                       : ""
                   }`}
                 >
-                  {categorySwatch(category)}
-                  {category.label} ({category.code})
+                  <span
+                    className={category.visible ? "" : "opacity-40"}
+                    aria-hidden="true"
+                  >
+                    {categorySwatch(category)}
+                  </span>
+                  <span className="font-semibold">{category.shortLabel}</span>
+                  {category.label !== category.shortLabel ? (
+                    <span
+                      className={`hidden sm:inline ${
+                        category.visible ? "text-ink-500" : "text-ink-400"
+                      }`}
+                    >
+                      {category.label}
+                    </span>
+                  ) : null}
                 </button>
               </li>
             ))}
           </ul>
         ) : null}
-        </div>
       </div>
     </div>
   );
@@ -691,7 +748,7 @@ export function PurchaseOrderReportChart({
   onPeriodChange,
   embedded = false,
   marginScopeLabel,
-  initialVisibleCategories = [],
+  initialVisibleCategories,
 }: PurchaseOrderReportChartProps) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -718,16 +775,26 @@ export function PurchaseOrderReportChart({
   }, []);
   const animate = mounted && !reducedMotion;
 
-  const { width: measuredWidth, surfaceRef } = useMeasuredWidth();
-  const [visibleCategories, setVisibleCategories] = useState<string[]>(() => [
-    ...initialVisibleCategories,
-  ]);
+  const { width: measuredWidth, surfaceRef, attachSurface } = useMeasuredWidth();
+  // Issue #724: every category line is drawn by default, so "which category
+  // is earning" is answered without a click. The state is the set staff hid,
+  // so a category that appears after a filter or data change is visible too.
+  const [hiddenCategories, setHiddenCategories] = useState<string[]>(() =>
+    initialVisibleCategories === undefined
+      ? []
+      : CHART_CATEGORY_ORDER.filter(
+          (code) => !initialVisibleCategories.includes(code)
+        )
+  );
   const [highlightedCategory, setHighlightedCategory] = useState<string | null>(
     null
   );
   const visibleKey = useMemo(
-    () => [...visibleCategories].sort().join(","),
-    [visibleCategories]
+    () =>
+      CHART_CATEGORY_ORDER.filter(
+        (code) => !hiddenCategories.includes(code)
+      ).join(","),
+    [hiddenCategories]
   );
   const visibleCodes = useMemo(
     () => (visibleKey === "" ? [] : visibleKey.split(",")),
@@ -743,7 +810,7 @@ export function PurchaseOrderReportChart({
   );
   const activeHighlight =
     highlightedCategory !== null &&
-    visibleCategories.includes(highlightedCategory)
+    visibleCodes.includes(highlightedCategory)
       ? highlightedCategory
       : null;
 
@@ -949,7 +1016,7 @@ export function PurchaseOrderReportChart({
   }, [activeIndex, surfaceRef]);
 
   const toggleCategory = (code: string) => {
-    setVisibleCategories((current) =>
+    setHiddenCategories((current) =>
       current.includes(code)
         ? current.filter((entry) => entry !== code)
         : [...current, code]
@@ -1100,6 +1167,9 @@ export function PurchaseOrderReportChart({
   }
 
   const current = report.currentProjection;
+  // Everything explanatory lives behind one "How to read this chart"
+  // disclosure; the surface keeps one summary line. Each note is conditional
+  // on the chart actually drawing what it explains.
   const notes: string[] = [];
   if (model.projectionNote !== null) notes.push(model.projectionNote);
   if (
@@ -1109,9 +1179,17 @@ export function PurchaseOrderReportChart({
   ) {
     notes.push(`Basis: ${basisLine(current.basis, current.mode)}.`);
   }
+  notes.push(
+    `Money columns use the left axis of the upper panel; ${resolvedMarginScopeLabel} uses the lower margin panel's own left axis on the same periods.`
+  );
+  if (model.hasUncosted) {
+    notes.push(
+      "The hatch inside an amount column is uncosted. It is part of the amount, not an extra segment above it."
+    );
+  }
   if (model.projectedCount > 0) {
     notes.push(
-      `Projected periods follow the dashed divider: hatched, outlined and estimated from the current-period sample. A dashed base line continues from the last actual period through each projected base amount. They are never included in actual totals; ${resolvedMarginScopeLabel} and category lines cover actual periods only.`
+      `Projected periods sit in the shaded area after the dashed divider: hatched, outlined and estimated from the current-period sample, with a dashed base line from the last actual period. They are never included in actual totals; ${resolvedMarginScopeLabel} and category lines cover actual periods only.`
     );
   }
   if (model.hasRemainder) {
@@ -1124,19 +1202,23 @@ export function PurchaseOrderReportChart({
       "Projected figures are estimates; the margin line shows actual periods only."
     );
   }
-  if (model.hasUncosted) {
-    notes.push(
-      "The hatched part of an amount column is uncosted. It is part of the amount, not an extra segment above it."
-    );
-  }
   if (model.hasPartial) {
     notes.push(
-      "A dot under the axis marks a partial or in-progress period. In the margin panel a partial or in-progress point is hollow with a dashed connector; the scale covers complete actual periods only, and any value outside the domain clamps to the edge with an outward arrow and its true value."
+      "A period marked “to date” is partial or in progress: its margin point is hollow with a dashed connector."
     );
   }
   if (model.percentScale === null) {
     notes.push(
       "No margin percentage is available in this range, so the margin panel is omitted."
+    );
+  } else {
+    notes.push(
+      "The margin scale covers complete actual periods only; a value outside it is pinned to the panel edge with an arrow and its true value."
+    );
+  }
+  if (model.categories.length > 0) {
+    notes.push(
+      "Each line is named with its latest value on the right. Hover or focus a category to highlight its line; select it to hide or show the line."
     );
   }
   if (model.categoryFootnote !== null) notes.push(model.categoryFootnote);
@@ -1208,6 +1290,22 @@ export function PurchaseOrderReportChart({
           activeBucket.remainder.base
         )}, high ${money(currency, activeBucket.remainder.high)}.`;
 
+  const scopeSentence =
+    resolvedMarginScopeLabel +
+    (model.percentScale === null
+      ? " is unavailable in this range."
+      : " is on the lower margin panel's left axis; the margin line shows actual periods only.");
+  const periodLink = (
+    <a
+      href="#report-period-table"
+      className="whitespace-nowrap text-small font-medium text-accent-700 underline decoration-accent-300 underline-offset-2 hover:text-accent-800"
+    >
+      {embedded
+        ? "Selected month: every exact value"
+        : "Period table: every exact value"}
+    </a>
+  );
+
   const content = (
     <>
       {embedded ? null : (
@@ -1224,44 +1322,37 @@ export function PurchaseOrderReportChart({
         </>
       )}
       <figure className="m-0">
-        <figcaption
-          id={captionId}
-          className={
-            embedded
-              ? "sr-only"
-              : "max-w-4xl text-small leading-relaxed text-ink-600"
-          }
-        >
-          <span className="block">{model.summary}</span>
-          <span className="block">
-            {resolvedMarginScopeLabel}
-            {model.percentScale === null
-              ? " is unavailable in this range."
-              : " is on the lower margin panel's left axis; the margin line shows actual periods only."}
-          </span>
-          {embedded ? null : (
-            <span className="mt-1 block text-caption text-ink-500">
-              Money columns use the upper left axis; {resolvedMarginScopeLabel}{" "}
-              uses the lower left axis on the same periods. The margin scale
-              covers complete actual periods only; partial periods are hollow
-              with dashed connectors, and values outside it clamp to the edge
-              with their true value.
-            </span>
-          )}
-        </figcaption>
+        {embedded ? (
+          <figcaption id={captionId} className="sr-only">
+            {model.summary} {scopeSentence}
+          </figcaption>
+        ) : (
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+            <figcaption id={captionId} className="min-w-0 text-small text-ink-700">
+              {model.summary}
+              <span className="sr-only"> {scopeSentence}</span>
+            </figcaption>
+            {periodLink}
+          </div>
+        )}
         <ChartLegend
           model={model}
           marginLabel={resolvedMarginScopeLabel}
           onToggle={toggleCategory}
           highlightedCategory={activeHighlight}
           onHighlight={setHighlightedCategory}
+          forecast={
+            embedded ? (
+              <>
+                <PurchaseOrderReportProjectionStatus report={report} hideLabel />
+                {periodLink}
+              </>
+            ) : undefined
+          }
         />
-        {embedded ? (
-          <PurchaseOrderReportProjectionStatus report={report} />
-        ) : null}
         <div className="relative">
           <div
-            ref={surfaceRef}
+            ref={attachSurface}
             data-chart-surface
             className="overflow-x-auto scroll-thin"
             style={{ touchAction: "pan-x pan-y" }}
@@ -1406,24 +1497,61 @@ export function PurchaseOrderReportChart({
                 </pattern>
               </defs>
 
+              {/*
+                Each panel has its own title row above its plot, aligned with
+                the card's left edge like the legend above. The projected
+                region is shaded once across both panels and named in the money
+                title row, so the label never sits on a bar or a line.
+              */}
+              {layout.projectedRegion !== null ? (
+                <g aria-hidden="true" data-chart-projected-region="">
+                  <rect
+                    x={layout.projectedRegion.x}
+                    y={layout.plot.y}
+                    width={layout.projectedRegion.width}
+                    height={layout.plot.height}
+                    fill={SERIES.projectedRegion}
+                  />
+                  <rect
+                    x={layout.projectedRegion.x}
+                    y={layout.marginPlot.y}
+                    width={layout.projectedRegion.width}
+                    height={layout.marginPlot.height}
+                    fill={SERIES.projectedRegion}
+                  />
+                  {model.percentScale !== null ? (
+                    <text
+                      data-chart-projected-margin-note=""
+                      x={dividerLabelX(layout, "Actual only")}
+                      textAnchor={dividerLabelAnchor(layout, "Actual only")}
+                      y={layout.marginPlot.y - 14}
+                      fontSize={10.5}
+                      fill={SERIES.axis}
+                    >
+                      Actual only
+                    </text>
+                  ) : null}
+                </g>
+              ) : null}
+
               <g aria-hidden="true" data-chart-panel-labels>
                 <text
                   data-chart-panel-label="money"
-                  x={layout.plot.x}
-                  y={layout.plot.y - 6}
-                  fontSize={10}
+                  x={0}
+                  y={layout.plot.y - 14}
+                  fontSize={11}
                   fontWeight={600}
-                  fill={SERIES.axis}
+                  fill={SERIES.title}
                 >
                   Money · {currency.code}
                 </text>
                 <text
                   data-chart-panel-label="margin"
-                  x={layout.marginPlot.x}
-                  y={layout.marginPlot.y - 7}
-                  fontSize={10}
+                  x={0}
+                  y={layout.marginPlot.y - 14}
+                  fontSize={11}
                   fontWeight={600}
-                  fill={SERIES.axis}
+                  fill={SERIES.title}
                 >
                   {resolvedMarginScopeLabel}
                 </text>
@@ -2012,8 +2140,9 @@ export function PurchaseOrderReportChart({
                             x2={label.leader.x2}
                             y2={label.leader.y2}
                             stroke={color}
-                            strokeWidth={0.8}
-                            strokeOpacity={0.75}
+                            strokeWidth={1}
+                            strokeOpacity={0.45}
+                            strokeDasharray="2 2"
                           />
                         ) : null}
                         <text
@@ -2021,12 +2150,9 @@ export function PurchaseOrderReportChart({
                           x={label.x}
                           y={label.y}
                           textAnchor={label.anchor}
-                          fontSize={10.5}
+                          fontSize={11}
                           fontWeight={600}
                           fill={color}
-                          stroke={SERIES.paper}
-                          strokeWidth={3}
-                          paintOrder="stroke"
                           className="tnum"
                         >
                           {label.text}
@@ -2071,7 +2197,7 @@ export function PurchaseOrderReportChart({
                     data-chart-divider
                     x1={layout.dividerX}
                     x2={layout.dividerX}
-                    y1={layout.plot.y}
+                    y1={layout.plot.y - 8}
                     y2={layout.marginPlot.y + layout.marginPlot.height}
                     stroke={SERIES.accent}
                     strokeOpacity={0.55}
@@ -2080,14 +2206,12 @@ export function PurchaseOrderReportChart({
                   />
                   <text
                     data-chart-divider-label
-                    x={layout.dividerX + 6}
-                    y={layout.plot.y + 12}
-                    fontSize={10.5}
+                    x={dividerLabelX(layout, "Projected")}
+                    textAnchor={dividerLabelAnchor(layout, "Projected")}
+                    y={layout.plot.y - 14}
+                    fontSize={11}
                     fontWeight={600}
                     fill={SERIES.accent}
-                    stroke={SERIES.paper}
-                    strokeWidth={3}
-                    paintOrder="stroke"
                   >
                     Projected
                   </text>
@@ -2099,27 +2223,33 @@ export function PurchaseOrderReportChart({
                   <text
                     key={label.index}
                     x={label.x}
-                    y={layout.marginPlot.y + layout.marginPlot.height + 16}
+                    y={layout.marginPlot.y + layout.marginPlot.height + 18}
                     textAnchor={label.anchor}
                     fontSize={10.5}
-                    fill={SERIES.axis}
+                    fontWeight={label.partial ? 600 : undefined}
+                    fill={label.projected ? SERIES.accent : SERIES.axis}
                     className="tnum"
                   >
                     {label.label}
                   </text>
                 ))}
-                {model.buckets.map((bucket, index) =>
-                  bucket.partial || bucket.inProgress ? (
-                    <circle
-                      key={`partial-${bucket.key}`}
-                      data-chart-partial={bucket.key}
-                      cx={layout.centers[index]}
-                      cy={layout.marginPlot.y + layout.marginPlot.height + 5}
-                      r={2}
-                      fill={SERIES.accent}
-                    />
-                  ) : null
-                )}
+              </g>
+              <g aria-hidden="true" data-chart-partial-marks>
+                {layout.xLabels
+                  .filter((label) => label.partial)
+                  .map((label) => (
+                    <text
+                      key={`partial-${label.index}`}
+                      data-chart-partial={model.buckets[label.index].key}
+                      x={label.x}
+                      y={layout.marginPlot.y + layout.marginPlot.height + 31}
+                      textAnchor={label.anchor}
+                      fontSize={9.5}
+                      fill={SERIES.axis}
+                    >
+                      to date
+                    </text>
+                  ))}
               </g>
             </svg>
           </div>
@@ -2138,59 +2268,28 @@ export function PurchaseOrderReportChart({
         <p className="sr-only" aria-live="polite">
           {announcement}
         </p>
-        <div className="mt-3">
-          <a
-            href="#report-period-table"
-            className="text-small font-medium text-accent-700 underline decoration-accent-300 underline-offset-2 hover:text-accent-800"
-          >
-            {embedded
-              ? "Selected month: every exact value"
-              : "Period table: every exact value"}
-          </a>
-        </div>
-        {embedded ? (
-          <details
-            data-report-chart-details=""
-            className="mt-3 border-t border-rule pt-3"
-          >
-            <summary className="w-fit cursor-pointer select-none py-1 text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
-              Method and chart details
-            </summary>
-            <div className="mt-2 grid gap-2">
-              <p className="max-w-4xl text-caption leading-relaxed text-ink-500">
-                Money columns use the left axis of the upper panel;{" "}
-                {resolvedMarginScopeLabel} uses the lower margin panel's own
-                left axis when available. The hatch inside an amount column is
-                uncosted; outlined and hatched periods after the dashed divider
-                are projected, and the dashed base line connects them from the
-                last actual period. A dot under the axis marks a partial or
-                in-progress period; in the margin panel a partial point is
-                hollow with a dashed connector, the scale covers complete actual
-                periods only, and out-of-range values clamp to the edge with an
-                arrow and their true value. The margin panel is omitted when no
-                margin percentage is available in this range.
-              </p>
-              {notes.length > 0 ? (
-                <ul className="grid gap-1 text-caption leading-relaxed text-ink-500">
-                  {notes.map((note) => (
-                    <li key={note}>{note}</li>
-                  ))}
-                </ul>
-              ) : null}
+        <details
+          data-report-chart-details=""
+          className="mt-3 border-t border-rule pt-2"
+        >
+          <summary className="w-fit cursor-pointer select-none py-1 text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
+            How to read this chart
+          </summary>
+          <div className="mt-2 grid gap-3">
+            <ul className="grid max-w-4xl list-disc gap-1 pl-4 text-caption leading-relaxed text-ink-600 marker:text-ink-300">
+              {notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+            {embedded ? (
               <PurchaseOrderReportProjectionSummary
                 report={report}
                 currency={currency}
                 plain
               />
-            </div>
-          </details>
-        ) : notes.length > 0 ? (
-          <ul className="mt-2 grid gap-1 text-caption leading-relaxed text-ink-500">
-            {notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
-        ) : null}
+            ) : null}
+          </div>
+        </details>
       </figure>
       {embedded ? null : (
         <PurchaseOrderReportProjectionSummary

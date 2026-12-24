@@ -14,6 +14,10 @@ import {
 } from "./poReportFixtures";
 import {
   buildReportChart,
+  categoryShortName,
+  CHART_LABEL_MIN_GAP,
+  CHART_PAD_RIGHT,
+  CHART_PANEL_GAP,
   chartPeriodLabel,
   compactChartMoney,
   formatPercentTick,
@@ -850,10 +854,15 @@ describe("two-panel margin chart (issue #724)", () => {
 
     expect(layout.marginPlot.x).toBe(layout.plot.x);
     expect(layout.marginPlot.width).toBe(layout.plot.width);
+    // The gap holds the margin panel's own title row (issue #724 review).
     expect(layout.marginPlot.y - (layout.plot.y + layout.plot.height)).toBeCloseTo(
-      20,
+      CHART_PANEL_GAP,
       6
     );
+    expect(CHART_PANEL_GAP).toBeGreaterThanOrEqual(40);
+    // The chart fills the measured width: no fixed drawing inside a wide card.
+    expect(layout.width).toBe(960);
+    expect(layoutReportChart(model, 1454).width).toBe(1454);
     expect(layout.plot.height).toBeGreaterThanOrEqual(250);
     expect(layout.marginPlot.height).toBeGreaterThanOrEqual(160);
     expect(layout.height).toBeGreaterThanOrEqual(
@@ -971,17 +980,41 @@ describe("two-panel margin chart (issue #724)", () => {
     expect(last.y).toBeCloseTo(layout.marginPlot.y, 6);
     expect(line.dashedPath).not.toBeNull();
     expect(line.path).not.toBeNull();
+    // The latest point is named once, in the right gutter, with its true
+    // value; it is not labelled a second time beside its arrow.
+    const end = layout.labels.find((label) => label.code === "FM");
+    expect(end?.text).toBe("FM 250%");
+    expect(end?.x).toBeGreaterThan(layout.plot.x + layout.plot.width);
     expect(
-      layout.clampedLabels.some(
-        (label) => label.key === "FM" && label.text === "250%"
-      )
-    ).toBe(true);
+      layout.clampedLabels.some((label) => label.key === "FM" && label.index === 10)
+    ).toBe(false);
   });
 
-  it("de-overlaps end labels at the last complete period with leader lines", () => {
+  it("labels a clamped earlier point beside its arrow, inside the plot", () => {
     const report = purchaseOrderReportYearFixture();
-    // All four categories sit on the same 25% point at the last complete
-    // month (October), so their labels must separate vertically.
+    // A range that starts mid-month: the first period is partial, so it is
+    // outside the complete-period domain and clamps without being the latest
+    // point (which the gutter names).
+    report.periods[0] = { ...report.periods[0], partial: true, marginBps: 25_000 };
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const label = layout.clampedLabels.find(
+      (entry) => entry.key === "overall" && entry.index === 0
+    );
+    expect(label?.text).toBe("250%");
+    expect(label?.direction).toBe("high");
+    expect(label?.anchor).toBe("start");
+    expect(label!.x).toBeGreaterThan(layout.centers[0]);
+    expect(label!.x + label!.text.length * 6.4).toBeLessThanOrEqual(
+      layout.dividerX!
+    );
+    expect(label!.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
+  });
+
+  it("names every line once in a right gutter, de-overlapped, never over data", () => {
+    const report = purchaseOrderReportYearFixture();
+    // All four categories end on the same 25% point at the latest month
+    // (November), so their labels must separate vertically.
     withCategorySeries(report, {
       FM: report.periods.map(() => 2_500),
       FAB: report.periods.map(() => 2_500),
@@ -1002,21 +1035,93 @@ describe("two-panel margin chart (issue #724)", () => {
       "OTHERS",
       "SUPPLY_GEN",
     ]);
+    const plotRight = layout.plot.x + layout.plot.width;
     for (const label of labels) {
-      expect(label.index).toBe(9);
-      expect(label.text).toMatch(new RegExp(`^${label.code} 25%$`));
+      expect(label.index).toBe(10);
+      expect(label.text).toMatch(
+        new RegExp(`^${categoryShortName(label.code!)} 25%$`)
+      );
+      // In the gutter: right of every bucket, the divider and the projected
+      // region, and inside the drawing.
+      expect(label.anchor).toBe("start");
+      expect(label.x).toBeGreaterThan(plotRight);
+      expect(label.x + label.text.length * 6.4).toBeLessThanOrEqual(layout.width);
       expect(label.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
       expect(label.y).toBeLessThanOrEqual(
-        layout.marginPlot.y + layout.marginPlot.height
+        layout.marginPlot.y + layout.marginPlot.height + 4
       );
-      expect(label.x).toBeGreaterThanOrEqual(0);
-      expect(label.x).toBeLessThanOrEqual(layout.width);
+      expect(label.leader).not.toBeNull();
+      expect(label.leader!.x2).toBeLessThan(label.x);
     }
-    const ys = labels.map((label) => label.y).sort((a, b) => a - b);
+    expect(labels.find((label) => label.code === "SUPPLY_GEN")?.text).toBe(
+      "Supply 25%"
+    );
+    const ys = layout.labels.map((label) => label.y).sort((a, b) => a - b);
     for (let index = 1; index < ys.length; index += 1) {
-      expect(ys[index] - ys[index - 1]).toBeGreaterThanOrEqual(12 - 1e-6);
+      expect(ys[index] - ys[index - 1]).toBeGreaterThanOrEqual(
+        CHART_LABEL_MIN_GAP - 1e-6
+      );
     }
-    expect(labels.filter((label) => label.leader !== null).length).toBeGreaterThan(0);
+  });
+
+  it("drops the label gutter on a narrow card rather than squeezing the plot", () => {
+    const report = purchaseOrderReportYearFixture();
+    withCategorySeries(report, {
+      FM: report.periods.map(() => 2_500),
+    });
+    const model = buildReportChart(report, ["FM"]);
+    const narrow = layoutReportChart(model, 278);
+    expect(narrow.width).toBe(278);
+    expect(narrow.labels).toHaveLength(0);
+    expect(narrow.plot.x + narrow.plot.width).toBe(278 - CHART_PAD_RIGHT);
+    const wide = layoutReportChart(model, 1174);
+    expect(wide.labels.length).toBeGreaterThan(0);
+    expect(wide.plot.width).toBeGreaterThan(1174 * 0.6);
+  });
+
+  it("never lets two period labels overlap, at 360 or on the desktop", () => {
+    const model = buildReportChart(purchaseOrderReportYearFixture(), []);
+    for (const width of [278, 1174, 1454]) {
+      const layout = layoutReportChart(model, width);
+      const extents = layout.xLabels.map((label) => {
+        const textWidth = label.label.length * 6.2;
+        const left =
+          label.anchor === "start"
+            ? label.x
+            : label.anchor === "end"
+              ? label.x - textWidth
+              : label.x - textWidth / 2;
+        return { left, right: left + textWidth };
+      });
+      for (let index = 1; index < extents.length; index += 1) {
+        expect(extents[index].left).toBeGreaterThanOrEqual(
+          extents[index - 1].right + 4
+        );
+      }
+      expect(extents[0].left).toBeGreaterThanOrEqual(0);
+      expect(extents.at(-1)!.right).toBeLessThanOrEqual(layout.width);
+    }
+  });
+
+  it("shades the projected region across both panels from the divider", () => {
+    const model = buildReportChart(purchaseOrderReportYearFixture(), []);
+    const layout = layoutReportChart(model, 1174);
+    expect(layout.dividerX).not.toBeNull();
+    expect(layout.projectedRegion).toEqual({
+      x: layout.dividerX,
+      width: layout.plot.x + layout.plot.width - layout.dividerX!,
+    });
+    expect(layout.xLabels.find((label) => label.index === 11)?.projected).toBe(
+      true
+    );
+    expect(layout.xLabels.find((label) => label.index === 10)?.partial).toBe(
+      true
+    );
+    const historical = layoutReportChart(
+      buildReportChart(purchaseOrderReportFixture(), []),
+      1174
+    );
+    expect(historical.projectedRegion).toBeNull();
   });
 
   it("de-overlaps the overall label with category labels when the last period is complete", () => {

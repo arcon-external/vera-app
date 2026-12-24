@@ -401,7 +401,7 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
     expect(details?.querySelector("summary")?.textContent).toContain(
-      "Method and chart details"
+      "How to read this chart"
     );
 
     const shown = visibleText(page);

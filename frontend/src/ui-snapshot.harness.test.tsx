@@ -41,7 +41,10 @@ import { DocumentHomePage } from "./components/DocumentHomePage";
 import { AppShell } from "./components/AppShell";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
-import { PurchaseOrderReportChart } from "./components/PurchaseOrderReportChart";
+import {
+  PurchaseOrderReportChart,
+  ReportChartInitialWidthContext,
+} from "./components/PurchaseOrderReportChart";
 import { PurchaseOrderFulfillmentCardView } from "./components/PurchaseOrderFulfillmentCard";
 import { PurchaseOrderSourceCard } from "./components/PurchaseOrderSourceCard";
 import type { POComparison } from "./poFinalize";
@@ -200,6 +203,31 @@ interface SnapshotCase {
    * changes the screenshot's viewport position only, never the rendered page.
    */
   cropToHeading?: string;
+  /**
+   * Issue #724: the Reports chart measures its container in the browser, which
+   * a static page cannot do. A case that sets this is also written once per
+   * viewport (`<name>-w360.html`, `-w1280.html`, `-w1600.html`) with the chart
+   * laid out at the card's real content width for that viewport; the plain
+   * `<name>.html` uses the 1280 width.
+   */
+  chartViewports?: boolean;
+}
+
+// The page shell below is `max-w-[1560px] px-5 lg:px-8`, and the chart sits in
+// a Card with `p-5` and a 1px border on each side. This is the width the
+// chart's surface measures in the browser at a given viewport.
+const CHART_SNAPSHOT_VIEWPORTS = [360, 1280, 1600] as const;
+function chartSurfaceWidth(viewport: number): number {
+  const shellPadding = viewport >= 1024 ? 64 : 40;
+  return Math.min(viewport, 1560) - shellPadding - 2 * 20 - 2;
+}
+
+function withChartWidth(element: ReactElement, viewport: number): ReactElement {
+  return (
+    <ReportChartInitialWidthContext.Provider value={chartSurfaceWidth(viewport)}>
+      {element}
+    </ReportChartInitialWidthContext.Provider>
+  );
 }
 
 // The PO source selector fixture (issue #467): two available Quotations and
@@ -1638,10 +1666,9 @@ function monthReportView(
 // to a string and screenshots at 360 and 1280 only (there is no 390 viewport).
 //
 // What the static render cannot show: the chart's measured container width is a
-// client effect. The SSR fallback is 960px, so the 360 screenshot shows the
-// scroll container and the first columns rather than the measured 360 layout;
-// the real browser measures and reflows. The 1280 read is the desktop chart.
-// Hover, keyboard and entry motion remain hand-driven/DOM-tested.
+// client effect, so chart cases set `chartViewports` and are written once per
+// viewport with the card's real content width (chartSurfaceWidth). Hover,
+// keyboard and entry motion remain hand-driven/DOM-tested.
 const REPORT_CATALOGUE: CurrencyInfo[] = [
   {
     code: "IDR",
@@ -2712,8 +2739,10 @@ const CASES: SnapshotCase[] = [
     //
     // What this case cannot show: loading, error and empty states (covered by
     // the DOM suite), filter interactions, and the chart's measured width and
-    // motion (covered by the DOM suite; the static chart uses its 960 fallback).
+    // motion (covered by the DOM suite; chartViewports lays the static chart
+    // out at each viewport's real card width).
     name: "Reports",
+    chartViewports: true,
     element: (
       <PurchaseOrderReportsView
         filters={{
@@ -3173,6 +3202,7 @@ const CASES: SnapshotCase[] = [
     // Performance heading so the grouped money columns, zero baseline, margin %
     // line, compact legend and one forecast status are legible.
     name: "ReportsChartActual",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportFixture()),
   },
@@ -3181,6 +3211,7 @@ const CASES: SnapshotCase[] = [
     // is not the current month or year, so it draws actuals only and the
     // compact forecast status states the no-ghost reason.
     name: "ReportsChartForecastNegative",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: <SharedReportChartView />,
   },
@@ -3189,6 +3220,7 @@ const CASES: SnapshotCase[] = [
     // states "Current month to date", keeps one period toggle and draws the
     // daily ghost view; the independent month browser sits below it.
     name: "ReportsCurrentMonth",
+    chartViewports: true,
     element: reportChartView(
       purchaseOrderReportMonthFixture(),
       "month",
@@ -3200,6 +3232,7 @@ const CASES: SnapshotCase[] = [
     // states "Current year to date" and the chart shows November's remainder
     // stack plus the December ghost month.
     name: "ReportsCurrentYear",
+    chartViewports: true,
     element: reportChartView(
       purchaseOrderReportYearFixture(),
       "year",
@@ -3212,6 +3245,7 @@ const CASES: SnapshotCase[] = [
     // compact forecast status is visible and the full basis/range prose is in
     // the closed Details region.
     name: "ReportsChartCurrentMonth",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(
       purchaseOrderReportMonthFixture(),
@@ -3224,6 +3258,7 @@ const CASES: SnapshotCase[] = [
     // stacked projected remainder; December is the one ghost month. Both are
     // visibly outside the actual totals.
     name: "ReportsChartCurrentYear",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(
       purchaseOrderReportYearFixture(),
@@ -3232,19 +3267,31 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #724 review reproduction: all-categories year view with four
-    // category lines visible, end labels de-overlapped at the last complete
-    // month (October), and the partial current month (November) at 200%
-    // clamped to the top edge of the margin panel with an outward arrow.
+    // Issue #724 review reproduction, on the real Reports page: the
+    // all-categories year view draws every category line by default, names
+    // each line at its latest value in the right gutter, and clamps the partial
+    // current month (November, 200%) to the top edge of the margin panel.
     name: "ReportsChartCategoryLines",
+    chartViewports: true,
     cropToHeading: "Performance",
+    element: reportChartView(
+      categoryLinesReport(),
+      "year",
+      REPORT_YEAR_PAGE_READOUT
+    ),
+  },
+  {
+    // The standalone chart card (heading, period toggle, projection card) on
+    // the same review data. Nothing in the app renders it today, but it is the
+    // component's default mode and the reviewer read it.
+    name: "ReportsChartCategoryLinesStandalone",
+    chartViewports: true,
     element: (
       <PurchaseOrderReportChart
         report={categoryLinesReport()}
         currency={REPORT_CATALOGUE[0]}
         period="year"
         onPeriodChange={() => undefined}
-        initialVisibleCategories={["FM", "FAB", "SUPPLY_GEN", "OTHERS"]}
       />
     ),
   },
@@ -3253,6 +3300,7 @@ const CASES: SnapshotCase[] = [
     // keep a finite compact domain at this magnitude, and the negative margin
     // space must remain below zero.
     name: "ReportsChartMaxRange",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportMaxFixture()),
   },
@@ -5087,7 +5135,11 @@ const OUT_DIR = process.env.UI_SNAPSHOT_DIR ?? "/tmp/opencode/ui-snap";
 describe.skipIf(!ENABLED)("UI snapshot harness", () => {
   for (const snapshotCase of CASES) {
     it(`writes ${snapshotCase.name}.html`, () => {
-      const markup = renderToString(snapshotCase.element);
+      const markup = renderToString(
+        snapshotCase.chartViewports === true
+          ? withChartWidth(snapshotCase.element, 1280)
+          : snapshotCase.element
+      );
       const page = buildPage(
         snapshotCase.name,
         markup,
@@ -5104,6 +5156,21 @@ describe.skipIf(!ENABLED)("UI snapshot harness", () => {
       expect(page).toContain("@font-face");
       expect(page).toContain("data:font/ttf;base64,");
       expect(page.length).toBeGreaterThan(100_000);
+
+      if (snapshotCase.chartViewports === true) {
+        for (const viewport of CHART_SNAPSHOT_VIEWPORTS) {
+          const sized = buildPage(
+            `${snapshotCase.name}-w${viewport}`,
+            renderToString(withChartWidth(snapshotCase.element, viewport)),
+            snapshotCase.cropToHeading
+          );
+          writeFileSync(
+            path.join(OUT_DIR, `${snapshotCase.name}-w${viewport}.html`),
+            sized,
+            "utf8"
+          );
+        }
+      }
     });
   }
 });

@@ -13,7 +13,7 @@
 // enter an actual period, total or margin line.
 
 import type { CurrencyInfo } from "./format";
-import { formatReportCount, formatReportBps, projectionReasonLabel } from "./poReportPage";
+import { formatReportCount, projectionReasonLabel } from "./poReportPage";
 import type {
   PurchaseOrderReportCurrentProjectionRemainder,
   PurchaseOrderReportData,
@@ -33,12 +33,14 @@ export const CHART_TARGET_MONEY_TICKS = 5;
 export const CHART_TARGET_PERCENT_TICKS = 4;
 
 // Two stacked panels share one period axis: the money columns above and a
-// dedicated margin percentage panel below, in the same SVG.
-export const CHART_PLOT_TOP = 18;
-export const CHART_PLOT_BOTTOM = 48;
-export const CHART_MONEY_HEIGHT = 260;
-export const CHART_PANEL_GAP = 20;
-export const CHART_MARGIN_HEIGHT = 170;
+// dedicated margin percentage panel below, in the same SVG. Each panel has its
+// own title row above its plot (CHART_PLOT_TOP for money, inside
+// CHART_PANEL_GAP for margin), so a title never sits on an axis line or tick.
+export const CHART_PLOT_TOP = 32;
+export const CHART_PLOT_BOTTOM = 40;
+export const CHART_MONEY_HEIGHT = 250;
+export const CHART_PANEL_GAP = 48;
+export const CHART_MARGIN_HEIGHT = 180;
 export const CHART_HEIGHT =
   CHART_PLOT_TOP +
   CHART_MONEY_HEIGHT +
@@ -46,10 +48,21 @@ export const CHART_HEIGHT =
   CHART_MARGIN_HEIGHT +
   CHART_PLOT_BOTTOM;
 export const CHART_GUTTER_LEFT = 62;
-// A small right pad; the old right percentage-axis gutter is gone.
+/** The right pad when no end-of-line label gutter is drawn. */
 export const CHART_PAD_RIGHT = 16;
 export const CHART_MIN_GROUP_WIDTH = 12;
-export const CHART_LABEL_MIN_GAP = 12;
+/** Minimum vertical distance between two end-of-line labels. */
+export const CHART_LABEL_MIN_GAP = 14;
+/** Space between the plot's right edge and the end-of-line labels. */
+export const CHART_LABEL_GUTTER_GAP = 12;
+/** Approximate advance of one 11px semibold label character. */
+const LABEL_CHAR_WIDTH = 6.4;
+/**
+ * The label gutter is drawn only while the plot keeps at least this share of
+ * the chart width; a narrower card keeps the plot and drops the end labels
+ * (the chips, tooltip and table still name every value).
+ */
+const LABEL_GUTTER_MIN_PLOT_SHARE = 0.6;
 
 const MONTHS = [
   "Jan",
@@ -89,6 +102,21 @@ const CATEGORY_STYLE: Record<
   UNASSIGNED: { color: "#868E96", dash: "1 4" },
 };
 
+// The short name an end-of-line label and a chip lead with. Codes that are
+// already short stay codes; SUPPLY_GEN and the words read as words.
+const CATEGORY_SHORT: Record<string, string> = {
+  FM: "FM",
+  FAB: "FAB",
+  SUPPLY_GEN: "Supply",
+  OTHERS: "Others",
+  UNASSIGNED: "Unassigned",
+};
+
+/** A category's short chart name: "FM", "Supply", "Others". */
+export function categoryShortName(code: string): string {
+  return CATEGORY_SHORT[code] ?? code;
+}
+
 const CURRENCY_UNITS = [
   { divisor: 1e18, suffix: "E" },
   { divisor: 1e15, suffix: "P" },
@@ -127,6 +155,8 @@ export interface ReportChartBucket {
 
 export interface ReportChartCategory {
   code: string;
+  /** The short name end labels and chips lead with. */
+  shortLabel: string;
   label: string;
   color: string;
   dash: string;
@@ -190,6 +220,7 @@ export interface ReportChartXLabel {
   x: number;
   anchor: "start" | "middle" | "end";
   partial: boolean;
+  projected: boolean;
 }
 
 /** One point on a margin percentage line, in the lower panel. */
@@ -265,6 +296,8 @@ export interface ReportChartLayout {
   percentTicks: Array<{ value: number; y: number }>;
   xLabels: ReportChartXLabel[];
   dividerX: number | null;
+  /** The projected periods' span, shaded in both panels; null without one. */
+  projectedRegion: { x: number; width: number } | null;
   /** One low-high amount window per projected bucket, at the amount column. */
   bandWhiskers: Array<{ x: number; lowY: number; highY: number }>;
   /**
@@ -277,7 +310,7 @@ export interface ReportChartLayout {
   marginDashedPath: string | null;
   marginPoints: ReportChartMarginPoint[];
   categoryLines: ReportChartMarginSeries[];
-  /** End labels at the last complete period plus the overall latest label. */
+  /** End-of-line labels in the right gutter, one per visible line. */
   labels: ReportChartEndLabel[];
   /** Compact true-value labels for clamped points. */
   clampedLabels: ReportChartClampedLabel[];
@@ -666,6 +699,7 @@ function categoryModel(
     const style = CATEGORY_STYLE[code] ?? { color: "#64748B", dash: "2 2" };
     return {
       code,
+      shortLabel: categoryShortName(code),
       label: categoryRowLabel(report, code),
       color: style.color,
       dash: style.dash,
@@ -877,13 +911,11 @@ export function buildReportChart(
       `${projected.length} projected ${bucketWord(
         projected.length,
         bucket
-      )} ${projected.length === 1 ? "follows" : "follow"} the dashed divider and are never included in actual totals.`
+      )} after the divider.`
     );
   }
   if (hasRemainder) {
-    summaryParts.push(
-      "The current month's projected remainder is stacked on its actual bar and is never included in actual totals."
-    );
+    summaryParts.push("This month's remainder is projected.");
   }
 
   return {
@@ -965,6 +997,26 @@ function linePath(
     previous = point.index;
   }
   return path.trim();
+}
+
+function xLabelAnchor(
+  center: number,
+  textWidth: number,
+  chartWidth: number
+): "start" | "middle" | "end" {
+  if (center - textWidth / 2 < 0) return "start";
+  if (center + textWidth / 2 > chartWidth) return "end";
+  return "middle";
+}
+
+function lastValueIndex(values: Array<number | null>): number | null {
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const value = values[index];
+    if (value !== null && value !== undefined && Number.isFinite(value)) {
+      return index;
+    }
+  }
+  return null;
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -1063,92 +1115,68 @@ interface LabelDraft {
   pointY: number;
 }
 
-function layoutLineLabels(
+function labelTextWidth(text: string): number {
+  return text.length * LABEL_CHAR_WIDTH;
+}
+
+/**
+ * End-of-line labels live in a dedicated gutter right of the plot, never over
+ * data. Each label starts at its line's last point height; labels are then
+ * pushed apart to CHART_LABEL_MIN_GAP and kept inside the margin panel's
+ * vertical range. Every label carries a leader from its point to the gutter so
+ * a moved label still reads as belonging to its line.
+ */
+function layoutGutterLabels(
   drafts: LabelDraft[],
   marginPlot: ReportChartLayout["marginPlot"],
-  chartWidth: number
+  labelX: number
 ): ReportChartEndLabel[] {
   if (drafts.length === 0) return [];
-  const groups = new Map<number, LabelDraft[]>();
-  for (const draft of drafts) {
-    const group = groups.get(draft.index) ?? [];
-    group.push(draft);
-    groups.set(draft.index, group);
-  }
-  const labels: ReportChartEndLabel[] = [];
-  const minY = marginPlot.y + 8;
-  const maxY = marginPlot.y + marginPlot.height - 4;
-  for (const [index, entries] of groups) {
-    const pointX = entries[0].pointX;
-    const maxWidth = entries.reduce(
-      (widest, entry) => Math.max(widest, entry.text.length * 6.2),
-      0
-    );
-    const right = pointX + 8 + maxWidth <= chartWidth - 4;
-    const anchor: "start" | "end" = right ? "start" : "end";
-    const labelX = clampNumber(
-      pointX + (right ? 8 : -8),
-      2,
-      chartWidth - 2
-    );
-    const desired = entries.map((entry) =>
-      clampNumber(entry.pointY + 3.5, minY, maxY)
-    );
-    const order = entries
-      .map((_, position) => position)
-      .sort((left, rightPosition) => {
-        const delta = desired[left] - desired[rightPosition];
-        return delta !== 0 ? delta : left - rightPosition;
-      });
-    const ys = order.map((position) => desired[position]);
-    for (let position = 1; position < ys.length; position += 1) {
-      ys[position] = Math.max(
-        ys[position],
-        ys[position - 1] + CHART_LABEL_MIN_GAP
-      );
-    }
-    if (ys[ys.length - 1] > maxY) {
-      ys[ys.length - 1] = maxY;
-      for (let position = ys.length - 2; position >= 0; position -= 1) {
-        ys[position] = Math.min(
-          ys[position],
-          ys[position + 1] - CHART_LABEL_MIN_GAP
-        );
+  const minY = marginPlot.y;
+  const maxY = marginPlot.y + marginPlot.height;
+  const order = drafts
+    .map((_, position) => position)
+    .sort((left, right) => {
+      const delta = drafts[left].pointY - drafts[right].pointY;
+      if (delta !== 0) return delta;
+      // The overall line leads a tie so it keeps its real height.
+      if (drafts[left].kind !== drafts[right].kind) {
+        return drafts[left].kind === "overall" ? -1 : 1;
       }
-    }
-    if (ys[0] < minY) {
-      ys[0] = minY;
-      for (let position = 1; position < ys.length; position += 1) {
-        ys[position] = Math.max(
-          ys[position],
-          ys[position - 1] + CHART_LABEL_MIN_GAP
-        );
-      }
-    }
-    order.forEach((position, sortedIndex) => {
-      const entry = entries[position];
-      const y = ys[sortedIndex];
-      const moved = Math.abs(y - (entry.pointY + 3.5)) > 0.5;
-      labels.push({
-        kind: entry.kind,
-        code: entry.code,
-        index,
-        text: entry.text,
-        x: labelX,
-        y,
-        anchor,
-        leader: moved
-          ? {
-              x1: entry.pointX,
-              y1: entry.pointY,
-              x2: right ? labelX - 2 : labelX + 2,
-              y2: y - 3.5,
-            }
-          : null,
-      });
+      return left - right;
     });
+  const ys = order.map((position) =>
+    clampNumber(drafts[position].pointY, minY, maxY)
+  );
+  for (let position = 1; position < ys.length; position += 1) {
+    ys[position] = Math.max(ys[position], ys[position - 1] + CHART_LABEL_MIN_GAP);
   }
-  return labels;
+  if (ys[ys.length - 1] > maxY) {
+    ys[ys.length - 1] = maxY;
+    for (let position = ys.length - 2; position >= 0; position -= 1) {
+      ys[position] = Math.min(ys[position], ys[position + 1] - CHART_LABEL_MIN_GAP);
+    }
+  }
+  return order.map((position, sortedIndex) => {
+    const draft = drafts[position];
+    const y = ys[sortedIndex];
+    const startX = draft.pointX + 5;
+    const endX = labelX - 4;
+    return {
+      kind: draft.kind,
+      code: draft.code,
+      index: draft.index,
+      text: draft.text,
+      x: labelX,
+      // The text baseline sits 3.5px under the label's centre line.
+      y: y + 3.5,
+      anchor: "start" as const,
+      leader:
+        endX - startX > 2
+          ? { x1: startX, y1: draft.pointY, x2: endX, y2: y }
+          : null,
+    };
+  });
 }
 
 interface ClampedLabelDraft {
@@ -1165,24 +1193,25 @@ interface ClampedLabelDraft {
 function layoutClampedLabels(
   drafts: ClampedLabelDraft[],
   marginPlot: ReportChartLayout["marginPlot"],
-  chartWidth: number
+  limitRight: number
 ): ReportChartClampedLabel[] {
   const stack = new Map<string, number>();
   return drafts.map((draft) => {
     const slotKey = `${draft.index}:${draft.direction}`;
     const slot = stack.get(slotKey) ?? 0;
     stack.set(slotKey, slot + 1);
-    const width = draft.text.length * 6.2;
-    const right = draft.pointX + 6 + width <= chartWidth - 4;
-    const x = draft.pointX + (right ? 6 : -6);
+    // Beside the arrow, on whichever side keeps the label off the projected
+    // divider and inside the plot.
+    const right = draft.pointX + 8 + labelTextWidth(draft.text) <= limitRight - 4;
+    const x = draft.pointX + (right ? 8 : -8);
     const baseY =
       draft.direction === "high"
-        ? marginPlot.y + 12
-        : marginPlot.y + marginPlot.height - 5;
+        ? marginPlot.y + 4
+        : marginPlot.y + marginPlot.height + 2;
     const y =
       draft.direction === "high"
-        ? Math.min(marginPlot.y + marginPlot.height - 2, baseY + slot * 11)
-        : Math.max(marginPlot.y + 7, baseY - slot * 10);
+        ? Math.min(marginPlot.y + marginPlot.height - 2, baseY + slot * 12)
+        : Math.max(marginPlot.y + 8, baseY - slot * 12);
     return {
       key: draft.key,
       kind: draft.kind,
@@ -1205,16 +1234,64 @@ export function layoutReportChart(
   const safeWidth =
     Number.isFinite(width) && width > 0 ? Math.round(width) : 960;
   const count = model.buckets.length;
+  const minPlotWidth = count > 0 ? count * CHART_MIN_GROUP_WIDTH : 0;
   const chartWidth = Math.max(
     safeWidth,
-    CHART_GUTTER_LEFT +
-      CHART_PAD_RIGHT +
-      (count > 0 ? count * CHART_MIN_GROUP_WIDTH : 0)
+    CHART_GUTTER_LEFT + CHART_PAD_RIGHT + minPlotWidth
   );
+
+  // The end-of-line texts depend on values only, so the gutter is sized before
+  // any geometry: each visible line is named once at its latest point.
+  const overallValues = model.buckets
+    .slice(0, model.actualCount)
+    .map((entry) =>
+      entry.marginBps === null ? null : entry.marginBps / 100
+    );
+  const endTexts: Array<Omit<LabelDraft, "pointX" | "pointY">> = [];
+  if (model.percentScale !== null) {
+    const overallIndex = lastValueIndex(overallValues);
+    if (overallIndex !== null) {
+      endTexts.push({
+        kind: "overall",
+        code: null,
+        index: overallIndex,
+        text: `PO margin % ${formatMarginPct(overallValues[overallIndex]!)}`,
+      });
+    }
+    for (const category of model.categories) {
+      if (!category.visible) continue;
+      const index = lastValueIndex(
+        category.values.slice(0, model.actualCount)
+      );
+      if (index === null) continue;
+      endTexts.push({
+        kind: "category",
+        code: category.code,
+        index,
+        text: `${category.shortLabel} ${formatMarginPct(category.values[index]!)}`,
+      });
+    }
+  }
+  const gutterWidth =
+    endTexts.length === 0
+      ? 0
+      : Math.ceil(
+          CHART_LABEL_GUTTER_GAP +
+            endTexts.reduce(
+              (widest, entry) => Math.max(widest, labelTextWidth(entry.text)),
+              0
+            ) +
+            8
+        );
+  const useGutter =
+    gutterWidth > 0 &&
+    chartWidth - CHART_GUTTER_LEFT - gutterWidth >=
+      Math.max(minPlotWidth, chartWidth * LABEL_GUTTER_MIN_PLOT_SHARE);
+  const rightPad = useGutter ? gutterWidth : CHART_PAD_RIGHT;
   const plot = {
     x: CHART_GUTTER_LEFT,
     y: CHART_PLOT_TOP,
-    width: Math.max(1, chartWidth - CHART_GUTTER_LEFT - CHART_PAD_RIGHT),
+    width: Math.max(1, chartWidth - CHART_GUTTER_LEFT - rightPad),
     height: CHART_MONEY_HEIGHT,
   };
   const marginPlot = {
@@ -1283,16 +1360,17 @@ export function layoutReportChart(
     index,
     label: model.buckets[index].label,
     x: centers[index],
-    anchor:
-      count === 1
-        ? ("middle" as const)
-        : index === 0
-          ? ("start" as const)
-          : index === lastIndex
-            ? ("end" as const)
-            : ("middle" as const),
+    // Centred under its bucket like every other label; only a label that
+    // would run off the drawing is pinned to its edge instead. A start-anchored
+    // first label ran into the second one on a narrow card.
+    anchor: xLabelAnchor(
+      centers[index],
+      model.buckets[index].label.length * 6.2,
+      chartWidth
+    ),
     partial:
       model.buckets[index].partial || model.buckets[index].inProgress,
+    projected: model.buckets[index].projected,
   }));
 
   const columns: ReportChartBucketGeometry[] = model.buckets.map(
@@ -1452,11 +1530,6 @@ export function layoutReportChart(
           };
         })();
 
-  const overallValues = model.buckets
-    .slice(0, model.actualCount)
-    .map((entry) =>
-      entry.marginBps === null ? null : entry.marginBps / 100
-    );
   const overallPoints =
     model.percentScale === null
       ? []
@@ -1494,78 +1567,55 @@ export function layoutReportChart(
           })
           .filter((line) => line.points.length > 0);
 
-  let lastCompleteIndex: number | null = null;
-  for (let index = 0; index < model.actualCount; index += 1) {
-    const bucket = model.buckets[index];
-    if (!bucket.partial && !bucket.inProgress) lastCompleteIndex = index;
-  }
+  const dividerX =
+    model.dividerIndex === null
+      ? null
+      : plot.x + model.dividerIndex * groupWidth;
+  const labelX = plot.x + plot.width + CHART_LABEL_GUTTER_GAP;
   const labelDrafts: LabelDraft[] = [];
-  const clampedDrafts: ClampedLabelDraft[] = [];
-  if (lastCompleteIndex !== null) {
-    for (const line of categoryLines) {
-      const point = line.points.find(
-        (entry) => entry.index === lastCompleteIndex
-      );
+  if (useGutter) {
+    for (const entry of endTexts) {
+      const points =
+        entry.kind === "overall"
+          ? overallPoints
+          : categoryLines.find((line) => line.code === entry.code)?.points ??
+            [];
+      const point = points.find((candidate) => candidate.index === entry.index);
       if (point === undefined) continue;
-      labelDrafts.push({
-        kind: "category",
-        code: line.code,
-        index: lastCompleteIndex,
-        text: `${line.code} ${formatMarginPct(point.value)}`,
-        pointX: point.x,
-        pointY: point.y,
-      });
+      labelDrafts.push({ ...entry, pointX: point.x, pointY: point.y });
     }
   }
-  const latestOverall = overallPoints.at(-1);
-  if (latestOverall !== undefined) {
-    const bps = model.buckets[latestOverall.index].marginBps;
-    labelDrafts.push({
-      kind: "overall",
-      code: null,
-      index: latestOverall.index,
-      text:
-        latestOverall.clamped !== null
-          ? `PO margin % ${formatMarginPct(latestOverall.value)}`
-          : `PO margin % ${formatReportBps(bps)}`,
-      pointX: latestOverall.x,
-      pointY: latestOverall.y,
-    });
-  }
-  for (const point of overallPoints) {
-    if (point.clamped === null) continue;
-    if (latestOverall !== undefined && point === latestOverall) continue;
+  const labelled = new Set(
+    labelDrafts.map((draft) => `${draft.code ?? "overall"}:${draft.index}`)
+  );
+  const clampedDrafts: ClampedLabelDraft[] = [];
+  const pushClamped = (
+    key: string,
+    code: string | null,
+    point: ReportChartMarginPoint
+  ) => {
+    if (point.clamped === null) return;
+    if (labelled.has(`${code ?? "overall"}:${point.index}`)) return;
     clampedDrafts.push({
-      key: "overall",
-      kind: "overall",
-      code: null,
+      key,
+      kind: code === null ? "overall" : "category",
+      code,
       index: point.index,
       text: formatMarginPct(point.value),
       pointX: point.x,
       pointY: point.y,
       direction: point.clamped,
     });
-  }
+  };
+  for (const point of overallPoints) pushClamped("overall", null, point);
   for (const line of categoryLines) {
-    for (const point of line.points) {
-      if (point.clamped === null) continue;
-      clampedDrafts.push({
-        key: line.code,
-        kind: "category",
-        code: line.code,
-        index: point.index,
-        text: formatMarginPct(point.value),
-        pointX: point.x,
-        pointY: point.y,
-        direction: point.clamped,
-      });
-    }
+    for (const point of line.points) pushClamped(line.code, line.code, point);
   }
-  const labels = layoutLineLabels(labelDrafts, marginPlot, chartWidth);
+  const labels = layoutGutterLabels(labelDrafts, marginPlot, labelX);
   const clampedLabels = layoutClampedLabels(
     clampedDrafts,
     marginPlot,
-    chartWidth
+    dividerX ?? plot.x + plot.width
   );
 
   // A4: the projected base is connected to the last actual period. Day view
@@ -1616,10 +1666,11 @@ export function layoutReportChart(
     moneyTicks,
     percentTicks,
     xLabels,
-    dividerX:
-      model.dividerIndex === null
+    dividerX,
+    projectedRegion:
+      dividerX === null
         ? null
-        : plot.x + model.dividerIndex * groupWidth,
+        : { x: dividerX, width: plot.x + plot.width - dividerX },
     bandWhiskers,
     remainderWhisker,
     columns,
