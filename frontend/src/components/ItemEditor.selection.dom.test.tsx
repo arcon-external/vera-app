@@ -96,11 +96,12 @@ function row(key: number): HTMLElement {
   return found;
 }
 
-function field(label: string): HTMLInputElement {
-  const found = host.querySelector<HTMLInputElement>(
-    `input[aria-label="${label}"]`
+// #739: the description is a wrapping textarea, the other fields inputs.
+function field(label: string): HTMLInputElement | HTMLTextAreaElement {
+  const found = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `input[aria-label="${label}"], textarea[aria-label="${label}"]`
   );
-  if (found === null) throw new Error(`no input labelled ${label}`);
+  if (found === null) throw new Error(`no field labelled ${label}`);
   return found;
 }
 
@@ -339,8 +340,8 @@ describe("ItemEditor aggregate tree", () => {
     expect(guide?.className).toContain("bg-accent-300");
 
     const containedDescriptions = Array.from(
-      children?.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+      children?.querySelectorAll<HTMLTextAreaElement>(
+        '[aria-label^="Description for line"]'
       ) ?? []
     ).map((input) => input.value);
     expect(containedDescriptions).toEqual(["First", "Second"]);
@@ -367,8 +368,8 @@ describe("ItemEditor aggregate tree", () => {
     expect(wrapper.getAttribute("data-collapsed")).toBe("true");
     // Only the loose row's description remains.
     const descriptions = Array.from(
-      host.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+      host.querySelectorAll<HTMLTextAreaElement>(
+        '[aria-label^="Description for line"]'
       )
     ).map((input) => input.value);
     expect(descriptions).toEqual(["Loose"]);

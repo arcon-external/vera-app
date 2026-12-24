@@ -164,7 +164,7 @@ describe("PO editor blur auto-match performance", () => {
     // Warm up the matcher and render path with a non-matching blur first.
     for (let warm = 0; warm < 2; warm++) {
       const warmLine = host.querySelector<HTMLInputElement>(
-        `input[aria-label="Description for line ${warm + 2}"]`
+        `[aria-label="Description for line ${warm + 2}"]`
       );
       if (warmLine === null) throw new Error("warm line missing");
       act(() => {
@@ -173,7 +173,7 @@ describe("PO editor blur auto-match performance", () => {
     }
 
     const description = host.querySelector<HTMLInputElement>(
-      'input[aria-label="Description for line 1"]'
+      '[aria-label="Description for line 1"]'
     );
     if (description === null) throw new Error("target line missing");
     const cpuBefore = process.cpuUsage();

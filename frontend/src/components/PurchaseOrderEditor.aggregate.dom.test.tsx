@@ -128,13 +128,13 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     expect(wrappers[0]?.textContent).toContain("2 children");
     const descriptions = Array.from(
       wrappers[0]?.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+        '[aria-label^="Description for line"]'
       ) ?? []
     ).map((input) => input.value);
     expect(descriptions).toEqual(["First", "Second"]);
     const loose = Array.from(
       host.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+        '[aria-label^="Description for line"]'
       )
     ).map((input) => input.value);
     expect(loose).toContain("Loose");
@@ -208,7 +208,7 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     // A child row's input still bubbles, so the assertion above is measuring
     // the header guard rather than a broken test harness.
     const description = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Description for line 1"]'
+      '[aria-label="Description for line 1"]'
     );
     if (description === null) throw new Error("no line description input");
     act(() => {
@@ -267,7 +267,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
   }
 
   function box(label: string): HTMLInputElement {
-    const found = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    const found = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
     if (found === null) throw new Error(`no input labelled ${label}`);
     return found;
   }
@@ -320,7 +320,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     act(() => {
       const title = box("Aggregate line 1 title");
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(title),
         "value"
       )?.set;
       setter?.call(title, "Site works");
@@ -592,7 +592,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
   function lineInput(label: string): HTMLInputElement {
     const found = Array.from(
-      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
+      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)
     ).find((entry) => entry.closest("[data-quotation-ghost]") === null);
     if (found === undefined) throw new Error(`no line input labelled ${label}`);
     return found;
@@ -601,7 +601,7 @@ describe("PO editor aggregate mode (#654)", () => {
   function typeInto(element: HTMLInputElement, value: string): void {
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(element),
         "value"
       )?.set;
       setter?.call(element, value);
@@ -769,7 +769,7 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(headerTotal("0")).toBe("$110.00");
     const subDescriptions = Array.from(
       wrapper.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for sub-item"]'
+        '[aria-label^="Description for sub-item"]'
       )
     ).map((input) => input.value);
     expect(subDescriptions).toEqual(["Part A", "Part B"]);
@@ -784,8 +784,8 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(
       document.querySelector('[data-aggregate-unit-price="0"]')?.textContent
     ).toBe("$140.00");
-    expect(wrapper.querySelector<HTMLInputElement>('input[aria-label="Description for line 1"]')?.value).toBe("Steel plate");
-    expect(wrapper.querySelector<HTMLInputElement>('input[aria-label="Description for line 2"]')?.value).toBe("Mounting package");
+    expect(wrapper.querySelector<HTMLInputElement>('[aria-label="Description for line 1"]')?.value).toBe("Steel plate");
+    expect(wrapper.querySelector<HTMLInputElement>('[aria-label="Description for line 2"]')?.value).toBe("Mounting package");
     const bullets = Array.from(
       wrapper.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Sub-sub-item"]')
     ).map((textarea) => textarea.value);
@@ -918,7 +918,7 @@ describe("PO editor aggregate mode (#654)", () => {
     ).toHaveLength(0);
     const wrapper = document.querySelector('[data-aggregate-key="2"]');
     const descriptions = Array.from(
-      wrapper?.querySelectorAll<HTMLInputElement>('input[aria-label^="Description for line"]') ?? []
+      wrapper?.querySelectorAll<HTMLInputElement>('[aria-label^="Description for line"]') ?? []
     ).map((input) => input.value);
     expect(descriptions).toEqual(["Alpha", "Beta"]);
     expect(headerTotal("2")).toBe("$400.00");

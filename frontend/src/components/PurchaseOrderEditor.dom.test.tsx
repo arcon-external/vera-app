@@ -186,11 +186,11 @@ function click(element: HTMLElement): void {
 
 function typeInto(label: string, value: string): void {
   const input = document.querySelector<HTMLInputElement>(
-    `input[aria-label="${label}"]`
+    `input[aria-label="${label}"], textarea[aria-label="${label}"]`
   );
   if (!input) throw new Error(`input ${label} not found`);
   const setter = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
+    Object.getPrototypeOf(input),
     "value"
   )?.set;
   act(() => {
@@ -231,7 +231,7 @@ function attachedDocumentState(): PurchaseOrderDocumentStateDTO {
 }
 
 function inputValue(label: string): string | undefined {
-  return document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  return document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)?.value;
 }
 
 function dialogCount(): number {

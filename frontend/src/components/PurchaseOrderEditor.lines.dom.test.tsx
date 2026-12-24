@@ -253,7 +253,7 @@ async function flush(): Promise<void> {
 }
 
 function input(label: string): HTMLInputElement {
-  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
   if (found === null) throw new Error(`no input labelled ${label}`);
   return found;
 }
@@ -261,7 +261,7 @@ function input(label: string): HTMLInputElement {
 function lineInput(label: string): HTMLInputElement | null {
   return (
     Array.from(
-      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
+      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)
     ).find((entry) => entry.closest("[data-quotation-ghost]") === null) ?? null
   );
 }
@@ -310,7 +310,7 @@ function splitLine(rowLabel: string): void {
 
 function typeInto(element: HTMLInputElement, value: string): void {
   act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set;
     setter?.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -487,7 +487,7 @@ describe("line reconciliation in the editor (ticket 05)", () => {
 
     // The removed row is gone; the extra line moved up into its place.
     const remainingDescriptions = Array.from(
-      document.querySelectorAll<HTMLInputElement>('input[aria-label^="Description for line"]')
+      document.querySelectorAll<HTMLInputElement>('[aria-label^="Description for line"]')
     ).filter((entry) => entry.closest("[data-quotation-ghost]") === null);
     expect(remainingDescriptions).toHaveLength(1);
     expect(remainingDescriptions[0]?.value).toBe("Extra line");
@@ -723,7 +723,7 @@ describe("line identity and match control (U1)", () => {
 
     // The row identity is the numbered description input; the match control
     // names the linked quotation line and its picker stays closed until used.
-    expect(document.querySelector('input[aria-label="Description for line 1"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Description for line 1"]')).not.toBeNull();
     const match = document.querySelector<HTMLElement>('[data-line-match="matched"]');
     expect(match?.textContent).toContain("Quotation 1");
     expect(document.querySelector('button[aria-label="Quotation match for Line 1"]')).not.toBeNull();

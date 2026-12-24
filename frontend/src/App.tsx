@@ -2311,7 +2311,7 @@ function App() {
   );
 
   const handlePaste = useCallback(
-    (targetKey: number, event: React.ClipboardEvent<HTMLInputElement>) => {
+    (targetKey: number, event: React.ClipboardEvent<HTMLElement>) => {
       // #390: the same guard as the sub-row paste -- an unknown entry is
       // never the entry a pasted figure is parsed against.
       if (liveEntry === null) return;

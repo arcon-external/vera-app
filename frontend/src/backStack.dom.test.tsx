@@ -407,7 +407,7 @@ function navTab(label: string): HTMLButtonElement {
 
 function input(ariaLabel: string): HTMLInputElement {
   const found = document.querySelector<HTMLInputElement>(
-    `input[aria-label="${ariaLabel}"]`
+    `input[aria-label="${ariaLabel}"], textarea[aria-label="${ariaLabel}"]`
   );
   if (found === null) throw new Error(`no input labelled ${ariaLabel}`);
   return found;

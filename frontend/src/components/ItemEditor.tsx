@@ -1,6 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { Button } from "./ui";
+import { DescriptionField } from "./DescriptionField";
 import {
   applyDiscount,
   applyMargin,
@@ -428,7 +429,7 @@ interface ItemEditorProps {
     bulletIndex: number,
     value: string
   ) => void;
-  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
   /** Display-group keys (EditorItem.key) currently selected. */
   selectedItemKeys?: ReadonlySet<number>;
   /** Pointer/keyboard selection gesture on a row's rail or background. */
@@ -542,7 +543,9 @@ export function ItemEditor({
       );
       if (el instanceof HTMLElement) {
         el.focus();
-        if (el instanceof HTMLInputElement) el.select();
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          el.select();
+        }
         return true;
       }
     }
@@ -1002,6 +1005,11 @@ function WrappingLine({
  *  field, sub-item and menu. */
 const gridCellClass =
   "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:cursor-not-allowed disabled:bg-paper-subtle disabled:text-ink-500";
+
+/** #739: the description cell. The same box, but a wrapping textarea: at
+ *  least today's 36px (21px line + 6.5px padding top and bottom + border),
+ *  growing a line at a time with the text. */
+const descriptionCellClass = gridCellClass.replace("h-9 ", "min-h-9 py-[6.5px] ");
 
 /** The same input shape with the invalid-state border and focus ring. */
 function invalidCellClass(base: string): string {
@@ -1703,7 +1711,7 @@ const PoLineRow = memo(function PoLineRow({
     bulletIndex: number,
     value: string
   ) => void;
-  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
 }) {
   const [subListFocused, setSubListFocused] = useState(false);
   const hasSubItems = item.subItems.length > 0;
@@ -1828,8 +1836,8 @@ const PoLineRow = memo(function PoLineRow({
         );
         const nextRow = at >= 0 ? rows[at + 1] : undefined;
         nextRow
-          ?.querySelector<HTMLInputElement>(
-            'input[aria-label^="Description for line"]'
+          ?.querySelector<HTMLElement>(
+            '[aria-label^="Description for line"]'
           )
           ?.focus();
       }
@@ -1918,27 +1926,23 @@ const PoLineRow = memo(function PoLineRow({
           }
         />
         <div className="min-w-0 flex-1 @3xl:col-start-2 @3xl:row-start-1">
-          <input
-          type="text"
-          data-grid-cell=""
-          data-grid-row={index}
-          data-grid-col={0}
-          aria-label={`Description for line ${index + 1}`}
-          placeholder="Service or product description"
-          title={item.description.length > 60 ? item.description : undefined}
-          value={item.description}
-          {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
-          onChange={(event) =>
-            onChange(item.key, "description", event.target.value)
-          }
-          onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
-          onFocus={() => onLineFieldFocus?.(item.key, "description")}
-          onBlur={() => onLineFieldBlur?.(item.key, "description")}
-          className={`${
-            descriptionError === null
-              ? gridCellClass
-              : invalidCellClass(gridCellClass)
-          }${hasSubItems ? " font-medium" : ""}`}
+          <DescriptionField
+            data-grid-cell=""
+            data-grid-row={index}
+            data-grid-col={0}
+            aria-label={`Description for line ${index + 1}`}
+            placeholder="Service or product description"
+            value={item.description}
+            {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
+            onValueChange={(value) => onChange(item.key, "description", value)}
+            onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
+            onFocus={() => onLineFieldFocus?.(item.key, "description")}
+            onBlur={() => onLineFieldBlur?.(item.key, "description")}
+            className={`${
+              descriptionError === null
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
+            }${hasSubItems ? " font-medium" : ""}`}
           />
         </div>
         <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
@@ -2357,21 +2361,19 @@ function PoSubRow({
       <div className="flex items-start gap-2 @3xl:contents">
         <LeadCell number={`${index + 1}.${subIndex + 1}`} />
         <div className={`min-w-0 flex-1 @3xl:col-start-2 @3xl:row-start-1 ${indent}`}>
-          <input
-          type="text"
-          aria-label={`Description for ${label}`}
-          placeholder="Sub-item description"
-          title={sub.description.length > 60 ? sub.description : undefined}
-          value={sub.description}
-          {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
-          onChange={(event) => onPatch({ description: event.target.value })}
-          onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
-          onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
-          className={
-            descriptionError === null
-              ? gridCellClass
-              : invalidCellClass(gridCellClass)
-          }
+          <DescriptionField
+            aria-label={`Description for ${label}`}
+            placeholder="Sub-item description"
+            value={sub.description}
+            {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
+            onValueChange={(value) => onPatch({ description: value })}
+            onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
+            className={
+              descriptionError === null
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
+            }
           />
         </div>
         <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
@@ -2750,7 +2752,7 @@ const ItemRow = memo(function ItemRow({
   onAddSubBullet: (key: number, subId: number) => void;
   onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
   onSubBulletChange: (key: number, subId: number, bulletIndex: number, value: string) => void;
-  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
   const hasSubItems = item.subItems.length > 0;
@@ -2865,7 +2867,7 @@ const ItemRow = memo(function ItemRow({
       const neighbour =
         row?.nextElementSibling ?? row?.previousElementSibling ?? null;
       neighbour
-        ?.querySelector<HTMLInputElement>('input[data-grid-col="0"]')
+        ?.querySelector<HTMLElement>('[data-grid-col="0"]')
         ?.focus();
       onRemoveItem(item.key);
     },
@@ -2878,24 +2880,20 @@ const ItemRow = memo(function ItemRow({
     <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
       <LeadCell number={String(number)} />
       <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
-        <input
-          type="text"
+        <DescriptionField
           {...gridCell(0)}
           aria-label={`Description for line ${number}`}
           placeholder="Service or product description, or paste from Excel for multiple lines"
-          title={item.description.length > 80 ? item.description : undefined}
           value={item.description}
           {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
-          onChange={(event) =>
-            onChange(item.key, "description", event.target.value)
-          }
+          onValueChange={(value) => onChange(item.key, "description", value)}
           onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
           onFocus={() => onLineFieldFocus?.(item.key, "description")}
           onBlur={() => onLineFieldBlur?.(item.key, "description")}
           className={`${
             descriptionError === null
-              ? gridCellClass
-              : invalidCellClass(gridCellClass)
+              ? descriptionCellClass
+              : invalidCellClass(descriptionCellClass)
           }${hasSubItems ? " font-medium" : ""}`}
         />
       </div>
@@ -3378,20 +3376,18 @@ function SubRow({
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell number={`${index + 1}.${subIndex + 1}`} />
         <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
-          <input
-            type="text"
+          <DescriptionField
             aria-label={`Description for ${label}`}
             placeholder="Sub-item description"
-            title={sub.description.length > 80 ? sub.description : undefined}
             value={sub.description}
             {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
-            onChange={(event) => onPatch({ description: event.target.value })}
+            onValueChange={(value) => onPatch({ description: value })}
             onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
             className={
               descriptionError === null
-                ? gridCellClass
-                : invalidCellClass(gridCellClass)
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
             }
           />
         </div>

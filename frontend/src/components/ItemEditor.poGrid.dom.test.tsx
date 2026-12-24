@@ -153,6 +153,45 @@ function keyDown(target: Element, key: string): void {
   });
 }
 
+describe("PO descriptions wrap (#739)", () => {
+  const long = "Centrifugal pump with stainless impeller ".repeat(5).trim();
+
+  it("renders the line and sub-item descriptions as wrapping fields with no tooltip", () => {
+    const split = splitItem();
+    split.description = long;
+    split.subItems[0].description = long;
+    mount({ items: [editorItem({ description: long }), split] });
+    for (const label of [
+      "Description for line 1",
+      "Description for line 2",
+      "Description for sub-item 1 of line 2",
+    ]) {
+      const el = document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+      expect(el?.tagName).toBe("TEXTAREA");
+      expect(el?.getAttribute("rows")).toBe("1");
+      expect((el as HTMLTextAreaElement).value).toBe(long);
+      expect(el?.hasAttribute("title")).toBe(false);
+    }
+  });
+
+  it("cancels a line break typed into a sub-item description", () => {
+    mount({ items: [editorItem(), splitItem()] });
+    const el = document.querySelector<HTMLElement>(
+      '[aria-label="Description for sub-item 1 of line 2"]'
+    );
+    expect(el).not.toBeNull();
+    const event = new InputEvent("beforeinput", {
+      inputType: "insertLineBreak",
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      el?.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+  });
+});
+
 describe("PO line grid header", () => {
   it("renders one plain aria-hidden header row in PO mode with the column names", () => {
     mount();
@@ -228,13 +267,13 @@ describe("PO line row menu", () => {
       items: [editorItem({ bullets: ["Existing detail"] })],
       onAddBullet,
     });
-    expect(host.querySelector("textarea")).not.toBeNull();
+    expect(host.querySelector('textarea[aria-label^="Description line"]')).not.toBeNull();
     openRowMenu("line 1");
     act(() => menuItemText("Description lines").click());
-    expect(host.querySelector("textarea")).toBeNull();
+    expect(host.querySelector('textarea[aria-label^="Description line"]')).toBeNull();
     openRowMenu("line 1");
     act(() => menuItemText("Description lines").click());
-    expect(host.querySelector("textarea")).not.toBeNull();
+    expect(host.querySelector('textarea[aria-label^="Description line"]')).not.toBeNull();
   });
 
   it("opens on Enter, moves with arrow keys, and Escape closes and refocuses the trigger", () => {
@@ -300,10 +339,10 @@ describe("PO split line and sub-item grid rows", () => {
     expect(button("More actions for sub-item 1 of line 1")).toBeTruthy();
     expect(button("More actions for sub-item 2 of line 1")).toBeTruthy();
     expect(
-      host.querySelector('input[aria-label="Description for sub-item 1 of line 1"]')
+      host.querySelector('[aria-label="Description for sub-item 1 of line 1"]')
     ).not.toBeNull();
     expect(
-      host.querySelector('input[aria-label="Description for sub-item 2 of line 1"]')
+      host.querySelector('[aria-label="Description for sub-item 2 of line 1"]')
     ).not.toBeNull();
     expect(
       host.querySelector('textarea[aria-label="Sub-sub-item 1 for sub-item 2 of line 1"]')
@@ -384,8 +423,8 @@ describe("PO split line and sub-item grid rows", () => {
     expect(
       host.querySelector('textarea[aria-label="Paste sub-item rows for line 1"]')
     ).toBeNull();
-    const subInput = host.querySelector<HTMLInputElement>(
-      'input[aria-label="Description for sub-item 1 of line 1"]'
+    const subInput = host.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Description for sub-item 1 of line 1"]'
     );
     if (subInput === null) throw new Error("no sub-item description");
     act(() => subInput.focus());
@@ -484,8 +523,8 @@ describe("PO line grid composition (#722 rc4)", () => {
 
   it("renders no paste field in PO mode when paste is not wired, even with a sub-item focused", () => {
     mount({ items: [splitItem()] });
-    const subInput = host.querySelector<HTMLInputElement>(
-      'input[aria-label="Description for sub-item 1 of line 1"]'
+    const subInput = host.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Description for sub-item 1 of line 1"]'
     );
     if (subInput === null) throw new Error("no sub-item description");
     act(() => subInput.focus());
