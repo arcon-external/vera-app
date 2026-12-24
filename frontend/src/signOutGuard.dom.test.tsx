@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { markFeaturesTutorialComplete } from "./featuresTutorial";
 import { ToastProvider } from "./toast";
 
 // Issue #491 follow-up: the profile menu's Sign out used to call handleSignOut
@@ -132,6 +133,12 @@ let root: Root;
 
 beforeEach(() => {
   window.localStorage.clear();
+  // These flows do not test the Features Tutorial. It auto-opens 450ms after
+  // a workspace is shown to an account that has not seen it; on a loaded
+  // machine that real timer can fire mid-flow and cover the controls, so the
+  // account starts with both tours seen.
+  markFeaturesTutorialComplete(window.localStorage, 1, "quotation");
+  markFeaturesTutorialComplete(window.localStorage, 1, "purchase-order");
   for (const mock of Object.values(mocks)) mock.mockClear();
   mocks.restoreSession.mockResolvedValue(USER);
   mocks.currentUser.mockResolvedValue(USER);
