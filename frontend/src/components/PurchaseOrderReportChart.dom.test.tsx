@@ -11,6 +11,7 @@ import { purchaseOrderReportFixture, purchaseOrderReportMonthFixture, purchaseOr
 import type { ReportPeriodMode } from "../poReportPage";
 import {
   buildReportChart,
+  CHART_HEIGHT,
   layoutReportChart,
 } from "../poReportChart";
 import { PurchaseOrderReportChart } from "./PurchaseOrderReportChart";
@@ -95,7 +96,10 @@ async function render(
   period: ReportPeriodMode | null = null,
   onPeriodChange: (period: ReportPeriodMode | null) => void = () => undefined,
   marginScopeLabel?: string,
-  initialVisibleCategories?: readonly string[]
+  // Issue #724: the chart draws every category line by default. These tests
+  // start from no category line unless they name one, so the geometry they
+  // compare against is buildReportChart(report, []).
+  initialVisibleCategories: readonly string[] | undefined = []
 ): Promise<void> {
   await act(async () => {
     root.render(
@@ -862,7 +866,7 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
   });
 
   it("flips left and above near edges and clamps inside the chart", async () => {
-    mockRects({ width: 320, height: 516 }, { width: 200, height: 150 });
+    mockRects({ width: 320, height: CHART_HEIGHT }, { width: 200, height: 150 });
     const frames = installFrames();
     const report = purchaseOrderReportFixture();
     await render(report);
@@ -877,18 +881,20 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
     expect(pos.x).toBe(96); // 310 - 14 - 200, flipped left
     expect(pos.y).toBe(336); // 500 - 14 - 150, flipped above
     expect(pos.x + 200).toBeLessThanOrEqual(320 - 8);
-    expect(pos.y + 150).toBeLessThanOrEqual(516 - 8);
+    expect(pos.y + 150).toBeLessThanOrEqual(CHART_HEIGHT - 8);
 
     act(() => {
       surface().dispatchEvent(
-        pointer("pointermove", { clientX: 120, clientY: 540 })
+        pointer("pointermove", { clientX: 120, clientY: CHART_HEIGHT + 30 })
       );
     });
     frames.flush();
     pos = transformOf(tooltip()!);
     expect(pos.x).toBe(8); // flipped left would be -94, clamped
-    expect(pos.y).toBe(358); // flipped above would be 376, clamped to 516
-    expect(pos.y + 150).toBeLessThanOrEqual(516 - 8);
+    // Flipped above would be CHART_HEIGHT + 30 - 14 - 150; the card is
+    // clamped to end 8px inside the chart.
+    expect(pos.y).toBe(CHART_HEIGHT - 150 - 8);
+    expect(pos.y + 150).toBeLessThanOrEqual(CHART_HEIGHT - 8);
   });
 
   it("clamps the tooltip width to the measured chart width minus 16", async () => {
@@ -1352,5 +1358,132 @@ describe("dedicated margin panel (issue #724)", () => {
     );
     expect(hollow?.getAttribute("fill")).toBe("#ffffff");
     expect(svg().querySelector("[data-chart-margin-dash]")).not.toBeNull();
+  });
+});
+
+describe("readable line view (issue #724 review)", () => {
+  function withCategories(): PurchaseOrderReportData {
+    const report = purchaseOrderReportYearFixture();
+    report.categorySeries = [
+      { businessCategory: "FM", marginBps: report.periods.map(() => 2_400) },
+      { businessCategory: "FAB", marginBps: report.periods.map(() => 2_200) },
+      {
+        businessCategory: "SUPPLY_GEN",
+        marginBps: report.periods.map(() => 1_800),
+      },
+    ];
+    return report;
+  }
+
+  it("draws every category line by default and names each one in the gutter", async () => {
+    // No initialVisibleCategories: the component's own default.
+    await act(async () => {
+      root.render(
+        <PurchaseOrderReportChart
+          report={withCategories()}
+          currency={IDR}
+          period="year"
+        />
+      );
+    });
+    for (const code of ["FM", "FAB", "SUPPLY_GEN"]) {
+      expect(
+        container
+          .querySelector(`[data-category-toggle="${code}"]`)
+          ?.getAttribute("aria-pressed")
+      ).toBe("true");
+      expect(svg().querySelector(`[data-category-line="${code}"]`)).not.toBeNull();
+    }
+    const labels = Array.from(
+      svg().querySelectorAll("[data-category-label]")
+    ).map((node) => node.textContent);
+    expect(labels.sort()).toEqual(["FAB 22%", "FM 24%", "Supply 18%"]);
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-category-toggle="FAB"]'
+    );
+    await act(async () => {
+      toggle?.click();
+    });
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+    expect(svg().querySelector('[data-category-line="FAB"]')).toBeNull();
+    expect(svg().querySelector('[data-category-label="FAB"]')).toBeNull();
+  });
+
+  it("fills the measured card width instead of a fixed drawing", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1454,
+      bottom: 300,
+      width: 1454,
+      height: 300,
+      toJSON: () => ({}),
+    });
+    await render(withCategories(), IDR, "year");
+    expect(Number(svg().getAttribute("width"))).toBe(1454);
+  });
+
+  it("measures a surface that appears after the first render", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1200,
+      bottom: 300,
+      width: 1200,
+      height: 300,
+      toJSON: () => ({}),
+    });
+    // An unknown currency renders no surface; resolving it must still measure.
+    await render(withCategories(), null, "year");
+    expect(container.querySelector("[data-chart-surface]")).toBeNull();
+    await render(withCategories(), IDR, "year");
+    expect(Number(svg().getAttribute("width"))).toBe(1200);
+  });
+
+  it("keeps one summary line on the surface and every explanation in the disclosure", async () => {
+    await render(purchaseOrderReportFixture());
+    const details = container.querySelector<HTMLDetailsElement>(
+      "[data-report-chart-details]"
+    );
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toBe(
+      "How to read this chart"
+    );
+    const notes = details?.textContent ?? "";
+    expect(notes).toContain("The hatch inside an amount column is uncosted");
+    expect(notes).toContain("A period marked “to date” is partial or in progress");
+    expect(notes).toContain("The margin scale covers complete actual periods only");
+    // Outside the disclosure the figure carries no explanatory paragraphs.
+    const outside = Array.from(
+      container.querySelectorAll("figure p, figure li")
+    ).filter((node) => details?.contains(node) !== true);
+    expect(outside.every((node) => !(node.textContent ?? "").includes("."))).toBe(
+      true
+    );
+  });
+
+  it("marks the in-progress period under the axis with words, not a bare dot", async () => {
+    await render(purchaseOrderReportYearFixture(), IDR, "year");
+    const marker = svg().querySelector("[data-chart-partial]");
+    expect(marker?.tagName.toLowerCase()).toBe("text");
+    expect(marker?.textContent).toBe("to date");
+    expect(svg().querySelector("circle[data-chart-partial]")).toBeNull();
+  });
+
+  it("shades the projected region in both panels and names it once per panel", async () => {
+    await render(purchaseOrderReportYearFixture(), IDR, "year");
+    const region = svg().querySelector("[data-chart-projected-region]");
+    expect(region?.querySelectorAll("rect")).toHaveLength(2);
+    expect(svg().querySelector("[data-chart-divider-label]")?.textContent).toBe(
+      "Projected"
+    );
+    expect(
+      svg().querySelector("[data-chart-projected-margin-note]")?.textContent
+    ).toBe("Actual only");
   });
 });

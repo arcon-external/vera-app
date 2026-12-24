@@ -3405,7 +3405,7 @@ describe("Performance overview integration (issue #644)", () => {
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
     expect(details?.querySelector("summary")?.textContent).toContain(
-      "Method and chart details"
+      "How to read this chart"
     );
     expect(
       document.querySelector("[data-report-coverage]")?.closest("details")
