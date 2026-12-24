@@ -285,7 +285,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     );
     expect(text()).toContain("1502260007");
     expect(text()).toContain("PT. Infineon Technologies Batam");
-    expect(text()).toContain("No date filter");
+    expect(card().querySelector("p[title^=\"No date filter\"]")).not.toBeNull();
 
     await expand();
     const row = card().querySelector<HTMLElement>("[data-fulfillment-item]");
@@ -335,14 +335,14 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(header).not.toBeNull();
     expect(header?.getAttribute("aria-hidden")).toBe("true");
     expect(header?.className).not.toContain("sticky");
-    expect(header?.className).toContain("@min-[72rem]:grid");
-    expect(header?.className).toContain("@min-[72rem]:gap-x-6");
+    expect(header?.className).toContain("@min-[70rem]:grid");
+    expect(header?.className).toContain("@min-[70rem]:gap-x-4");
     expect(header?.className).toContain(
-      "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem_9.5rem]"
+      "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem]"
     );
     for (const label of [
       "Quotation",
-      "Fulfilment",
+      "Fulfillment",
       "Realized",
       "Unsold",
       "Closed loss",
@@ -354,7 +354,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     const headerCells = Array.from(header?.children ?? []) as HTMLElement[];
     expect(headerCells.map((cell) => cell.textContent)).toEqual([
       "Quotation",
-      "Fulfilment",
+      "Fulfillment",
       "Realized",
       "Unsold",
       "Closed loss",
@@ -373,9 +373,9 @@ describe("PurchaseOrderFulfillmentCard", () => {
       const toggle = row.querySelector<HTMLButtonElement>(
         "[data-fulfillment-toggle]"
       );
-      expect(toggle?.className).toContain("@min-[72rem]:gap-x-6");
+      expect(toggle?.className).toContain("@min-[70rem]:gap-x-4");
       expect(toggle?.className).toContain(
-        "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem]"
+        "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem]"
       );
       // The full seven-column template lives on the row header, so the last
       // 9.5rem action column exists even when a row has no action button.
@@ -383,9 +383,9 @@ describe("PurchaseOrderFulfillmentCard", () => {
         "[data-fulfillment-row-header]"
       );
       expect(rowHeader?.className).toContain(
-        "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem_9.5rem]"
+        "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem]"
       );
-      expect(rowHeader?.className).toContain("@min-[72rem]:gap-x-6");
+      expect(rowHeader?.className).toContain("@min-[70rem]:gap-x-4");
     }
     expect(
       rows[0].querySelector("[data-fulfillment-closure-action]")
@@ -395,17 +395,17 @@ describe("PurchaseOrderFulfillmentCard", () => {
       .querySelector<HTMLButtonElement>("[data-fulfillment-toggle]")
       ?.querySelector<HTMLElement>("[data-fulfillment-status]")
       ?.closest("span.col-span-5");
-    expect(identity?.className).toContain("@min-[72rem]:col-start-1");
+    expect(identity?.className).toContain("@min-[70rem]:col-start-1");
     const subject = summary().querySelector<HTMLElement>(
       "[data-fulfillment-subject]"
     );
-    expect(subject?.className).toContain("@min-[72rem]:col-start-1");
-    expect(subject?.className).toContain("@min-[72rem]:row-start-2");
+    expect(subject?.className).toContain("@min-[70rem]:col-start-1");
+    expect(subject?.className).toContain("@min-[70rem]:row-start-2");
     expect(subject?.getAttribute("title")).toBe("Control panel retrofit");
     const progress = summary().querySelector<HTMLElement>(
       "[data-fulfillment-leaf-summary]"
     );
-    expect(progress?.className).toContain("@min-[72rem]:col-start-2");
+    expect(progress?.className).toContain("@min-[70rem]:col-start-2");
     for (const [name, column] of [
       ["realized", "3"],
       ["unsold", "4"],
@@ -415,7 +415,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
         `[data-fulfillment-summary-money="${name}"]`
       );
       expect(value?.parentElement?.className).toContain(
-        `@min-[72rem]:col-start-${column}`
+        `@min-[70rem]:col-start-${column}`
       );
     }
   });
@@ -427,7 +427,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
         `[data-fulfillment-summary-money="${name}"]`
       );
       const caption = value?.previousElementSibling as HTMLElement | null;
-      expect(caption?.className).toContain("@min-[72rem]:sr-only");
+      expect(caption?.className).toContain("@min-[70rem]:sr-only");
       expect(caption?.textContent?.trim().length).toBeGreaterThan(0);
     }
   });
@@ -448,7 +448,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       summary()
         .querySelector<HTMLElement>("[data-fulfillment-leaf-summary]")
         ?.className
-    ).toContain("@min-[72rem]:col-start-2");
+    ).toContain("@min-[70rem]:col-start-2");
   });
 
   it("lists extras separately (standalone and grouped) and never inside the item quantities", async () => {
@@ -531,10 +531,10 @@ describe("PurchaseOrderFulfillmentCard", () => {
       "[data-fulfillment-narrow]"
     );
     if (narrow === null) throw new Error("no narrow fulfillment layout");
-    expect(narrow.className).toContain("md:hidden");
+    expect(narrow.className).toContain("@min-[70rem]:hidden");
     expect(
       card().querySelector("[data-fulfillment-table]")?.parentElement?.className
-    ).toContain("hidden md:block");
+    ).toContain("hidden @min-[70rem]:block");
     expect(card().querySelector(".overflow-x-auto")).toBeNull();
 
     const narrowItems = narrow.querySelectorAll<HTMLElement>(
@@ -967,13 +967,12 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("1502260007");
   });
 
-  it("states the empty result and the no-date-filter rule", async () => {
+  it("states the empty result", async () => {
     await render({
       load: vi.fn(async (query) =>
         echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
       ),
     });
-    expect(text()).toContain("No date filter");
     expect(text()).toContain("No quotations to show");
   });
 
@@ -1337,7 +1336,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     await flush();
 
     const row = summary();
-    expect(row.textContent).toContain("3 of 5 leaves fully bought");
+    expect(row.textContent).toContain("3 of 5 fully bought");
     expect(
       row.querySelector<HTMLElement>("[data-fulfillment-progress]")?.style.width
     ).toBe("60%");
@@ -1415,7 +1414,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     });
     const row = summary();
     const rowText = row.textContent ?? "";
-    expect(rowText).toContain("0 of 2 leaves fully bought");
+    expect(rowText).toContain("0 of 2 fully bought");
     expect(rowText).toContain("Rp3.000");
     expect(rowText).not.toContain("11");
     expect(rowText).not.toContain("Cable 7 m");
