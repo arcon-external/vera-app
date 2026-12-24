@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CreateClient,
   DeleteClient,
@@ -9,6 +9,11 @@ import { backend } from "@backend/models";
 import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
+import { ListToolbar } from "./search/ListToolbar";
+import { HighlightMatches, matchesSearch } from "./search/match";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 
 type ManagedClient = backend.ManagedClient;
 
@@ -17,6 +22,8 @@ export function ClientsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
   const [showCreate, setShowCreate] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [editName, setEditName] = useState("");
@@ -46,12 +53,12 @@ export function ClientsPage() {
   }, [load]);
 
   const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return clients;
-    return clients.filter(
-      (client) =>
-        client.Name.toLowerCase().includes(needle) ||
-        String(client.Code).includes(needle)
+    return clients.filter((client) =>
+      matchesSearch(query, [
+        client.Name,
+        String(client.Code).padStart(2, "0"),
+        String(client.Code),
+      ])
     );
   }, [clients, query]);
 
@@ -126,16 +133,25 @@ export function ClientsPage() {
       ) : null}
 
       <Card className="overflow-hidden">
-        <div className="border-b border-rule px-5 py-3">
-          <input
-            type="search"
-            aria-label="Search clients"
-            placeholder="Search name or code…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="w-full max-w-sm rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
-          />
-        </div>
+        <ListToolbar
+          search={
+            <SearchField
+              label="Search clients"
+              placeholder="Name or code"
+              value={query}
+              onChange={setQuery}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
+            />
+          }
+          status={
+            loading || error
+              ? ""
+              : query.trim() === ""
+                ? `${clients.length} ${clients.length === 1 ? "client" : "clients"}`
+                : `${visible.length} ${visible.length === 1 ? "client matches" : "clients match"} “${query.trim()}”`
+          }
+        />
 
         {loading ? (
           <div className="space-y-4 p-6" aria-label="Loading clients">
@@ -147,15 +163,15 @@ export function ClientsPage() {
             <p className="text-body text-danger-700">{error}</p>
             <Button onClick={() => void load()}>Try again</Button>
           </div>
-        ) : visible.length === 0 ? (
+        ) : visible.length === 0 && clients.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-            <p className="text-lead font-medium text-ink-900">No matching clients</p>
+            <p className="text-lead font-medium text-ink-900">No clients yet</p>
             <p className="max-w-md text-body text-ink-500">
-              {clients.length === 0
-                ? "Create the first client to get started."
-                : "Try a different search."}
+              Create the first client to get started.
             </p>
           </div>
+        ) : visible.length === 0 ? (
+          <SearchEmptyState noun="clients" query={query} onClearSearch={() => setQuery("")} />
         ) : (
           <div className="overflow-x-auto scroll-thin">
             <table className="w-full min-w-[860px] table-fixed text-left text-body">
@@ -178,10 +194,12 @@ export function ClientsPage() {
                   <Fragment key={client.ID}>
                     <tr className="align-middle transition-colors duration-150 hover:bg-paper-subtle/50">
                       <td className="tnum px-5 py-3 font-medium text-ink-900">
-                        {String(client.Code).padStart(2, "0")}
+                        <HighlightMatches text={String(client.Code).padStart(2, "0")} query={query} />
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-ink-900">{client.Name}</div>
+                        <div className="font-medium text-ink-900">
+                          <HighlightMatches text={client.Name} query={query} />
+                        </div>
                         <div className="mt-0.5 text-caption text-ink-500">{client.PrimaryAddress}</div>
                       </td>
                       <td className="tnum px-4 py-3 text-body text-ink-600">

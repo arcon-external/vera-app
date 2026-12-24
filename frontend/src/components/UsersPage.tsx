@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CreateUser,
   DecideDeletion,
@@ -17,6 +17,11 @@ import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 import { Select } from "./Select";
+import { ListToolbar } from "./search/ListToolbar";
+import { HighlightMatches, matchesSearch } from "./search/match";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 
 type ManagedUser = backend.ManagedUser;
 type EmailChangeRow = backend.EmailChangeRow;
@@ -35,6 +40,8 @@ export function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
   const [showCreate, setShowCreate] = useState(false);
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
@@ -66,12 +73,8 @@ export function UsersPage() {
   }, [load]);
 
   const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return users;
-    return users.filter(
-      (user) =>
-        user.Email.toLowerCase().includes(needle) ||
-        user.DisplayName.toLowerCase().includes(needle)
+    return users.filter((user) =>
+      matchesSearch(query, [user.DisplayName, user.Email])
     );
   }, [users, query]);
 
@@ -234,16 +237,25 @@ export function UsersPage() {
       ) : null}
 
       <Card className="overflow-hidden">
-        <div className="border-b border-rule px-5 py-3">
-          <input
-            type="search"
-            aria-label="Search users"
-            placeholder="Search name or email…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="w-full max-w-sm rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
-          />
-        </div>
+        <ListToolbar
+          search={
+            <SearchField
+              label="Search users"
+              placeholder="Name or email"
+              value={query}
+              onChange={setQuery}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
+            />
+          }
+          status={
+            loading || error
+              ? ""
+              : query.trim() === ""
+                ? `${users.length} ${users.length === 1 ? "user" : "users"}`
+                : `${visible.length} ${visible.length === 1 ? "user matches" : "users match"} “${query.trim()}”`
+          }
+        />
 
         {loading ? (
           <div className="space-y-4 p-6" aria-label="Loading users">
@@ -255,15 +267,15 @@ export function UsersPage() {
             <p className="text-body text-danger-700">{error}</p>
             <Button onClick={() => void load()}>Try again</Button>
           </div>
-        ) : visible.length === 0 ? (
+        ) : visible.length === 0 && users.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-            <p className="text-lead font-medium text-ink-900">No matching accounts</p>
+            <p className="text-lead font-medium text-ink-900">No accounts yet</p>
             <p className="max-w-md text-body text-ink-500">
-              {users.length === 0
-                ? "Create the first team member to get started."
-                : "Try a different search."}
+              Create the first team member to get started.
             </p>
           </div>
+        ) : visible.length === 0 ? (
+          <SearchEmptyState noun="users" query={query} onClearSearch={() => setQuery("")} />
         ) : (
           <div className="overflow-x-auto scroll-thin">
             <table className="w-full min-w-[860px] table-fixed text-left text-body">
@@ -288,8 +300,12 @@ export function UsersPage() {
                   <Fragment key={user.ID}>
                   <tr className="align-middle transition-colors duration-150 hover:bg-paper-subtle/50">
                     <td className="px-5 py-3">
-                      <div className="font-medium text-ink-900">{user.DisplayName}</div>
-                      <div className="mt-0.5 text-caption text-ink-500">{user.Email}</div>
+                      <div className="font-medium text-ink-900">
+                        <HighlightMatches text={user.DisplayName} query={query} />
+                      </div>
+                      <div className="mt-0.5 text-caption text-ink-500">
+                        <HighlightMatches text={user.Email} query={query} />
+                      </div>
                       {user.MustChangePassword ? (
                         <div className="mt-1.5">
                           <Badge tone="internal">Must set password</Badge>
