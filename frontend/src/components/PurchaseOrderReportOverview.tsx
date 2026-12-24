@@ -269,7 +269,8 @@ export function PurchaseOrderReportOverview({
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
             aria-label="Export PDF"
-            disabled={!canExport || exporting || exportingXLSX}
+            busy={exporting}
+            disabled={!canExport || exportingXLSX}
             title={
               canExport
                 ? "Save this visible report as a PDF"
@@ -281,12 +282,8 @@ export function PurchaseOrderReportOverview({
           </Button>
           <Button
             aria-label="Export Excel"
-            disabled={
-              !canExport ||
-              exporting ||
-              exportingXLSX ||
-              onExportXLSX === undefined
-            }
+            busy={exportingXLSX}
+            disabled={!canExport || exporting || onExportXLSX === undefined}
             title={
               onExportXLSX === undefined
                 ? "Excel export is not available."

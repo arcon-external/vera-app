@@ -266,7 +266,8 @@ export function ClientsPage() {
                               <Button
                                 variant="primary"
                                 size="sm"
-                                disabled={editBusy || !editName.trim() || !editAddress.trim()}
+                                busy={editBusy}
+                                disabled={!editName.trim() || !editAddress.trim()}
                                 onClick={() => void handleEditSave(client)}
                               >
                                 {editBusy ? "Saving…" : "Save client"}
@@ -432,7 +433,7 @@ function CreateClientForm({
           />
         </label>
         <div className="flex items-end gap-2">
-          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined} className="flex-1">
+          <Button type="submit" variant="primary" busy={busy} className="flex-1">
             {busy ? "Creating…" : "Create client"}
           </Button>
           <Button type="button" variant="ghost" onClick={onCancel}>

@@ -430,7 +430,8 @@ export function UsersPage() {
                             <Button
                               variant="primary"
                               size="sm"
-                              disabled={emailBusy || !emailText.trim()}
+                              busy={emailBusy}
+                              disabled={!emailText.trim()}
                               onClick={() => void handleEmailSave(user)}
                             >
                               {emailBusy ? "Saving…" : "Save email"}
@@ -753,7 +754,7 @@ function CreateUserForm({
           />
         </label>
         <div className="flex items-end gap-2">
-          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined} className="flex-1">
+          <Button type="submit" variant="primary" busy={busy} className="flex-1">
             {busy ? "Creating…" : "Create account"}
           </Button>
           <Button type="button" variant="ghost" onClick={onCancel}>

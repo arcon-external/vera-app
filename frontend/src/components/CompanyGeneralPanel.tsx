@@ -177,7 +177,7 @@ export function CompanyGeneralPanel(props: {  /** The two edited profile fields.
                 variant="secondary"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={logoBusy}
+                busy={logoBusy}
               >
                 {logoBusy ? "Uploading…" : hasLogo ? "Replace logo" : "Upload logo"}
               </Button>

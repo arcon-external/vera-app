@@ -22,10 +22,21 @@ written; no `cursor-*` utility is needed or wanted.
 | Selectable row body in the editors (quotation and PO lines, PO ghost lines), only while selection is on | `pointer` | `[data-row-select]` | A click selects the line. Inputs inside keep `text`. |
 | Row or card that opens a record (archive, drafts) | `pointer` | `[data-row-open]` | A click navigates. |
 | Chart plot area with a hover readout | `crosshair` | `[data-chart-surface]` | Reading values at a point. Legend entries are buttons, so `pointer`. |
-| Help: `abbr[title]`, `[data-cursor-help]` | `help` | `abbr[title], [data-cursor-help]` | A hover explanation. None in use today; the rule is ready. |
+| Help: `abbr[title]`, `[data-cursor-help]` | `help` | `abbr[title], [data-cursor-help]` | A hover explanation. **There is no such element in the app today** (no `abbr`, no help icon with a tooltip; `title=` on buttons is not one). The rule is ready for the first one. |
 | Region loading or running a blocking request | `progress` | `[aria-busy=true]` (not a form control) | Work is happening. Never `wait`, which freezes the whole page. |
 | Disabled control (`disabled` or `aria-disabled=true`), and a label around one | `not-allowed` | `:disabled, [aria-disabled=true], label:has(:disabled)` | Refused. It never shows `pointer`. |
 | Disabled control whose own request is running (`aria-busy=true`) | `progress` | `button[aria-busy=true]:disabled` | Accepted, in flight. |
+
+### Busy: who shows `progress`, who stays `not-allowed`
+
+- **The control whose own request is running** shows `progress`. Use the shared
+  button's prop: `<Button busy={saving}>` sets `aria-busy="true"` and `disabled`
+  together. Every request trigger (save, final save, confirm, export, upload,
+  restore, login, refresh, assign, link) uses it.
+- **Every other control blocked meanwhile** (Cancel, Back, pager, inputs, a
+  sibling Save) uses plain `disabled` and keeps `not-allowed`, because it really
+  is unavailable. Never put `busy` on those.
+- A raw `<button>` that must stay raw sets `aria-busy` itself.
 
 Role rules sit in `:where()` (specificity 0), so a deliberate utility on one
 element can still override them. The disabled rules come last and win.

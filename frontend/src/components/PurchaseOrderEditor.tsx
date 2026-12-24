@@ -2903,7 +2903,8 @@ export function PurchaseOrderEditorView({
                     </Button>
                     <Button
                       aria-label={correcting ? "Save correction" : "Save draft"}
-                      disabled={state.saving || finalSaving}
+                      busy={state.saving}
+                      disabled={finalSaving}
                       onClick={onSave}
                     >
                       {state.saving
@@ -2917,7 +2918,8 @@ export function PurchaseOrderEditorView({
                         variant="primary"
                         aria-label="Final Save"
                         aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
-                        disabled={state.saving || finalSaving}
+                        busy={finalSaving}
+                        disabled={state.saving}
                         title={
                           gateUnresolvedCount > 0
                             ? gateBlockedMessage ?? undefined

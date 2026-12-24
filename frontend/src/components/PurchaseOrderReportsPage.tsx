@@ -539,7 +539,7 @@ export function PurchaseOrderReportsView({
             <Button
               aria-label="Refresh report"
               data-report-refresh=""
-              disabled={refreshing}
+              busy={refreshing}
               title="Re-read the report scopes this screen is showing"
               onClick={onRefresh}
             >

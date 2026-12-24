@@ -167,7 +167,8 @@ export function DeletionChallengePanel({
             <Button
               size="sm"
               onClick={onRequestChallenge}
-              disabled={state.challengeLoading || state.phase === "submitting"}
+              busy={state.challengeLoading}
+              disabled={state.phase === "submitting"}
             >
               {state.challengeLoading
                 ? "Generating…"
@@ -255,7 +256,8 @@ export function DeletionDialogView({
             variant="dangerSolid"
             aria-label="Delete permanently"
             onClick={onConfirm}
-            disabled={!confirmable || submitting}
+            busy={submitting}
+            disabled={!confirmable}
           >
             {submitting ? "Deleting…" : "Delete permanently"}
           </Button>

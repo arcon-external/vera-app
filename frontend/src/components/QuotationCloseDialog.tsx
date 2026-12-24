@@ -86,7 +86,8 @@ export function QuotationCloseDialog({
           <Button
             variant="primary"
             aria-label="Confirm close quotation"
-            disabled={pending || validation !== null}
+            busy={pending}
+            disabled={validation !== null}
             onClick={() => {
               if (validation !== null || pending) return;
               onConfirm(reason.trim());

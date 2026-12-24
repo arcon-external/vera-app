@@ -665,7 +665,8 @@ export function PurchaseOrderListView({
                             size="xs"
                             className="h-8 w-16 px-0"
                             aria-label={`Open purchase order ${poNumberLabel(row)}`}
-                            disabled={!openable || opening}
+                            busy={opening}
+                            disabled={!openable}
                             title={
                               row.State === "draft"
                                 ? "Open this draft"
@@ -761,7 +762,8 @@ export function PurchaseOrderListView({
                       <Button
                         variant="secondary"
                         aria-label={`Open purchase order ${poNumberLabel(row)}`}
-                        disabled={!openable || opening}
+                        busy={opening}
+                            disabled={!openable}
                         title={
                           row.State === "draft"
                             ? "Open this draft"

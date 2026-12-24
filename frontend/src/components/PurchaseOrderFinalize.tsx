@@ -961,6 +961,7 @@ export function PurchaseOrderFinalConfirmationView({
           aria-label="Final save"
           disabled={!ready}
           onClick={onFinalSave}
+          busy={saving}
         >
           {saving ? "Saving…" : "Final save"}
         </Button>
@@ -1441,7 +1442,7 @@ export function PurchaseOrderSavedView({
                     size="sm"
                     variant="primary"
                     aria-label="Assign confirmation number"
-                    disabled={assigning}
+                    busy={assigning}
                     onClick={() => void assignConfirmation()}
                   >
                     {assigning ? "Assigning…" : "Assign confirmation number"}

@@ -207,6 +207,7 @@ export function PurchaseOrderDocumentPanelView({
                 variant="dangerSolid"
                 aria-label="Remove PDF"
                 onClick={onConfirmRemove}
+                busy={busy === "removing"}
                 disabled={disabled}
               >
                 {busy === "removing" ? "Removing…" : "Remove PDF"}
@@ -220,6 +221,7 @@ export function PurchaseOrderDocumentPanelView({
             className="w-full"
             aria-label={active === null ? "Attach customer PO PDF" : "Replace customer PO PDF"}
             onClick={onChooseFile}
+            busy={busy === "uploading"}
             disabled={disabled}
           >
             {busy === "uploading"
@@ -244,6 +246,7 @@ export function PurchaseOrderDocumentPanelView({
           <Button
             aria-label={active === null ? "Attach customer PO PDF" : "Replace customer PO PDF"}
             onClick={onChooseFile}
+            busy={busy === "uploading"}
             disabled={disabled}
           >
             {busy === "uploading"

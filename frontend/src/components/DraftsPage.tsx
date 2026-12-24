@@ -197,7 +197,7 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
             />
           }
           actions={
-            <Button onClick={() => list.reload()} disabled={loading} className="h-10 min-h-10 py-0">
+            <Button onClick={() => list.reload()} busy={loading} className="h-10 min-h-10 py-0">
               Refresh
             </Button>
           }

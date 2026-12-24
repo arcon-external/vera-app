@@ -3078,6 +3078,14 @@ const CASES: SnapshotCase[] = [
     name: "CursorStates",
     element: (
       <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 p-6">
+        <div className="flex gap-3">
+          <Button variant="primary" busy>
+            Saving…
+          </Button>
+          <Button variant="secondary" disabled>
+            Cancel
+          </Button>
+        </div>
         <SaveRow label="Save wording" busyLabel="Saving…" busy state="saving" onSave={() => undefined} />
         <SaveRow label="Save wording" busyLabel="Saving…" busy={false} invalid="Fix the highlighted field" state="dirty" onSave={() => undefined} />
       </div>

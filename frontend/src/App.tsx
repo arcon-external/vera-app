@@ -3291,7 +3291,8 @@ function App() {
                     ? "Save correction"
                     : "Save draft"
                 }
-                disabled={poShellActions.saving || poShellActions.reviewLoading}
+                busy={poShellActions.saving}
+                disabled={poShellActions.reviewLoading}
                 onClick={() => poShellActions?.onSave()}
               >
                 {poShellActions.saving
@@ -3308,9 +3309,8 @@ function App() {
                   aria-disabled={
                     poShellActions.unresolvedCount > 0 ? true : undefined
                   }
-                  disabled={
-                    poShellActions.saving || poShellActions.reviewLoading
-                  }
+                  busy={poShellActions.reviewLoading}
+                  disabled={poShellActions.saving}
                   title={
                     poShellActions.unresolvedCount > 0
                       ? poShellActions.blockedMessage ?? undefined

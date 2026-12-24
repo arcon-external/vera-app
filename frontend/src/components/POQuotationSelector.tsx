@@ -674,6 +674,7 @@ export function POQuotationSelectorView({
                     : `Link revision ${state.selectedRevision}`
                 }
                 data-tutorial={tutorial ? "tutorial-selector-confirm" : undefined}
+                busy={confirming}
                 disabled={!canLink}
                 onClick={onConfirm}
               >
