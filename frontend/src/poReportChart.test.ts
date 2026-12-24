@@ -282,6 +282,34 @@ describe("report chart model (issue #631)", () => {
     expect(model.hasRemainder).toBe(true);
   });
 
+  it("scales and labels only the visible margin lines (#734)", () => {
+    const report = purchaseOrderReportFixture();
+    report.categorySeries = [
+      { businessCategory: "FM", marginBps: report.periods.map(() => 6_000) },
+    ];
+    const both = buildReportChart(report, ["FM"], true);
+    const categoryOnly = buildReportChart(report, ["FM"], false);
+    expect(categoryOnly.overallVisible).toBe(false);
+    expect(categoryOnly.marginLinesHidden).toBe(false);
+    const layout = layoutReportChart(categoryOnly, 960);
+    expect(layout.marginPoints).toEqual([]);
+    expect(layout.labels.map((label) => label.code)).toEqual(["FM"]);
+    expect(categoryOnly.percentScale!.max).toBeGreaterThanOrEqual(60);
+    expect(both.percentScale).not.toBeNull();
+
+    const none = buildReportChart(report, [], false);
+    expect(none.marginLinesHidden).toBe(true);
+    expect(none.percentScale).toBeNull();
+    const emptyLayout = layoutReportChart(none, 960);
+    expect(emptyLayout.labels).toEqual([]);
+    expect(emptyLayout.categoryLines).toEqual([]);
+    expect(buildReportChart(report, []).marginLinesHidden).toBe(false);
+    // The right gutter is reserved for every possible label, so toggling a
+    // line never changes the plot width.
+    expect(emptyLayout.plot.width).toBe(layout.plot.width);
+    expect(layoutReportChart(both, 960).plot.width).toBe(layout.plot.width);
+  });
+
   it("keeps null percentages as gaps and never turns them into a zero line", () => {
     const report = purchaseOrderReportFixture();
     report.periods[3] = { ...report.periods[3], marginBps: null };

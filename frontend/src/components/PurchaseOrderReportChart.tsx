@@ -99,6 +99,8 @@ export interface PurchaseOrderReportChartProps {
    * category line is drawn; the chart's own chips remain the toggles.
    */
   initialVisibleCategories?: readonly string[];
+  /** Whether the overall PO margin % line starts shown. Defaults to true. */
+  initialOverallVisible?: boolean;
 }
 
 const SERIES = {
@@ -343,18 +345,22 @@ function ChartTooltip({
       bps: number | null;
       swatch: ReactNode;
     }> = [
-      {
-        key: "overall",
-        label: "PO margin %",
-        bps: bucket.marginBps,
-        swatch: (
-          <span
-            data-tooltip-swatch
-            aria-hidden="true"
-            className="inline-block h-0.5 w-3.5 shrink-0 rounded-full bg-ink-100"
-          />
-        ),
-      },
+      ...(model.overallVisible
+        ? [
+            {
+              key: "overall",
+              label: "PO margin %",
+              bps: bucket.marginBps,
+              swatch: (
+                <span
+                  data-tooltip-swatch
+                  aria-hidden="true"
+                  className="inline-block h-0.5 w-3.5 shrink-0 rounded-full bg-ink-100"
+                />
+              ),
+            },
+          ]
+        : []),
       ...model.categories
         .filter((category) => category.visible)
         .map((category) => {
@@ -551,6 +557,7 @@ function ChartLegend({
   model,
   marginLabel,
   onToggle,
+  onToggleOverall,
   highlightedCategory,
   onHighlight,
   forecast,
@@ -558,6 +565,7 @@ function ChartLegend({
   model: ReportChartModel;
   marginLabel: string;
   onToggle: (code: string) => void;
+  onToggleOverall: () => void;
   highlightedCategory: string | null;
   onHighlight: (code: string | null) => void;
   /** Embedded mode: the forecast status row, first in the same grid. */
@@ -649,20 +657,35 @@ function ChartLegend({
           aria-label="Margin percentage key"
           className="flex flex-wrap items-center gap-x-4"
         >
-          {model.percentScale !== null ? (
-            <li className={LEGEND_ITEM}>
-              <span
-                aria-hidden="true"
-                className="inline-block h-[2.5px] w-[18px] shrink-0 rounded-full bg-ink-950"
-              />
-              {marginLabel}
+          {model.percentScale !== null || model.marginLinesHidden ? (
+            <li>
+              <button
+                type="button"
+                data-overall-toggle=""
+                aria-pressed={model.overallVisible}
+                aria-label={`Show or hide the ${marginLabel} line`}
+                onClick={onToggleOverall}
+                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                  model.overallVisible
+                    ? "border-rule-strong bg-white text-ink-800"
+                    : "border-dashed border-rule bg-transparent text-ink-400 hover:text-ink-700"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-[2.5px] w-[18px] shrink-0 rounded-full bg-ink-950 ${
+                    model.overallVisible ? "" : "opacity-40"
+                  }`}
+                />
+                {marginLabel}
+              </button>
             </li>
           ) : (
             <li className={`${LEGEND_ITEM} text-ink-500`}>
               No margin % in this range
             </li>
           )}
-          {model.hasPartial ? (
+          {model.hasPartial && !model.marginLinesHidden ? (
             <li data-chart-partial-key="" className={LEGEND_ITEM}>
               <svg width="18" height="10" aria-hidden="true" className="shrink-0">
                 <line
@@ -749,6 +772,7 @@ export function PurchaseOrderReportChart({
   embedded = false,
   marginScopeLabel,
   initialVisibleCategories,
+  initialOverallVisible = true,
 }: PurchaseOrderReportChartProps) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -776,33 +800,29 @@ export function PurchaseOrderReportChart({
   const animate = mounted && !reducedMotion;
 
   const { width: measuredWidth, surfaceRef, attachSurface } = useMeasuredWidth();
-  // Issue #724: every category line is drawn by default, so "which category
-  // is earning" is answered without a click. The state is the set staff hid,
-  // so a category that appears after a filter or data change is visible too.
-  const [hiddenCategories, setHiddenCategories] = useState<string[]>(() =>
-    initialVisibleCategories === undefined
-      ? []
-      : CHART_CATEGORY_ORDER.filter(
-          (code) => !initialVisibleCategories.includes(code)
-        )
-  );
+  // Category margin lines start hidden; the overall PO margin % line starts
+  // shown. Both are toggles in the legend. The state is the set staff showed.
+  const [shownCategories, setShownCategories] = useState<string[]>(() => [
+    ...(initialVisibleCategories ?? []),
+  ]);
+  const [overallVisible, setOverallVisible] = useState(initialOverallVisible);
   const [highlightedCategory, setHighlightedCategory] = useState<string | null>(
     null
   );
   const visibleKey = useMemo(
     () =>
-      CHART_CATEGORY_ORDER.filter(
-        (code) => !hiddenCategories.includes(code)
+      CHART_CATEGORY_ORDER.filter((code) =>
+        shownCategories.includes(code)
       ).join(","),
-    [hiddenCategories]
+    [shownCategories]
   );
   const visibleCodes = useMemo(
     () => (visibleKey === "" ? [] : visibleKey.split(",")),
     [visibleKey]
   );
   const model = useMemo(
-    () => buildReportChart(report, visibleCodes),
-    [report, visibleCodes]
+    () => buildReportChart(report, visibleCodes, overallVisible),
+    [report, visibleCodes, overallVisible]
   );
   const layout = useMemo(
     () => layoutReportChart(model, measuredWidth),
@@ -1016,7 +1036,7 @@ export function PurchaseOrderReportChart({
   }, [activeIndex, surfaceRef]);
 
   const toggleCategory = (code: string) => {
-    setHiddenCategories((current) =>
+    setShownCategories((current) =>
       current.includes(code)
         ? current.filter((entry) => entry !== code)
         : [...current, code]
@@ -1207,7 +1227,9 @@ export function PurchaseOrderReportChart({
       "A period marked “to date” is partial or in progress: its margin point is hollow with a dashed connector."
     );
   }
-  if (model.percentScale === null) {
+  if (model.marginLinesHidden) {
+    notes.push("Every margin % line is hidden; use the legend to show one.");
+  } else if (model.percentScale === null) {
     notes.push(
       "No margin percentage is available in this range, so the margin panel is omitted."
     );
@@ -1292,7 +1314,9 @@ export function PurchaseOrderReportChart({
 
   const scopeSentence =
     resolvedMarginScopeLabel +
-    (model.percentScale === null
+    (model.marginLinesHidden
+      ? " is hidden; choose a line in the legend to show margin %."
+      : model.percentScale === null
       ? " is unavailable in this range."
       : " is on the lower margin panel's left axis; the margin line shows actual periods only.");
   const periodLink = (
@@ -1339,6 +1363,7 @@ export function PurchaseOrderReportChart({
           model={model}
           marginLabel={resolvedMarginScopeLabel}
           onToggle={toggleCategory}
+          onToggleOverall={() => setOverallVisible((current) => !current)}
           highlightedCategory={activeHighlight}
           onHighlight={setHighlightedCategory}
           forecast={
@@ -1582,6 +1607,54 @@ export function PurchaseOrderReportChart({
                   </g>
                 ))}
               </g>
+
+              {model.marginLinesHidden ? (
+                <text
+                  data-chart-margin-empty=""
+                  x={
+                    layout.marginPlot.x +
+                    ((layout.dividerX ??
+                      layout.marginPlot.x + layout.marginPlot.width) -
+                      layout.marginPlot.x) /
+                      2
+                  }
+                  y={layout.marginPlot.y + layout.marginPlot.height / 2 + 4}
+                  textAnchor="middle"
+                  fontSize={12}
+                  fill={SERIES.axis}
+                >
+                  {measuredWidth < 640 ? (
+                    <>
+                      <tspan
+                        x={
+                          layout.marginPlot.x +
+                          ((layout.dividerX ??
+                            layout.marginPlot.x + layout.marginPlot.width) -
+                            layout.marginPlot.x) /
+                            2
+                        }
+                        dy="-0.6em"
+                      >
+                        Choose a line
+                      </tspan>
+                      <tspan
+                        x={
+                          layout.marginPlot.x +
+                          ((layout.dividerX ??
+                            layout.marginPlot.x + layout.marginPlot.width) -
+                            layout.marginPlot.x) /
+                            2
+                        }
+                        dy="1.3em"
+                      >
+                        to show margin %
+                      </tspan>
+                    </>
+                  ) : (
+                    "Choose a line to show margin %"
+                  )}
+                </text>
+              ) : null}
 
               <g aria-hidden="true" data-chart-axis="percent">
                 {layout.percentTicks.map((tick) => {
