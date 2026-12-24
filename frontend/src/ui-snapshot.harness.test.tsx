@@ -83,6 +83,16 @@ import {
 } from "./poReportComparison";
 import { ToastProvider } from "./toast";
 import { PurchaseOrderListView } from "./components/PurchaseOrderListPage";
+import { SearchField } from "./components/search/SearchField";
+import { ListToolbar } from "./components/search/ListToolbar";
+import { FilterChips } from "./components/search/FilterChips";
+import { FilterField, FiltersPopover } from "./components/search/FiltersPopover";
+import { FacetChecklist } from "./components/search/FacetChecklist";
+import { DateRangeField } from "./components/search/DateRangeField";
+import { SearchEmptyState } from "./components/search/SearchEmptyState";
+import { HighlightMatches } from "./components/search/match";
+import { Select } from "./components/Select";
+import { Button } from "./components/ui";
 import { ReconciliationPaneContent, ReconciliationSheetTrigger } from "./components/ReconciliationPane";
 import { ReconciliationTotalsStrip } from "./components/ReconciliationTotalsStrip";
 import {
@@ -1114,6 +1124,18 @@ const PO_LIST_SOURCE_MISSING_496: POListState = {
   total: 3,
   totalPages: 1,
 };
+// rc5 (#733): enough customers for the Filters panel's checklist to grow
+// its own search field (more than six).
+const SEARCH_GALLERY_CUSTOMERS = [
+  { ID: 1, Name: "PT. Infineon Technologies Batam" },
+  { ID: 2, Name: "PT. Datalec Global Solution" },
+  { ID: 3, Name: "PT. H-Tech Oilfield Equipment, NOV XL Systems" },
+  { ID: 4, Name: "PT. Sat Nusapersada Tbk" },
+  { ID: 5, Name: "PT. Panasonic Manufacturing" },
+  { ID: 6, Name: "PT. Contoh Bahari Nusantara" },
+  { ID: 7, Name: "PT. Contoh Konstruksi Prima" },
+  { ID: 8, Name: "PT. Contoh Layanan Teknik" },
+];
 const PO_LIST_NO_MATCH: POListState = {  ...initialPOListStateFor("archive"),
   filters: {
     ...initialPOListFilters,
@@ -2855,6 +2877,121 @@ function SourceCardInRail({ open }: { open: boolean }): ReactElement {
   );
 }
 
+
+// rc5 (#733): the search pattern's gallery. Each block is a list card as the
+// pages render it, so spacing and widths are the real ones.
+function GalleryCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">{title}</h2>
+      <div className="rounded-xl border border-rule bg-white shadow-card">{children}</div>
+    </section>
+  );
+}
+const noop = () => undefined;
+const GALLERY_ROWS = [
+  ["1502260042", "PT. Infineon Technologies Batam", "Cooling tower repair, level 2"],
+  ["1502260036", "PT. Infineon Technologies Batam", "Cooling tower fan motor"],
+];
+function GalleryRows({ query }: { query: string }) {
+  return (
+    <ul className="divide-y divide-rule">
+      {GALLERY_ROWS.map(([number, customer, subject]) => (
+        <li key={number} className="grid gap-x-4 gap-y-0.5 px-5 py-3 text-body sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)]">
+          <span className="tnum font-medium text-ink-900"><HighlightMatches text={number} query={query} /></span>
+          <span className="text-ink-700"><HighlightMatches text={customer} query={query} /></span>
+          <span className="text-ink-600"><HighlightMatches text={subject} query={query} /></span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+function SearchGallery() {
+  const search = (value: string, extra: Partial<Parameters<typeof SearchField>[0]> = {}) => (
+    <SearchField
+      label="Search quotations"
+      placeholder="Number, customer, subject"
+      value={value}
+      onChange={noop}
+      shortcutHint="/"
+      {...extra}
+    />
+  );
+  const filters = (count: number, open = false) => (
+    <FiltersPopover id={`gallery-filters-${count}-${open}`} activeCount={count} onClear={noop} defaultOpen={open}>
+      <DateRangeField label="Received" from="2026-09-01" to="2026-09-30" onChange={noop} />
+      <FacetChecklist
+        label="Customers"
+        noun="customers"
+        options={SEARCH_GALLERY_CUSTOMERS.map((customer) => ({ value: customer.ID, label: customer.Name }))}
+        selected={[3]}
+        onToggle={noop}
+        onClear={noop}
+      />
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+        <FilterField label="Business category">
+          <Select ariaLabel="Business category" value="SUPPLY_GEN" options={[{ value: "SUPPLY_GEN", label: "Goods Supply & General" }]} onChange={noop} />
+        </FilterField>
+        <FilterField label="Source">
+          <Select ariaLabel="Source" value="any" options={[{ value: "any", label: "Any source" }]} onChange={noop} />
+        </FilterField>
+      </div>
+    </FiltersPopover>
+  );
+  const chips = [
+    { key: "received", label: "Received 1–30 Sep 2026", onRemove: noop },
+    { key: "category", label: "Category: Goods Supply & General", onRemove: noop },
+    { key: "customer", label: "Customer: PT. H-Tech Oilfield Equipment, NOV XL Systems", onRemove: noop },
+  ];
+  return (
+    <div className="flex flex-col gap-6">
+      <header>
+        <h1 className="text-title font-semibold text-ink-950">Search pattern</h1>
+        <p className="mt-1 text-body text-ink-500">One field, one toolbar, one no-match state.</p>
+      </header>
+      <GalleryCard title="Idle · / focuses search">
+        <ListToolbar search={search("")} actions={<Button className="h-10 min-h-10 py-0">Refresh</Button>} />
+        <GalleryRows query="" />
+      </GalleryCard>
+      <GalleryCard title="Typing · matches highlighted">
+        <ListToolbar search={search("tower infineon")} />
+        <GalleryRows query="tower infineon" />
+      </GalleryCard>
+      <GalleryCard title="Server search in flight">
+        <ListToolbar search={search("tower", { busy: true })} />
+        <div className="opacity-60"><GalleryRows query="" /></div>
+      </GalleryCard>
+      <GalleryCard title="Filters active · chips">
+        <ListToolbar search={search("", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(3)} chips={<FilterChips chips={chips} onClearAll={noop} />} />
+        <GalleryRows query="" />
+      </GalleryCard>
+      <GalleryCard title="No results">
+        <ListToolbar search={search("jakarta")} />
+        <SearchEmptyState noun="quotations" query="jakarta" onClearSearch={noop} />
+      </GalleryCard>
+      <GalleryCard title="No results with filters">
+        <ListToolbar search={search("datalec", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(2)} chips={<FilterChips chips={chips.slice(0, 2)} onClearAll={noop} />} />
+        <SearchEmptyState noun="purchase orders" query="datalec" onClearSearch={noop} filtersActive onClearFilters={noop} />
+      </GalleryCard>
+      <GalleryCard title="Picker size · pinned at the top of a panel">
+        <div className="p-4">
+          <div className="mx-auto max-w-xl overflow-hidden rounded-xl border border-rule shadow-pop">
+            <div className="border-b border-rule p-3">
+              <SearchField size="picker" label="Search quotations" placeholder="Number, subject, customer, item" value="pump skid" onChange={noop} autoFocus={false} />
+            </div>
+            <SearchEmptyState density="compact" noun="quotations" query="pump skid" onClearSearch={noop} />
+          </div>
+        </div>
+      </GalleryCard>
+      <GalleryCard title="Filters open">
+        <div className="min-h-[640px]">
+          <ListToolbar search={search("", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(3, true)} chips={<FilterChips chips={chips} onClearAll={noop} />} />
+        </div>
+      </GalleryCard>
+    </div>
+  );
+}
+
 const CASES: SnapshotCase[] = [
   { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
   { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
@@ -3974,6 +4111,76 @@ const CASES: SnapshotCase[] = [
         onNewQuotation={() => undefined}
         onOpenDraft={() => undefined}
         list={harnessList(QUOTATION_DRAFT_ROWS, { page: 1, total: 5, totalPages: 1, pageSize: 25 })}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): every state of the shared search pattern on one page, in
+    // list cards at the real shell width: idle with the / hint, typing,
+    // in-flight, filters with chips, no match, picker size, Filters open.
+    name: "SearchGallery",
+    element: listShell("po-archive", <SearchGallery />),
+  },
+  {
+    // rc5 (#733): the quotation Archive mid-search: highlights in the rows.
+    name: "QuotationArchiveSearch",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        isAdmin
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList(
+          QUOTATION_ARCHIVE_ROWS.filter((row) => row.CustomerName.includes("Infineon")),
+          { searchText: "infineon", committed: "infineon", page: 1, total: 3, totalPages: 1 }
+        )}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the quotation Archive's shared no-match state.
+    name: "QuotationArchiveNoMatch",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList<ArchivedQuotationSummary>([], {
+          searchText: "jakarta",
+          committed: "jakarta",
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the PO archive with three filter dimensions active: the
+    // chips row under the toolbar and the Filters panel open over the list.
+    name: "PurchaseOrderArchiveFilters",
+    element: listShell(
+      "po-archive",
+      <PurchaseOrderListView
+        mode="archive"
+        filtersDefaultOpen
+        state={{
+          ...PO_LIST_ARCHIVE,
+          customers: SEARCH_GALLERY_CUSTOMERS,
+          filters: {
+            ...PO_LIST_ARCHIVE.filters,
+            receivedFrom: "2026-09-01",
+            receivedTo: "2026-09-30",
+            category: "SUPPLY_GEN",
+            customerIds: [3],
+          },
+        }}
+        dispatch={() => undefined}
+        onOpen={() => undefined}
+        onAdd={() => undefined}
+        onRetry={() => undefined}
       />
     ),
   },
