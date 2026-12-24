@@ -6,7 +6,6 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { MatchCandidate } from "../poSourceMatch";
-import { Badge } from "./ui";
 
 export type LineMatchState =
   | { kind: "matched"; ref: string; origin: "auto" | "manual" }
@@ -407,7 +406,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     <div
       ref={rootRef}
       data-line-match={state.kind}
-      className="flex flex-wrap items-center gap-2"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
     >
       {chipInteractive ? (
         <div className="relative">
@@ -491,7 +490,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
       {(variance ?? []).map((note, index) => (
         <span
           key={`${note}-${index}`}
-          className="inline-flex min-h-6 max-w-full items-center rounded-md border border-internal-200 bg-internal-50 px-2 py-0.5 text-caption text-internal-700"
+          className="inline-flex min-h-6 max-w-full items-center rounded-md border border-internal-200 bg-internal-50 px-2 py-0.5 text-caption tabular-nums text-internal-700"
         >
           {note}
         </span>
@@ -543,10 +542,12 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
         </span>
       ) : null}
       {legacyDiscountPercent !== null ? (
-        <span title="Recorded before row discounts were retired; kept unchanged">
-          <Badge tone="neutral">
-            Legacy row discount {formatPercent(legacyDiscountPercent)}
-          </Badge>
+        <span
+          data-legacy-discount=""
+          title="Recorded before row discounts were retired; kept unchanged"
+          className="tnum inline-flex h-6 items-center whitespace-nowrap rounded-md border border-rule bg-paper-subtle px-2 text-caption tabular-nums text-ink-600"
+        >
+          Legacy row discount {formatPercent(legacyDiscountPercent)}
         </span>
       ) : null}
     </div>
