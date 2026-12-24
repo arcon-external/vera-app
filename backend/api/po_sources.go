@@ -20,6 +20,25 @@ import (
 
 // listPOSources serves the selector's first step.
 func (s *Server) listPOSources(context echo.Context) error {
+	// queue=awaiting (issue #741) is the dedicated waiting-for-a-PO population:
+	// it has its own fixed filters and must not be mixed with the selector's
+	// hideUsed or repair exclusion, nor silently accept an unknown queue name.
+	queue := ""
+	if values, present := context.QueryParams()["queue"]; present {
+		if len(values) != 1 || values[0] != store.POSourceQueueAwaiting {
+			return context.JSON(http.StatusBadRequest, map[string]string{
+				"error": "queue must be awaiting",
+				"code":  "invalid_query",
+			})
+		}
+		if context.QueryParams().Has("hideUsed") || context.QueryParams().Has("excludePOId") {
+			return context.JSON(http.StatusBadRequest, map[string]string{
+				"error": "queue=awaiting cannot be combined with hideUsed or excludePOId",
+				"code":  "invalid_query",
+			})
+		}
+		queue = store.POSourceQueueAwaiting
+	}
 	page := 1
 	if raw := context.QueryParam("page"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -59,8 +78,15 @@ func (s *Server) listPOSources(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "resolve organization"})
 	}
-	quotations, total, err := s.database.ListPOSourceQuotations(
-		requestContext, page, context.QueryParam("search"), hideUsed, excludePOID)
+	var quotations []store.POSourceQuotation
+	var total int
+	if queue == store.POSourceQueueAwaiting {
+		quotations, total, err = s.database.ListAwaitingPOSourceQuotations(
+			requestContext, page, context.QueryParam("search"))
+	} else {
+		quotations, total, err = s.database.ListPOSourceQuotations(
+			requestContext, page, context.QueryParam("search"), hideUsed, excludePOID)
+	}
 	if errors.Is(err, store.ErrPurchaseOrderNotFound) {
 		return context.JSON(http.StatusNotFound, map[string]string{"error": "purchase order not found"})
 	}
