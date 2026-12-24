@@ -242,6 +242,16 @@ describe("quotation line grid (#735)", () => {
     expect(onRemoveItem).toHaveBeenCalledWith(0);
   });
 
+  it("lifts the row with an open menu above the next row", () => {
+    // Rows keep the entry animation's transform, so each is its own
+    // stacking context and the next row would paint over the menu.
+    mount({ items: [line(), line({ key: 1, no: 2 })] });
+    const row = rowOf("Description for line 1");
+    expect(row.className).toContain("has-[[role=menu]]:z-10");
+    openMenu("line 1");
+    expect(row.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
   it("cannot remove the only line", () => {
     mount();
     openMenu("line 1");

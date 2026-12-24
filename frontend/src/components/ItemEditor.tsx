@@ -2934,7 +2934,9 @@ const ItemRow = memo(function ItemRow({
         ref={rowRef}
         data-quote-line={item.key}
         data-tutorial={tourLine ? "quotation-line-row" : undefined}
-        className="animate-item-in"
+        // The entry animation keeps a transform, so every row is its own
+        // stacking context; lift the row whose menu is open over the next.
+        className="animate-item-in has-[[role=menu]]:z-10"
       >
         <div className={quoteRowGrid}>
           {tier1}
@@ -3070,7 +3072,7 @@ const ItemRow = memo(function ItemRow({
       data-quote-line={item.key}
       data-below-cost={loss ? "" : undefined}
       data-tutorial={tourLine ? "quotation-line-row" : undefined}
-      className={`animate-item-in transition-colors duration-150 ${quoteRowGrid} ${
+      className={`animate-item-in transition-colors duration-150 has-[[role=menu]]:z-10 ${quoteRowGrid} ${
         loss ? "bg-danger-50/50" : "hover:bg-paper-subtle/40"
       }`}
     >
