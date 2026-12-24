@@ -283,13 +283,6 @@ const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
     ],
   }
 );
-const PO_SELECTOR_STEP_THREE = poSourceSelectorReducer(
-  poSourceSelectorReducer(PO_SELECTOR_STEP_TWO, {
-    type: "revisionSelected",
-    revision: 2,
-  }),
-  { type: "continue" }
-);
 
 // The manual PO draft editor (issue #468): the copied quotation lines, the
 // editable header fields and the dirty-cancel state. Currency is the PO's own
@@ -3100,7 +3093,7 @@ const CASES: SnapshotCase[] = [
     element: (
       <>
         <ReconciliationSheetTrigger
-          unresolvedCount={1}
+          blockingCount={1}
           sourceLabel="QT-2026-018 · revision 02"
           expanded={false}
           onOpen={() => undefined}
@@ -3231,7 +3224,7 @@ const CASES: SnapshotCase[] = [
   {
     // Ticket 04: the live reconciliation pane with an unresolved difference,
     // a kept resolution and the link-time tax basis. Unresolved first, then
-    // resolved; the count reads 1 to resolve. What this case cannot show is
+    // resolved; under D4 the count reads 1 for reports. What this case cannot show is
     // committing, keep/use and the Final Save gate: those are interaction and
     // stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationPane",
@@ -3291,8 +3284,6 @@ const CASES: SnapshotCase[] = [
         onUse={() => undefined}
         onRetry={() => undefined}
         onAddLineFromSource={() => undefined}
-        onAcknowledgeMissing={() => undefined}
-        onAcknowledgeExtra={() => undefined}
         onFixMatch={() => undefined}
         currency={PO_EDITOR_IDR}
         actorNameFor={() => null}
@@ -3429,7 +3420,7 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Step 2 (issue #467): three issued revisions, newest first, with the
-    // Continue action disabled until one is chosen.
+    // Link revision action disabled until one is chosen.
     name: "POSelectorStepTwo",
     element: (
       <POQuotationSelectorView
@@ -3442,21 +3433,7 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Step 3 (issue #467): the exact pair, with Confirm enabled because the
-    // reducer produced a complete selection.
-    name: "POSelectorStepThree",
-    element: (
-      <POQuotationSelectorView
-        state={PO_SELECTOR_STEP_THREE}
-        dispatch={() => undefined}
-        onClose={() => undefined}
-        onConfirm={() => undefined}
-        onOpenDraft={() => undefined}
-      />
-    ),
-  },
-  {
-    // The selector in repair mode (issue #475): the same three steps with the
+    // The selector in repair mode (issue #475): the same two steps with the
     // repair wording. The server has already exempted the repaired record's
     // own Quotation, so the remaining occupied rows are still disabled and no
     // "Open draft" shortcut is offered.

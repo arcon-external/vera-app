@@ -115,9 +115,9 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
   it("shows the no-source empty state with a link action", async () => {
     const onLinkQuotation = vi.fn();
     await renderPane({ noSource: true, session: null, sourceLabel: null, onLinkQuotation });
-    expect(document.body.textContent).toContain("Link a Quotation to start the comparison.");
+    expect(document.body.textContent).toContain("Link quotation to start the comparison.");
     expect(document.querySelector('[role="tablist"]')).toBeNull();
-    buttonWithText("Link Quotation").click();
+    buttonWithText("Link quotation").click();
     expect(onLinkQuotation).toHaveBeenCalledTimes(1);
   });
 
@@ -134,8 +134,9 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
     buttonWithText("Try again").click();
     expect(onRetry).toHaveBeenCalledTimes(1);
     // Round-2: an error shows no count at all, never a zero resolved count.
-    expect(document.querySelector('[aria-label$="to resolve"]')).toBeNull();
-    expect(document.body.textContent?.includes("Nothing to resolve")).toBe(false);
+    expect(document.querySelector('[aria-label$="to fix"]')).toBeNull();
+    expect(document.querySelector('[aria-label$="for reports"]')).toBeNull();
+    expect(document.body.textContent?.includes("Nothing to fix")).toBe(false);
   });
 
   it("shows the linked empty state with real filter counts", async () => {
@@ -185,12 +186,70 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
     ).map((node) => node.textContent);
     expect(labels).toEqual(["Incoterms", "Payment terms", "Whole-PO discount"]);
     // U10: the count is state, not a live region — announcements come from
-    // the single workbench live region instead.
+    // the single workbench live region instead. Under D4 these two
+    // unresolved differences are advisory evidence, not work to resolve.
     expect(document.querySelector('[role="status"]')).toBeNull();
-    expect(document.body.textContent).toContain("2 to resolve");
+    expect(document.body.textContent).toContain("2 for reports");
+    expect(document.body.textContent).not.toContain("to resolve");
     // Header/footer of the pane name the state, not a warning colour.
     expect(document.body.textContent).toContain("Unresolved");
     expect(document.body.textContent).toContain("Kept PO");
+  });
+
+  it("counts only blocking items to fix and labels advisory items for reports", async () => {
+    await renderPane({
+      session: {
+        ...BASE.session,
+        Items: [
+          item(),
+          item({
+            Key: "source:3:match",
+            Field: "source:match",
+            Kind: "missing_line",
+            SourceLineRef: "3",
+            Label: "Missing line · Quotation 3",
+            POValue: null,
+            SourceValue: "3",
+          }),
+          item({
+            Key: "line:client:b:match",
+            Field: "line:match",
+            Kind: "extra_line",
+            LineKey: "client:b",
+            SourceLineRef: null,
+            Label: "Extra line · Line 2",
+            POValue: null,
+            SourceValue: null,
+          }),
+          item({
+            Key: "line:client:a:match",
+            Field: "line:match",
+            Kind: "duplicate_match",
+            LineKey: "client:a",
+            SourceLineRef: "2",
+            Label: "Duplicate match · Quotation 2",
+            POValue: "2",
+            SourceValue: null,
+          }),
+          item({
+            Key: "line:client:u:match",
+            Field: "line:match",
+            Kind: "extra_line",
+            LineKey: "client:u",
+            SourceLineRef: null,
+            Label: "Unknown reference · 99",
+            POValue: "99",
+            SourceValue: null,
+          }),
+        ],
+      },
+    });
+    const count = document.querySelector('[aria-label="2 items to fix, 3 items for reports"]');
+    expect(count).not.toBeNull();
+    expect(count?.textContent).toBe("2 to fix · 3 for reports");
+    expect(document.body.textContent).not.toContain("to resolve");
+    // Advisory difference card is labelled for reports, not unresolved work.
+    expect(document.body.textContent).toContain("For reports");
   });
 
   it("filters to unresolved or resolved and offers Show all on empty", async () => {
@@ -373,7 +432,7 @@ describe("ReconciliationPaneContent focus contract (ticket 04)", () => {
     ref.current?.focusCount();
     // U10: the count is focusable state, not a live region.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
-      "1 item to resolve"
+      "1 item for reports"
     );
   });
 });
@@ -384,7 +443,7 @@ describe("ReconciliationSheetTrigger (ticket 04)", () => {
     await act(async () => {
       root.render(
         <ReconciliationSheetTrigger
-          unresolvedCount={3}
+          blockingCount={3}
           sourceLabel="QT-2026-018 · revision 02"
           expanded={false}
           onOpen={onOpen}
@@ -392,32 +451,49 @@ describe("ReconciliationSheetTrigger (ticket 04)", () => {
       );
     });
     const trigger = button(
-      "Reconciliation, 3 items to resolve. Open panel."
+      "Reconciliation, 3 items to fix. Open panel."
     );
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     trigger.click();
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("reads nothing to resolve at zero, with no source label required", async () => {
+  it("labels blocking and advisory counts separately", async () => {
     await act(async () => {
       root.render(
         <ReconciliationSheetTrigger
-          unresolvedCount={0}
+          blockingCount={1}
+          advisoryCount={2}
+          sourceLabel={null}
+          expanded={false}
+          onOpen={() => undefined}
+        />
+      );
+    });
+    button("Reconciliation, 1 item to fix, 2 items for reports. Open panel.");
+    expect(document.body.textContent).toContain("1 to fix · 2 for reports");
+    expect(document.body.textContent).not.toContain("to resolve");
+  });
+
+  it("reads nothing to fix at zero, with no source label required", async () => {
+    await act(async () => {
+      root.render(
+        <ReconciliationSheetTrigger
+          blockingCount={0}
           sourceLabel={null}
           expanded={true}
           onOpen={() => undefined}
         />
       );
     });
-    button("Reconciliation, nothing to resolve. Open panel.");
+    button("Reconciliation, nothing to fix. Open panel.");
   });
 
   it("sticks to the viewport top below 640px and below the shell header above", async () => {
     await act(async () => {
       root.render(
         <ReconciliationSheetTrigger
-          unresolvedCount={1}
+          blockingCount={1}
           sourceLabel={null}
           expanded={false}
           onOpen={() => undefined}
@@ -453,25 +529,21 @@ describe("ReconciliationPaneContent line-set cards (ticket 05)", () => {
     await renderPane({ session: { ...BASE.session, Items: items }, ...props });
   }
 
-  it("offers Add line and Acknowledge omission on a missing line", async () => {
+  it("offers Add line from Quotation on a missing line and no acknowledge action", async () => {
     const onAddLineFromSource = vi.fn();
-    const onAcknowledgeMissing = vi.fn();
     await renderWith([lineItemWith()], {
       onAddLineFromSource,
-      onAcknowledgeMissing,
       sourceDescriptions: { "3": "Sprocket" },
     });
     expect(document.body.textContent).toContain("Missing line · Quotation 3");
     expect(document.body.textContent).toContain("Sprocket");
     button("Add line from Quotation 3").click();
     expect(onAddLineFromSource).toHaveBeenCalledWith("3");
-    button("Acknowledge omission of Missing line · Quotation 3").click();
-    expect(onAcknowledgeMissing).toHaveBeenCalledWith("source:3:match");
+    expect(document.body.textContent).not.toContain("Acknowledge");
   });
 
-  it("offers Match to Quotation and Acknowledge extra on an extra line", async () => {
+  it("offers Match to Quotation on an extra line and no acknowledge action", async () => {
     const onFixMatch = vi.fn();
-    const onAcknowledgeExtra = vi.fn();
     await renderWith(
       [
         lineItemWith({
@@ -487,18 +559,16 @@ describe("ReconciliationPaneContent line-set cards (ticket 05)", () => {
       ],
       {
         onFixMatch,
-        onAcknowledgeExtra,
         lineSummaries: { "client:b": { displayNumber: 2, description: "Custom bracket" } },
       }
     );
     button("Match to Quotation for Extra line · Line 2").click();
     expect(onFixMatch).toHaveBeenCalledWith("client:b");
-    button("Acknowledge Extra line · Line 2 as extra").click();
-    expect(onAcknowledgeExtra).toHaveBeenCalledWith("line:client:b:match");
+    expect(document.body.textContent).not.toContain("Acknowledge");
   });
 
   it("names the saved-reference blocker on an unknown reference", async () => {
-    const onAcknowledgeExtra = vi.fn();
+    const onFixMatch = vi.fn();
     await renderWith(
       [
         lineItemWith({
@@ -513,17 +583,19 @@ describe("ReconciliationPaneContent line-set cards (ticket 05)", () => {
         }),
       ],
       {
-        onAcknowledgeExtra,
+        onFixMatch,
         lineSummaries: { "client:u": { displayNumber: 1, description: "Custom bracket" } },
       }
     );
     expect(document.body.textContent).toContain("Unknown reference · 99");
     expect(document.body.textContent).toContain("No Quotation line 99 exists.");
-    button("Acknowledge unknown reference 99 as extra").click();
-    expect(onAcknowledgeExtra).toHaveBeenCalledWith("line:client:u:match");
+    expect(document.body.textContent).toContain("Link a valid Quotation line");
+    button("Match to Quotation for unknown reference 99").click();
+    expect(onFixMatch).toHaveBeenCalledWith("client:u");
+    expect(document.body.textContent).not.toContain("Acknowledge");
   });
 
-  it("shows the recorded acknowledgement without unblocking an unknown line", async () => {
+  it("keeps an unknown reference blocking after a recorded acknowledgement", async () => {
     await renderWith([
       lineItemWith({
         Key: "line:client:u:match",
@@ -548,10 +620,10 @@ describe("ReconciliationPaneContent line-set cards (ticket 05)", () => {
         ],
       }),
     ]);
-    expect(document.body.textContent).toContain("Acknowledged: link a valid Quotation line to finalize.");
-    expect(
-      document.querySelector('button[aria-label="Acknowledge unknown reference 99 as extra"]')
-    ).toBeNull();
+    expect(document.body.textContent).toContain("Unknown reference · 99");
+    expect(document.body.textContent).toContain("No Quotation line 99 exists.");
+    expect(document.body.textContent).not.toContain("Acknowledge");
+    button("Match to Quotation for unknown reference 99");
   });
 
   it("blocks a duplicate match until one match is corrected", async () => {
@@ -690,11 +762,11 @@ describe("ReconciliationPaneContent focus, count and context (U6-U10)", () => {
 
   it("hides the count while loading and with no source", async () => {
     await renderPane({ status: "loading", session: { ...BASE.session, Items: [] } });
-    expect(document.querySelector("[aria-label$='to resolve']")).toBeNull();
+    expect(document.querySelector("[aria-label$='to fix']")).toBeNull();
     expect(document.body.textContent).toContain("Loading the reconciliation");
     await renderPane({ noSource: true, session: { ...BASE.session, Items: [] } });
-    expect(document.querySelector("[aria-label$='to resolve']")).toBeNull();
-    expect(document.body.textContent).toContain("Link a Quotation to start the comparison.");
+    expect(document.querySelector("[aria-label$='to fix']")).toBeNull();
+    expect(document.body.textContent).toContain("Link quotation to start the comparison.");
   });
 
   it("shows the resolved count in read-only mode", async () => {
@@ -710,7 +782,7 @@ describe("ReconciliationPaneContent focus, count and context (U6-U10)", () => {
       },
     });
     expect(document.body.textContent).toContain("2 resolved");
-    expect(document.body.textContent?.includes("Nothing to resolve")).toBe(false);
+    expect(document.body.textContent?.includes("Nothing to fix")).toBe(false);
   });
 
   it("names every claimant line on a duplicate card", async () => {
