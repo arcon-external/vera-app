@@ -948,6 +948,85 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
     expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 
+  describe("#740 keyboard delete and undo", () => {
+    function pressKey(key: string, target: EventTarget = document.body): KeyboardEvent {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+      return event;
+    }
+    const threeLines = () =>
+      renderView({
+        order: linkedOrder({
+          Items: [
+            dtoItem({ LineNumber: 1, Description: "Line one", QuotationItemNo: 1 }),
+            dtoItem({ LineNumber: 2, Description: "Line two", QuotationItemNo: 2 }),
+            dtoItem({ LineNumber: 3, Description: "Line three", QuotationItemNo: 3 }),
+          ],
+        }),
+        quoteLines: [
+          sourceLine({ QuotationItemNo: 1, Description: "Line one" }),
+          sourceLine({ QuotationItemNo: 2, Description: "Line two" }),
+          sourceLine({ QuotationItemNo: 3, Description: "Line three" }),
+        ],
+      });
+
+    it("Delete removes the selection without the confirm and Undo restores it in place", () => {
+      threeLines();
+      act(() => checkbox("Select line 2").click());
+      expect(pressKey("Backspace").defaultPrevented).toBe(false);
+      expect(input("Description for line 2").value).toBe("Line two");
+      expect(pressKey("Delete").defaultPrevented).toBe(true);
+      expect(input("Description for line 2").value).toBe("Line three");
+      const notice = document.querySelector("[data-line-delete-notice]");
+      expect(notice?.textContent).toContain("1 line deleted");
+      expect(ghostRefs()).toEqual(["2"]);
+      act(() => button("Undo delete").click());
+      expect(input("Description for line 2").value).toBe("Line two");
+      expect(input("Description for line 3").value).toBe("Line three");
+      expect(ghostRefs()).toEqual([]);
+      expect(document.querySelector("[data-line-delete-notice]")).toBeNull();
+    });
+
+    it("Undo brings back a hidden ghost, and the next edit dismisses the notice", () => {
+      renderView({
+        order: linkedOrder({ Items: [dtoItem({ LineNumber: 1, Description: "Widget", QuotationItemNo: 1 })] }),
+        quoteLines: [
+          sourceLine({ QuotationItemNo: 1, Description: "Widget" }),
+          sourceLine({ QuotationItemNo: 2, Description: "Spare" }),
+        ],
+      });
+      act(() => checkbox("Select quotation item 2").click());
+      pressKey("Delete");
+      expect(ghostRefs()).toEqual([]);
+      expect(document.querySelector("[data-line-delete-notice]")?.textContent).toContain(
+        "1 quotation item hidden"
+      );
+      act(() => button("Undo delete").click());
+      expect(ghostRefs()).toEqual(["2"]);
+
+      act(() => checkbox("Select quotation item 2").click());
+      pressKey("Delete");
+      expect(document.querySelector("[data-line-delete-notice]")).not.toBeNull();
+      const description = input("Description for line 1");
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+        setter.call(description, "edited");
+        description.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(document.querySelector("[data-line-delete-notice]")).toBeNull();
+    });
+
+    it("Delete inside a typing field leaves the selection", () => {
+      threeLines();
+      act(() => checkbox("Select line 2").click());
+      pressKey("Delete", input("Description for line 1"));
+      expect(input("Description for line 2").value).toBe("Line two");
+      expect(document.querySelector("[data-po-selection-bar]")).not.toBeNull();
+    });
+  });
+
   it("supports shift range and cmd toggle across lines and ghosts, and ignores Esc inside a text input", () => {
     renderView({
       order: linkedOrder({
