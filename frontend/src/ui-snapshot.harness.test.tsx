@@ -28,8 +28,10 @@ import { DetailsPanel } from "./components/DetailsPanel";
 import type { DetailsState } from "./components/DetailsPanel";
 import { QuotationHero } from "./components/QuotationHero";
 import { QuotationTutorialWorkspace } from "./featuresTutorial/QuotationTutorialWorkspace";
-import type { EditorItem } from "./components/ItemEditor";
+import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { ItemEditor } from "./components/ItemEditor";
+import { SummaryRail } from "./components/SummaryRail";
+import { SectionHeading } from "./components/ui";
 import { CompanyGeneralPanel } from "./components/CompanyGeneralPanel";
 import { CompanyPortalTab } from "./components/CompanyPortalTab";
 import { CompanyQuotationTab } from "./components/CompanyQuotationTab";
@@ -1400,6 +1402,142 @@ const EDITOR_ITEMS: EditorItem[] = [
     ],
   },
 ];
+
+// #735: a realistic quotation for the composed editor page — ten lines with
+// one split into three priced sub-items, two row discounts, one row
+// discounted below cost (line 7: +15% then −20%), one line without margin,
+// one with description lines, and a bought count.
+function quoteLine(
+  key: number,
+  description: string,
+  qty: string,
+  uom: string,
+  unitPrice: string,
+  margin: number | null,
+  discount: number | null = null,
+  bullets: string[] = []
+): EditorItem {
+  return {
+    key,
+    no: key + 1,
+    description,
+    bullets,
+    qty,
+    uom,
+    unitPrice,
+    marginEnabled: margin !== null,
+    marginPercent: String(margin ?? 0),
+    discountEnabled: discount !== null,
+    discountPercent: String(discount ?? 0),
+    subItems: [],
+    showSubPrices: false,
+  };
+}
+
+function quoteSub(
+  id: number,
+  description: string,
+  qty: string,
+  uom: string,
+  unitCost: string,
+  margin: number | null,
+  discount: number | null = null
+): EditorSubItem {
+  return {
+    id,
+    no: id,
+    description,
+    qty,
+    uom,
+    unitCost,
+    marginEnabled: margin !== null,
+    marginPercent: String(margin ?? 0),
+    discountEnabled: discount !== null,
+    discountPercent: String(discount ?? 0),
+    bullets: [],
+  };
+}
+
+const QUOTE_PAGE_ITEMS: EditorItem[] = [
+  quoteLine(0, "Cable tray 300 mm hot-dip galvanised, 2.4 m lengths", "24", "m", "185000", 20),
+  quoteLine(1, "Installation labour — cable tray and support brackets", "1", "Lot", "12500000", 15),
+  {
+    ...quoteLine(2, "Main distribution panel MDP 400 A, complete", "1", "Lot", "", null),
+    showSubPrices: true,
+    subItems: [
+      quoteSub(1, "Enclosure IP54, 2000 × 800 × 600", "1", "Pc", "18750000", 18),
+      { ...quoteSub(2, "Air circuit breaker 400 A, 3P", "1", "Pc", "42300000", 12, 5), bullets: ["Motorised operator, 220 V"] },
+      quoteSub(3, "Copper busbar set, tinned", "1", "Lot", "6400000", 20),
+    ],
+  },
+  quoteLine(3, "Cable NYY 4 × 95 mm²", "120", "m", "412500", 18, 10),
+  quoteLine(4, "Grounding system", "1", "Lot", "8900000", 25, null, [
+    'Copper rod 5/8" × 3 m, 4 pcs',
+    "Bare copper 50 mm², 40 m",
+  ]),
+  quoteLine(5, "Commissioning test and report", "1", "Lot", "4500000", 30),
+  quoteLine(6, "Cable termination kit, heat-shrink", "16", "Pc", "275000", 15, 20),
+  quoteLine(7, "Scaffolding rental", "2", "Lot", "3250000", null),
+  quoteLine(8, "Transport and mobilisation", "1", "Lot", "2750000", 10),
+  quoteLine(9, "As-built drawings", "1", "Lot", "1800000", 35),
+];
+
+const QUOTE_PAGE_UOMS = [
+  { value: "Lot", label: "Lot" },
+  { value: "Pc", label: "Pc" },
+  { value: "m", label: "m" },
+  { value: "m2", label: "m²" },
+];
+
+/** App.tsx's quotation page frame (max-w-[1280px], editor beside the rail),
+ *  with the real ItemEditor and SummaryRail. */
+function QuotationEditorPageFrame() {
+  return (
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <div>
+            <SectionHeading
+              title="Line items"
+              action={<span className="text-caption text-ink-500">Toggle margin per line</span>}
+            />
+            <ItemEditor
+              items={QUOTE_PAGE_ITEMS}
+              uomOptions={QUOTE_PAGE_UOMS}
+              boughtQuantities={new Map([["2:0", 10000]])}
+              onAddItem={() => undefined}
+              onRemoveItem={() => undefined}
+              onChange={() => undefined}
+              onAddBullet={() => undefined}
+              onRemoveBullet={() => undefined}
+              onBulletChange={() => undefined}
+              onEnableSubItems={() => undefined}
+              onDisableSubItems={() => undefined}
+              onAddSubRow={() => undefined}
+              onRemoveSubRow={() => undefined}
+              onPatchSubRow={() => undefined}
+              onMoveSubRow={() => undefined}
+              onPasteSubRows={() => undefined}
+              onAddSubBullet={() => undefined}
+              onRemoveSubBullet={() => undefined}
+              onSubBulletChange={() => undefined}
+              onPasteItems={() => undefined}
+            />
+          </div>
+        </div>
+        <div className="xl:sticky xl:top-[80px] xl:self-start">
+          <SummaryRail
+            items={QUOTE_PAGE_ITEMS}
+            discountPercent={0}
+            taxZone="NonFTZ"
+            taxType="Goods"
+            serviceCategory=""
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // The served label set for the Template panel case: the 26 entries in document
 // order, each carrying its built-in default. Two entries are served as a
@@ -5702,6 +5840,21 @@ const CASES: SnapshotCase[] = [
           ])
         }
       />
+    ),
+  },
+  {
+    // #735: the quotation editor in its real page frame — ten lines, one
+    // split, discounts, a below-cost row — beside the real Summary rail.
+    name: "QuotationEditorPage",
+    element: <QuotationEditorPageFrame />,
+  },
+  {
+    // #735: the same page inside the app shell, as staff see it.
+    name: "AppShellQuotationEditor",
+    element: (
+      <AppShell page="create" onNavigate={() => undefined}>
+        <QuotationEditorPageFrame />
+      </AppShell>
     ),
   },
   {

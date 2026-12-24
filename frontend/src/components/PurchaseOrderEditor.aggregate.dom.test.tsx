@@ -110,6 +110,9 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     ];
     const host = inDom(
       renderEditor({
+        // #735: aggregates are a PO presentation; the quotation editor never
+        // groups, so the segmentation is exercised in PO mode.
+        mode: "purchase-order",
         items,
         aggregateKeyOf: (item) => (item.key < 2 ? "a" : ""),
         renderAggregateHeader: (key, groupItems) => (
@@ -162,6 +165,7 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
       root.render(
         <div onKeyDown={bubbled}>
           <ItemEditor
+            mode="purchase-order"
             items={[editorItem({ description: "First" })]}
             uomOptions={[{ value: "Pc", label: "Pc" }]}
             aggregateKeyOf={() => "a"}

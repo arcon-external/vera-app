@@ -730,17 +730,35 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       // split line's 7.162.500.
       expect(railText()).toContain("Rp20.662.500");
 
-      const split = document.querySelector<HTMLButtonElement>(
+      // #735: Split lives in the first line's ⋯ menu. The step explains it
+      // and waits for Next; opening the menu must not move the guide on.
+      const splitMenu = document.querySelector<HTMLElement>(
         '[data-tutorial="quotation-line-split"]'
       );
-      if (split === null) throw new Error("no first-line split button");
+      if (splitMenu === null) throw new Error("no first-line row menu");
+      const trigger = splitMenu.querySelector<HTMLButtonElement>(
+        'button[aria-haspopup="menu"]'
+      );
+      if (trigger === null) throw new Error("no row menu trigger");
+      act(() => trigger.click());
+      await waitFor(650);
+      expect(tutorialStep()).toBe("quotation-line-split");
+      const split = Array.from(
+        splitMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+      ).find((item) => item.textContent?.trim() === "Split into sub-items");
+      if (split === undefined) throw new Error("no Split menu item");
       act(() => split.click());
       await waitFor(650);
+      expect(tutorialStep()).toBe("quotation-line-split");
+      await act(async () => button("Next step").click());
+      await waitFor(700);
       expect(tutorialStep()).toBe("quotation-totals");
       const row = document.querySelector<HTMLElement>(
         '[data-tutorial="quotation-line-row"]'
       );
-      expect(row?.textContent).toContain("Sub-items");
+      expect(
+        row?.querySelector('[aria-label="Description for sub-item 1 of line 1"]')
+      ).not.toBeNull();
       // The line now prices its parts. The converted scope line carries no
       // cost yet, so line 1 contributes nothing and the split package's
       // 7.162.500 is the whole customer total.

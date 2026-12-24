@@ -173,7 +173,10 @@ describe("PO line grid header", () => {
   it("is absent in quotation mode, and the row grid template is applied to PO rows", () => {
     mount({ mode: "quotation" });
     expect(host.querySelector("[data-po-line-header]")).toBeNull();
-    expect(host.querySelector('button[aria-label="More actions for line 1"]')).toBeNull();
+    // #735: the quotation has its own two-tier grid and header (with a row
+    // menu of its own), never the PO's.
+    expect(host.querySelector("[data-quote-line-header]")).not.toBeNull();
+    expect(host.querySelector("[data-po-line-editor]")).toBeNull();
 
     mount({
       items: [editorItem({ key: 0 })],
