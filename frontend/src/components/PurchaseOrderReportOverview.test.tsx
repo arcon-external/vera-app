@@ -21,6 +21,10 @@ import {
   PurchaseOrderReportOverview,
   type PurchaseOrderReportOverviewProps,
 } from "./PurchaseOrderReportOverview";
+import {
+  PurchaseOrderReportsView,
+  type PurchaseOrderReportsViewProps,
+} from "./PurchaseOrderReportsPage";
 
 // Issue #644: the pure Overview is the upper Reports workspace — controls,
 // actual KPIs, coverage and the embedded Performance chart. These tests drive
@@ -159,6 +163,43 @@ async function render(
   const value = props(overrides);
   await act(async () => {
     root.render(<PurchaseOrderReportOverview {...value} />);
+  });
+  await flush();
+  return value;
+}
+
+function viewProps(
+  overrides: Partial<PurchaseOrderReportsViewProps> = {}
+): PurchaseOrderReportsViewProps {
+  return {
+    filters: YEAR_FILTERS,
+    report: purchaseOrderReportYearFixture(),
+    loading: false,
+    stale: false,
+    error: "",
+    validation: "",
+    catalogue: CATALOGUE,
+    exporting: false,
+    canExport: false,
+    onPresetChange: vi.fn(),
+    onPeriodChange: vi.fn(),
+    onFromChange: vi.fn(),
+    onToChange: vi.fn(),
+    onBucketChange: vi.fn(),
+    onCategoryChange: vi.fn(),
+    onCurrencyChange: vi.fn(),
+    onRetry: vi.fn(),
+    onExport: vi.fn(),
+    ...overrides,
+  };
+}
+
+async function renderView(
+  overrides: Partial<PurchaseOrderReportsViewProps> = {}
+): Promise<PurchaseOrderReportsViewProps> {
+  const value = viewProps(overrides);
+  await act(async () => {
+    root.render(<PurchaseOrderReportsView {...value} />);
   });
   await flush();
   return value;
@@ -303,8 +344,9 @@ function kpiValue(label: string): string {
 
 describe("PurchaseOrderReportOverview (issue #644)", () => {
   it("groups one period toggle, actual KPIs, coverage and the chart with one visible forecast status", async () => {
-    const value = await render();
+    const value = await renderView();
     const view = overview();
+    const page = container;
 
     expect(view.querySelectorAll("[data-report-period-toggle]")).toHaveLength(1);
     expect(button("Month view").getAttribute("aria-pressed")).toBe("false");
@@ -338,31 +380,31 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(scope?.textContent).toContain("IDR");
     expect(scope?.textContent).toContain("As of 19 Nov 2026");
 
-    expect(view.querySelectorAll("[data-report-chart]")).toHaveLength(1);
-    expect(view.querySelector("[data-report-chart-embedded]")).not.toBeNull();
-    expect(view.querySelectorAll("[data-report-forecast-status]")).toHaveLength(
+    expect(page.querySelectorAll("[data-report-chart]")).toHaveLength(1);
+    expect(page.querySelector("[data-report-chart-embedded]")).not.toBeNull();
+    expect(page.querySelectorAll("[data-report-forecast-status]")).toHaveLength(
       1
     );
-    const status = view.querySelector("[data-report-forecast-status]");
+    const status = page.querySelector("[data-report-forecast-status]");
     expect(status?.textContent).toContain("Projected");
     expect(status?.textContent).toContain("Year view, monthly buckets");
     expect(status?.closest("details")).toBeNull();
-    expect(view.querySelectorAll('[aria-label="Chart legend"]')).toHaveLength(1);
-    expect(view.querySelector("[data-chart-svg]")).not.toBeNull();
+    expect(page.querySelectorAll('[aria-label="Chart legend"]')).toHaveLength(1);
+    expect(page.querySelector("[data-chart-svg]")).not.toBeNull();
 
     // This coherent year fixture is fully costed: no denominator-less or
     // invented 0% coverage sentence is allowed here. The visible-coverage case
     // is exercised against the month fixture below.
     expect(view.querySelector("[data-report-coverage]")).toBeNull();
 
-    const details = view.querySelector<HTMLDetailsElement>("details");
+    const details = page.querySelector<HTMLDetailsElement>("details");
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
     expect(details?.querySelector("summary")?.textContent).toContain(
       "Method and chart details"
     );
 
-    const shown = visibleText(view);
+    const shown = visibleText(page);
     for (const phrase of [
       "Basis:",
       "Method:",
@@ -385,32 +427,32 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(detailText).toContain("Method:");
     expect(detailText).toContain("Updates as data arrives");
     expect(detailText).toContain("Rest of this month");
-    expect(view.querySelectorAll("details")).toHaveLength(1);
+    expect(page.querySelectorAll("details")).toHaveLength(1);
     expect(reportMock).not.toHaveBeenCalled();
   });
 
   it("keeps the exact report and chart marks through Details and unrelated parent re-renders", async () => {
-    const value = await render();
-    const view = overview();
-    const marks = view.querySelector("[data-chart-marks]");
+    const value = await renderView();
+    const page = container;
+    const marks = page.querySelector("[data-chart-marks]");
     const motion = marks?.getAttribute("data-chart-motion");
     expect(marks).not.toBeNull();
 
-    const details = view.querySelector<HTMLDetailsElement>("details");
+    const details = page.querySelector<HTMLDetailsElement>("details");
     await act(async () => {
       details?.querySelector("summary")?.click();
     });
     await flush();
 
     expect(details?.open).toBe(true);
-    expect(view.querySelector("[data-chart-marks]")).toBe(marks);
+    expect(page.querySelector("[data-chart-marks]")).toBe(marks);
     expect(marks?.getAttribute("data-chart-motion")).toBe(motion);
 
-    // A live filter change re-renders the overview with the previous snapshot
+    // A live filter change re-renders the view with the previous snapshot
     // still on screen. The chart must keep that exact object and its marks.
     await act(async () => {
       root.render(
-        <PurchaseOrderReportOverview
+        <PurchaseOrderReportsView
           {...value}
           filters={MONTH_FILTERS}
           loading
@@ -420,42 +462,45 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     });
     await flush();
 
-    expect(view.querySelector("[data-chart-marks]")).toBe(marks);
+    expect(page.querySelector("[data-chart-marks]")).toBe(marks);
     expect(marks?.getAttribute("data-chart-motion")).toBe(motion);
     expect(
-      view.querySelector('[aria-label="Report KPIs"]')?.textContent
+      overview().querySelector('[aria-label="Report KPIs"]')?.textContent
     ).toContain("Rp641.200.000");
-    expect(view.querySelector("[data-report-overview-stale]")).not.toBeNull();
+    expect(
+      overview().querySelector("[data-report-overview-stale]")
+    ).not.toBeNull();
     expect(reportMock).not.toHaveBeenCalled();
   });
 
   it("keeps the controls and an honest empty message without a zero KPI or chart strip", async () => {
     const report = emptyReport();
-    await render({ report });
+    await renderView({ report });
     const view = overview();
+    const page = container;
 
     expect(view.querySelectorAll("[data-report-period-toggle]")).toHaveLength(1);
     expect(button("Month view")).not.toBeNull();
     expect(button("Year view")).not.toBeNull();
     expect(button("Custom date range")).not.toBeNull();
     expect(view.querySelector('[aria-label="Category"]')).not.toBeNull();
-    expect(view.querySelector("[data-report-current-period]")).not.toBeNull();
+    expect(view.querySelector("[data-report-range-summary]")).not.toBeNull();
 
     expect(view.querySelector("[data-report-overview-empty]")).not.toBeNull();
     expect(visibleText(view)).toContain("No purchase orders in this range");
     expect(visibleText(view)).toContain(reportRangeLabel(report.filter));
     expect(view.querySelector('[aria-label="Report KPIs"]')).toBeNull();
-    expect(view.querySelector("[data-report-chart]")).toBeNull();
-    expect(view.querySelector("[data-report-forecast-status]")).toBeNull();
+    expect(page.querySelector("[data-report-chart]")).toBeNull();
+    expect(page.querySelector("[data-report-forecast-status]")).toBeNull();
     expect(view.querySelector("[data-report-coverage]")).toBeNull();
     expect(view.querySelector("[data-report-extra-expense]")).toBeNull();
-    expect(view.querySelector("details")).toBeNull();
+    expect(page.querySelector("details")).toBeNull();
     expect(visibleText(view)).not.toContain("PO amount");
     expect(view.querySelector("[data-report-overview-updating]")).toBeNull();
     // #653 NB1: Pipeline is period/category independent, so the two cards
     // stay visible even when the selected Actual period has no saved POs.
-    expect(view.querySelector("[data-report-pipeline-card]")).not.toBeNull();
-    expect(view.querySelector("[data-report-variance-card]")).not.toBeNull();
+    expect(page.querySelector("[data-report-pipeline-card]")).not.toBeNull();
+    expect(page.querySelector("[data-report-variance-card]")).not.toBeNull();
     expect(reportMock).not.toHaveBeenCalled();
   });
 
@@ -512,15 +557,71 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(reportMock).not.toHaveBeenCalled();
   });
 
+  it("keeps the exact coverage, denominator and extra-expense sentences visible, unabbreviated and outside Details", async () => {
+    await render({ filters: BASE_FILTERS, report: purchaseOrderReportFixture() });
+    const view = overview();
+    const coverage = view.querySelector<HTMLElement>("[data-report-coverage]");
+    expect(coverage?.closest("details")).toBeNull();
+    expect(coverage?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Coverage: 90.00% of the amount is costed; Rp48.000.000 of Rp480.000.000 is uncosted."
+    );
+
+    await render({
+      filters: BASE_FILTERS,
+      report: purchaseOrderReportExtraExpenseFixture(),
+    });
+    const extraView = overview();
+    const extraCoverage = extraView.querySelector<HTMLElement>(
+      "[data-report-coverage]"
+    );
+    expect(extraCoverage?.closest("details")).toBeNull();
+    const extraCoverageText =
+      extraCoverage?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    expect(extraCoverageText).toContain(
+      "Coverage: 100.00% of the non-extra amount; Rp50.000 of Rp50.000 is costed and nothing is uncosted."
+    );
+    expect(extraCoverageText).toContain(
+      "Extra expense: Rp2.000.000 — pass-through, excluded from cost, coverage and margin."
+    );
+    expect(
+      extraView
+        .querySelector<HTMLElement>("[data-report-extra-expense]")
+        ?.textContent?.replace(/\s+/g, " ")
+        .trim()
+    ).toBe(
+      "Extra expense: Rp2.000.000 — pass-through, excluded from cost, coverage and margin."
+    );
+  });
+
+  it("renders the compact requested-range summary in the filter toolbar", async () => {
+    await render();
+    const toolbar = overview().querySelector<HTMLElement>(
+      "[data-report-toolbar]"
+    );
+    const summary = toolbar?.querySelector<HTMLElement>(
+      "[data-report-range-summary]"
+    );
+    expect(summary).not.toBeNull();
+    expect(summary?.textContent).toContain("Range");
+    expect(summary?.textContent).toContain("Current year");
+    expect(summary?.textContent).toContain("1 Jan 2026");
+    expect(summary?.textContent).toContain("31 Dec 2026");
+    expect(summary?.textContent).toContain("monthly");
+    // The old oversized current-period box and its xl:col-span-3 grid cell
+    // are gone.
+    expect(overview().querySelector("[data-report-current-period]")).toBeNull();
+  });
+
   it("keeps the displayed snapshot's scope and period while a different filter loads", async () => {
     const report = purchaseOrderReportYearFixture();
-    await render({
+    await renderView({
       report,
       filters: MONTH_FILTERS,
       loading: true,
       stale: true,
     });
     const view = overview();
+    const page = container;
 
     const scope = view.querySelector("[data-report-overview-scope]");
     expect(scope?.textContent).toContain(reportRangeLabel(report.filter));
@@ -541,17 +642,18 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
       view.querySelector('[aria-label="Report KPIs"]')?.textContent
     ).not.toContain("Rp190.000.000");
     expect(
-      view.querySelector("[data-report-forecast-status]")?.textContent
+      page.querySelector("[data-report-forecast-status]")?.textContent
     ).toContain("Year view, monthly buckets");
 
     expect(button("Month view").getAttribute("aria-pressed")).toBe("true");
     expect(button("Year view").getAttribute("aria-pressed")).toBe("false");
-    expect(
-      view.querySelector("[data-report-current-period]")?.textContent
-    ).toContain("Current month");
-    expect(
-      view.querySelector("[data-report-current-period]")?.textContent
-    ).toContain("1 Nov 2026");
+    const summary = view.querySelector<HTMLElement>(
+      "[data-report-range-summary]"
+    );
+    expect(summary?.textContent).toContain("Current month");
+    expect(summary?.textContent).toContain("1 Nov 2026");
+    expect(summary?.textContent).toContain("30 Nov 2026");
+    expect(summary?.textContent).not.toContain(reportRangeLabel(report.filter));
     expect(reportMock).not.toHaveBeenCalled();
   });
 
@@ -584,12 +686,13 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
   });
 
   it("keeps unresolved currency honest: no substituted amount, coverage still readable", async () => {
-    await render({
+    await renderView({
       filters: BASE_FILTERS,
       report: purchaseOrderReportFixture(),
       catalogue: [USD],
     });
     const view = overview();
+    const page = container;
 
     const kpi = view.querySelector('[aria-label="Report KPIs"]');
     expect(kpi?.textContent).not.toContain("Rp480.000.000");
@@ -601,7 +704,7 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     const coverage = view.querySelector("[data-report-coverage]");
     expect(coverage?.textContent).toContain("90.00%");
     expect(coverage?.textContent).toContain("-");
-    const chart = view.querySelector("[data-report-chart]");
+    const chart = page.querySelector("[data-report-chart]");
     expect(chart?.textContent).toContain("not in this app's currency catalogue");
     expect(chart?.querySelector("[data-chart-axis]")).toBeNull();
     expect(view.querySelectorAll("[data-report-period-toggle]")).toHaveLength(1);
@@ -626,14 +729,18 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
   });
 
   it("keeps Pipeline and Realized Variance in separate cards, never inside Actual (#653)", async () => {
-    await render();
-    const actual = overview().querySelector<HTMLElement>(
+    await renderView();
+    const view = overview();
+    const page = container;
+    const actual = view.querySelector<HTMLElement>(
       "[data-report-overview-actual]"
     );
     expect(actual?.textContent).not.toContain("Pipeline");
     expect(actual?.textContent).not.toContain("Realized Variance");
+    expect(view.querySelector("[data-report-pipeline-card]")).toBeNull();
+    expect(view.querySelector("[data-report-variance-card]")).toBeNull();
 
-    const pipeline = overview().querySelector<HTMLElement>(
+    const pipeline = page.querySelector<HTMLElement>(
       "[data-report-pipeline-card]"
     );
     expect(pipeline).not.toBeNull();
@@ -643,7 +750,7 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     );
     expect(pipeline?.textContent).toContain("Rp42.000.000");
 
-    const variance = overview().querySelector<HTMLElement>(
+    const variance = page.querySelector<HTMLElement>(
       "[data-report-variance-card]"
     );
     expect(variance).not.toBeNull();
@@ -658,11 +765,11 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
   });
 
   it("shows fulfillment coverage as its own ratio in the Pipeline card, never folded into cost coverage (#648)", async () => {
-    await render({
+    await renderView({
       filters: BASE_FILTERS,
       report: purchaseOrderReportFixture(),
     });
-    const pipeline = overview().querySelector<HTMLElement>(
+    const pipeline = container.querySelector<HTMLElement>(
       "[data-report-pipeline-card]"
     );
     expect(pipeline?.textContent).toContain("Fulfillment");
@@ -679,8 +786,8 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
   it("shows the fulfillment quantity ratio even when it is a measured zero (#648)", async () => {
     const report = purchaseOrderReportFixture();
     report.pipeline = { ...report.pipeline, fulfillmentBps: 0 };
-    await render({ report });
-    const pipeline = overview().querySelector<HTMLElement>(
+    await renderView({ report });
+    const pipeline = container.querySelector<HTMLElement>(
       "[data-report-pipeline-card]"
     );
     expect(pipeline?.textContent).toContain("Fulfillment");
@@ -729,9 +836,9 @@ describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
       netRealizedVarianceAmountMinor: -16_000_000,
       netRealizedVarianceMarginMinor: -7_600_000,
     };
-    await render({ report });
+    await renderView({ report });
 
-    const variance = overview().querySelector<HTMLElement>(
+    const variance = container.querySelector<HTMLElement>(
       "[data-report-variance-card]"
     );
     expect(variance).not.toBeNull();

@@ -349,30 +349,53 @@ describe("Reports filters (issue #630)", () => {
     expect(reportMock).toHaveBeenCalledTimes(1);
   });
 
-  it("mounts the fulfillment drill-down below the overview in the report currency", async () => {
+  it("mounts the fulfillment drill-down in its own Fulfillment tab, hidden on Performance, in the report currency", async () => {
     await renderPage();
 
     const overview = document.querySelector<HTMLElement>(
       "[data-report-overview]"
     );
+    const performancePanel = document.querySelector<HTMLElement>(
+      '[data-report-tabpanel="performance"]'
+    );
+    const fulfillmentPanel = document.querySelector<HTMLElement>(
+      '[data-report-tabpanel="fulfillment"]'
+    );
     const card = document.querySelector<HTMLElement>(
       "[data-purchase-order-fulfillment]"
     );
-    if (overview === null || card === null) {
-      throw new Error("the page must mount the fulfillment card");
+    if (
+      overview === null ||
+      performancePanel === null ||
+      fulfillmentPanel === null ||
+      card === null
+    ) {
+      throw new Error("the page must mount the fulfillment card in its tab");
     }
-    expect(
-      overview.compareDocumentPosition(card) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    expect(performancePanel.hidden).toBe(false);
+    expect(fulfillmentPanel.hidden).toBe(true);
+    expect(fulfillmentPanel.contains(card)).toBe(true);
+    expect(performancePanel.contains(card)).toBe(false);
+    expect(overview.contains(card)).toBe(false);
     expect(fulfillmentMock).toHaveBeenCalledTimes(1);
     expect(fulfillmentMock.mock.calls[0][0]).toEqual({
       currency: "IDR",
       status: "all",
       search: "",
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
     });
+
+    const fulfillmentTab = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    ).find((node) => node.textContent?.trim() === "Fulfillment");
+    if (fulfillmentTab === undefined) throw new Error("no Fulfillment tab");
+    await act(async () => {
+      fulfillmentTab.click();
+    });
+    await flush();
+    expect(performancePanel.hidden).toBe(true);
+    expect(fulfillmentPanel.hidden).toBe(false);
   });
 
   it("passes the admin close action through to the fulfillment workspace (#648)", async () => {
@@ -3332,7 +3355,7 @@ describe("month comparison (issue #642)", () => {
 });
 
 describe("Performance overview integration (issue #644)", () => {
-  it("renders one Overview, one period toggle and one chart, with root actions and tables outside", async () => {
+  it("renders one Overview, one period toggle and one chart, with separate section cards, toolbar exports and root refresh outside", async () => {
     await renderPage({ onExport: async () => "/tmp/opencode/overview.pdf" });
     const overview = document.querySelector<HTMLElement>(
       "[data-report-overview]"
@@ -3394,13 +3417,29 @@ describe("Performance overview integration (issue #644)", () => {
     expect(category).not.toBeNull();
     expect(month).not.toBeNull();
     expect(periodTable).not.toBeNull();
+    // The chart and pipeline/variance cards are separate cards now, never
+    // inside the Overview. The export actions live in the Overview toolbar;
+    // the heading, tables, notes and Refresh stay at page root.
+    expect(overview?.querySelector("[data-report-chart]")).toBeNull();
+    expect(overview?.querySelector("[data-report-pipeline-card]")).toBeNull();
+    expect(overview?.querySelector("[data-report-variance-card]")).toBeNull();
+    expect(
+      overview
+        ?.querySelector("[data-report-toolbar]")
+        ?.contains(button("Export PDF"))
+    ).toBe(true);
+    expect(
+      overview
+        ?.querySelector("[data-report-toolbar]")
+        ?.contains(button("Export Excel"))
+    ).toBe(true);
     for (const outside of [
       heading!,
       notes!,
       category!,
       month!,
       periodTable!,
-      button("Export PDF"),
+      button("Refresh report"),
     ] as Element[]) {
       expect(overview?.contains(outside)).toBe(false);
     }
@@ -3473,7 +3512,7 @@ describe("Performance overview integration (issue #644)", () => {
   it("points the chart's exact-value anchor at the selected month table", async () => {
     await renderPage();
     const link = document.querySelector<HTMLAnchorElement>(
-      '[data-report-overview] a[href="#report-period-table"]'
+      'a[href="#report-period-table"]'
     );
     expect(link).not.toBeNull();
     expect(link?.textContent).toContain("Selected month");

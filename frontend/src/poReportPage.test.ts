@@ -19,6 +19,7 @@ import {
   reportDaySpan,
   reportFilterKey,
   reportFilterValidation,
+  reportMarginScopeLabel,
   reportPeriodBucket,
   reportPeriodLabel,
   reportPeriodRange,
@@ -161,6 +162,17 @@ describe("report filter catalogue", () => {
     expect(reportCategoryLabel("SUPPLY_GEN")).toBe("Goods Supply & General");
     expect(reportCategoryLabel("UNASSIGNED")).toBe("Unassigned");
     expect(reportCategoryLabel("LEGACY_CODE")).toBe("LEGACY_CODE");
+  });
+
+  it("names the per-period margin series from the displayed category scope", () => {
+    expect(reportMarginScopeLabel("all")).toBe(
+      "Overall PO margin % (per period)"
+    );
+    expect(reportMarginScopeLabel("")).toBe("Overall PO margin % (per period)");
+    expect(reportMarginScopeLabel("FM")).toBe("PO margin % — Facility Management");
+    expect(reportMarginScopeLabel("UNASSIGNED")).toBe(
+      "PO margin % — Unassigned"
+    );
   });
 });
 

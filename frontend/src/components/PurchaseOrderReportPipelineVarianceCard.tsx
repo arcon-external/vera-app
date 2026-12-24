@@ -2,7 +2,7 @@ import type { CurrencyInfo } from "../format";
 import { formatMoney } from "../format";
 import type { PurchaseOrderReportData } from "../poReport";
 import { formatReportBps } from "../poReportPage";
-import { Card } from "./ui";
+import { Card, SectionHeading } from "./ui";
 
 /**
  * Issue #653: the two report cards that are deliberately not Actual.
@@ -54,26 +54,20 @@ export function PurchaseOrderReportPipelineVarianceCards({
   const { pipeline, variance } = report;
   return (
     <div
-      className="grid gap-4 border-t border-rule px-5 pb-5 pt-4 lg:grid-cols-2"
+      className="grid min-w-0 gap-4 lg:grid-cols-2"
       data-report-pipeline-variance=""
+      data-report-section="pipeline"
     >
-      <Card className="p-4" data-report-pipeline-card="">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-body font-semibold text-ink-950">
-            Pipeline — Unsold
-          </h3>
-          <span className="text-caption font-medium uppercase tracking-[0.12em] text-ink-500">
-            Still orderable
-          </span>
-        </div>
-        <p className="mt-1.5 text-small leading-relaxed text-ink-500">
+      <Card className="min-w-0 p-5" data-report-pipeline-card="">
+        <SectionHeading title="Pipeline — Unsold" hint="Still orderable" />
+        <p className="text-small leading-relaxed text-ink-500">
           Unsold is not a loss and is not added to Actual.
         </p>
         <p className="mt-1 text-small leading-relaxed text-ink-500">
           Fulfillment is the bought share of the quoted quantity: its own
           ratio, not cost coverage and never part of margin.
         </p>
-        <dl className="mt-3 space-y-1.5">
+        <dl className="mt-4 space-y-1.5">
           <AmountRow
             label="Unsold amount"
             value={money(currency, pipeline.unsoldAmountMinor)}
@@ -90,19 +84,12 @@ export function PurchaseOrderReportPipelineVarianceCards({
         </dl>
       </Card>
 
-      <Card className="p-4" data-report-variance-card="">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-body font-semibold text-ink-950">
-            Realized Variance
-          </h3>
-          <span className="text-caption font-medium uppercase tracking-[0.12em] text-ink-500">
-            vs quotation
-          </span>
-        </div>
-        <p className="mt-1.5 text-small leading-relaxed text-ink-500">
+      <Card className="min-w-0 p-5" data-report-variance-card="">
+        <SectionHeading title="Realized Variance" hint="vs quotation" />
+        <p className="text-small leading-relaxed text-ink-500">
           A comparison, not revenue. Open Unsold is excluded from net realized.
         </p>
-        <dl className="mt-3 space-y-1.5">
+        <dl className="mt-4 space-y-1.5">
           <AmountRow
             label="Quantity extra income"
             value={`${money(currency, variance.quantityExtraIncomeAmountMinor)} · margin ${money(
