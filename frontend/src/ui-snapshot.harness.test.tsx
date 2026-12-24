@@ -3557,6 +3557,48 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // Issue #734: margin line visibility (Default).
+    name: "ReportsChartLinesDefault",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded
+      />
+    ),
+  },
+  {
+    // Issue #734: margin line visibility (AllOn).
+    name: "ReportsChartLinesAllOn",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded initialVisibleCategories={["FM", "FAB", "SUPPLY_GEN", "OTHERS", "UNASSIGNED"]}
+      />
+    ),
+  },
+  {
+    // Issue #734: margin line visibility (AllOff).
+    name: "ReportsChartLinesAllOff",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded initialOverallVisible={false}
+      />
+    ),
+  },
+  {
     // The standalone chart card (heading, period toggle, projection card) on
     // the same review data. Nothing in the app renders it today, but it is the
     // component's default mode and the reviewer read it.
