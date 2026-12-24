@@ -3026,18 +3026,6 @@ export function PurchaseOrderEditorView({
                     ? ` · ${ghostCount} quotation item${ghostCount === 1 ? "" : "s"} available`
                     : ""
                 }`}
-                action={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      size="sm"
-                      aria-label="Add extra line"
-                      data-tutorial="po-add-line"
-                      onClick={stableEditorActions.onAddItem}
-                    >
-                      Add extra line
-                    </Button>
-                  </div>
-                }
               />
     ),
     [groups.length, subItemCount, ghostCount, stableEditorActions]
@@ -3123,11 +3111,9 @@ export function PurchaseOrderEditorView({
             onRemoveSubRow={stableEditorActions.onRemoveSubRow}
             onPatchSubRow={stableEditorActions.onPatchSubRow}
             onMoveSubRow={stableEditorActions.onMoveSubRow}
-            onPasteSubRows={noop}
             onAddSubBullet={stableEditorActions.onAddSubBullet}
             onRemoveSubBullet={stableEditorActions.onRemoveSubBullet}
             onSubBulletChange={stableEditorActions.onSubBulletChange}
-            onPasteItems={noop}
           />
 
           {orphanAggregateGroups().map((group) => {
