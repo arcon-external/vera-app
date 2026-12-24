@@ -247,6 +247,15 @@ interface EditorStableActions {
 }
 
 const noop = () => undefined;
+type AutoMatchLineSnapshot = {
+  lineKind: PurchaseOrderLineKind;
+  quotationItemNo: number | null;
+  quotationSubNo: number | null;
+  groupKey: string;
+  parentDescription: string;
+  quotedUnitPriceMinor?: number | null;
+  remainingQuantityScaled?: number | null;
+};
 const EMPTY_CURRENCY_OPTIONS: CurrencyInfo[] = [];
 const EMPTY_HEADER_ERRORS: HeaderFieldErrors = {};
 const EMPTY_BLOCKERS: FinalSaveBlockerLink[] = [];
@@ -1016,7 +1025,7 @@ export function PurchaseOrderEditorView({
   );
   const [autoMatchNotice, setAutoMatchNotice] = useState<{
     count: number;
-    previousLines: PurchaseOrderLine[];
+    snapshots: ReadonlyMap<string, AutoMatchLineSnapshot>;
   } | null>(null);
   const autoMatchHandledRef = useRef(autoMatchToken);
   useEffect(() => {
@@ -1038,7 +1047,19 @@ export function PurchaseOrderEditorView({
       });
     }
     if (result.assignments.size === 0) return;
-    const previousLines = state.lines;
+    const snapshots = new Map<string, AutoMatchLineSnapshot>();
+    for (const line of state.lines) {
+      if (!result.assignments.has(line.clientKey)) continue;
+      snapshots.set(line.clientKey, {
+        lineKind: line.lineKind,
+        quotationItemNo: line.quotationItemNo,
+        quotationSubNo: line.quotationSubNo,
+        groupKey: line.groupKey,
+        parentDescription: line.parentDescription,
+        quotedUnitPriceMinor: line.quotedUnitPriceMinor,
+        remainingQuantityScaled: line.remainingQuantityScaled,
+      });
+    }
     const matchedLines = applyMatches(
       state.lines,
       matchLeaves,
@@ -1046,7 +1067,7 @@ export function PurchaseOrderEditorView({
       "auto"
     );
     dispatch({ type: "linesReplaced", lines: matchedLines });
-    setAutoMatchNotice({ count: result.assignments.size, previousLines });
+    setAutoMatchNotice({ count: result.assignments.size, snapshots });
   }, [autoMatchToken, state.lines, state.sourceState, quoteLines, availability, dispatch]);
 
   // rc3 C8.1: field errors appear after that field was blurred once or after
@@ -1769,9 +1790,36 @@ export function PurchaseOrderEditorView({
 
   const undoAutoMatchNotice = () => {
     if (autoMatchNotice === null) return;
-    const previous = autoMatchNotice.previousLines;
+    const { snapshots } = autoMatchNotice;
+    const keys = new Set(snapshots.keys());
+    const lines = state.lines.map((line) => {
+      const snapshot = snapshots.get(line.clientKey);
+      if (snapshot === undefined) return line;
+      return {
+        ...line,
+        ...snapshot,
+        matchOrigin: "manual" as const,
+      };
+    });
     setAutoMatchNotice(null);
-    dispatch({ type: "linesReplaced", lines: previous });
+    setAutoMatchedKeys((current) => {
+      if (![...keys].some((key) => current.has(key))) return current;
+      const next = new Set(current);
+      for (const key of keys) next.delete(key);
+      return next;
+    });
+    setMatchHints((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const key of keys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    dispatch({ type: "linesReplaced", lines });
   };
 
   const inlineMode = (

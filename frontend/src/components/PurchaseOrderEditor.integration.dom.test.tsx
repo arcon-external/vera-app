@@ -432,6 +432,145 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     expect(document.body.textContent).not.toContain("Matched 1 line");
   });
 
+  it("Undo after auto-match keeps later edits and added lines, restoring only match fields", async () => {
+    const orderRef: { current: PurchaseOrderEditorState } = {
+      current: initialPurchaseOrderEditorState(linkedOrder(), IDR),
+    };
+    renderView({
+      order: linkedOrder({
+        Items: [
+          dtoItem({
+            LineNumber: 1,
+            Description: "Cable tray",
+            QuantityScaled: 30000,
+            UnitPriceMinor: 12000,
+            UoM: "Pc",
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "extra",
+          }),
+          dtoItem({
+            LineNumber: 2,
+            Description: "Cable gland",
+            QuantityScaled: 10000,
+            UnitPriceMinor: 5000,
+            UoM: "Pc",
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "extra",
+          }),
+        ],
+      }),
+      quoteLines: [
+        sourceLine({
+          QuotationItemNo: 1,
+          Description: "Cable tray",
+          UoM: "Pc",
+          UnitPriceMinor: 10000,
+          QuantityScaled: 20000,
+        }),
+        sourceLine({
+          QuotationItemNo: 2,
+          Description: "Cable gland",
+          UoM: "Pc",
+          UnitPriceMinor: 5000,
+          QuantityScaled: 10000,
+        }),
+      ],
+      orderRef,
+    });
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
+    expect(document.body.textContent).toContain(
+      "Matched 2 lines to quotation items by description and unit."
+    );
+    expect(orderRef.current.lines).toHaveLength(2);
+    expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
+    expect(orderRef.current.lines[1].quotationItemNo).toBe(2);
+
+    typeInto(input("Quantity for line 1"), "7");
+    act(() => button("Add extra line").click());
+    expect(orderRef.current.lines).toHaveLength(3);
+
+    act(() => button("Undo auto-match").click());
+    expect(orderRef.current.lines).toHaveLength(3);
+    expect(orderRef.current.lines[0]).toMatchObject({
+      description: "Cable tray",
+      quantity: "7",
+      unitPrice: "Rp12.000",
+      lineKind: "extra",
+      quotationItemNo: null,
+      quotationSubNo: null,
+      groupKey: "",
+      parentDescription: "",
+      matchOrigin: "manual",
+    });
+    expect(orderRef.current.lines[1]).toMatchObject({
+      description: "Cable gland",
+      lineKind: "extra",
+      quotationItemNo: null,
+      quotationSubNo: null,
+      matchOrigin: "manual",
+    });
+    expect(orderRef.current.lines[2].description).toBe("");
+    expect(ghostRefs()).toEqual(["1", "2"]);
+    expect(document.querySelectorAll('[data-line-match="extra"]')).toHaveLength(3);
+
+    // Restored lines are manual, so a later blur does not immediately re-match.
+    await blur(input("Description for line 1"));
+    expect(document.querySelector('[data-line-match="matched"]')).toBeNull();
+    expect(document.querySelectorAll('[data-line-match="extra"]')).toHaveLength(3);
+  });
+
+  it("Undo after deleting one auto-matched line skips it and reverts the other", () => {
+    const orderRef: { current: PurchaseOrderEditorState } = {
+      current: initialPurchaseOrderEditorState(linkedOrder(), IDR),
+    };
+    renderView({
+      order: linkedOrder({
+        Items: [
+          dtoItem({
+            Description: "Cable tray",
+            UoM: "Pc",
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "extra",
+          }),
+          dtoItem({
+            Description: "Cable gland",
+            UoM: "Pc",
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "extra",
+          }),
+        ],
+      }),
+      quoteLines: [
+        sourceLine({ QuotationItemNo: 1, Description: "Cable tray", UoM: "Pc" }),
+        sourceLine({ QuotationItemNo: 2, Description: "Cable gland", UoM: "Pc" }),
+      ],
+      orderRef,
+    });
+
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
+    expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
+    expect(orderRef.current.lines[1].quotationItemNo).toBe(2);
+    act(() => button("Remove line 1").click());
+    expect(orderRef.current.lines).toHaveLength(1);
+    expect(orderRef.current.lines[0].description).toBe("Cable gland");
+
+    act(() => button("Undo auto-match").click());
+    expect(orderRef.current.lines).toHaveLength(1);
+    expect(orderRef.current.lines[0]).toMatchObject({
+      description: "Cable gland",
+      lineKind: "extra",
+      quotationItemNo: null,
+      quotationSubNo: null,
+      matchOrigin: "manual",
+    });
+    expect(ghostRefs()).toEqual(["1", "2"]);
+  });
+
   it("suggests a description-only match without applying it, and Accept applies manually", () => {
     const orderRef: { current: PurchaseOrderEditorState } = {
       current: initialPurchaseOrderEditorState(linkedOrder(), IDR),
