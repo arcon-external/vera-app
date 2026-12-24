@@ -229,3 +229,20 @@ export function homePartial(base: HomeData): HomeData {
     summary: base.summary === null ? null : { status: "loading" },
   };
 }
+
+/**
+ * A home source that answers every read with an empty page and never touches
+ * a binding. App-level tests that are about another workspace use it so their
+ * binding call counts stay about that workspace; the home's own reads are
+ * covered by HomePage.dom.test.tsx against the real bindings module.
+ */
+export function quietHomeSource(): import("../../homeSource").HomeSource {
+  return {
+    drafts: async () => ({ rows: [], total: 0 }),
+    poDrafts: async () => ({ rows: [], total: 0 }),
+    awaiting: async () => ({ rows: [], total: 0 }),
+    recent: async () => ({ rows: [] }),
+    summary: async (month) => ({ ...HOME_FIXTURE_SUMMARY, month, quotationsIssued: 0, quotationsRevised: 0, quotedAmountMinor: 0, quotationsPerDay: [], purchaseOrdersReceived: 0 }),
+    monthReport: async (range) => ({ ...HOME_FIXTURE_MONTH, amount: 0, poCount: 0, marginBps: null, daily: [], daysInMonth: range.daysInMonth, remainder: null, unsold: 0 }),
+  };
+}
