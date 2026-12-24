@@ -268,19 +268,28 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     return found;
   }
 
-  function select(label: string): HTMLSelectElement {
-    const found = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-    if (found === null) throw new Error(`no select labelled ${label}`);
-    return found;
+  function openMoreActions(title: string): void {
+    const trigger = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="More actions for ${title}"]`
+    );
+    if (trigger === null) throw new Error(`no actions trigger for ${title}`);
+    act(() => trigger.click());
   }
 
   it("shows the title, display quantity/unit, print toggle and derived figures", () => {
     renderHeader();
 
     expect(box("Aggregate line 1 title").value).toBe("Combined items");
+    expect(host.textContent).not.toContain("14/500");
+    const title = box("Aggregate line 1 title");
+    act(() => title.focus());
     expect(host.textContent).toContain("14/500");
+    act(() => title.blur());
     expect(box("Aggregate line 1 display quantity").value).toBe("2");
-    expect(select("Aggregate line 1 display unit").value).toBe("Lot");
+    expect(
+      host.querySelector('button[aria-label="Aggregate line 1 display unit"]')
+        ?.textContent
+    ).toContain("Lot");
     expect(
       box("Show children to the customer for aggregate line 1").checked
     ).toBe(false);
@@ -295,6 +304,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     const unitPrice = host.querySelector('[data-aggregate-unit-price="0"]');
     expect(unitPrice?.textContent).toBe("$140.00");
     expect(host.textContent).toContain("2 items");
+    openMoreActions("Combined items");
     expect(host.textContent).toContain("Ungroup");
   });
 
@@ -317,6 +327,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     act(() => box("Show children to the customer for aggregate line 1").click());
     expect(onChange).toHaveBeenLastCalledWith({ showChildrenToCustomer: true });
 
+    openMoreActions("Combined items");
     const ungroup = Array.from(host.querySelectorAll("button")).find(
       (candidate) => candidate.getAttribute("aria-label") === "Ungroup Combined items"
     );
@@ -341,6 +352,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
 
   it("names an untitled aggregate honestly in the ungroup control", () => {
     renderHeader({ group: { ...GROUP, title: "" } });
+    openMoreActions("aggregate line 1");
     expect(
       Array.from(host.querySelectorAll("button")).some(
         (candidate) =>
@@ -697,7 +709,7 @@ describe("PO editor aggregate mode (#654)", () => {
     const wrappers = document.querySelectorAll("[data-aggregate-key]");
     expect(wrappers).toHaveLength(1);
     expect(headerTotal("0")).toBe("$350.00");
-    expect(document.body.textContent).toContain("2 items in this aggregate");
+    expect(document.body.textContent).toContain("2 items");
     expect(
       document.querySelector<HTMLInputElement>(
         'input[aria-label="Aggregate line 1 title"]'
@@ -709,10 +721,10 @@ describe("PO editor aggregate mode (#654)", () => {
       )?.value
     ).toBe("1");
     expect(
-      document.querySelector<HTMLSelectElement>(
-        'select[aria-label="Aggregate line 1 display unit"]'
-      )?.value
-    ).toBe("Lot");
+      document
+        .querySelector('button[aria-label="Aggregate line 1 display unit"]')
+        ?.textContent
+    ).toContain("Lot");
     expect(
       checkbox("Show children to the customer for aggregate line 1").checked
     ).toBe(false);
@@ -738,7 +750,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
     if (wrapper === null) throw new Error("no aggregate wrapper");
-    expect(wrapper.textContent).toContain("1 item in this aggregate");
+    expect(wrapper.textContent).toContain("1 item");
     expect(headerTotal("0")).toBe("$110.00");
     const subDescriptions = Array.from(
       wrapper.querySelectorAll<HTMLInputElement>(
@@ -901,6 +913,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
   it("ungroups back to normal lines without deleting anything", () => {
     render(MIXED_DEPTH_ORDER);
+    act(() => button("More actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
 
     expect(document.querySelector("[data-aggregate-key]")).toBeNull();
@@ -919,7 +932,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
     act(() => button("Remove line 1").click());
     expect(headerTotal("0")).toBe("$80.00");
-    expect(document.body.textContent).toContain("1 item in this aggregate");
+    expect(document.body.textContent).toContain("1 item");
 
     const removeSplit = Array.from(
       document.querySelectorAll<HTMLButtonElement>("button")
@@ -1033,6 +1046,7 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(document.body.textContent).toContain(
       "This saved aggregate has no lines left. Ungroup it to clear it."
     );
+    act(() => button("More actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
     expect(document.querySelector("[data-aggregate-header-card]")).toBeNull();
     expect(document.body.textContent).not.toContain("This saved aggregate");
