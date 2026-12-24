@@ -9,6 +9,7 @@
 // bindings module.
 
 import {
+  GetHomeSummary,
   GetPurchaseOrderReport,
   ListDraftsPage,
   ListPOSourceQuotations,
@@ -45,23 +46,6 @@ export interface HomeSource {
 /** How many rows each queue read asks for; the page shows at most seven. */
 export const HOME_QUEUE_PAGE_SIZE = 10;
 export const HOME_RECENT_PAGE_SIZE = 3;
-
-type Binding = (...args: unknown[]) => Promise<unknown>;
-
-/**
- * The home summary binding. The desktop's Go side adds `GetHomeSummary` with
- * the server read (#741, backend half); until the generated bindings carry it,
- * it is looked up on the Wails runtime by name so this module compiles either
- * way. A missing binding is a load error in the month card, never a crash.
- */
-function homeSummaryBinding(): Binding {
-  const runtime = (globalThis as { go?: { backend?: { Quotation?: Record<string, Binding | undefined> } } }).go;
-  const binding = runtime?.backend?.Quotation?.GetHomeSummary;
-  if (typeof binding !== "function") {
-    throw new Error("This version of Vera cannot read the month summary yet.");
-  }
-  return binding;
-}
 
 function sourceStateOfRow(row: backend.PurchaseOrderListRowDTO): string {
   if (row.SourceState === "live" || row.SourceState === "never" || row.SourceState === "former") {
@@ -139,13 +123,9 @@ export function createHomeSource(): HomeSource {
       };
     },
     async awaiting() {
-      // `Queue` is the #741 filter; the generated query type predates it, so
-      // it rides along by name. The server answers only awaiting rows.
-      const query = Object.assign(
-        new backend.POSourceQuery({ Search: "", Page: 1, HideUsed: false, ExcludePOID: 0 }),
-        { Queue: "awaiting" }
+      const page = await ListPOSourceQuotations(
+        new backend.POSourceQuery({ Search: "", Page: 1, HideUsed: false, Queue: "awaiting", ExcludePOID: 0 })
       );
-      const page = await ListPOSourceQuotations(query);
       return {
         rows: (page.Quotations ?? []).map((row) => ({
           id: row.ID,
@@ -181,7 +161,7 @@ export function createHomeSource(): HomeSource {
       };
     },
     async summary(month) {
-      return (await homeSummaryBinding()(month)) as HomeSummary;
+      return GetHomeSummary(month);
     },
     async monthReport(range, currency) {
       const raw = await GetPurchaseOrderReport(

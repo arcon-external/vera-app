@@ -1113,6 +1113,32 @@ export namespace backend {
 	        this.UserID = source["UserID"];
 	    }
 	}
+	export class HomeSummaryDTO {
+	    month: string;
+	    asOf: string;
+	    currency: string;
+	    quotationsIssued: number;
+	    quotationsRevised: number;
+	    quotedAmountMinor: number;
+	    quotationsPerDay: number[];
+	    purchaseOrdersReceived: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HomeSummaryDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.month = source["month"];
+	        this.asOf = source["asOf"];
+	        this.currency = source["currency"];
+	        this.quotationsIssued = source["quotationsIssued"];
+	        this.quotationsRevised = source["quotationsRevised"];
+	        this.quotedAmountMinor = source["quotedAmountMinor"];
+	        this.quotationsPerDay = source["quotationsPerDay"];
+	        this.purchaseOrdersReceived = source["purchaseOrdersReceived"];
+	    }
+	}
 	export class InternalPreviewSubItem {
 	    Description: string;
 	    DisplayOriginalUnitPrice: string;
@@ -1918,6 +1944,7 @@ export namespace backend {
 	    Search: string;
 	    Page: number;
 	    HideUsed: boolean;
+	    Queue: string;
 	    ExcludePOID: number;
 
 	    static createFrom(source: any = {}) {
@@ -1929,6 +1956,7 @@ export namespace backend {
 	        this.Search = source["Search"];
 	        this.Page = source["Page"];
 	        this.HideUsed = source["HideUsed"];
+	        this.Queue = source["Queue"];
 	        this.ExcludePOID = source["ExcludePOID"];
 	    }
 	}

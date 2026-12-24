@@ -2786,6 +2786,7 @@ function App() {
         Search: query.search,
         Page: query.page,
         HideUsed: query.hideUsed,
+        Queue: "",
         ExcludePOID: query.excludePOID ?? 0,
       });
       return {
