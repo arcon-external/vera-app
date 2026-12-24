@@ -167,7 +167,8 @@ export function DeletionChallengePanel({
             <Button
               size="sm"
               onClick={onRequestChallenge}
-              disabled={state.challengeLoading || state.phase === "submitting"}
+              busy={state.challengeLoading}
+              disabled={state.phase === "submitting"}
             >
               {state.challengeLoading
                 ? "Generating…"
@@ -255,7 +256,8 @@ export function DeletionDialogView({
             variant="dangerSolid"
             aria-label="Delete permanently"
             onClick={onConfirm}
-            disabled={!confirmable || submitting}
+            busy={submitting}
+            disabled={!confirmable}
           >
             {submitting ? "Deleting…" : "Delete permanently"}
           </Button>
@@ -321,11 +323,11 @@ export function DeletionDialogView({
             {preview.Scopes.map((option) => (
               <label
                 key={option.Scope}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                className={`flex items-start gap-3 rounded-lg border p-3 ${
                   state.scope === option.Scope
                     ? "border-accent-500 bg-accent-50/40"
                     : "border-rule bg-white"
-                } ${option.Available ? "" : "cursor-not-allowed opacity-60"}`}
+                } ${option.Available ? "" : "opacity-60"}`}
               >
                 <input
                   type="radio"

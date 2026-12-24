@@ -28,7 +28,7 @@ export function FilterChips({ chips, onClearAll }: FilterChipsProps) {
               aria-label={`Remove ${chip.label} filter`}
               title={chip.label}
               onClick={chip.onRemove}
-              className="inline-flex h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-rule bg-paper-subtle pl-3 pr-2 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 max-sm:h-9"
+              className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-rule bg-paper-subtle pl-3 pr-2 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 max-sm:h-9"
             >
               <span className="min-w-0 max-w-[16rem] truncate">{chip.label}</span>
               <svg
@@ -52,7 +52,7 @@ export function FilterChips({ chips, onClearAll }: FilterChipsProps) {
         <button
           type="button"
           onClick={onClearAll}
-          className="h-7 cursor-pointer rounded-md px-2 text-small font-medium text-accent-700 underline-offset-4 transition-colors hover:text-accent-800 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 max-sm:h-9"
+          className="h-7 rounded-md px-2 text-small font-medium text-accent-700 underline-offset-4 transition-colors hover:text-accent-800 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 max-sm:h-9"
         >
           Clear filters
         </button>

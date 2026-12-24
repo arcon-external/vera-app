@@ -20,6 +20,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: ButtonSize;
   leading?: ReactNode;
   /**
+   * #743: this button's own request is in flight. Sets `aria-busy="true"` and
+   * `disabled` (so it cannot be pressed twice); the cursor map shows `progress`
+   * on it. Other controls blocked meanwhile use plain `disabled` and keep
+   * `not-allowed`.
+   */
+  busy?: boolean;
+  /**
    * #518: a caller may hold the element (the saved record returns focus to the
    * repair action after a cancelled repair). Forwarded to the real button.
    */
@@ -27,7 +34,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const base =
-  "inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg font-medium transition-[transform,background-color,border-color,color,opacity] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100";
+  "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[transform,background-color,border-color,color,opacity] duration-150 ease-out-quart active:scale-[0.98] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:opacity-45 disabled:active:scale-100";
 
 const variants: Record<ButtonVariant, string> = {
   primary:
@@ -226,6 +233,8 @@ export function Button({
   className = "",
   children,
   type = "button",
+  busy = false,
+  disabled,
   ...rest
 }: ButtonProps) {
   return (
@@ -233,6 +242,8 @@ export function Button({
       type={type}
       className={`${base} ${variants[variant]} ${sizes[size]} ${className}`}
       {...rest}
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
     >
       {leading}
       {children}
@@ -355,7 +366,7 @@ export function SaveRow({
   return (
     <>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={onSave} disabled={busy || disabled || refused}>
+        <Button variant="primary" onClick={onSave} busy={busy} disabled={disabled || refused}>
           {busy ? busyLabel : label}
         </Button>
         {refused ? (

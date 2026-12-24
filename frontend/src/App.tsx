@@ -3334,7 +3334,7 @@ function App() {
                         <button
                           type="button"
                           onClick={entry.onFocus}
-                          className="cursor-pointer text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                          className="text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                         >
                           {entry.message}
                         </button>
@@ -3366,7 +3366,8 @@ function App() {
                     ? "Save correction"
                     : "Save draft"
                 }
-                disabled={poShellActions.saving || poShellActions.reviewLoading}
+                busy={poShellActions.saving}
+                disabled={poShellActions.reviewLoading}
                 onClick={() => poShellActions?.onSave()}
               >
                 {poShellActions.saving
@@ -3383,9 +3384,8 @@ function App() {
                   aria-disabled={
                     poShellActions.unresolvedCount > 0 ? true : undefined
                   }
-                  disabled={
-                    poShellActions.saving || poShellActions.reviewLoading
-                  }
+                  busy={poShellActions.reviewLoading}
+                  disabled={poShellActions.saving}
                   title={
                     poShellActions.unresolvedCount > 0
                       ? poShellActions.blockedMessage ?? undefined

@@ -7,7 +7,7 @@ import { Button } from "./ui";
  * Esc). It carries the purchase order bar's look, without Aggregate.
  */
 const barControlClass =
-  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45";
 
 export function LineSelectionBar({
   count,
@@ -30,19 +30,19 @@ export function LineSelectionBar({
         event.stopPropagation();
         onClear();
       }}
-      className="sticky top-2 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-ink-950 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-2 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="text-small font-semibold">{`${count} selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
       <button
         type="button"
         onClick={onDelete}
-        className={`${barControlClass} text-danger-200 hover:bg-white/10`}
+        className={`${barControlClass} text-danger-100 hover:bg-white/10`}
       >
         Delete
         <kbd
           aria-hidden="true"
-          className="ml-1 rounded border border-danger-200/30 px-1 text-micro text-danger-200/70"
+          className="ml-1 rounded border border-white/30 px-1 text-micro text-danger-100/85"
         >
           {deleteKeyLabel()}
         </kbd>
@@ -51,12 +51,12 @@ export function LineSelectionBar({
         type="button"
         aria-label="Clear selection"
         onClick={onClear}
-        className={`${barControlClass} text-white/80 hover:bg-white/10`}
+        className={`${barControlClass} text-white/90 hover:bg-white/10`}
       >
         Clear
         <kbd
           aria-hidden="true"
-          className="ml-1 rounded border border-white/25 px-1 text-micro text-white/65"
+          className="ml-1 rounded border border-white/30 px-1 text-micro text-white/80"
         >
           Esc
         </kbd>

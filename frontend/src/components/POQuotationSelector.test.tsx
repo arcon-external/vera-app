@@ -316,7 +316,7 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     const html = render(stepOneState());
     const partialTag = buttonTagFor(html, "Quotation 1502260002, PT. H-Tech Oilfield Equipment");
     expect(partialTag).not.toContain(" disabled=");
-    expect(partialTag).not.toContain("cursor-not-allowed");
+    expect(partialTag).not.toContain("aria-disabled");
     expect(html).toContain("Partial");
     expect(html).toContain("1 of 2 left");
     expect(html).toContain("1 saved");
@@ -332,7 +332,6 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     const rowTag = buttonTagFor(html, "Quotation 1502260004, PT. Fully Bought");
     expect(rowTag).toContain(" disabled=");
     expect(rowTag).toContain('aria-disabled="true"');
-    expect(rowTag).toContain("cursor-not-allowed");
     const describedBy = /aria-describedby="([^"]+)"/.exec(rowTag)?.[1];
     expect(describedBy).toBeTruthy();
     expect(html).toContain(`id="${describedBy}"`);

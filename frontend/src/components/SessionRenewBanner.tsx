@@ -39,7 +39,7 @@ export function SessionRenewBanner({
               variant="primary"
               size="sm"
               onClick={onRenew}
-              disabled={busy}
+              busy={busy}
             >
               {busy ? "Extending…" : "Stay signed in"}
             </Button>

@@ -104,7 +104,7 @@ import { DateRangeField } from "./components/search/DateRangeField";
 import { SearchEmptyState } from "./components/search/SearchEmptyState";
 import { HighlightMatches } from "./components/search/match";
 import { Select } from "./components/Select";
-import { Button } from "./components/ui";
+import { Button, SaveRow } from "./components/ui";
 import { ReconciliationPaneContent, ReconciliationSheetTrigger } from "./components/ReconciliationPane";
 import { ReconciliationTotalsStrip } from "./components/ReconciliationTotalsStrip";
 import {
@@ -3137,6 +3137,25 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin]) 
 }));
 
 const CASES: SnapshotCase[] = [
+  {
+    // #743: cursor states the cursor audit reads and no other page renders —
+    // a control whose own request is running, and a refused one.
+    name: "CursorStates",
+    element: (
+      <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 p-6">
+        <div className="flex gap-3">
+          <Button variant="primary" busy>
+            Saving…
+          </Button>
+          <Button variant="secondary" disabled>
+            Cancel
+          </Button>
+        </div>
+        <SaveRow label="Save wording" busyLabel="Saving…" busy state="saving" onSave={() => undefined} />
+        <SaveRow label="Save wording" busyLabel="Saving…" busy={false} invalid="Fix the highlighted field" state="dirty" onSave={() => undefined} />
+      </div>
+    ),
+  },
   { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
   { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
   {

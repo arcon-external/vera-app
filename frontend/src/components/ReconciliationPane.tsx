@@ -383,7 +383,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   );
 
   const cardAccentButtonClass =
-    "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8";
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8";
 
   const renderMissingCard = (item: ReconciliationItem) => {
     const acknowledged = item.Status === "resolved";
@@ -597,7 +597,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
               aria-expanded={expanded}
               aria-label={`${item.Label}, ${chip ?? "resolved"}. ${expanded ? "Collapse" : "Show values"}`}
               onClick={() => toggleExpanded(item.Key)}
-              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-paper-subtle/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+              className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-paper-subtle/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
             >
               <span className="truncate text-small font-medium text-ink-900">
                 {item.Label}
@@ -776,7 +776,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   type="button"
                   aria-label={`Yes, keep PO entry for ${item.Label}`}
                   onClick={() => afterAction(item.Key, () => onConfirmKeep(item.Key), "next")}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Yes, keep PO entry
                 </button>
@@ -784,7 +784,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   type="button"
                   aria-label={`Cancel keeping PO entry for ${item.Label}`}
                   onClick={() => afterAction(item.Key, onCancelKeep, "same")}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Cancel
                 </button>
@@ -800,7 +800,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 type="button"
                 aria-label={`Keep PO entry for ${item.Label}`}
                 onClick={() => onRequestKeep(item.Key)}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
               >
                 Keep PO
               </button>
@@ -808,7 +808,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 type="button"
                 aria-label={`Use Quotation value for ${item.Label}`}
                 onClick={() => afterAction(item.Key, () => onUse(item.Key), "next")}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
               >
                 Use Quotation
               </button>
@@ -888,7 +888,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
           <button
             type="button"
             onClick={onRetry}
-            className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
+            className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
           >
             Try again
           </button>
@@ -903,7 +903,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             <button
               type="button"
               onClick={onLinkQuotation}
-              className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
               Link quotation
             </button>
@@ -949,7 +949,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   aria-controls={listId}
                   tabIndex={active ? 0 : -1}
                   onClick={() => onFilterChange(entry.id)}
-                  className={`tnum inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-small transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8 ${
+                  className={`tnum inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 text-small transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8 ${
                     active
                       ? "bg-white font-medium text-ink-900 shadow-sm ring-1 ring-rule"
                       : "text-ink-500 hover:text-ink-900"
@@ -991,7 +991,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 <button
                   type="button"
                   onClick={onShowAll}
-                  className="mt-2 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Show all
                 </button>
@@ -1075,7 +1075,7 @@ export function ReconciliationSheetTrigger({
       aria-expanded={expanded}
       aria-label={`Reconciliation, ${stateLabel}. Open panel.`}
       onClick={onOpen}
-      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full cursor-pointer items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
+      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
     >
       <span className="flex min-w-0 items-baseline gap-2">
         <span className="text-small font-medium text-ink-700">Reconciliation</span>

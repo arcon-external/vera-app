@@ -579,7 +579,7 @@ describe("PurchaseOrderSelectionBar", () => {
     expect(bar.className).toContain("top-2");
     expect(bar.className).toContain("z-20");
     expect(bar.className).toContain("rounded-xl");
-    expect(bar.className).toContain("bg-ink-950");
+    expect(bar.className).toContain("bg-accent-700");
     expect(bar.className).toContain("text-white");
     expect(bar.className).toContain("shadow-pop");
     expect(bar.className).toContain("motion-safe:animate-status-in");

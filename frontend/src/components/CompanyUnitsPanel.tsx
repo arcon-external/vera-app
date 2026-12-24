@@ -39,7 +39,7 @@ const canonicalChevronStyle = {
 } as const;
 
 const moveButtonClass =
-  "flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent";
+  "flex h-10 w-10 items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:opacity-30 disabled:hover:bg-transparent";
 
 export function CompanyUnitsPanel(props: {
   /** The served unit list in display order, or null while it loads. */
@@ -94,7 +94,7 @@ export function CompanyUnitsPanel(props: {
         <select
           value={canonicalTrimmed}
           onChange={(event) => onCanonicalChange(event.target.value)}
-          className={`${fieldClass} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
+          className={`${fieldClass} appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
           style={canonicalChevronStyle}
           aria-label="Canonical unit"
         >
