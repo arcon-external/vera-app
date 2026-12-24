@@ -348,7 +348,7 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 		}
 	}
 
-	january := rowNumberWithFirstCell(t, workbook, "Periods", "2025-01-01")
+	january := rowNumberWithFirstCell(t, workbook, "Periods", "Jan 2025")
 	assertNumber(t, "January PO count", numberAt(t, workbook, "Periods", january, 1), 2)
 	assertNumber(t, "January amount", numberAt(t, workbook, "Periods", january, 2), 100_000_000)
 	assertNumber(t, "January costed", numberAt(t, workbook, "Periods", january, 3), 90_000_000)
@@ -358,7 +358,7 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 	assertNumber(t, "January coverage %", numberAt(t, workbook, "Periods", january, 7), 0.9)
 	assertNumber(t, "January uncosted", numberAt(t, workbook, "Periods", january, 8), 10_000_000)
 
-	december := rowNumberWithFirstCell(t, workbook, "Periods", "2025-12-01")
+	december := rowNumberWithFirstCell(t, workbook, "Periods", "Dec 2025")
 	assertNumber(t, "December amount", numberAt(t, workbook, "Periods", december, 2), 134_567_890)
 	assertNumber(t, "December margin", numberAt(t, workbook, "Periods", december, 5), -50_000_000)
 	if got := rawCell(t, workbook, "Periods", december, 5); !strings.HasPrefix(got, "-") {
@@ -462,7 +462,7 @@ func TestRenderXLSXForecastWritesBucketsAndTheProjectionChart(t *testing.T) {
 			t.Errorf("Forecast header column %d = %q, want %q", column, got, want)
 		}
 	}
-	december := rowNumberWithFirstCell(t, workbook, "Forecast", "2026-12-01")
+	december := rowNumberWithFirstCell(t, workbook, "Forecast", "Dec 2026")
 	assertNumber(t, "forecast low", numberAt(t, workbook, "Forecast", december, 1), 80_000_000)
 	assertNumber(t, "forecast base", numberAt(t, workbook, "Forecast", december, 2), 100_000_000)
 	assertNumber(t, "forecast high", numberAt(t, workbook, "Forecast", december, 3), 120_000_000)
@@ -598,16 +598,16 @@ func TestRenderXLSXPeriodTableStopsAtTheAsOfDay(t *testing.T) {
 	}
 	lastPeriod := ""
 	for _, row := range rows {
-		cell := cellAt(row, 0)
-		if strings.HasPrefix(cell, "2026-11-") {
-			lastPeriod = cell
+		label := cellAt(row, 0)
+		if key, ok := canonicalPeriodKey(label); ok && strings.HasPrefix(key, "2026-11-") {
+			lastPeriod = label
 		}
 	}
-	if lastPeriod != "2026-11-19" {
-		t.Errorf("last period row = %q; want the as-of day 2026-11-19", lastPeriod)
+	if lastPeriod != "19 Nov 2026" {
+		t.Errorf("last period row = %q; want the as-of day 19 Nov 2026", lastPeriod)
 	}
 	for _, row := range rows {
-		if cellAt(row, 0) == "2026-11-20" {
+		if cellAt(row, 0) == "20 Nov 2026" {
 			t.Errorf("workbook printed a future day as an actual period row")
 		}
 	}
@@ -647,18 +647,21 @@ func TestRenderXLSXWritesTheFiveSheetWorkbook(t *testing.T) {
 	}
 }
 
-// isISODate reports whether text is a zero-padded YYYY-MM-DD date. Period rows
-// are the only dated rows the workbook prints, so this is how a test tells a
-// data row from a heading.
-func isISODate(text string) bool {
-	if len(text) != len("2006-01-02") {
-		return false
+// canonicalPeriodKey maps a human period label ("Jan 2026", "1 Nov 2026",
+// "2026") to the canonical ISO period start. Aggregate labels ("Jan",
+// "Dec (no recorded POs)") have no year and do not map.
+func canonicalPeriodKey(label string) (string, bool) {
+	for _, layout := range []string{"2 Jan 2006", "Jan 2006", "2006"} {
+		if parsed, err := time.Parse(layout, label); err == nil {
+			return parsed.Format(time.DateOnly), true
+		}
 	}
-	_, err := time.Parse(time.DateOnly, text)
-	return err == nil
+	return "", false
 }
 
-// datedRows returns the first cell of every dated row on a sheet.
+// datedRows returns the canonical ISO period key of every dated row on a
+// sheet. The cells themselves print human labels ("Jan 2026", "1 Nov 2026");
+// this helper lets the earlier scope tests compare fixture dates.
 func datedRows(t *testing.T, workbook *excelize.File, sheet string) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -667,8 +670,8 @@ func datedRows(t *testing.T, workbook *excelize.File, sheet string) []string {
 	}
 	dates := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if first := cellAt(row, 0); isISODate(first) {
-			dates = append(dates, first)
+		if key, ok := canonicalPeriodKey(cellAt(row, 0)); ok {
+			dates = append(dates, key)
 		}
 	}
 	return dates
@@ -778,9 +781,9 @@ func TestRenderXLSXViewPrintsTheSelectedMonths(t *testing.T) {
 	if len(got) != 1 || got[0] != "2026-10-01" {
 		t.Fatalf("Periods rows = %v; want the single selected month 2026-10-01", got)
 	}
-	october := rowNumberWithFirstCell(t, workbook, "Periods", "2026-10-01")
+	october := rowNumberWithFirstCell(t, workbook, "Periods", "Oct 2026")
 	assertNumber(t, "October PO count", numberAt(t, workbook, "Periods", october, 1), 2)
-	if count := cellAt(rowWithFirstCellContaining(t, workbook, "Periods", "2026-10-01"), 1); count != "2" {
+	if count := cellAt(rowWithFirstCellContaining(t, workbook, "Periods", "Oct 2026"), 1); count != "2" {
 		t.Errorf("October PO count cell = %q, want 2", count)
 	}
 	for _, absent := range []string{"2026-01-01", "2026-06-01", "2026-11-01", "2026-12-01"} {
@@ -962,8 +965,8 @@ func TestRenderXLSXViewCurrentAndFutureMonthsFollowThePdfEvidence(t *testing.T) 
 	if len(rows) != 1 || rows[0] != "2026-11-01" {
 		t.Fatalf("Periods rows = %v; want the selected current month only", rows)
 	}
-	row := rowNumberWithFirstCell(t, workbook, "Periods", "2026-11-01")
-	if status := cellAt(rowWithFirstCellContaining(t, workbook, "Periods", "2026-11-01"), 9); status != "Month to date" {
+	row := rowNumberWithFirstCell(t, workbook, "Periods", "Nov 2026")
+	if status := cellAt(rowWithFirstCellContaining(t, workbook, "Periods", "Nov 2026"), 9); status != "Month to date" {
 		t.Errorf("current month status = %q; want Month to date", status)
 	}
 	actual := overview.MonthSummary.Actual

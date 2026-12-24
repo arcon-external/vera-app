@@ -411,6 +411,117 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 	}
 }
 
+// --- rc3 #715 finding 3: human period labels --------------------------------
+
+func periodRowLabels(t *testing.T, workbook *excelize.File, sheet string, headerRow int) []string {
+	t.Helper()
+	rows, err := workbook.GetRows(sheet)
+	if err != nil {
+		t.Fatalf("read %s: %v", sheet, err)
+	}
+	labels := []string{}
+	for index := headerRow; index < len(rows); index++ {
+		row := rows[index]
+		label := cellAt(row, 0)
+		if label == "" {
+			if len(labels) > 0 {
+				break
+			}
+			continue
+		}
+		if strings.Contains(strings.ToLower(label), "total") {
+			break
+		}
+		labels = append(labels, label)
+	}
+	return labels
+}
+
+// columnALabels reads exactly count rows of column A starting at firstRow.
+func columnALabels(t *testing.T, workbook *excelize.File, sheet string, firstRow, count int) []string {
+	t.Helper()
+	rows, err := workbook.GetRows(sheet)
+	if err != nil {
+		t.Fatalf("read %s: %v", sheet, err)
+	}
+	labels := make([]string, 0, count)
+	for row := firstRow; row < firstRow+count; row++ {
+		if row-1 >= len(rows) {
+			t.Fatalf("%s has no row %d (only %d rows)", sheet, row, len(rows))
+		}
+		labels = append(labels, cellAt(rows[row-1], 0))
+	}
+	return labels
+}
+
+func TestXLSXPeriodLabelsAreHumanReadable(t *testing.T) {
+	t.Run("monthly buckets", func(t *testing.T) {
+		raw := renderXLSXSnapshot(t, currentYearReport())
+		book := openWorkbook(t, raw)
+		labels := periodRowLabels(t, book, "Periods", 4)
+		want := []string{"Jan 2026", "Feb 2026", "Mar 2026", "Apr 2026", "May 2026", "Jun 2026",
+			"Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026", "Nov 2026"}
+		if strings.Join(labels, "|") != strings.Join(want, "|") {
+			t.Errorf("Periods monthly labels = %v; want %v", labels, want)
+		}
+		forecast := columnALabels(t, book, "Forecast", 9, len(currentYearReport().CurrentProjection.Buckets))
+		if len(forecast) != 1 || forecast[0] != "Dec 2026" {
+			t.Errorf("Forecast monthly bucket label = %v; want [Dec 2026]", forecast)
+		}
+		// The period charts use column A as their category axis, so the chart
+		// axis labels are the same human labels.
+		parts := workbookParts(t, raw)
+		for _, content := range chartContentForSheet(t, parts, "Periods") {
+			if !strings.Contains(content, "Periods!$A$5:$A$15") {
+				t.Errorf("period chart does not use the human period label column as categories")
+			}
+		}
+	})
+
+	t.Run("daily buckets", func(t *testing.T) {
+		raw := renderXLSXSnapshot(t, dayReport())
+		book := openWorkbook(t, raw)
+		labels := periodRowLabels(t, book, "Periods", 4)
+		if len(labels) != 19 {
+			t.Fatalf("day Periods labels = %v; want 19 visible days", labels)
+		}
+		if labels[0] != "1 Nov 2026" || labels[10] != "11 Nov 2026" || labels[18] != "19 Nov 2026" {
+			t.Errorf("day Periods labels first/mid/last = %q/%q/%q; want human daily labels",
+				labels[0], labels[10], labels[18])
+		}
+		forecast := columnALabels(t, book, "Forecast", 9, len(dayReport().CurrentProjection.Buckets))
+		if len(forecast) != 11 || forecast[0] != "20 Nov 2026" || forecast[10] != "30 Nov 2026" {
+			t.Errorf("Forecast day bucket labels = %v; want 20 Nov 2026..30 Nov 2026", forecast)
+		}
+	})
+
+	t.Run("yearly buckets", func(t *testing.T) {
+		snapshot := currentYearReport()
+		snapshot.Filter.Bucket = poreport.BucketYear
+		snapshot.Periods = []poreport.Period{{
+			PeriodStart: "2026-01-01",
+			Metrics:     snapshot.Totals,
+		}}
+		snapshot.CategorySeries = nil
+		snapshot.CurrentProjection = unavailableCurrentProjection(
+			poreport.ProjectionModeNone, poreport.ReasonNotCurrentPeriod,
+			poreport.MethodCurrentNone, poreport.CurrentProjectionBasis{AsOf: snapshot.AsOf})
+		book := openWorkbook(t, renderXLSXSnapshot(t, snapshot))
+		labels := periodRowLabels(t, book, "Periods", 4)
+		if len(labels) != 1 || labels[0] != "2026" {
+			t.Errorf("Periods yearly labels = %v; want [2026]", labels)
+		}
+	})
+
+	t.Run("aggregate wording stays", func(t *testing.T) {
+		book := openWorkbook(t, renderXLSXView(t, annualAggregateView(currentYearReport())))
+		labels := periodLabels(t, book)
+		if len(labels) != 12 || labels[0] != "Jan" || labels[10] != "Nov (recorded)" || labels[11] != "Dec (no recorded POs)" {
+			t.Errorf("aggregate labels = %v; want the aggregate wording unchanged", labels)
+		}
+	})
+}
+
 // --- B3: chart types, axes and labels --------------------------------------
 
 func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
@@ -518,7 +629,7 @@ func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
 func TestXLSXUnknownMarginCell(t *testing.T) {
 	raw := renderXLSXSnapshot(t, sampleReport())
 	book := openWorkbook(t, raw)
-	june := rowNumberWithFirstCell(t, book, "Periods", "2025-06-01")
+	june := rowNumberWithFirstCell(t, book, "Periods", "Jun 2025")
 	if got := rawCell(t, book, "Periods", june, 6); got != "-" {
 		t.Errorf("June margin %% table cell = %q; want a dash", got)
 	}
@@ -534,7 +645,7 @@ func TestXLSXUnknownMarginCell(t *testing.T) {
 	if got := rawCell(t, book, "Periods", june, 11); got != "" {
 		t.Errorf("June chart helper cell = %q; want blank for unknown margin", got)
 	}
-	january := rowNumberWithFirstCell(t, book, "Periods", "2025-01-01")
+	january := rowNumberWithFirstCell(t, book, "Periods", "Jan 2025")
 	if got := rawCell(t, book, "Periods", january, 11); got == "" {
 		t.Errorf("January chart helper cell is blank; want the known margin")
 	}
@@ -586,7 +697,7 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 			t.Errorf("Forecast header column %d = %q, want %q", column, got, want)
 		}
 	}
-	december := rowNumberWithFirstCell(t, book, "Forecast", "2026-12-01")
+	december := rowNumberWithFirstCell(t, book, "Forecast", "Dec 2026")
 	assertNumber(t, "forecast low", numberAt(t, book, "Forecast", december, 1), 80_000_000)
 	assertNumber(t, "forecast base", numberAt(t, book, "Forecast", december, 2), 100_000_000)
 	assertNumber(t, "forecast high", numberAt(t, book, "Forecast", december, 3), 120_000_000)
@@ -903,7 +1014,7 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 
 	// Alternating table rows use different fills, and every data cell has a
 	// border. Styles are reused: a fixed small style table, not one per cell.
-	first := rowNumberWithFirstCell(t, book, "Periods", "2026-01-01")
+	first := rowNumberWithFirstCell(t, book, "Periods", "Jan 2026")
 	second := first + 1
 	styleA, err := book.GetCellStyle("Periods", fmt.Sprintf("A%d", first))
 	if err != nil {

@@ -865,11 +865,12 @@ type periodSection struct {
 }
 
 // periodRow is one printed row of the Periods sheet. Label is what column A
-// says: an ISO period start for the legacy, overview and individual layouts,
-// and the PDF's aggregate month label ("Jan", "Nov (recorded)", "Dec (no
-// recorded POs)") for an aggregate. HasMetrics is false only for an aggregate
-// month with no recorded purchase order, which the PDF prints as a labelled row
-// of dashes and which is never a zero actual.
+// says: a human period label ("Jan 2026", "1 Nov 2026", "2026") matching the
+// PDF period table for the legacy, overview and individual layouts, and the
+// PDF's aggregate month label ("Jan", "Nov (recorded)", "Dec (no recorded
+// POs)") for an aggregate. HasMetrics is false only for an aggregate month
+// with no recorded purchase order, which the PDF prints as a labelled row of
+// dashes and which is never a zero actual.
 type periodRow struct {
 	Label      string
 	Metrics    poreport.Metrics
@@ -933,7 +934,7 @@ func xlsxSnapshotPeriods(snapshot poreport.Report) []periodRow {
 	rows := make([]periodRow, 0, len(periods))
 	for _, period := range periods {
 		rows = append(rows, periodRow{
-			Label:      period.PeriodStart,
+			Label:      periodTableLabel(period.PeriodStart, snapshot.Filter.Bucket),
 			Metrics:    period.Metrics,
 			HasMetrics: true,
 			InProgress: period.InProgress,
@@ -1007,7 +1008,7 @@ func xlsxSelectedPeriods(resolved resolvedView) ([]periodRow, int) {
 // xlsxSelectedMonthRow is one resolved month as an actual row. A dashed card in
 // the PDF has no row here: the absence of evidence is not a zero.
 func xlsxSelectedMonthRow(month resolvedMonth) (periodRow, bool) {
-	row := periodRow{Label: month.Month + "-01"}
+	row := periodRow{Label: periodTableLabel(month.Month+"-01", poreport.BucketMonth)}
 	switch {
 	case month.IsCurrent:
 		if month.Summary == nil {
@@ -1529,6 +1530,19 @@ func chartTitle(text string) excelize.ChartTitle {
 	return excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: text}}}
 }
 
+// forecastBucketLabel renders a projected bucket's period start as the human
+// label for the projection mode: "Dec 2026" by month, "20 Nov 2026" by day.
+func forecastBucketLabel(periodStart, mode string) string {
+	switch mode {
+	case poreport.ProjectionModeMonth:
+		return periodTableLabel(periodStart, poreport.BucketMonth)
+	case poreport.ProjectionModeDay:
+		return periodTableLabel(periodStart, poreport.BucketDay)
+	default:
+		return periodStart
+	}
+}
+
 func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 	const sheet = xlsxForecastSheet
 	subtitle := "Current-period projection only. Projections are estimates from elapsed days or complete months; they are not actual evidence and are never added to any actual table or total."
@@ -1593,7 +1607,8 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 		textStyle := b.alternating(b.styles.text, b.styles.textAlt, index)
 		moneyStyle := b.alternating(b.styles.money, b.styles.moneyAlt, index)
 		percentStyle := b.alternating(b.styles.percent, b.styles.percentAlt, index)
-		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), bucket.PeriodStart, textStyle, bucket.PeriodStart); err != nil {
+		label := forecastBucketLabel(bucket.PeriodStart, current.Mode)
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), label, textStyle, label); err != nil {
 			return err
 		}
 		for column, minor := range []int64{
