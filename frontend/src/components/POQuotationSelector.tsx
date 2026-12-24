@@ -236,7 +236,7 @@ function StepOne({
             : "No issued quotation matches that search."}
         </p>
       ) : (
-        <ul className="grid max-h-[42vh] gap-2 overflow-y-auto scroll-thin pr-1">
+        <ul className="flex flex-col gap-2">
           {rows.map((row) => {
             const closed = row.closed;
             const allBought = row.allBought;
@@ -261,7 +261,7 @@ function StepOne({
             return (
               <li
                 key={row.id}
-                className={`overflow-hidden rounded-lg border border-rule ${
+                className={`shrink-0 overflow-hidden rounded-lg border border-rule ${
                   blocked ? "bg-paper-muted" : "bg-white"
                 }`}
               >
@@ -363,28 +363,6 @@ function StepOne({
           })}
         </ul>
       )}
-
-      <div className="flex items-center justify-between gap-3 border-t border-rule pt-3">
-        <Button
-          size="sm"
-          aria-label="Previous page"
-          disabled={state.page <= 1 || state.rowsLoading}
-          onClick={() => dispatch({ type: "pageChanged", page: state.page - 1 })}
-        >
-          Previous
-        </Button>
-        <span className="tnum text-small text-ink-500">
-          {state.rowsLoading ? "Loading… · " : ""}Page {state.page} of {state.totalPages}
-        </span>
-        <Button
-          size="sm"
-          aria-label="Next page"
-          disabled={state.page >= state.totalPages || state.rowsLoading}
-          onClick={() => dispatch({ type: "pageChanged", page: state.page + 1 })}
-        >
-          Next
-        </Button>
-      </div>
     </div>
   );
 }
@@ -440,7 +418,7 @@ function StepTwo({
               the one the purchase order follows.
             </p>
           )}
-          <ul className="grid max-h-[42vh] gap-2 overflow-y-auto scroll-thin pr-1">
+          <ul className="flex flex-col gap-2">
             {state.revisions.map((revision) => {
               const selected = state.selectedRevision === revision.revision;
               const blocked = revisionBlockReason(
@@ -640,9 +618,34 @@ export function POQuotationSelectorView({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-rule px-6 py-4">
-          <div>
-            {state.step > 1 ? (
+        <div
+          data-testid="po-selector-footer"
+          className="flex shrink-0 items-center justify-between gap-3 border-t border-rule px-6 py-4"
+        >
+          {state.step === 1 ? (
+            <>
+              <Button
+                size="sm"
+                aria-label="Previous page"
+                disabled={state.page <= 1 || state.rowsLoading}
+                onClick={() => dispatch({ type: "pageChanged", page: state.page - 1 })}
+              >
+                Previous
+              </Button>
+              <span className="tnum whitespace-nowrap text-small text-ink-500">
+                {state.rowsLoading ? "Loading… · " : ""}Page {state.page} of {state.totalPages}
+              </span>
+              <Button
+                size="sm"
+                aria-label="Next page"
+                disabled={state.page >= state.totalPages || state.rowsLoading}
+                onClick={() => dispatch({ type: "pageChanged", page: state.page + 1 })}
+              >
+                Next
+              </Button>
+            </>
+          ) : (
+            <>
               <Button
                 aria-label="Back"
                 disabled={confirming}
@@ -650,10 +653,6 @@ export function POQuotationSelectorView({
               >
                 Back
               </Button>
-            ) : null}
-          </div>
-          <div>
-            {state.step === 2 ? (
               <Button
                 variant="primary"
                 aria-label={
@@ -661,9 +660,7 @@ export function POQuotationSelectorView({
                     ? "Link revision"
                     : `Link revision ${state.selectedRevision}`
                 }
-                data-tutorial={
-                  tutorial ? "tutorial-selector-confirm" : undefined
-                }
+                data-tutorial={tutorial ? "tutorial-selector-confirm" : undefined}
                 disabled={!canLink}
                 onClick={onConfirm}
               >
@@ -673,8 +670,8 @@ export function POQuotationSelectorView({
                     ? "Link revision"
                     : `Link revision ${state.selectedRevision}`}
               </Button>
-            ) : null}
-          </div>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -18,6 +18,7 @@ import {
   type PurchaseOrderDocumentDTO,
   type PurchaseOrderDocumentStateDTO,
 } from "../purchaseOrderDocument";
+import { Dialog } from "./Dialog";
 import { Button, Card, SectionHeading, StatusBanner } from "./ui";
 
 // Issue #472: the one optional customer PO PDF.
@@ -185,44 +186,34 @@ export function PurchaseOrderDocumentPanelView({
       ) : null}
 
       {pendingRemoval && active !== null ? (
-        <div
-          role="alertdialog"
-          aria-label="Remove the customer PO PDF?"
-          className="mt-3 grid gap-2 rounded-lg border border-danger-200 bg-danger-50/40 p-3"
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              onCancelRemove();
-            }
-          }}
-        >
-          <p className="text-small font-medium text-ink-900">
-            Remove the customer PO PDF?
-          </p>
-          <p className="text-caption text-ink-600">
-            The current file stops being attached. Earlier document versions are
-            kept, and no purchase order field changes.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              aria-label="Keep PDF"
-              onClick={onCancelRemove}
-              disabled={disabled}
-              autoFocus
-            >
-              Keep PDF
-            </Button>
-            <Button
-              variant="danger"
-              aria-label="Remove PDF"
-              onClick={onConfirmRemove}
-              disabled={disabled}
-            >
-              {busy === "removing" ? "Removing…" : "Remove PDF"}
-            </Button>
-          </div>
-        </div>
+        <Dialog
+          size="sm"
+          title="Remove the customer PO PDF?"
+          ariaLabel="Remove the customer PO PDF?"
+          description="The current file stops being attached. Earlier document versions are kept, and no purchase order field changes."
+          dismissible={!disabled}
+          onCancel={onCancelRemove}
+          actions={
+            <>
+              <Button
+                aria-label="Keep PDF"
+                data-autofocus
+                onClick={onCancelRemove}
+                disabled={disabled}
+              >
+                Keep PDF
+              </Button>
+              <Button
+                variant="dangerSolid"
+                aria-label="Remove PDF"
+                onClick={onConfirmRemove}
+                disabled={disabled}
+              >
+                {busy === "removing" ? "Removing…" : "Remove PDF"}
+              </Button>
+            </>
+          }
+        />
       ) : compact ? (
         <div className="mt-3 grid gap-2">
           <Button
