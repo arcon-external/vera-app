@@ -335,16 +335,19 @@ describe("category browser — single card (issue #643)", () => {
 });
 
 describe("category browser — subset grids (issue #643)", () => {
-  it("renders three categories as a pair plus a full-width final card", () => {
+  it("renders three categories as a pair plus an odd final card that keeps its column width", () => {
     const readout = readoutFor(THREE_CODES);
     renderBrowser({ readout, codes: THREE_CODES });
     const cards = document.querySelectorAll("[data-comparison-card]");
     expect(cards).toHaveLength(3);
     expect(
       document.querySelectorAll("[data-comparison-last-odd]")
-    ).toHaveLength(1);
-    expect(cards[2].hasAttribute("data-comparison-last-odd")).toBe(true);
-    expect(cards[2].className).toContain("lg:col-span-2");
+    ).toHaveLength(0);
+    expect(cards[2].hasAttribute("data-comparison-last-odd")).toBe(false);
+    expect(cards[2].className).not.toContain("col-span-2");
+    for (const card of cards) {
+      expect(card.className).toContain("h-full");
+    }
     expect(document.querySelector("[data-category-aggregate]")).toBeNull();
     expect(
       document.querySelector('[aria-label="All categories display"]')
@@ -358,12 +361,13 @@ describe("category browser — subset grids (issue #643)", () => {
     expect(document.querySelector("[data-comparison-last-odd]")).toBeNull();
   });
 
-  it("renders All/Individual as two pairs plus a full-width fifth card", () => {
+  it("renders All/Individual as two pairs plus a fifth card in its own column", () => {
     const readout = readoutFor(null);
     renderBrowser({ readout, codes: FIVE_CODES, layout: "individual" });
     const cards = document.querySelectorAll("[data-comparison-card]");
     expect(cards).toHaveLength(5);
-    expect(cards[4].hasAttribute("data-comparison-last-odd")).toBe(true);
+    expect(cards[4].hasAttribute("data-comparison-last-odd")).toBe(false);
+    expect(cards[4].className).not.toContain("col-span-2");
     expect(
       document
         .querySelector('[data-category-layout="individual"]')
@@ -372,6 +376,22 @@ describe("category browser — subset grids (issue #643)", () => {
     expect(document.querySelector("[data-category-nav]")).not.toBeNull();
     expect(document.querySelector("[data-category-aggregate]")).toBeNull();
     expect(document.querySelectorAll("[data-category-card]")).toHaveLength(5);
+  });
+
+  it("gives every category card full height and identical metric row heights", () => {
+    const readout = readoutFor(THREE_CODES);
+    renderBrowser({ readout, codes: THREE_CODES });
+    const cards = document.querySelectorAll<HTMLElement>("[data-category-card]");
+    for (const card of cards) {
+      expect(card.className).toContain("h-full");
+      for (const row of card.querySelectorAll<HTMLElement>("tbody tr")) {
+        expect(row.className).toContain("h-10");
+      }
+      for (const cell of card.querySelectorAll<HTMLElement>("[data-category-metric]")) {
+        expect(cell.className).toContain("text-right");
+        expect(cell.className).toContain("tabular-nums");
+      }
+    }
   });
 
   it("keeps every selected card in supplied order even when selection is unsorted", () => {

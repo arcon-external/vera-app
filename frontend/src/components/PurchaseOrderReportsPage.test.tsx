@@ -2921,7 +2921,7 @@ describe("month comparison (issue #642)", () => {
     ).toHaveLength(3);
     expect(
       document.querySelectorAll("[data-comparison-last-odd]")
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
   it("discloses independently generated source timestamps across a selection", async () => {

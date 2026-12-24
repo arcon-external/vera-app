@@ -437,7 +437,7 @@ export function PurchaseOrderReportMonthCard({
   const heading = readout.month === "" ? "By period" : monthLabel(readout.month);
   return (
     <Card
-      className={`min-w-0 ${
+      className={`flex h-full min-w-0 flex-col ${
         active ? "ring-2 ring-accent-400/70 ring-offset-2 ring-offset-paper" : ""
       }`}
       data-month-card=""
@@ -452,7 +452,7 @@ export function PurchaseOrderReportMonthCard({
           {heading}
         </h3>
       </div>
-      <div className="px-4 pb-4">
+      <div className="flex flex-1 flex-col px-4 pb-4">
         <MonthScope readout={readout} />
         <div className="mt-3">
           <MonthReadoutBody

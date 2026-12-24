@@ -2703,10 +2703,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: three selected months, chronological, with the odd final card
-    // spanning the last row above the lg breakpoint. The same vertical metric
-    // table is used as the single-month table. Cropped to its heading so the
-    // screenshot frames the section, not the report's top.
+    // Issue #642: three selected months, chronological, in the shared grid;
+    // every row shares one height and the odd final card keeps its own column
+    // width. The same vertical metric table is used as the single-month
+    // table. Cropped to its heading so the screenshot frames the section, not
+    // the report's top.
     name: "ReportsMonthComparisonGrid",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -2796,8 +2797,9 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: three independently selected Business categories: the
-    // two-column grid's pair plus the full-width odd final card. Cropped to the
-    // section heading so the screenshot frames By category, not the report top.
+    // two-column grid's pair plus the odd final card in its own column. Cropped
+    // to the section heading so the screenshot frames By category, not the
+    // report top.
     name: "ReportsCategoryComparisonGrid",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -2809,8 +2811,8 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: All categories in the remembered Individual display: five
-    // vertical cards, two pairs and the full-width fifth card. The 360 render
-    // is the narrow-window read of the one-column grid and exact money.
+    // vertical cards, two pairs and the fifth card in its own column. The 360
+    // render is the narrow-window read of the one-column grid and exact money.
     name: "ReportsCategoryAllIndividual",
     cropToHeading: "By category",
     element: categoryComparisonView(

@@ -69,7 +69,7 @@ export function PurchaseOrderReportCategoryCard({
 }): JSX.Element {
   return (
     <Card
-      className={`min-w-0 ${
+      className={`flex h-full min-w-0 flex-col ${
         active ? "ring-2 ring-accent-400/70 ring-offset-2 ring-offset-paper" : ""
       }`}
       data-category-card=""
@@ -84,7 +84,7 @@ export function PurchaseOrderReportCategoryCard({
           {item.label}
         </h3>
       </div>
-      <div className="px-4 pb-4">
+      <div className="flex flex-1 flex-col px-4 pb-4">
         <p className="mt-1 text-small leading-relaxed text-ink-500">
           {scopeLabel(readout)}
           {readout.asOf === ""
@@ -102,7 +102,7 @@ export function PurchaseOrderReportCategoryCard({
         {item.metrics.uncostedMinor > 0 ? (
           <p
             data-category-uncosted=""
-            className="mt-3 text-small leading-relaxed text-ink-600"
+            className="mt-auto pt-3 text-small leading-relaxed text-ink-600"
           >
             {entry === null ? (
               "Part of this category's amount is not costed."
@@ -520,7 +520,7 @@ export function PurchaseOrderReportCategoryBrowser({
                       ref={(node) => {
                         cardRefs.current.set(code, node);
                       }}
-                      className="min-w-0"
+                      className="h-full min-w-0"
                     >
                       <PurchaseOrderReportCategoryCard
                         item={item}
