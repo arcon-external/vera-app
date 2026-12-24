@@ -4,6 +4,7 @@ import type {
 } from "../purchaseOrder";
 import type { CurrencyInfo } from "../format";
 import { formatMoney } from "../format";
+import { formatFulfillmentLoss } from "../poFulfillment";
 import { Card, SectionHeading } from "./ui";
 
 // Issue #470: the explained calculation, shown as stages rather than a single
@@ -55,7 +56,25 @@ function aggregateMoney(
   negative = false
 ): string {
   if (minor === null) return "Above the exact display range";
-  return formatMoney(currency, negative ? -minor : minor);
+  if (negative) return lossMoney(currency, minor);
+  return signedMoney(currency, minor);
+}
+
+/**
+ * A deduction shown with Reports' true-minus precedence (`−Rp3.500.000`),
+ * reusing the Fulfillment report's `formatFulfillmentLoss`. No new minus
+ * formatter is introduced; only the sign placement differs from formatMoney.
+ */
+function lossMoney(currency: CurrencyInfo, minor: number): string {
+  if (minor === 0 || !Number.isFinite(minor)) {
+    return formatMoney(currency, 0);
+  }
+  return formatFulfillmentLoss(currency, minor);
+}
+
+/** Every signed line: a negative value uses the same `−` sign. */
+function signedMoney(currency: CurrencyInfo, minor: number): string {
+  return minor < 0 ? lossMoney(currency, minor) : formatMoney(currency, minor);
 }
 
 function Row({
@@ -123,19 +142,19 @@ export function PurchaseOrderTotals({
               value={aggregateMoney(currency, totals.rowDiscountMinor, true)}
             />
           ) : null}
-          <Row label="Subtotal" value={formatMoney(currency, totals.subtotalMinor)} />
+          <Row label="Subtotal" value={signedMoney(currency, totals.subtotalMinor)} />
           {showPpn ? (
             <Row
               label={`PPN (${formatBps(ppnBps)})`}
               muted
               note="Charged on top"
-              value={formatMoney(currency, totals.ppnMinor)}
+              value={signedMoney(currency, totals.ppnMinor)}
             />
           ) : null}
           <Row
             label="Grand total"
             emphasis
-            value={formatMoney(currency, totals.grandTotalMinor)}
+            value={signedMoney(currency, totals.grandTotalMinor)}
           />
         </dl>
       )}
@@ -160,20 +179,23 @@ export function PurchaseOrderTotals({
               <dl className="mt-1">
                 <Row
                   label="Printed subtotal"
-                  value={formatMoney(currency, printedTotals.subtotalMinor)}
+                  value={signedMoney(currency, printedTotals.subtotalMinor)}
                 />
                 {printedTotals.discountMinor > 0 ? (
                   <Row
                     label="Printed discount"
-                    value={formatMoney(currency, -printedTotals.discountMinor)}
+                    value={signedMoney(currency, -printedTotals.discountMinor)}
                   />
                 ) : null}
                 {printedTotals.ppnMinor > 0 ? (
-                  <Row label="Printed PPN" value={formatMoney(currency, printedTotals.ppnMinor)} />
+                  <Row
+                    label="Printed PPN"
+                    value={signedMoney(currency, printedTotals.ppnMinor)}
+                  />
                 ) : null}
                 <Row
                   label="Printed grand total"
-                  value={formatMoney(currency, printedTotals.grandTotalMinor)}
+                  value={signedMoney(currency, printedTotals.grandTotalMinor)}
                 />
               </dl>
             ) : (
