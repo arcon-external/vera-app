@@ -285,53 +285,123 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     setActiveIndex(first >= 0 ? first : 0);
   };
 
-  let badge: React.ReactNode;
+  let chipTone: "success" | "internal" | "danger" | "neutral";
+  let chipContent: React.ReactNode;
+  let chipTitle: string | undefined;
+  let chipInteractive = showPicker;
   switch (state.kind) {
     case "matched":
-      badge = (
-        <span className="inline-flex flex-wrap items-center gap-1.5">
-          <Badge tone="success">Quotation {state.ref}</Badge>
+      chipTone = "success";
+      chipTitle = undefined;
+      chipContent = (
+        <>
+          <span aria-hidden="true" className="font-semibold">
+            ✓
+          </span>
+          <span>Quotation {state.ref}</span>
           {state.origin === "auto" ? (
             <span
               title="Matched automatically by description and unit"
-              className="inline-flex items-center gap-0.5 text-micro font-medium uppercase tracking-wide text-success-700"
+              className="inline-flex items-center gap-0.5 text-micro font-medium text-success-700"
             >
               <span aria-hidden="true">✦</span> auto
             </span>
           ) : null}
-        </span>
+        </>
       );
       break;
     case "extra":
-      badge = (
-        <span title="Not on the quotation — counts as an extra expense in Reports">
-          <Badge tone="internal">Extra expense</Badge>
+      chipTone = "internal";
+      chipTitle = "Not on the quotation — counts as an extra expense in Reports";
+      chipContent = <span>Extra expense</span>;
+      break;
+    case "legacy":
+      chipTone = "neutral";
+      chipTitle = undefined;
+      chipInteractive = false;
+      chipContent = <span>Legacy line — no quotation match</span>;
+      break;
+    case "unknown":
+      chipTone = "danger";
+      chipTitle = `Unknown reference ${state.ref}`;
+      chipContent = (
+        <span>
+          {showPicker ? "Choose a match" : `Unknown reference ${state.ref}`}
         </span>
       );
       break;
-    case "legacy":
-      badge = <Badge tone="neutral">Legacy line — no quotation match</Badge>;
-      break;
-    case "unknown":
-      badge = <Badge tone="danger">Unknown reference {state.ref}</Badge>;
-      break;
     case "duplicate":
-      badge = (
-        <Badge tone="danger">
-          Quotation {state.ref} is also on {linesText(state.otherLines)}
-        </Badge>
+      chipTone = "danger";
+      chipTitle = `Quotation ${state.ref} is also on ${linesText(state.otherLines)}`;
+      chipContent = (
+        <span>
+          Quotation {state.ref} · also on {linesText(state.otherLines)}
+        </span>
       );
       break;
   }
 
-  const emphasizePicker = state.kind === "unknown" || state.kind === "duplicate";
-  const triggerClass = `inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-caption font-medium outline-hidden transition duration-150 ease-out-quart focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
-    emphasizePicker
-      ? "border-danger-400 bg-danger-50 text-danger-700 hover:bg-danger-100"
-      : "border-rule-strong bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900"
+  const chipToneClass: Record<typeof chipTone, string> = {
+    success: "border-success-200 bg-success-50 text-success-700",
+    internal: "border-internal-200 bg-internal-50 text-internal-700",
+    danger: "border-danger-200 bg-danger-50 text-danger-700",
+    neutral: "border-rule bg-paper-subtle text-ink-500",
+  };
+  const chipHoverClass: Record<typeof chipTone, string> = {
+    success: "hover:bg-success-100",
+    internal: "hover:bg-internal-100",
+    danger: "hover:bg-danger-100",
+    neutral: "",
+  };
+  const chipClass = `inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-md border px-2 text-caption font-medium ${
+    chipToneClass[chipTone]
+  }${
+    chipInteractive
+      ? ` cursor-pointer transition-colors duration-150 ease-out-quart ${chipHoverClass[chipTone]} outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40`
+      : ""
   }`;
+  const chipSuggestionClass =
+    "inline-flex h-6 max-w-full items-center gap-1 whitespace-nowrap rounded-md border border-accent-200 bg-accent-50 px-2 text-caption font-medium text-accent-800";
   const activeDescendant =
     safeActive >= 0 ? `${listboxId}-opt-${safeActive}` : undefined;
+
+  const statusChip = chipInteractive ? (
+    <button
+      ref={triggerRef}
+      type="button"
+      data-match-chip=""
+      aria-label={`Quotation match for ${lineLabel}`}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      aria-controls={open ? listboxId : undefined}
+      title={chipTitle}
+      onClick={() => (open ? closeMenu() : openMenu())}
+      onKeyDown={onTriggerKeyDown}
+      className={chipClass}
+    >
+      {chipContent}
+      <svg
+        width="10"
+        height="10"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={`shrink-0 transition-transform duration-150 ease-out-quart ${
+          open ? "rotate-180" : ""
+        }`}
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+  ) : (
+    <span data-match-chip="" title={chipTitle} className={chipClass}>
+      {chipContent}
+    </span>
+  );
 
   return (
     <div
@@ -339,55 +409,13 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
       data-line-match={state.kind}
       className="flex flex-wrap items-center gap-2"
     >
-      {badge}
-      {state.kind === "unknown" && showPicker ? (
-        <span className="text-caption font-medium text-danger-600">
-          Choose a match
-        </span>
-      ) : null}
-      {(variance ?? []).map((note, index) => (
-        <span
-          key={`${note}-${index}`}
-          className="inline-flex items-center rounded-md border border-internal-200 bg-internal-50 px-1.5 py-0.5 text-caption text-internal-700"
-        >
-          {note}
-        </span>
-      ))}
-      {showPicker ? (
+      {chipInteractive ? (
         <div className="relative">
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label={`Quotation match for ${lineLabel}`}
-            aria-haspopup="listbox"
-            aria-expanded={open}
-            aria-controls={open ? listboxId : undefined}
-            onClick={() => (open ? closeMenu() : openMenu())}
-            onKeyDown={onTriggerKeyDown}
-            className={triggerClass}
-          >
-            <span>Quotation match</span>
-            <svg
-              width="10"
-              height="10"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className={`shrink-0 transition-transform duration-150 ease-out-quart ${
-                open ? "rotate-180" : ""
-              }`}
-            >
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
+          {statusChip}
           {open ? (
             <div
               onKeyDown={onMenuKeyDown}
-              className="absolute left-0 top-full z-50 mt-1 w-max min-w-64 max-w-sm rounded-lg border border-rule bg-white py-1 shadow-pop"
+              className="absolute left-0 top-full z-50 mt-1 w-[360px] max-w-[calc(100vw-24px)] rounded-lg border border-rule bg-white py-1 shadow-pop"
             >
               {showSearch ? (
                 <div className="border-b border-rule px-2 py-1.5">
@@ -457,11 +485,21 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
             </div>
           ) : null}
         </div>
-      ) : null}
+      ) : (
+        statusChip
+      )}
+      {(variance ?? []).map((note, index) => (
+        <span
+          key={`${note}-${index}`}
+          className="inline-flex min-h-6 max-w-full items-center rounded-md border border-internal-200 bg-internal-50 px-2 py-0.5 text-caption text-internal-700"
+        >
+          {note}
+        </span>
+      ))}
       {!readOnly && showSuggestion && suggestion !== null ? (
         <span
           title={suggestionReason(suggestion)}
-          className="inline-flex flex-wrap items-center gap-1 rounded-md border border-accent-200 bg-accent-50 px-2 py-0.5 text-caption font-medium text-accent-800"
+          className={chipSuggestionClass}
         >
           <span>Match to Quotation {suggestion.ref}?</span>
           <button
@@ -484,7 +522,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
         <button
           type="button"
           onClick={() => openMenu(ambiguousList.map((candidate) => candidate.ref))}
-          className="inline-flex cursor-pointer items-center rounded-md border border-accent-200 bg-accent-50 px-2 py-0.5 text-caption font-medium text-accent-800 outline-hidden hover:bg-accent-100 focus-visible:ring-2 focus-visible:ring-accent-500/40"
+          className={`${chipSuggestionClass} cursor-pointer transition-colors duration-150 ease-out-quart outline-hidden hover:bg-accent-100 focus-visible:ring-2 focus-visible:ring-accent-500/40`}
         >
           Choose match ({ambiguousList.length} candidates)
         </button>
@@ -492,7 +530,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
       {!readOnly && justAutoMatched && state.kind === "matched" ? (
         <span
           aria-live="polite"
-          className="inline-flex flex-wrap items-center gap-1 rounded-md border border-success-200 bg-success-50 px-2 py-0.5 text-caption text-success-800"
+          className="inline-flex h-6 flex-wrap items-center gap-1 rounded-md border border-success-200 bg-success-50 px-2 text-caption text-success-800"
         >
           <span>Matched to Quotation {state.ref} ·</span>
           <button

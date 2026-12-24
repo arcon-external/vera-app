@@ -70,7 +70,13 @@ function dispatchKey(
 }
 
 describe("PurchaseOrderLineMatch state badges", () => {
-  it("renders a matched manual badge without the auto label", () => {
+  function statusChip(): HTMLElement {
+    const chip = host.querySelector<HTMLElement>("[data-match-chip]");
+    if (chip === null) throw new Error("no status chip rendered");
+    return chip;
+  }
+
+  it("renders a matched manual status chip without the auto label or a picker", () => {
     render({
       lineLabel: "Line 3",
       state: { kind: "matched", ref: "3.1", origin: "manual" },
@@ -78,41 +84,58 @@ describe("PurchaseOrderLineMatch state badges", () => {
     const rootEl = host.querySelector('[data-line-match="matched"]');
     expect(rootEl?.textContent).toContain("Quotation 3.1");
     expect(rootEl?.textContent).not.toContain("auto");
-    expect(host.textContent).toContain("Quotation 3.1");
+    const chip = statusChip();
+    expect(chip.tagName).toBe("SPAN");
+    expect(chip.textContent).toContain("✓");
+    expect(chip.className).toContain("h-6");
+    expect(chip.className).toContain("text-caption");
+    expect(chip.className).not.toContain("uppercase");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+    expect(host.textContent).not.toContain("Quotation match");
+    expect(host.textContent).not.toContain("▾");
   });
 
-  it("adds the auto label and tooltip for an automatically matched line", () => {
+  it("keeps the auto marker inside the matched chip with its tooltip", () => {
     render({
       lineLabel: "Line 3",
       state: { kind: "matched", ref: "3.1", origin: "auto" },
     });
-    expect(host.textContent).toContain("Quotation 3.1");
-    expect(host.textContent).toContain("auto");
-    const label = host.querySelector<HTMLElement>(
+    const chip = statusChip();
+    expect(chip.textContent).toContain("Quotation 3.1");
+    expect(chip.textContent).toContain("auto");
+    const label = chip.querySelector<HTMLElement>(
       '[title="Matched automatically by description and unit"]'
     );
     expect(label).not.toBeNull();
+    expect(label?.textContent).toContain("✦");
   });
 
-  it("renders the extra expense badge with the internal amber ramp and tooltip", () => {
+  it("renders the extra expense chip with the internal amber ramp and tooltip", () => {
     render({ lineLabel: "Line 3", state: { kind: "extra" } });
-    const badge = host.querySelector('[data-line-match="extra"]');
-    expect(badge?.textContent).toContain("Extra expense");
-    const tipped = host.querySelector<HTMLElement>(
-      '[title="Not on the quotation — counts as an extra expense in Reports"]'
+    const chip = statusChip();
+    expect(chip.textContent).toContain("Extra expense");
+    expect(chip.getAttribute("title")).toBe(
+      "Not on the quotation — counts as an extra expense in Reports"
     );
-    expect(tipped).not.toBeNull();
-    expect(tipped?.querySelector(".bg-internal-50")).not.toBeNull();
+    expect(chip.className).toContain("bg-internal-50");
+    expect(chip.className).toContain("h-6");
+    expect(chip.tagName).toBe("SPAN");
   });
 
-  it("renders the legacy badge", () => {
-    render({ lineLabel: "Line 3", state: { kind: "legacy" } });
-    expect(
-      host.querySelector('[data-line-match="legacy"]')?.textContent
-    ).toContain("Legacy line — no quotation match");
+  it("renders the legacy chip read-only even when options exist", () => {
+    const onChoose = vi.fn();
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "legacy" },
+      options: OPTIONS,
+      onChoose,
+    });
+    const rootEl = host.querySelector('[data-line-match="legacy"]');
+    expect(rootEl?.textContent).toContain("Legacy line — no quotation match");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
   });
 
-  it("renders the unknown reference badge and asks to choose a match when options exist", () => {
+  it("renders the danger status trigger chip for an unknown reference, with a tooltip naming it", () => {
     const onChoose = vi.fn();
     render({
       lineLabel: "Line 3",
@@ -120,26 +143,41 @@ describe("PurchaseOrderLineMatch state badges", () => {
       options: OPTIONS,
       onChoose,
     });
-    expect(
-      host.querySelector('[data-line-match="unknown"]')?.textContent
-    ).toContain("Unknown reference 9.9");
-    expect(host.textContent).toContain("Choose a match");
+    const rootEl = host.querySelector('[data-line-match="unknown"]');
+    expect(rootEl?.textContent).not.toContain("Unknown reference 9.9");
     const trigger = buttonByLabel("Quotation match for Line 3");
-    expect(trigger.className).toContain("border-danger-400");
+    expect(trigger.textContent).toContain("Choose a match");
+    expect(trigger.getAttribute("title")).toBe("Unknown reference 9.9");
+    expect(trigger.className).toContain("bg-danger-50");
+    expect(trigger.className).toContain("h-6");
+    expect(trigger.className).not.toContain("uppercase");
   });
 
-  it("renders duplicate badges naming one or several claiming lines", () => {
+  it("renders the read-only unknown chip with its reference and no caret", () => {
+    render({ lineLabel: "Line 3", state: { kind: "unknown", ref: "9.9" } });
+    const chip = statusChip();
+    expect(chip.tagName).toBe("SPAN");
+    expect(chip.textContent).toBe("Unknown reference 9.9");
+    expect(chip.className).toContain("bg-danger-50");
+    expect(host.querySelectorAll("button")).toHaveLength(0);
+  });
+
+  it("renders duplicate status chips naming one or several claiming lines", () => {
     render({
       lineLabel: "Line 3",
       state: { kind: "duplicate", ref: "3.1", otherLines: [4] },
     });
-    expect(host.textContent).toContain("Quotation 3.1 is also on line 4");
+    expect(statusChip().textContent).toContain("Quotation 3.1 · also on line 4");
+    expect(statusChip().textContent).not.toContain("auto");
 
     render({
       lineLabel: "Line 3",
       state: { kind: "duplicate", ref: "3.1", otherLines: [4, 6] },
     });
-    expect(host.textContent).toContain("Quotation 3.1 is also on lines 4 and 6");
+    expect(statusChip().textContent).toContain(
+      "Quotation 3.1 · also on lines 4 and 6"
+    );
+    expect(statusChip().className).toContain("bg-danger-50");
   });
 
   it("renders the read-only legacy discount badge with its tooltip", () => {
@@ -190,7 +228,12 @@ describe("PurchaseOrderLineMatch picker", () => {
     });
     const trigger = buttonByLabel("Quotation match for Line 3");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.textContent).toContain("Quotation match");
+    expect(trigger.textContent).toContain("✓");
+    expect(trigger.textContent).toContain("Quotation 3.1");
+    expect(trigger.textContent).not.toContain("Quotation match");
+    expect(trigger.className).toContain("h-6");
+    expect(trigger.className).toContain("text-caption");
+    expect(trigger.className).not.toContain("uppercase");
 
     act(() => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
@@ -376,6 +419,55 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     expect(host.querySelector('[role="listbox"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("anchors a 360px popover to the chip and keeps the auto marker inside the trigger", () => {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "matched", ref: "3.1", origin: "auto" },
+      options: OPTIONS,
+      onChoose: vi.fn(),
+    });
+    const trigger = buttonByLabel("Quotation match for Line 3");
+    expect(trigger.getAttribute("data-match-chip")).toBe("");
+    const marker = trigger.querySelector<HTMLElement>(
+      '[title="Matched automatically by description and unit"]'
+    );
+    expect(marker).not.toBeNull();
+    expect(trigger.textContent).toContain("✦");
+    expect(trigger.textContent).toContain("auto");
+    expect(trigger.className).toContain("bg-success-50");
+    act(() => trigger.click());
+    expect(trigger.parentElement?.className).toContain("relative");
+    const popover = trigger.nextElementSibling as HTMLElement | null;
+    expect(popover?.className).toContain("w-[360px]");
+    expect(popover?.className).toContain("absolute");
+    expect(popover?.className).toContain("top-full");
+    expect(popover?.querySelector('[role="listbox"]')).not.toBeNull();
+  });
+
+  it("uses the same status-chip trigger for extra and duplicate states", () => {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "extra" },
+      options: OPTIONS,
+      onChoose: vi.fn(),
+    });
+    const extraTrigger = buttonByLabel("Quotation match for Line 3");
+    expect(extraTrigger.textContent).toContain("Extra expense");
+    expect(extraTrigger.className).toContain("bg-internal-50");
+
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "duplicate", ref: "3.1", otherLines: [4] },
+      options: OPTIONS,
+      onChoose: vi.fn(),
+    });
+    const duplicateTrigger = buttonByLabel("Quotation match for Line 3");
+    expect(duplicateTrigger.textContent).toContain(
+      "Quotation 3.1 · also on line 4"
+    );
+    expect(duplicateTrigger.className).toContain("bg-danger-50");
+  });
 });
 
 describe("PurchaseOrderLineMatch suggestion, ambiguity and auto-match chips", () => {
@@ -394,6 +486,9 @@ describe("PurchaseOrderLineMatch suggestion, ambiguity and auto-match chips", ()
       '[title="Same description, different unit"]'
     );
     expect(chip?.textContent).toContain("Match to Quotation 3.1?");
+    expect(chip?.className).toContain("h-6");
+    expect(chip?.className).toContain("text-caption");
+    expect(chip?.className).not.toContain("uppercase");
     act(() => buttonByText("Match").click());
     expect(onAcceptSuggestion).toHaveBeenCalledTimes(1);
     act(() => buttonByText("Dismiss").click());
@@ -433,6 +528,9 @@ describe("PurchaseOrderLineMatch suggestion, ambiguity and auto-match chips", ()
       onChoose: vi.fn(),
     });
     const chip = buttonByText("Choose match (2 candidates)");
+    expect(chip.className).toContain("h-6");
+    expect(chip.className).toContain("text-caption");
+    expect(chip.className).not.toContain("uppercase");
     act(() => chip.click());
     const texts = optionsText();
     expect(texts).toEqual([
@@ -454,6 +552,8 @@ describe("PurchaseOrderLineMatch suggestion, ambiguity and auto-match chips", ()
     });
     const live = host.querySelector('[aria-live="polite"]');
     expect(live?.textContent).toContain("Matched to Quotation 3.1");
+    expect(live?.className).toContain("h-6");
+    expect(live?.className).toContain("text-caption");
     act(() => buttonByText("Undo").click());
     expect(onUndoAutoMatch).toHaveBeenCalledTimes(1);
   });

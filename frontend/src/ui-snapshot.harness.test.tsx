@@ -20,7 +20,7 @@
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRef, type ReactElement } from "react";
+import { createRef, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { backend, poreport } from "@backend/models";
@@ -100,6 +100,11 @@ import {
   PurchaseOrderSourceChange,
 } from "./components/PurchaseOrderRepair";
 import { QuotationDetailHeader } from "./components/QuotationDetailPage";
+import { PurchaseOrderAggregateHeader } from "./components/PurchaseOrderAggregateHeader";
+import {
+  PurchaseOrderLineMatch,
+  type LineMatchOption,
+} from "./components/PurchaseOrderLineMatch";
 import { QuotationCloseDialog } from "./components/QuotationCloseDialog";
 import {
   deletionReducer,
@@ -2091,6 +2096,200 @@ function SharedReportChartView(): ReactElement {
   return reportChartView(sharedReportSnapshot());
 }
 
+// #722: the two rc4 PO row surfaces. The aggregate header is wrapped in a
+// @container sized like the editor column (~852px at 1280, 320px at 360), so
+// the shared PO_LINE_GRID columns are exercised at the grid breakpoint and
+// the stacked card layout below it. The line-match case shows every status
+// chip, the read-only form, variance/legacy badges and the suggestion,
+// ambiguous and just-auto-matched chip family.
+const SNAPSHOT_AGGREGATE_HEADER_ELEMENT = (
+  <div className="@container mx-auto flex w-full max-w-[852px] flex-col gap-3">
+    <div className="overflow-hidden rounded-xl border border-accent-200 bg-accent-50/25">
+      <PurchaseOrderAggregateHeader
+        group={{
+          key: 0,
+          title: "Combined items",
+          orderedQuantity: "1",
+          orderedUoM: "Lot",
+          showChildrenToCustomer: false,
+        }}
+        index={0}
+        childCount={2}
+        totalMinor={87700000}
+        displayUnitPriceMinor={43850000}
+        currency={PO_EDITOR_IDR}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        onChange={() => undefined}
+        onUngroup={() => undefined}
+      />
+    </div>
+    <div className="overflow-hidden rounded-xl border border-dashed border-rule bg-white">
+      <PurchaseOrderAggregateHeader
+        group={{
+          key: 1,
+          title: "",
+          orderedQuantity: "1",
+          orderedUoM: "Lot",
+          showChildrenToCustomer: false,
+        }}
+        index={1}
+        childCount={0}
+        totalMinor={0}
+        displayUnitPriceMinor={null}
+        currency={PO_EDITOR_IDR}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        onChange={() => undefined}
+        onUngroup={() => undefined}
+        invalid
+      />
+    </div>
+  </div>
+);
+
+const SNAPSHOT_LINE_MATCH_OPTIONS: LineMatchOption[] = [
+  {
+    ref: "1",
+    label: "1",
+    description: "Supply and installation of electrical panels",
+    claimedByLine: null,
+  },
+  {
+    ref: "2",
+    label: "2",
+    description: "Mounting and cable termination",
+    claimedByLine: 4,
+  },
+  {
+    ref: "3",
+    label: "3",
+    description: "Cable termination and labelling",
+    claimedByLine: null,
+  },
+];
+
+function LineMatchChipRow({
+  caption,
+  children,
+}: {
+  caption: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-rule/70 px-4 py-2.5 last:border-b-0">
+      <span className="w-full shrink-0 text-caption text-ink-400 sm:w-44">
+        {caption}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function LineMatchChipSnapshot() {
+  const options = SNAPSHOT_LINE_MATCH_OPTIONS;
+  const noop = () => undefined;
+  return (
+    <div className="@container mx-auto w-full max-w-[852px] overflow-hidden rounded-xl border border-rule bg-white shadow-card">
+      <div className="border-b border-rule bg-paper-subtle px-4 py-2 text-caption font-medium text-ink-500">
+        Purchase order line match — chip states
+      </div>
+      <LineMatchChipRow caption="Matched · manual">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 1"
+          state={{ kind: "matched", ref: "1", origin: "manual" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Matched · auto">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 2"
+          state={{ kind: "matched", ref: "2", origin: "auto" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Extra expense">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 3"
+          state={{ kind: "extra" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Unknown reference">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 4"
+          state={{ kind: "unknown", ref: "9.9" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Duplicate reference">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 5"
+          state={{ kind: "duplicate", ref: "2", otherLines: [4] }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Read-only matched">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 6"
+          state={{ kind: "matched", ref: "1", origin: "manual" }}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Read-only variance + legacy discount">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 7"
+          state={{ kind: "extra" }}
+          variance={["−Rp1.000.000/unit vs quoted (Price loss)"]}
+          legacyDiscountPercent={5}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Suggestion">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 8"
+          state={{ kind: "extra" }}
+          options={options}
+          suggestion={{ ref: "1", score: 0.9, reason: "description" }}
+          onChoose={noop}
+          onAcceptSuggestion={noop}
+          onDismissSuggestion={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Ambiguous">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 9"
+          state={{ kind: "extra" }}
+          options={options}
+          ambiguous={[
+            { ref: "1", score: 1, reason: "exact" },
+            { ref: "3", score: 1, reason: "exact" },
+          ]}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Just auto-matched">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 10"
+          state={{ kind: "matched", ref: "1", origin: "auto" }}
+          options={options}
+          justAutoMatched
+          onChoose={noop}
+          onUndoAutoMatch={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Legacy">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 11"
+          state={{ kind: "legacy" }}
+          legacyDiscountPercent={5}
+        />
+      </LineMatchChipRow>
+    </div>
+  );
+}
+
 const CASES: SnapshotCase[] = [
   {
     // Ticket #536: the "Stay signed in" window, idle and with the last
@@ -3600,6 +3799,20 @@ const CASES: SnapshotCase[] = [
         finalSaving={false}
       />
     ),
+  },
+  {
+    // #722: the aggregate header alone on the shared line grid, plus the
+    // invalid childless card. The @container wrapper matches the editor
+    // column width, so 1280 shows the column grid and 360 the stacked layout.
+    name: "PurchaseOrderAggregateHeader",
+    element: SNAPSHOT_AGGREGATE_HEADER_ELEMENT,
+  },
+  {
+    // #722: every line-match chip state in the same compact 24px chip family:
+    // interactive status triggers, read-only chips, variance/legacy badges,
+    // suggestion, ambiguous and just-auto-matched chips.
+    name: "PurchaseOrderLineMatch",
+    element: <LineMatchChipSnapshot />,
   },
   {
     // Inline quotation values: a differing Payment terms field is blue until
