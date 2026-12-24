@@ -314,6 +314,115 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("PO-657-1");
   });
 
+  it("renders one column header above the list and one shared grid on every summary row", async () => {
+    const two = page({
+      quotations: [
+        page().quotations[0],
+        {
+          ...page().quotations[0],
+          quotationId: 8,
+          quoteNumber: "1502260008",
+          customerName: "PT. Datalec Global Solution",
+          status: "open",
+        },
+      ],
+    });
+    await render({ load: vi.fn(async () => two) });
+
+    const header = card().querySelector<HTMLElement>(
+      "[data-fulfillment-column-header]"
+    );
+    expect(header).not.toBeNull();
+    expect(header?.getAttribute("aria-hidden")).toBe("true");
+    expect(header?.className).not.toContain("sticky");
+    expect(header?.className).toContain("@min-[56rem]:grid");
+    expect(header?.className).toContain(
+      "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)_minmax(0,9rem)]"
+    );
+    for (const label of [
+      "Quotation",
+      "Subject",
+      "Fulfilment",
+      "Realized",
+      "Unsold",
+      "Closed loss",
+    ]) {
+      expect(header?.textContent).toContain(label);
+    }
+
+    const rows = Array.from(
+      card().querySelectorAll<HTMLElement>("[data-fulfillment-quotation]")
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const toggle = row.querySelector<HTMLButtonElement>(
+        "[data-fulfillment-toggle]"
+      );
+      expect(toggle?.className).toContain(
+        "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)]"
+      );
+      // The full eight-column template lives on the row header, so the last
+      // 9rem action column exists even when a row has no action button.
+      const rowHeader = row.querySelector<HTMLElement>(
+        "[data-fulfillment-row-header]"
+      );
+      expect(rowHeader?.className).toContain(
+        "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)_minmax(0,9rem)]"
+      );
+    }
+    expect(
+      rows[0].querySelector("[data-fulfillment-closure-action]")
+    ).toBeNull();
+
+    const progress = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-leaf-summary]"
+    );
+    expect(progress?.className).toContain("@min-[56rem]:col-start-3");
+    for (const [name, column] of [
+      ["realized", "4"],
+      ["unsold", "5"],
+      ["closed-loss", "6"],
+    ] as const) {
+      const value = summary().querySelector<HTMLElement>(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      expect(value?.parentElement?.className).toContain(
+        `@min-[56rem]:col-start-${column}`
+      );
+    }
+  });
+
+  it("hides per-row money captions visually at the grid breakpoint only", async () => {
+    await render();
+    for (const name of ["realized", "unsold", "closed-loss"]) {
+      const value = summary().querySelector<HTMLElement>(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      const caption = value?.previousElementSibling as HTMLElement | null;
+      expect(caption?.className).toContain("@min-[56rem]:sr-only");
+      expect(caption?.textContent?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps every column in place when a quotation has no subject", async () => {
+    await render({
+      load: vi.fn(async () =>
+        page({
+          quotations: [{ ...page().quotations[0], subject: "" }],
+        })
+      ),
+    });
+    const subject = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-subject]"
+    );
+    expect(subject?.textContent).toBe("");
+    expect(
+      summary()
+        .querySelector<HTMLElement>("[data-fulfillment-leaf-summary]")
+        ?.className
+    ).toContain("@min-[56rem]:col-start-3");
+  });
+
   it("lists extras separately (standalone and grouped) and never inside the item quantities", async () => {
     const extraPage = page({
       quotations: [
