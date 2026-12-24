@@ -121,9 +121,16 @@ function byLabel<T extends Element = HTMLElement>(label: string): T {
   return found;
 }
 
+/** A button's label without its keycap hint (the bar shows Esc and Delete keys). */
+function ownLabel(node: Element): string {
+  const clone = node.cloneNode(true) as Element;
+  clone.querySelectorAll("kbd").forEach((cap) => cap.remove());
+  return (clone.textContent ?? "").trim();
+}
+
 function buttonByText(text: string, scope: ParentNode = host): HTMLButtonElement {
   const found = Array.from(scope.querySelectorAll("button")).find(
-    (button) => (button.textContent ?? "").trim() === text
+    (button) => ownLabel(button) === text
   );
   if (found === undefined) throw new Error(`no button with text ${text}`);
   return found;
@@ -633,7 +640,7 @@ describe("PurchaseOrderSelectionBar", () => {
     expect(hide).toBeDefined();
     expect(
       Array.from(host.querySelectorAll("button")).some(
-        (button) => (button.textContent ?? "").trim() === "Delete"
+        (button) => ownLabel(button) === "Delete"
       )
     ).toBe(false);
     click(hide);

@@ -264,9 +264,16 @@ function checkbox(label: string): HTMLInputElement {
   return found;
 }
 
+/** A button's label without its keycap hint (the bar shows Esc and Delete keys). */
+function ownLabel(node: Element): string {
+  const clone = node.cloneNode(true) as Element;
+  clone.querySelectorAll("kbd").forEach((cap) => cap.remove());
+  return (clone.textContent ?? "").trim();
+}
+
 function textButton(label: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-    (entry) => entry.textContent?.trim() === label
+    (entry) => ownLabel(entry) === label
   );
   if (found === undefined) throw new Error(`no button saying ${label}`);
   return found;
@@ -972,12 +979,57 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
         ],
       });
 
-    it("Delete removes the selection without the confirm and Undo restores it in place", () => {
+    const confirmDialog = () =>
+      document.querySelector('[role="dialog"][aria-label="Confirm delete"]');
+    const confirmDelete = () =>
+      act(() => {
+        Array.from(confirmDialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+          .find((entry) => entry.textContent === "Delete")
+          ?.click();
+      });
+
+    it("the Delete key and the Delete button take the same path: the same confirm for matched lines", () => {
+      threeLines();
+      act(() => checkbox("Select line 2").click());
+      act(() => textButton("Delete").click());
+      const viaButton = confirmDialog()?.textContent;
+      expect(viaButton).toContain("Delete 1 line? 1 is matched to quotation items");
+      act(() => {
+        Array.from(confirmDialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])
+          .find((entry) => entry.textContent === "Cancel")
+          ?.click();
+      });
+      expect(confirmDialog()).toBeNull();
+      expect(input("Description for line 2").value).toBe("Line two");
+
+      expect(pressKey("Delete").defaultPrevented).toBe(true);
+      expect(confirmDialog()?.textContent).toBe(viaButton);
+      // Nothing is removed until the confirm is accepted.
+      expect(input("Description for line 2").value).toBe("Line two");
+      confirmDelete();
+      expect(input("Description for line 2").value).toBe("Line three");
+    });
+
+    it("an unmatched selection deletes at once, by key or button alike", () => {
+      renderView({
+        order: linkedOrder({ Items: [dtoItem({ LineNumber: 1, Description: "Free", QuotationItemNo: null })] }),
+        quoteLines: [],
+      });
+      act(() => checkbox("Select line 1").click());
+      pressKey("Delete");
+      expect(confirmDialog()).toBeNull();
+      expect(document.querySelector("[data-line-delete-notice]")?.textContent).toContain(
+        "1 line deleted"
+      );
+    });
+
+    it("Delete removes the selection after the confirm and Undo restores it in place", () => {
       threeLines();
       act(() => checkbox("Select line 2").click());
       expect(pressKey("Backspace").defaultPrevented).toBe(false);
       expect(input("Description for line 2").value).toBe("Line two");
       expect(pressKey("Delete").defaultPrevented).toBe(true);
+      confirmDelete();
       expect(input("Description for line 2").value).toBe("Line three");
       const notice = document.querySelector("[data-line-delete-notice]");
       expect(notice?.textContent).toContain("1 line deleted");

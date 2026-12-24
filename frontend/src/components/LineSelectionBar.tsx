@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deleteKeyLabel } from "../selectionKeys";
 import { Button } from "./ui";
 
 /**
@@ -39,6 +40,12 @@ export function LineSelectionBar({
         className={`${barControlClass} text-danger-200 hover:bg-white/10`}
       >
         Delete
+        <kbd
+          aria-hidden="true"
+          className="ml-1 rounded border border-danger-200/30 px-1 text-micro text-danger-200/70"
+        >
+          {deleteKeyLabel()}
+        </kbd>
       </button>
       <button
         type="button"

@@ -1293,9 +1293,12 @@ export function PurchaseOrderEditorView({
     });
   };
 
+  // #740: the key takes the bar's own path (confirm when matched lines are
+  // selected), so key and button behave identically.
+  const deleteRequestRef = useRef<(() => void) | null>(null);
   useSelectionKeys({
     active: selection.selected.size > 0,
-    onDelete: deleteSelection,
+    onDelete: () => (deleteRequestRef.current ?? deleteSelection)(),
     onClear: clearSelected,
   });
 
@@ -3022,6 +3025,7 @@ export function PurchaseOrderEditorView({
           onAggregate={groupSelection}
           onDelete={deleteSelection}
           onClear={clearSelected}
+          deleteRequestRef={deleteRequestRef}
         />
         {/* #722: one container-query root for the line grid and any orphan
             aggregate header, so both use the same columns at the same width.

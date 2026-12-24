@@ -139,6 +139,28 @@ describe("quotation line selection, delete and undo", () => {
     expect(bar()?.textContent).toContain("4 selected");
   });
 
+  it("the bar shows the delete key as a keycap: Del on Windows, Delete ⌫ on a Mac, a rebind's own label", () => {
+    mount();
+    click(row(1));
+    const cap = () => bar()!.querySelectorAll("kbd")[0].textContent;
+    expect(cap()).toBe("Del");
+    act(() => root.unmount());
+    root = createRoot(host);
+    setPlatform("MacIntel");
+    mount();
+    click(row(1));
+    expect(cap()).toBe("Delete ⌫");
+    act(() => root.unmount());
+    root = createRoot(host);
+    window.localStorage.setItem(
+      "vera-shortcuts",
+      JSON.stringify({ selectionDelete: { mod: false, ctrl: false, shift: false, alt: false, key: "x" } })
+    );
+    mount();
+    click(row(1));
+    expect(cap()).toBe("X");
+  });
+
   it("Esc clears the selection", () => {
     mount();
     click(row(1));

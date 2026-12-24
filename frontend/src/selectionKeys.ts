@@ -3,7 +3,7 @@
  * React: the quotation editor and the purchase order editor each keep their own
  * selection state and call these from one document-level keydown hook.
  */
-import { isMac, loadBindings, matchShortcut } from "./shortcuts";
+import { formatBinding, isMac, loadBindings, matchShortcut } from "./shortcuts";
 
 export type Platform = "mac" | "other";
 
@@ -77,4 +77,20 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     return !NON_TEXT_INPUT_TYPES.has((target as HTMLInputElement).type);
   }
   return target.isContentEditable === true;
+}
+
+/**
+ * The keycap text for the delete hint: `Delete ⌫` on macOS, `Del` elsewhere
+ * while the binding is its default; a rebind shows the registry's own label.
+ */
+export function deleteKeyLabel(platform: Platform = currentPlatform()): string {
+  const binding = loadBindings().selectionDelete;
+  const isDefault =
+    binding.key === "Delete" &&
+    !binding.mod &&
+    !binding.ctrl &&
+    !binding.alt &&
+    !binding.shift;
+  if (!isDefault) return formatBinding(binding);
+  return platform === "mac" ? "Delete ⌫" : "Del";
 }
