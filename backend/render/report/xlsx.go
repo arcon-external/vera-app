@@ -1309,9 +1309,7 @@ func xlsxVisiblePeriods(snapshot poreport.Report) []poreport.Period {
 // which is a percentage and cannot share the money axis.
 func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchorRow int) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
-	moneyY := chartAxisWithTitle("Amount (" + b.info.Code + " millions)")
-	moneyY.NumFmt = excelize.ChartNumFmt{CustomNumFmt: "#,##0,,\"M\"", SourceLinked: false}
-	moneyY.MajorGridLines = true
+	moneyY := b.scaledMoneyAxis()
 	money := &excelize.Chart{
 		Type: excelize.Col,
 		Series: []excelize.ChartSeries{
@@ -1588,6 +1586,16 @@ func chartAxisWithTitle(title string) excelize.ChartAxis {
 	}
 }
 
+// scaledMoneyAxis is the one money value axis every money chart shares: the
+// title names the currency in millions and the number format scales ticks by
+// millions, so Periods and Forecast read on the same scale.
+func (b *reportWorkbook) scaledMoneyAxis() excelize.ChartAxis {
+	axis := chartAxisWithTitle("Amount (" + b.info.Code + " millions)")
+	axis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: "#,##0,,\"M\"", SourceLinked: false}
+	axis.MajorGridLines = true
+	return axis
+}
+
 // forecastBucketLabel renders a projected bucket's period start as the human
 // label for the projection mode: "Dec 2026" by month, "20 Nov 2026" by day.
 func forecastBucketLabel(periodStart, mode string) string {
@@ -1858,9 +1866,7 @@ func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, ancho
 			Values:     fmt.Sprintf("%s!$%s$%d:$%s$%d", sheet, column, firstRow, column, lastRow),
 		})
 	}
-	valueAxis := chartAxisWithTitle("Amount (" + b.info.Code + ")")
-	valueAxis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false}
-	valueAxis.MajorGridLines = true
+	valueAxis := b.scaledMoneyAxis()
 	chart := &excelize.Chart{
 		Type:         excelize.Col,
 		Series:       series,

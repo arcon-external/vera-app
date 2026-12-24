@@ -720,6 +720,82 @@ func TestXLSXChartAxisTickFontsAreReadableDarkGrey(t *testing.T) {
 	}
 }
 
+func xmlBlock(content, open, close string) string {
+	begin := strings.Index(content, open)
+	if begin < 0 {
+		return ""
+	}
+	rest := content[begin:]
+	finish := strings.Index(rest, close)
+	if finish < 0 {
+		return ""
+	}
+	return rest[:finish+len(close)]
+}
+
+func axisNumberFormat(t *testing.T, chartContent, axis string) string {
+	t.Helper()
+	block := xmlBlock(chartContent, "<"+axis+">", "</"+axis+">")
+	if block == "" {
+		t.Fatalf("chart has no <%s> block", axis)
+	}
+	match := regexp.MustCompile(`<numFmt formatCode="([^"]*)"`).FindStringSubmatch(block)
+	if match == nil {
+		t.Fatalf("<%s> has no numFmt", axis)
+	}
+	return match[1]
+}
+
+func TestXLSXForecastChartUsesScaledMoneyAxis(t *testing.T) {
+	raw := renderXLSXSnapshot(t, currentYearReport())
+	parts := workbookParts(t, raw)
+	var periodMoney, forecastChart string
+	for _, name := range chartParts(parts) {
+		content := parts[name]
+		switch {
+		case strings.Contains(content, "Forecast!"):
+			forecastChart = content
+		case strings.Contains(content, "Periods!") && strings.Contains(content, "Amount, costed, capital and margin by period"):
+			periodMoney = content
+		}
+	}
+	if periodMoney == "" || forecastChart == "" {
+		t.Fatalf("missing period money or forecast chart")
+	}
+	periodFormat := axisNumberFormat(t, periodMoney, "valAx")
+	forecastFormat := axisNumberFormat(t, forecastChart, "valAx")
+	if periodFormat != forecastFormat {
+		t.Errorf("forecast valAx numFmt = %q; want the Periods chart's %q", forecastFormat, periodFormat)
+	}
+	if !strings.Contains(periodFormat, "#,##0,,") {
+		t.Errorf("period money valAx numFmt = %q; want the scaled millions format", periodFormat)
+	}
+	forecastAxis := xmlBlock(forecastChart, "<valAx>", "</valAx>")
+	if !strings.Contains(forecastAxis, "Amount (IDR millions)") {
+		t.Errorf("forecast valAx title is not Amount (IDR millions)")
+	}
+
+	// The same scale rule applies to other currencies: code in the title,
+	// millions number format unchanged.
+	for _, code := range []string{"USD", "EUR"} {
+		snapshot := currentYearReport()
+		snapshot.Filter.Currency = code
+		otherParts := workbookParts(t, renderXLSXSnapshot(t, snapshot))
+		for _, name := range chartParts(otherParts) {
+			if !strings.Contains(otherParts[name], "Forecast!") {
+				continue
+			}
+			axis := xmlBlock(otherParts[name], "<valAx>", "</valAx>")
+			if !strings.Contains(axis, "Amount ("+code+" millions)") {
+				t.Errorf("%s forecast valAx title = %q; want Amount (%s millions)", code, axis, code)
+			}
+			if got := axisNumberFormat(t, otherParts[name], "valAx"); got != periodFormat {
+				t.Errorf("%s forecast valAx numFmt = %q; want %q", code, got, periodFormat)
+			}
+		}
+	}
+}
+
 func TestXLSXUnknownMarginCell(t *testing.T) {
 	raw := renderXLSXSnapshot(t, sampleReport())
 	book := openWorkbook(t, raw)
