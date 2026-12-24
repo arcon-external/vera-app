@@ -19,6 +19,7 @@ export type ActionId =
   | "gotoAdmin"
   | "gotoSettings"
   | "toggleHelp"
+  | "focusSearch"
   | "gridUp"
   | "gridDown"
   | "gridLeft"
@@ -58,6 +59,8 @@ export const SHORTCUT_ACTIONS: ActionDef[] = [
   { id: "gotoAdmin", label: "Go to Admin Dashboard", hint: "Admins only", default: { mod: false, ctrl: false, shift: false, alt: true, key: "5" } },
   { id: "gotoSettings", label: "Go to Account settings", hint: "", default: { mod: false, ctrl: false, shift: false, alt: true, key: "6" } },
   { id: "toggleHelp", label: "Shortcuts overlay", hint: "Also closes it", default: { mod: false, ctrl: false, shift: false, alt: false, key: "?" } },
+  // rc5 (#733): focus the visible page's primary search (lists and pickers).
+  { id: "focusSearch", label: "Focus search", hint: "Lists and pickers", default: { mod: false, ctrl: false, shift: false, alt: false, key: "/" } },
   { id: "gridUp", label: "Grid: move up", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowUp" } },
   { id: "gridDown", label: "Grid: move down", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowDown" } },
   { id: "gridLeft", label: "Grid: move left", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowLeft" } },
