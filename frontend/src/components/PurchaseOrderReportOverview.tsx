@@ -177,7 +177,7 @@ export function PurchaseOrderReportOverview({
                 onChange={(value) => onPresetChange(value as ReportPreset)}
               />
             </label>
-            <label className="grid w-32 gap-1.5">
+            <label className="grid w-40 gap-1.5">
               <span className="text-small font-medium text-ink-700">
                 From date
               </span>
@@ -189,7 +189,7 @@ export function PurchaseOrderReportOverview({
                 onChange={(event) => onFromChange(event.target.value)}
               />
             </label>
-            <label className="grid w-32 gap-1.5">
+            <label className="grid w-40 gap-1.5">
               <span className="text-small font-medium text-ink-700">
                 To date
               </span>
