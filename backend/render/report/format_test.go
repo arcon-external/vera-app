@@ -164,8 +164,8 @@ func TestChartPercentTicksStayInsideTheAxis(t *testing.T) {
 	}{
 		{0, "0%"},
 		{12.5, "12.5%"},
-		{-28.57, "-28.57%"},
-		{-100000000000000, "-100T%"},
+		{-28.57, "−28.57%"},
+		{-100000000000000, "−100T%"},
 		{90071992547409.91, "90.1T%"},
 	} {
 		if got := percentTick(tc.value); got != tc.want {

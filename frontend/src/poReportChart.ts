@@ -456,7 +456,7 @@ export function compactChartMoney(
     entry.position === "after"
       ? (entry.symbolSpaced ? " " : "") + entry.symbol
       : "";
-  return prefix + (negative ? "-" : "") + bare + suffix;
+  return (negative ? "−" : "") + prefix + bare + suffix;
 }
 
 /** A percentage-axis tick, matching the PDF's compact extreme-value rule. */
@@ -470,13 +470,14 @@ export function formatPercentTick(value: number): string {
       : Number.isInteger(magnitude)
         ? String(magnitude)
         : String(Number(magnitude.toFixed(6)));
-  return (negative ? "-" : "") + body + "%";
+  return (negative ? "−" : "") + body + "%";
 }
 
 /** A compact margin label such as "24%" or "200%" for end/clamped labels. */
 export function formatMarginPct(value: number): string {
   if (!Number.isFinite(value)) return "-";
   const rounded = Math.round(value * 10) / 10;
+  if (rounded < 0) return `−${-rounded}%`;
   return `${rounded === 0 ? 0 : rounded}%`;
 }
 
