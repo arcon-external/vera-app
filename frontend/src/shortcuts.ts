@@ -28,7 +28,8 @@ export type ActionId =
   | "gridEnterBack"
   | "archiveUp"
   | "archiveDown"
-  | "archiveOpen";
+  | "archiveOpen"
+  | "selectionDelete";
 
 export interface Binding {
   /** Command on macOS, Control on Windows/Linux. */
@@ -70,13 +71,16 @@ export const SHORTCUT_ACTIONS: ActionDef[] = [
   { id: "archiveUp", label: "Archive: previous", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowUp" } },
   { id: "archiveDown", label: "Archive: next", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowDown" } },
   { id: "archiveOpen", label: "Archive: open", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "Enter" } },
+  // #740: removes the selected lines in both editors. Mac also accepts Backspace
+  // while this keeps its default key (see selectionKeys.ts).
+  { id: "selectionDelete", label: "Delete selected lines", hint: "Quotation and PO lines; Mac also accepts Backspace", default: { mod: false, ctrl: false, shift: false, alt: false, key: "Delete" } },
 ];
 
 export const SHORTCUT_STORAGE_KEY = "vera-shortcuts";
 
 export type BindingMap = Partial<Record<ActionId, Binding>>;
 
-function isMac(): boolean {
+export function isMac(): boolean {
   try {
     return /mac/i.test(window.navigator.platform);
   } catch {
@@ -158,7 +162,7 @@ function eventMatches(event: KeyboardEvent, binding: Binding): boolean {
 export function matchShortcut(
   event: KeyboardEvent,
   bindings: Record<ActionId, Binding>,
-  scope: "global" | "grid" | "archive"
+  scope: "global" | "grid" | "archive" | "selection"
 ): ActionId | null {
   const typing = scope === "global" && isTypingTarget(event.target);
   const pool =
@@ -166,7 +170,14 @@ export function matchShortcut(
       ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("grid"))
       : scope === "archive"
         ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("archive"))
-        : SHORTCUT_ACTIONS.filter((a) => !a.id.startsWith("grid") && !a.id.startsWith("archive"));
+        : scope === "selection"
+          ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("selection"))
+          : SHORTCUT_ACTIONS.filter(
+              (a) =>
+                !a.id.startsWith("grid") &&
+                !a.id.startsWith("archive") &&
+                !a.id.startsWith("selection")
+            );
   for (const action of pool) {
     if (typing) {
       const binding = bindings[action.id];
