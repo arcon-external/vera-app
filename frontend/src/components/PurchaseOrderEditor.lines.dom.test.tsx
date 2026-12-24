@@ -400,8 +400,10 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.blockedMessage?.includes("Duplicate match")).toBe(false);
-    expect(shellActions.blockedMessage).toContain("Extra line");
+    // D4: the plain extra line is advisory now, so the duplicate was the only
+    // blocker and all blockers clear.
+    expect(shellActions.blockedMessage).toBeNull();
+    expect(shellActions.unresolvedCount).toBe(0);
   });
 
   it("an unknown reference blocks until corrected to a valid match", async () => {
@@ -463,15 +465,21 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     expect(remainingDescriptions).toHaveLength(1);
     expect(remainingDescriptions[0]?.value).toBe("");
 
-    // The now-unclaimed quotation line becomes a ghost choice: the gate asks
-    // for a decision instead of silently dropping it.
+    // The now-unclaimed quotation line becomes a ghost choice and advisory
+    // evidence; under D4 it never blocks Final Save.
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.unresolvedCount).toBe(1);
+    expect(shellActions.unresolvedCount).toBe(0);
     expect(document.body.textContent).toContain("Quotation line 1");
+    expect(
+      document.querySelector('button[aria-label="Use quotation 1"]')
+    ).not.toBeNull();
     act(() => button("Ignore quotation 1").click());
     await flush();
     if (shellActions === null) throw new Error("no shell actions after ignore");
     expect(shellActions.unresolvedCount).toBe(0);
+    expect(
+      document.querySelector('button[aria-label="Use quotation 1"]')
+    ).toBeNull();
   });
 
   it("a draft save submits the persisted id and the editor alias per line", async () => {
@@ -565,6 +573,66 @@ describe("committed select and checkbox values (F3)", () => {
     ).toBeNull();
     if (shellActions === null) throw new Error("no shell actions reported");
     expect(shellActions.unresolvedCount).toBe(0);
+  });
+
+  it("labels a loaded legacy row and round-trips its retired discount unchanged (C3/C9)", async () => {
+    reviewMock.mockResolvedValue({
+      Source: reviewSource([sourceLine()]),
+      DocumentState: "none",
+    });
+    const transport = fakeTransport(null);
+    await renderEditor(
+      transport,
+      linkedOrder({
+        Items: [
+          dtoItem({
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "quotation",
+            Description: "Legacy widget",
+            DiscountEnabled: true,
+            DiscountPercent: 10,
+          }),
+        ],
+      })
+    );
+    await flush();
+
+    // Display-only legacy state: loaded quotation kind with both references
+    // null. It is never submitted as a third kind.
+    expect(document.body.textContent).toContain(
+      "Legacy line — no quotation match"
+    );
+    // No discount control is rendered in PO mode; the stored value is kept.
+    expect(
+      document.querySelector('button[aria-label="Enable a discount for line 1"]')
+    ).toBeNull();
+    expect(
+      document.querySelector('input[aria-label="Discount percentage for line 1"]')
+    ).toBeNull();
+    if (shellActions === null) throw new Error("no shell actions reported");
+    await act(async () => {
+      shellActions?.onSave();
+    });
+    await flush();
+    await flush();
+    const sent = updateMock.mock.calls[0]?.[0] as {
+      Items?: {
+        LineKind?: string;
+        QuotationItemNo?: unknown;
+        QuotationSubNo?: unknown;
+        DiscountEnabled?: boolean;
+        DiscountPercent?: number;
+      }[];
+    };
+    expect(sent.Items?.[0]).toMatchObject({
+      LineKind: "quotation",
+      QuotationItemNo: null,
+      QuotationSubNo: null,
+      DiscountEnabled: true,
+      DiscountPercent: 10,
+    });
+    expect(sent.Items?.[0]?.LineKind).not.toBe("legacy");
   });
 
   it("renders the inline Unsold and price-loss badges from the workspace baseline (#653)", async () => {
@@ -741,8 +809,15 @@ describe("PO workspace header and line controls (#580)", () => {
     await renderEditor(fakeTransport(null));
 
     const hero = document.querySelector("section");
+    const linkRow = document.querySelector('[data-tutorial="po-link"]');
     const card = detailsCard();
-    expect(hero?.nextElementSibling).toBe(card);
+    // rc3 C2: the clear header link row sits directly under the hero and the
+    // editable details card follows it.
+    expect(hero?.nextElementSibling).toBe(linkRow);
+    expect(linkRow?.nextElementSibling).toBe(
+      document.querySelector('[aria-label="Comparison with the quotation"]')
+    );
+    expect(card).not.toBeNull();
 
     for (const label of [
       "Customer PO number",

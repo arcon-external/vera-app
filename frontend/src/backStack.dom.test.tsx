@@ -991,13 +991,13 @@ describe("Features Tutorial (issue #595)", () => {
     ).not.toBeNull();
     expect(selectorDialog()).toBeNull();
 
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     await waitForBeacon("Select");
     // Step 1: the practice row, with the guide docked and the modal usable.
     expect(document.body.textContent).toContain("Select the practice quotation");
     expect(selectorDialog()).not.toBeNull();
-    expect(document.body.textContent).toContain("Step 1 of 3");
+    expect(document.body.textContent).toContain("Step 1 of 2");
     expect(document.body.textContent).toContain("TUT-2026-001");
     expect(document.body.textContent).toContain("Vera Features Tutorial (MOCK)");
     expect(mocks.listPOSourceQuotations).not.toHaveBeenCalled();
@@ -1005,30 +1005,19 @@ describe("Features Tutorial (issue #595)", () => {
     act(() =>
       button("Quotation TUT-2026-001, Vera Features Tutorial (MOCK)").click()
     );
-    await waitForTutorialStep("po-selector-continue");
+    await waitForTutorialStep("po-selector-revision");
     await waitForBeacon("Click");
-    // Step 2: the revision/continue control, still inside the selector.
-    expect(
-      document.querySelector('[data-tutorial="tutorial-selector-continue"]')
-    ).not.toBeNull();
-    expect(document.body.textContent).toContain("Step 2 of 3");
-    expect(document.body.textContent).not.toContain(
-      "Quotation values appear inline"
-    );
-
-    act(() => button("Continue to confirmation").click());
-    await waitForTutorialStep("po-selector-confirm");
-    await waitForBeacon("Click");
-    // Step 3: the confirm control, still inside the selector.
+    // Step 2 of 2: Link revision 0 is the one primary action; no third step.
     expect(
       document.querySelector('[data-tutorial="tutorial-selector-confirm"]')
     ).not.toBeNull();
-    expect(document.body.textContent).toContain("Step 3 of 3");
+    expect(document.body.textContent).toContain("Step 2 of 2");
+    expect(document.body.textContent).not.toContain("Step 3");
     expect(document.body.textContent).not.toContain(
       "Quotation values appear inline"
     );
 
-    act(() => button("Confirm source").click());
+    act(() => button("Link revision 0").click());
     await waitForTutorialStep("po-payment-terms");
     // Only now does the tour move to the inline editor.
     expect(selectorDialog()).toBeNull();
@@ -1055,16 +1044,16 @@ describe("Features Tutorial (issue #595)", () => {
     await waitFor(650);
     act(() => button("Next step").click());
     await waitForTutorialStep("po-link");
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     expect(selectorDialog()).not.toBeNull();
 
-    // A deeper micro-step: picking the row leaves the guide waiting on
-    // Continue.
+    // A deeper micro-step: picking the row leaves the guide waiting on the
+    // step 2 Link revision 0 control.
     act(() =>
       button("Quotation TUT-2026-001, Vera Features Tutorial (MOCK)").click()
     );
-    await waitForTutorialStep("po-selector-continue");
+    await waitForTutorialStep("po-selector-revision");
     expect(selectorDialog()).not.toBeNull();
 
     // Back is an unfulfilled exit: it closes the selector and returns to the
@@ -1075,10 +1064,10 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForBeacon("Click");
 
     // Re-entering starts a fresh selector at step 1, not the abandoned step.
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     expect(selectorDialog()).not.toBeNull();
-    expect(document.body.textContent).toContain("Step 1 of 3");
+    expect(document.body.textContent).toContain("Step 1 of 2");
 
     // Skip closes it too; no tour step is left pointing at a closed dialog.
     act(() => button("Skip Features Tutorial").click());
@@ -1111,15 +1100,13 @@ describe("Features Tutorial (issue #595)", () => {
     await waitFor(650);
     act(() => button("Next step").click());
     await waitForTutorialStep("po-link");
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     act(() =>
       button("Quotation TUT-2026-001, Vera Features Tutorial (MOCK)").click()
     );
-    await waitForTutorialStep("po-selector-continue");
-    act(() => button("Continue to confirmation").click());
-    await waitForTutorialStep("po-selector-confirm");
-    act(() => button("Confirm source").click());
+    await waitForTutorialStep("po-selector-revision");
+    act(() => button("Link revision 0").click());
     await waitForTutorialStep("po-payment-terms");
   }
 
@@ -1295,7 +1282,7 @@ describe("Features Tutorial (issue #595)", () => {
     await waitFor(650);
     act(() => button("Next step").click());
     await waitForTutorialStep("po-link");
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     expect(selectorDialog()).not.toBeNull();
 

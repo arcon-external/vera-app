@@ -789,7 +789,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     ).toBe("Saved subject");
   });
 
-  it("a new PO uses the PO defaults where the quotation supplies nothing", async () => {
+  it("the blank PO editor opens with the saved PO defaults and creates nothing", async () => {
     writePurchaseOrderSettings(window.localStorage, USER.ID, {
       ...DEFAULT_PURCHASE_ORDER_SETTINGS,
       paymentTerms: "50% advance",
@@ -797,51 +797,29 @@ describe("new drafts take the defaults (issue #492)", () => {
       receivedDate: "2026-10-01",
     });
     await renderApp();
-    await createPurchaseOrder();
+    await act(async () => {
+      button("Open Purchase Orders").click();
+    });
+    await flush();
 
-    expect(mocks.createPurchaseOrderDraft).toHaveBeenCalledWith(
-      expect.objectContaining({ ReceivedDate: "2026-10-01" })
-    );
+    expect(input("Customer PO number").value).toBe("");
     expect(input("Payment terms").value).toBe("50% advance");
     expect(input("Received date").value).toBe("2026-10-01");
     expect(
       document.querySelector<HTMLButtonElement>('button[aria-label="Incoterms"]')
         ?.textContent
     ).toContain("FOB");
-  });
-
-  it("a source-supplied PO keeps its own values", async () => {
-    mocks.createPurchaseOrderDraft.mockResolvedValue(
-      purchaseOrder({
-        PaymentTerms: "45 days",
-        Incoterms: "CIF",
-        ReceivedDate: "2026-09-30",
-      })
-    );
-    writePurchaseOrderSettings(window.localStorage, USER.ID, {
-      ...DEFAULT_PURCHASE_ORDER_SETTINGS,
-      paymentTerms: "50% advance",
-      incoterms: "FOB",
-      receivedDate: "2026-10-01",
-    });
-    await renderApp();
-    await createPurchaseOrder();
-
-    expect(input("Payment terms").value).toBe("45 days");
-    expect(input("Received date").value).toBe("2026-09-30");
-    expect(
-      document.querySelector<HTMLButtonElement>('button[aria-label="Incoterms"]')
-        ?.textContent
-    ).toContain("CIF");
+    expect(mocks.createBlankPurchaseOrderDraft).not.toHaveBeenCalled();
+    expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
 });
 
-// Issue #655 retires the #496 PO-first entry: the Editor tab no longer opens a
-// source-less form. These drive the real top-level App to pin the replacement:
-// an untouched visit creates nothing and shows the selector entry, and the
-// leave guard still works on a stored draft opened from the Drafts list.
-describe("PO entry is the quotation selector (#655)", () => {
-  it("the Editor tab creates no record and offers only the selector", async () => {
+// rc3 C1: the Editor tab opens the full blank editor immediately and creates
+// nothing until Save draft or a link. These drive the real top-level App to
+// pin that path, and the leave guard still works on a stored draft opened
+// from the Drafts list.
+describe("PO editor opens blank-first (rc3 C1)", () => {
+  it("the Editor tab opens the blank editor and creates nothing on an untouched visit", async () => {
     await renderApp();
     await act(async () => {
       button("Open Purchase Orders").click();
@@ -851,28 +829,32 @@ describe("PO entry is the quotation selector (#655)", () => {
     expect(mocks.createBlankPurchaseOrderDraft).not.toHaveBeenCalled();
     expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
     expect(mocks.updatePurchaseOrderDraft).not.toHaveBeenCalled();
-    expect(document.getElementById("po-entry-heading")?.textContent).toBe(
-      "New purchase order"
-    );
-    expect(document.body.textContent).toContain(
-      "Start a purchase order from an issued quotation revision."
-    );
     expect(
       document.querySelector('input[aria-label="Customer PO number"]')
-    ).toBeNull();
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("Quotation");
+    expect(document.body.textContent).toContain("Not linked");
+    expect(button("Link quotation")).not.toBeNull();
 
-    // The one creation path opens the shared selector; it creates no row until
-    // a source is confirmed.
+    // The list's New purchase order button opens the same blank editor, not a
+    // selector or an entry card, and creates no row.
     await act(async () => {
-      button("Add Purchase Order from a Quotation").click();
+      navTab("Drafts").click();
     });
     await flush();
-    expect(document.body.textContent).toContain("Quotation");
-    expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
+    await act(async () => {
+      button("New purchase order").click();
+    });
+    await flush();
+    expect(document.body.textContent).not.toContain("Add Purchase Order from a Quotation");
+    expect(
+      document.querySelector('input[aria-label="Customer PO number"]')
+    ).not.toBeNull();
     expect(mocks.createBlankPurchaseOrderDraft).not.toHaveBeenCalled();
+    expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
   });
 
-  it("guards a stored draft's dirty values without a source-less editor", async () => {
+  it("guards a stored draft's dirty values without a source-less entry page", async () => {
     mocks.listPurchaseOrders.mockResolvedValue({
       PurchaseOrders: [
         {
@@ -943,36 +925,3 @@ describe("PO entry is the quotation selector (#655)", () => {
   });
 });
 
-/** Opens the PO workspace and creates a draft through the real selector. */
-async function createPurchaseOrder(): Promise<void> {
-  await act(async () => {
-    button("Open Purchase Orders").click();
-  });
-  await flush();
-  // The Drafts tab's Add action is the same shared selector the Editor tab's
-  // entry page offers; this #492 test drives it from the list.
-  await act(async () => {
-    navTab("Drafts").click();
-  });
-  await flush();
-  await act(async () => {
-    button("Add Purchase Order from a Quotation").click();
-  });
-  await flush();
-  const row = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="Quotation 1502260012, PT. Infineon Technologies Batam"]'
-  );
-  if (row === null) throw new Error("source quotation row not found");
-  await act(async () => {
-    row.click();
-  });
-  await flush();
-  await act(async () => {
-    button("Continue to confirmation").click();
-  });
-  await flush();
-  await act(async () => {
-    button("Confirm source").click();
-  });
-  await flush();
-}

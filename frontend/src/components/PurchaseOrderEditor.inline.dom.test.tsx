@@ -559,13 +559,21 @@ describe("inline quotation values", () => {
     await renderEditor(fakeTransport(null));
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.unresolvedCount).toBe(1);
+    // D4: a missing quotation line is advisory evidence; it never blocks.
+    expect(shellActions.unresolvedCount).toBe(0);
     expect(document.body.textContent).toContain("Quotation line 2");
+    expect(document.body.textContent).toContain(
+      "Differences from the quotation (for reports — nothing to resolve)"
+    );
 
     button("Ignore quotation 2").click();
     await flush();
 
-    expect(document.body.textContent).not.toContain("Quotation line 2");
+    // Ignoring still removes the ghost choice; the advisory comparison keeps
+    // listing the omitted quotation line for reports without blocking.
+    expect(
+      document.querySelector('button[aria-label="Use quotation 2"]')
+    ).toBeNull();
     if (shellActions === null) throw new Error("no shell actions after ignore");
     expect(shellActions.unresolvedCount).toBe(0);
   });

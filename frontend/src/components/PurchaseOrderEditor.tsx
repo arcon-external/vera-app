@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   CorrectPurchaseOrder,
+  CreatePurchaseOrderBlankDraft,
   FinalizePurchaseOrder,
   GetPurchaseOrderReview,
   LinkPurchaseOrderDraftSource,
@@ -24,6 +25,7 @@ import {
   decisionsForCurrentValues,
   evaluateReview,
   type PurchaseOrderReviewDTO,
+  type PurchaseOrderSourceDTO,
   type PurchaseOrderSourceLineDTO,
 } from "../poFinalize";
 import {
@@ -31,13 +33,15 @@ import {
   calculatePurchaseOrder,
   listValidationBlockers,
   initialPurchaseOrderEditorState,
+  isLegacyPurchaseOrderLine,
   isPurchaseOrderBusinessCategory,
   isPurchaseOrderDirty,
   latestPersistedVersion,
+  lineKindFor,
   newPurchaseOrderLineKey,
   parseQuantityScaled,
   PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS,
-  PURCHASE_ORDER_SOURCE_REQUIRED_COPY,
+  PURCHASE_ORDER_LINK_REQUIRED_COPY,
   purchaseOrderEditorReducer,
   sourceStateOf,
   type PurchaseOrderBusinessCategory,
@@ -57,8 +61,15 @@ import {
 import {
   draftLinkConflictWarning,
   draftLinkCurrencyRemedy,
+  draftLinkRefusalMessage,
+  draftLinkTaxChoiceFor,
+  draftTaxBasisLabel,
   planDraftLink,
+  type PurchaseOrderDraftLinkPreviewDTO,
+  type PurchaseOrderDraftTaxChoice,
+  type PurchaseOrderLinkTaxPrompt,
 } from "../poDraftLink";
+import { focusFirstInvalidField } from "../invalidField";
 import type { POSourceAvailability } from "../poSelector";
 import {
   InlineQuoteField,
@@ -83,7 +94,6 @@ import {
   QUOTE_BAR_REVEAL,
 } from "../tutorialAnchors";
 import { PurchaseOrderFinalConfirmationView } from "./PurchaseOrderFinalize";
-import { PurchaseOrderSourceLinkPanel } from "./PurchaseOrderSourceLinkPanel";
 import { PurchaseOrderTotals } from "./PurchaseOrderTotals";
 import {
   ItemEditor,
@@ -108,7 +118,16 @@ import {
   TAX_TYPE_OPTIONS,
   TAX_ZONE_OPTIONS,
 } from "../tax";
-import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from "./ui";
+import {
+  Badge,
+  Button,
+  Card,
+  Field,
+  SectionHeading,
+  StatusBanner,
+  TextAreaField,
+  fieldClass,
+} from "./ui";
 import type {
   HeaderFieldKey,
   ReconciliationSourceValues,
@@ -134,6 +153,22 @@ import { useReconciliationSession } from "../useReconciliationSession";
 // quotation's printed figures stay in their own group. Differences, PDF and
 // confirmation number belong to #471/#472/#474. A draft is deliberately
 // unfinished, so Save draft only stores what was entered.
+
+export interface HeaderFieldErrors {
+  businessCategory?: string;
+  poNumber?: string;
+  poDate?: string;
+  receivedDate?: string;
+  requestedDeliveryDate?: string;
+  paymentTerms?: string;
+}
+
+export interface FinalSaveBlockerLink {
+  key: string;
+  label: string;
+  message: string;
+  onFocus: () => void;
+}
 
 export interface PurchaseOrderEditorViewProps {
   state: PurchaseOrderEditorState;
@@ -216,6 +251,10 @@ export interface PurchaseOrderEditorViewProps {
   tutorialReveal?: string | null;
   /** Issue #606: the ghost lesson targets the ✓/✕ pair of each ghost card. */
   tutorial?: boolean;
+  /** rc3: per-header-field validation messages shown after a Final Save try. */
+  headerErrors?: HeaderFieldErrors;
+  /** rc3: every reason Final Save cannot proceed, listed near the action bar. */
+  finalSaveBlockers?: FinalSaveBlockerLink[];
 }
 
 export interface PurchaseOrderEditorPageProps {
@@ -268,6 +307,26 @@ export interface PurchaseOrderEditorPageProps {
   /** #497: the link committed; App words its success message. */
   onLinked?: (order: PurchaseOrderDTO) => void;
   /**
+   * rc3: the link attempt either committed or was refused. App settles the
+   * selector's awaiting confirm promise so a refusal shows inline at step 2.
+   */
+  /**
+   * rc3: after a link commits, wave 2 fills this optional auto-match hook.
+   * Wave 1 deliberately does no matching here.
+   */
+  onLinkedAutoMatch?: () => void;
+  onLinkResult?: (
+    result:
+      | { ok: true; order: PurchaseOrderDTO }
+      | { ok: false; error: string }
+  ) => void;
+  /**
+   * rc3: a touched draft whose tax basis differs asks for the inline keep/use
+   * choice. When supplied, the prompt is delegated (App renders it in selector
+   * step 2); otherwise the editor renders the same card inline.
+   */
+  onLinkTaxChoice?: (prompt: PurchaseOrderLinkTaxPrompt | null) => void;
+  /**
    * Ticket 02: renders Save draft / Final Save in the shell action bar. When
    * true the footer keeps only Cancel; the entry view reports its actions
    * through onShellActions so App can render them in the sticky shell slot
@@ -314,6 +373,8 @@ export interface POEditorShellActions {
   sourceLess: boolean;
   unresolvedCount: number;
   blockedMessage: string | null;
+  /** rc3: the blocker summary near the action bar, each focusing its field. */
+  finalSaveBlockers?: FinalSaveBlockerLink[];
   onSave: () => void;
   onFinalSave: () => void;
   onCancel: () => void;
@@ -479,47 +540,106 @@ function withoutSourceBasis(input: PurchaseOrderUpdateInput): Record<string, unk
   return rest;
 }
 
-function matchLabel(
-  quotationItemNo: number | null,
-  quotationSubNo: number | null
-): string {
-  if (quotationItemNo === null) return "Extra line (no quotation match)";
-  if (quotationSubNo === null) return `Quotation item ${quotationItemNo}`;
-  return `Quotation item ${quotationItemNo}.${quotationSubNo}`;
+function matchLabel(line: PurchaseOrderLine): string {
+  if (isLegacyPurchaseOrderLine(line)) {
+    return "Legacy line — no quotation match";
+  }
+  if (line.quotationItemNo === null) return "Extra line (no quotation match)";
+  if (line.quotationSubNo === null) return `Quotation item ${line.quotationItemNo}`;
+  return `Quotation item ${line.quotationItemNo}.${line.quotationSubNo}`;
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder,
-  onBlur,
-  onFocus,
-}: {
+export interface FinalSaveBlockerItem {
+  key: string;
   label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: "text" | "date" | "email" | "number";
-  placeholder?: string;
-  onBlur?: () => void;
-  onFocus?: () => void;
-}) {
-  return (
-    <label className="grid gap-1.5">
-      <span className="text-small font-medium text-ink-700">{label}</span>
-      <input
-        type={type}
-        aria-label={label}
-        className={fieldClass}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-        onBlur={onBlur}
-        onFocus={onFocus}
-      />
-    </label>
-  );
+  message: string;
+  fieldLabel: string;
+  target: "link" | "field" | "line-add" | "match";
+}
+
+/**
+ * Every reason Final Save cannot proceed, in the order the controls appear.
+ * Advisory reconciliation items are deliberately absent; Save draft never
+ * consults this list.
+ */
+export function finalSaveBlockersFor(
+  state: PurchaseOrderEditorState,
+  validationBlockers: ReturnType<typeof listValidationBlockers>,
+  reconciliationBlockers: ReadonlyArray<{ kind: string; label: string }>,
+  availability: POSourceAvailability | null = null
+): FinalSaveBlockerItem[] {
+  const blockers: FinalSaveBlockerItem[] = [];
+  if (state.sourceState !== "live") {
+    blockers.push({
+      key: "quotationLink",
+      label: "Quotation link",
+      message: PURCHASE_ORDER_LINK_REQUIRED_COPY,
+      fieldLabel: "Link quotation",
+      target: "link",
+    });
+  } else if (availability?.closed === true) {
+    blockers.push({
+      key: "quotationClosed",
+      label: "Quotation link",
+      message: "This quotation is closed",
+      fieldLabel: "Link quotation",
+      target: "link",
+    });
+  } else if (availability?.allBought === true) {
+    blockers.push({
+      key: "quotationAllBought",
+      label: "Quotation link",
+      message: "Every item on this revision is already bought",
+      fieldLabel: "Link quotation",
+      target: "link",
+    });
+  }
+  if (!isPurchaseOrderBusinessCategory(state.header.businessCategory)) {
+    blockers.push({
+      key: "header:businessCategory",
+      label: "Business category",
+      message: "Choose a business category before Final Save.",
+      fieldLabel: "Business category",
+      target: "field",
+    });
+  }
+  if (state.header.poNumber.trim() === "") {
+    blockers.push({
+      key: "header:poNumber",
+      label: "Customer PO number",
+      message: "A customer PO number is required before the PO can be saved.",
+      fieldLabel: "Customer PO number",
+      target: "field",
+    });
+  }
+  for (const entry of validationBlockers) {
+    blockers.push({
+      key: entry.key,
+      label: entry.label,
+      message: entry.message,
+      fieldLabel: entry.fieldLabel,
+      target: entry.key.startsWith("line:") ? "field" : "field",
+    });
+  }
+  if (state.lines.length === 0) {
+    blockers.push({
+      key: "lines:none",
+      label: "Line items",
+      message: "Add at least one line before Final Save.",
+      fieldLabel: "Add extra line",
+      target: "line-add",
+    });
+  }
+  for (const entry of reconciliationBlockers) {
+    blockers.push({
+      key: `reconciliation:${entry.kind}:${entry.label}`,
+      label: entry.label,
+      message: entry.label,
+      fieldLabel: "Change quotation match",
+      target: "match",
+    });
+  }
+  return blockers;
 }
 
 function LockedField({ label, value }: { label: string; value: string }) {
@@ -549,28 +669,6 @@ function LockedField({ label, value }: { label: string; value: string }) {
         </svg>
       </div>
     </div>
-  );
-}
-
-function TextAreaField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <label className="grid gap-1.5">
-      <span className="text-small font-medium text-ink-700">{label}</span>
-      <textarea
-        aria-label={label}
-        className={`${fieldClass} min-h-20 resize-y`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </label>
   );
 }
 
@@ -638,6 +736,39 @@ function newGroupKey(): string {
  * produces. Exported so the snapshot harness can show this row at 360/1280 --
  * the full editor page pushes it below the fold.
  */
+export function FinalSaveBlockerSummary({
+  blockers,
+}: {
+  blockers: FinalSaveBlockerLink[];
+}) {
+  if (blockers.length === 0) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Final Save blockers"
+      className="rounded-xl border border-rule bg-paper-subtle/70 px-4 py-3"
+    >
+      <p className="text-small font-medium text-ink-900">
+        {blockers.length} {blockers.length === 1 ? "thing" : "things"} to fix
+        before Final Save
+      </p>
+      <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+        {blockers.map((entry) => (
+          <li key={entry.key}>
+            <button
+              type="button"
+              onClick={entry.onFocus}
+              className="cursor-pointer text-left text-small text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            >
+              {entry.message}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function PurchaseOrderEditorView({
   state,
   dispatch,
@@ -676,6 +807,8 @@ export function PurchaseOrderEditorView({
   sourcePanelInRail = false,
   tutorialReveal = null,
   tutorial = false,
+  headerErrors = {},
+  finalSaveBlockers = [],
 }: PurchaseOrderEditorViewProps) {
   const dirty = isPurchaseOrderDirty(state);
   const correcting = mode === "correction";
@@ -739,6 +872,37 @@ export function PurchaseOrderEditorView({
     return { attached, unmatched };
   }, [groups, sourceItems, state.lines, activeCurrency, ghostRejected]);
   const ghostCount = ghostAttachments.attached.length + ghostAttachments.unmatched.length;
+
+  // rc3 C2/D4: the comparison panel beside the editor lists advisory
+  // differences for reports; it never gates Final Save and carries no
+  // resolve/choose actions. Only a live linked source is compared.
+  const quoteComparison = useMemo(() => {
+    if (state.sourceState !== "live" || quoteLines === null || quoteSource === null) {
+      return null;
+    }
+    const source: PurchaseOrderSourceDTO = {
+      QuotationID: 0,
+      RevisionNumber: state.sourceRevision,
+      QuoteNumber: state.quoteNumber,
+      CustomerID: 0,
+      CustomerName: state.customerName,
+      Currency: state.currency,
+      PaymentTerms: quoteSource.paymentTerms,
+      Incoterms: quoteSource.incoterms,
+      DiscountPercent: 0,
+      Lines: quoteLines,
+      PrintedSubtotalMinor: 0,
+      PrintedDiscountMinor: 0,
+      PrintedPpnMinor: 0,
+      PrintedGrandTotalMinor: 0,
+    };
+    return comparePurchaseOrder(state, source, activeCurrency);
+  }, [
+    state,
+    quoteLines,
+    quoteSource,
+    activeCurrency,
+  ]);
 
   // #654: aggregate mode is a deliberate second presentation layer, never the
   // default. Selection is UI state only; the rows and their allocations are
@@ -1236,18 +1400,6 @@ export function PurchaseOrderEditorView({
     if (line !== undefined) onCommitLine?.(line.clientKey, field, value);
   };
 
-  const commitEditorDiscount = (
-    itemKey: number,
-    enabled: boolean,
-    percent: string,
-    subId?: number
-  ) => {
-    const line = subId !== undefined ? lineForKey(subId) : lineForKey(itemKey);
-    if (line !== undefined) {
-      onCommitLine?.(line.clientKey, "discount", { enabled, percent });
-    }
-  };
-
   const addSubRow = (key: number) => {
     const group = groupForItem(key);
     if (group === undefined || group.groupKey === "") return;
@@ -1344,7 +1496,7 @@ export function PurchaseOrderEditorView({
     ) {
       return (
         <span className="text-caption text-ink-400">
-          {matchLabel(line.quotationItemNo, line.quotationSubNo)}
+          {matchLabel(line)}
         </span>
       );
     }
@@ -1354,11 +1506,23 @@ export function PurchaseOrderEditorView({
         : line.quotationSubNo === null
           ? String(line.quotationItemNo)
           : `${line.quotationItemNo}.${line.quotationSubNo}`;
+    const legacy = isLegacyPurchaseOrderLine(line);
+    const legacyValue = "__legacy_line__";
+    const legacyOptions = legacy
+      ? [
+          { value: legacyValue, label: "Legacy line — no quotation match" },
+          ...matchOptions,
+        ]
+      : matchOptions;
     const open = openMatchLineKey === line.clientKey;
     return (
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-rule bg-paper-subtle px-2 py-0.5 text-micro font-medium uppercase text-ink-500">
-          {reference === null ? "Extra line" : `Quotation ${reference}`}
+          {legacy
+            ? "Legacy line — no quotation match"
+            : reference === null
+              ? "Extra line"
+              : `Quotation ${reference}`}
         </span>
         <button
           type="button"
@@ -1372,10 +1536,11 @@ export function PurchaseOrderEditorView({
         {open ? (
           <Select
             ariaLabel={`Line ${flatIndexOf(line.key) + 1} quotation match`}
-            value={reference ?? ""}
-            options={matchOptions}
+            value={legacy ? legacyValue : reference ?? ""}
+            options={legacyOptions}
             onChange={(value) => {
               const text = String(value);
+              if (text === legacyValue) return;
               if (text === "") {
                 onMatchChange(line.clientKey, null, null);
                 return;
@@ -1515,6 +1680,130 @@ export function PurchaseOrderEditorView({
         </p>
       </section>
 
+      {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
+          · Not linked" with the Link quotation control; a live draft shows
+          the quotation number, revision and customer with a draft-only Change
+          action. A correction has its own repair path and no re-link here. */}
+      <section
+        data-tutorial="po-link"
+        aria-label="Quotation link"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
+      >
+        {state.sourceState === "live" ? (
+          <>
+            <p className="text-small text-ink-700">
+              <span className="font-semibold text-ink-950">Quotation</span>{" "}
+              <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
+              · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
+              {state.customerName}
+            </p>
+            {!correcting && onLinkQuotation !== undefined ? (
+              <Button
+                size="sm"
+                aria-label="Change"
+                data-tutorial="po-link-button"
+                onClick={onLinkQuotation}
+              >
+                Change
+              </Button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <p className="text-small text-ink-700">
+              <span className="font-semibold text-ink-950">Quotation</span> · Not linked
+              {state.sourceState === "former" ? (
+                <span className="text-caption text-ink-500">
+                  {" "}
+                  · The previous source was removed.
+                </span>
+              ) : null}
+            </p>
+            {!correcting ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
+                aria-label="Link quotation"
+                data-tutorial="po-link-button"
+                onClick={onLinkQuotation}
+                disabled={onLinkQuotation === undefined}
+              >
+                Link quotation
+              </Button>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      {quoteComparison !== null ? (
+        <Card className="p-4" aria-label="Comparison with the quotation">
+          <SectionHeading
+            title="Differences from the quotation (for reports — nothing to resolve)"
+            hint="Advisory evidence for reports"
+          />
+          {quoteComparison.differences.length === 0 &&
+          quoteComparison.missing.length === 0 &&
+          quoteComparison.extraLineNumbers.length === 0 ? (
+            <p className="mt-2 text-small text-ink-500">
+              Every compared value matches the quotation revision.
+            </p>
+          ) : (
+            <ul className="mt-2 grid gap-2 text-small">
+              {quoteComparison.differences.map((difference) => (
+                <li
+                  key={`difference:${difference.key}`}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                >
+                  <Badge tone="neutral">Difference</Badge>
+                  <span className="font-medium text-ink-900">
+                    {difference.label}
+                  </span>
+                  <span className="text-ink-600">
+                    PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
+                    · Quotation{" "}
+                    <span className="tnum">{difference.sourceValue || "(empty)"}</span>
+                  </span>
+                </li>
+              ))}
+              {quoteComparison.missing.map((line) => (
+                <li
+                  key={`missing:${line.LineLabel}`}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                >
+                  <Badge tone="internal">Missing</Badge>
+                  <span className="font-medium text-ink-900">
+                    Quotation line {line.LineLabel}
+                  </span>
+                  <span className="text-ink-600">{line.Description}</span>
+                </li>
+              ))}
+              {quoteComparison.extraLineNumbers.map((lineNumber) => {
+                const line = state.lines[lineNumber - 1];
+                return (
+                  <li
+                    key={`extra:${lineNumber}`}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                  >
+                    <Badge tone="internal">Extra</Badge>
+                    <span className="font-medium text-ink-900">
+                      Line {lineNumber}
+                    </span>
+                    <span className="text-ink-600">
+                      {line?.description || "(no description)"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="mt-3 text-caption text-ink-500">
+            These differences are recorded for reports; nothing here needs a
+            decision before Final Save.
+          </p>
+        </Card>
+      ) : null}
+
       {/* #580: the PO-owned details sit directly under the hero, which reads
           the same state and updates as they change. The customer, quotation
           identity, currency and tax basis are source snapshots, not controls
@@ -1552,6 +1841,8 @@ export function PurchaseOrderEditorView({
               ariaLabel="Business category"
               value={state.header.businessCategory}
               options={PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS}
+              invalid={headerErrors.businessCategory !== undefined}
+              errorMessage={headerErrors.businessCategory}
               onChange={(value) =>
                 dispatch({
                   type: "headerChanged",
@@ -1563,7 +1854,8 @@ export function PurchaseOrderEditorView({
             />
             <p
               className={
-                state.header.businessCategory === ""
+                state.header.businessCategory === "" &&
+                headerErrors.businessCategory === undefined
                   ? "text-caption font-medium text-danger-700"
                   : "text-caption text-ink-500"
               }
@@ -1576,7 +1868,9 @@ export function PurchaseOrderEditorView({
           <Field
             label="Customer PO number"
             value={state.header.poNumber}
-            placeholder="Optional"
+            placeholder="Required before Final Save"
+            invalid={headerErrors.poNumber !== undefined}
+            errorMessage={headerErrors.poNumber}
             onChange={(value) =>
               dispatch({ type: "headerChanged", patch: { poNumber: value } })
             }
@@ -1585,6 +1879,8 @@ export function PurchaseOrderEditorView({
             label="PO date"
             type="date"
             value={state.header.poDate}
+            invalid={headerErrors.poDate !== undefined}
+            errorMessage={headerErrors.poDate}
             onChange={(value) =>
               dispatch({ type: "headerChanged", patch: { poDate: value } })
             }
@@ -1593,6 +1889,8 @@ export function PurchaseOrderEditorView({
             label="Received date"
             type="date"
             value={state.header.receivedDate}
+            invalid={headerErrors.receivedDate !== undefined}
+            errorMessage={headerErrors.receivedDate}
             onChange={(value) =>
               dispatch({ type: "headerChanged", patch: { receivedDate: value } })
             }
@@ -1601,6 +1899,8 @@ export function PurchaseOrderEditorView({
             label="Requested delivery date"
             type="date"
             value={state.header.requestedDeliveryDate}
+            invalid={headerErrors.requestedDeliveryDate !== undefined}
+            errorMessage={headerErrors.requestedDeliveryDate}
             onChange={(value) =>
               dispatch({
                 type: "headerChanged",
@@ -1608,29 +1908,36 @@ export function PurchaseOrderEditorView({
               })
             }
           />
-          <InlineQuoteField
-            dataTutorial="po-payment-terms"
-            label="Payment terms"
-            value={state.header.paymentTerms}
-            placeholder="e.g. 50% advance, balance 30 days after delivery"
-            forcedOpen={quoteBarForcedOpen}
-            quoteBarTutorialAnchor="po-quote-bar"
-            offerBothChoices={quoteBarForcedOpen}
-            onQuoteResolved={resolveQuoteBar}
-            quote={inlineQuote(
-              "header:paymentTerms",
-              state.header.paymentTerms,
-              quoteSource?.paymentTerms,
-              (next) =>
-                dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
-            )}
-            onChange={(value) => {
-              changeInlineField("header:paymentTerms", value);
-              dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
-            }}
-            onFocus={() => onFocusField?.("header:paymentTerms")}
-            onBlur={() => onCommitField?.("header:paymentTerms")}
-          />
+          <div className="grid gap-1.5">
+            <InlineQuoteField
+              dataTutorial="po-payment-terms"
+              label="Payment terms"
+              value={state.header.paymentTerms}
+              placeholder="e.g. 50% advance, balance 30 days after delivery"
+              forcedOpen={quoteBarForcedOpen}
+              quoteBarTutorialAnchor="po-quote-bar"
+              offerBothChoices={quoteBarForcedOpen}
+              onQuoteResolved={resolveQuoteBar}
+              quote={inlineQuote(
+                "header:paymentTerms",
+                state.header.paymentTerms,
+                quoteSource?.paymentTerms,
+                (next) =>
+                  dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
+              )}
+              onChange={(value) => {
+                changeInlineField("header:paymentTerms", value);
+                dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
+              }}
+              onFocus={() => onFocusField?.("header:paymentTerms")}
+              onBlur={() => onCommitField?.("header:paymentTerms")}
+            />
+            {headerErrors.paymentTerms !== undefined ? (
+              <p className="text-caption font-medium text-danger-600">
+                {headerErrors.paymentTerms}
+              </p>
+            ) : null}
+          </div>
           <InlineQuoteSelect
             label="Incoterms"
             value={state.header.incoterms}
@@ -1724,16 +2031,6 @@ export function PurchaseOrderEditorView({
             its snapshot. They cannot be changed without a correction.
           </p>
         </Card>
-      ) : null}
-
-      {!correcting && !sourcePanelInRail ? (
-        <PurchaseOrderSourceLinkPanel
-          sourceState={state.sourceState}
-          quoteNumber={state.quoteNumber}
-          sourceRevision={state.sourceRevision}
-          correcting={correcting}
-          onChooseSource={onLinkQuotation}
-        />
       ) : null}
 
       {state.error !== null ? (
@@ -2031,7 +2328,6 @@ export function PurchaseOrderEditorView({
             renderSubItemMeta={renderSubItemMeta}
             onLineFieldFocus={focusEditorLineField}
             onLineFieldBlur={commitEditorLineField}
-            onLineDiscountCommit={commitEditorDiscount}
             onLineSelectCommit={commitEditorSelect}
             onAddItem={addLine}
             onRemoveItem={removeEditorItem}
@@ -2161,13 +2457,15 @@ export function PurchaseOrderEditorView({
       )}
 
       {actionsInShell ? null : (
+      <>
+      <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
         <span className="text-caption text-ink-500">
           {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
           {correcting
             ? "Saving keeps the replaced values and reason in the correction history."
             : sourceLess
-              ? "Link a Quotation before Final Save; this draft stays editable and keeps its values."
+              ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
               : "Final Save confirms the values shown here; the quotation values are already inline."}
         </span>
         <div className="flex flex-wrap items-center gap-2">
@@ -2192,15 +2490,12 @@ export function PurchaseOrderEditorView({
                   variant="primary"
                   aria-label="Final Save"
                   aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
-                  disabled={
-                    gateUnresolvedCount === 0 &&
-                    (state.saving || finalSaving || sourceLess)
-                  }
+                  disabled={state.saving || finalSaving}
                   title={
                     gateUnresolvedCount > 0
                       ? gateBlockedMessage ?? undefined
                       : sourceLess
-                        ? "Link a Quotation before finalizing; the server also refuses a source-less finalize."
+                        ? "Link a quotation before Final Save."
                         : undefined
                   }
                   onClick={() => {
@@ -2215,6 +2510,7 @@ export function PurchaseOrderEditorView({
           )}
         </div>
       </div>
+      </>
       )}
     </div>
   );
@@ -2259,6 +2555,9 @@ export function PurchaseOrderEditorPage({
   pendingLinkTarget = null,
   onLinkTargetHandled,
   onLinked,
+  onLinkedAutoMatch,
+  onLinkResult,
+  onLinkTaxChoice,
   onSaved,
   onCancel,
   onDirtyChange,
@@ -2342,6 +2641,39 @@ export function PurchaseOrderEditorPage({
   // show the quotation values inline without asking for a second decision.
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // rc3: the inline tax-basis choice for a touched draft whose basis differs
+  // from the quotation it is about to link. The external prompt (selector)
+  // takes precedence when the page supplies one.
+  const [pendingTaxLink, setPendingTaxLink] = useState<{
+    target: { quotationId: number; revisionNumber: number };
+    draftLabel: string;
+    sourceLabel: string;
+  } | null>(null);
+  const initialTaxBasisRef = useRef<{
+    taxZone: string;
+    taxType: string;
+    serviceCategory: string;
+    taxCategory: string;
+  } | null>(null);
+  if (initialTaxBasisRef.current === null) {
+    initialTaxBasisRef.current = {
+      taxZone: state.taxZone,
+      taxType: state.taxType,
+      serviceCategory: state.serviceCategory,
+      taxCategory: state.taxCategory,
+    };
+  }
+  const taxBasisTouched = (): boolean => {
+    const initial = initialTaxBasisRef.current;
+    const current = editorStateRef.current;
+    if (initial === null) return true;
+    return (
+      current.taxZone !== initial.taxZone ||
+      current.taxType !== initial.taxType ||
+      current.serviceCategory !== initial.serviceCategory ||
+      current.taxCategory !== initial.taxCategory
+    );
+  };
 
   // The async save and upload paths must see the editor as it is now, not as
   // it was when the request was scheduled.
@@ -2447,6 +2779,100 @@ export function PurchaseOrderEditorPage({
       }
     },
   });
+
+  const [validationAttempted, setValidationAttempted] = useState(false);
+  const [pendingBlockerFocus, setPendingBlockerFocus] =
+    useState<FinalSaveBlockerItem | null>(null);
+  const finalSaveBlockers = useMemo(
+    () =>
+      finalSaveBlockersFor(
+        state,
+        validationBlockers,
+        reconciliation.blockers,
+        availability
+      ),
+    [state, validationBlockers, reconciliation.blockers, availability]
+  );
+
+  const focusBlocker = useCallback((blocker: FinalSaveBlockerItem) => {
+    let target: HTMLElement | null = null;
+    if (blocker.target === "link") {
+      target =
+        document.querySelector<HTMLElement>('[data-tutorial="po-link-button"]') ??
+        document.querySelector<HTMLElement>('[aria-label="Link quotation"]');
+    } else if (blocker.target === "line-add") {
+      target = document.querySelector<HTMLElement>('[aria-label="Add extra line"]');
+    } else if (blocker.target === "match") {
+      target =
+        document.querySelector<HTMLElement>("[data-quotation-ghost] button") ??
+        document.querySelector<HTMLElement>('[aria-label^="Change quotation match"]');
+    } else {
+      const invalid = document.querySelector<HTMLElement>(
+        `[data-invalid-field="${blocker.fieldLabel.replace(/"/g, "")}"]`
+      );
+      if (invalid !== null) {
+        target = invalid.matches("input, textarea, select, button")
+          ? invalid
+          : invalid.querySelector<HTMLElement>("input, textarea, select, button");
+      }
+      if (target === null) {
+        target = document.querySelector<HTMLElement>(
+          `[aria-label="${blocker.fieldLabel.replace(/"/g, "")}"]`
+        );
+      }
+    }
+    if (target !== null) {
+      revealIntoView(target);
+      target.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (pendingBlockerFocus === null) return;
+    const blocker = pendingBlockerFocus;
+    setPendingBlockerFocus(null);
+    if (
+      blocker.target === "field" &&
+      blocker.key === finalSaveBlockers[0]?.key
+    ) {
+      // W8's helper scrolls and focuses the first [data-invalid-field] in
+      // document order; it returns its name when one was focused.
+      const focused = focusFirstInvalidField();
+      if (focused !== null) return;
+    }
+    focusBlocker(blocker);
+  }, [pendingBlockerFocus, validationAttempted, focusBlocker, finalSaveBlockers]);
+
+  const headerErrors: HeaderFieldErrors = validationAttempted
+    ? {
+        businessCategory: finalSaveBlockers.find(
+          (entry) => entry.key === "header:businessCategory"
+        )?.message,
+        poNumber: finalSaveBlockers.find(
+          (entry) => entry.key === "header:poNumber"
+        )?.message,
+        poDate: finalSaveBlockers.find((entry) => entry.key === "header:poDate")
+          ?.message,
+        receivedDate: finalSaveBlockers.find(
+          (entry) => entry.key === "header:receivedDate"
+        )?.message,
+        requestedDeliveryDate: finalSaveBlockers.find(
+          (entry) => entry.key === "header:requestedDeliveryDate"
+        )?.message,
+        paymentTerms: finalSaveBlockers.find(
+          (entry) => entry.key === "header:paymentTerms"
+        )?.message,
+      }
+    : {};
+  const blockerLinks: FinalSaveBlockerLink[] = finalSaveBlockers.map((entry) => ({
+    key: entry.key,
+    label: entry.label,
+    message: entry.message,
+    onFocus: () => {
+      setValidationAttempted(true);
+      setPendingBlockerFocus(entry);
+    },
+  }));
 
   // An extra purchase-order line is the user's own entry: the inline editor
   // offers no ghost for it, so keeping it is the recorded default. Unknown
@@ -2610,39 +3036,27 @@ export function PurchaseOrderEditorPage({
     }
     return false;
   }, []);
+  const announceBlockers = useCallback(
+    (blockers: FinalSaveBlockerItem[]): boolean => {
+      if (blockers.length === 0) return false;
+      const first = blockers[0]!;
+      dispatch({ type: "saveFailed", error: first.message });
+      reconciliation.setBlockedAnnouncement(
+        `Final Save is blocked. ${blockers.length} ${
+          blockers.length === 1 ? "blocker" : "blockers"
+        }: ${blockers.map((entry) => entry.message).join("; ")}.`
+      );
+      setValidationAttempted(true);
+      setPendingBlockerFocus(first);
+      return true;
+    },
+    [reconciliation.setBlockedAnnouncement]
+  );
   const blockedActivate = useCallback(() => {
-    const validationMessages = validationBlockers.map((entry) => entry.message);
-    const sessionLabels = reconciliation.blockers.map((entry) => entry.label);
-    const all = [...validationMessages, ...sessionLabels];
-    const count = all.length;
-    reconciliation.setBlockedAnnouncement(
-      count === 0
-        ? "Final Save is ready."
-        : `Final Save is blocked. ${count} ${count === 1 ? "blocker" : "blockers"}: ${all.join("; ")}.`
-    );
-    if (validationBlockers.length > 0) {
-      if (focusValidationBlocker(validationBlockers[0]?.fieldLabel ?? "")) return;
+    if (!announceBlockers(finalSaveBlockers)) {
+      reconciliation.setBlockedAnnouncement("Final Save is ready.");
     }
-    if (reconciliation.blockingCount > 0) {
-      const ghost = document.querySelector<HTMLElement>(
-        "[data-quotation-ghost] button"
-      );
-      if (ghost !== null) {
-        revealIntoView(ghost);
-        return;
-      }
-      const match = document.querySelector<HTMLElement>(
-        '[aria-label^="Change quotation match"]'
-      );
-      if (match !== null) revealIntoView(match);
-    }
-  }, [
-    validationBlockers,
-    reconciliation.blockingCount,
-    reconciliation.blockers,
-    reconciliation.setBlockedAnnouncement,
-    focusValidationBlocker,
-  ]);
+  }, [announceBlockers, finalSaveBlockers, reconciliation.setBlockedAnnouncement]);
   useEffect(() => {
     if (!actionsInShell) {
       onShellActions?.(null);
@@ -2655,14 +3069,7 @@ export function PurchaseOrderEditorPage({
     const callbacks = shellActionsRef.current;
     if (callbacks === null) return;
     const version = state.version;
-    // U8/F11: the shell names every validation and session blocker, never a
-    // silent first-three slice. The count covers both so an invalid field
-    // blocks exactly like an unresolved pane item.
-    const allBlockerLabels = [
-      ...validationBlockers.map((entry) => entry.label),
-      ...reconciliation.blockers.map((entry) => entry.label),
-    ];
-    const unresolved = allBlockerLabels.length;
+    const unresolved = finalSaveBlockers.length;
     onShellActions?.({
       mode: correcting ? "correction" : "draft",
       dirty: shellDirty,
@@ -2672,8 +3079,17 @@ export function PurchaseOrderEditorPage({
       unresolvedCount: unresolved,
       blockedMessage:
         unresolved > 0
-          ? `Resolve ${unresolved} ${unresolved === 1 ? "blocker" : "blockers"} to enable Final Save: ${allBlockerLabels.join("; ")}`
+          ? `${unresolved} ${unresolved === 1 ? "thing" : "things"} to fix before Final Save: ${finalSaveBlockers.map((entry) => entry.message).join("; ")}`
           : null,
+      finalSaveBlockers: finalSaveBlockers.map((entry) => ({
+        key: entry.key,
+        label: entry.label,
+        message: entry.message,
+        onFocus: () => {
+          setValidationAttempted(true);
+          setPendingBlockerFocus(entry);
+        },
+      })),
       onSave: () => void callbacks.save(version, false),
       onFinalSave: () => void callbacks.startReview(),
       onCancel,
@@ -2688,8 +3104,7 @@ export function PurchaseOrderEditorPage({
     state.version,
     reviewLoading,
     shellSourceLess,
-    validationBlockers,
-    reconciliation.blockers,
+    finalSaveBlockers,
     blockedActivate,
     onShellActions,
     reason,
@@ -2708,8 +3123,10 @@ export function PurchaseOrderEditorPage({
    * a second one.
    */
   type PersistedDraft = { id: number; version: number };
-  // Retained after a write so a trigger that arrives before React renders the
-  // `saveSucceeded` action still sees the row as the server now stands.
+  const persisting = useRef<Promise<PersistedDraft> | null>(null);
+  // Retained after a write so a trigger that arrives after the create resolves
+  // but before React renders the `created` action still sees the row as the
+  // server now stands.
   const persistedRef = useRef<PersistedDraft | null>(null);
   /**
    * #584: every successful write advances the retained version, so the next
@@ -2743,10 +3160,32 @@ export function PurchaseOrderEditorPage({
       return existing;
     }
     if (persistedRef.current !== null) return persistedRef.current;
-    // #655: a purchase order is created by the quotation selector, never from
-    // an empty form. A source-less draft has no row to create here; the guard
-    // is the refusal that keeps a stale caller from inventing one.
-    throw new Error(PURCHASE_ORDER_SOURCE_REQUIRED_COPY);
+    if (persisting.current !== null) return persisting.current;
+    const promise = (async () => {
+      const created = await CreatePurchaseOrderBlankDraft(
+        new backend.PurchaseOrderBlankCreateInput({
+          ReceivedDate: current.header.receivedDate,
+          TaxZone: current.taxZone,
+          TaxType: current.taxType,
+          ServiceCategory: current.serviceCategory,
+          BusinessCategory: current.header.businessCategory,
+        })
+      );
+      dispatch({
+        type: "created",
+        orderId: created.ID,
+        version: created.Version,
+      });
+      const result = { id: created.ID, version: created.Version };
+      persistedRef.current = result;
+      return result;
+    })();
+    persisting.current = promise;
+    try {
+      return await promise;
+    } finally {
+      persisting.current = null;
+    }
   };
 
   /**
@@ -2777,12 +3216,6 @@ export function PurchaseOrderEditorPage({
     const preflight = buildPurchaseOrderUpdate(editorStateRef.current, activeCurrency);
     if (preflight.input === null) {
       return { kind: "error", message: preflight.error ?? "The draft is incomplete." };
-    }
-    if (editorStateRef.current.orderId === 0) {
-      // #655: the selector creates the row; nothing here may create a
-      // source-less one. Refusing with the entry page's own sentence keeps the
-      // rule and the instruction the same.
-      return { kind: "error", message: PURCHASE_ORDER_SOURCE_REQUIRED_COPY };
     }
     let shared = workingCopyPersisting.current;
     if (shared === null) {
@@ -2839,10 +3272,10 @@ export function PurchaseOrderEditorPage({
   };
 
   /** Links the selector's confirmed exact pair and loads the inline source. */
-  async function startDraftLink(target: {
-    quotationId: number;
-    revisionNumber: number;
-  }) {
+  async function startDraftLink(
+    target: { quotationId: number; revisionNumber: number },
+    chosenTax?: "keep" | "source"
+  ) {
     setLinkLoading(true);
     setLinkError(null);
     let sourceCurrency: string | null = null;
@@ -2866,6 +3299,47 @@ export function PurchaseOrderEditorPage({
         target.revisionNumber
       );
       sourceCurrency = loaded.Source.Currency;
+      const askTaxChoice = () => {
+        const draftLabel = draftTaxBasisLabel(loaded.DraftTax);
+        const sourceLabel = draftTaxBasisLabel(loaded.SourceTax);
+        const choose = (choice: "keep" | "source") => {
+          onLinkTaxChoice?.(null);
+          setPendingTaxLink(null);
+          void startDraftLink(target, choice);
+        };
+        const cancel = () => {
+          onLinkTaxChoice?.(null);
+          setPendingTaxLink(null);
+          setLinkLoading(false);
+          setLinkError(null);
+          onLinkResult?.({ ok: false, error: "Tax basis choice cancelled." });
+        };
+        const prompt: PurchaseOrderLinkTaxPrompt = {
+          draftLabel,
+          sourceLabel,
+          onChoose: choose,
+          onCancel: cancel,
+        };
+        if (onLinkTaxChoice) {
+          onLinkTaxChoice(prompt);
+        } else {
+          setPendingTaxLink({ target, draftLabel, sourceLabel });
+        }
+      };
+      const taxDecision = draftLinkTaxChoiceFor(
+        loaded.TaxChoiceRequired,
+        taxBasisTouched()
+      );
+      if (
+        loaded.TaxChoiceRequired &&
+        taxDecision === null &&
+        chosenTax === undefined
+      ) {
+        askTaxChoice();
+        return;
+      }
+      const taxChoice: PurchaseOrderDraftTaxChoice =
+        chosenTax ?? taxDecision ?? "keep";
       // The inline model links immediately. The quotation becomes the source
       // of truth for available values, but nothing is adopted: every current
       // PO value is kept and every missing/extra line is acknowledged. The
@@ -2888,7 +3362,7 @@ export function PurchaseOrderEditorPage({
         implicit.decisions,
         implicit.acknowledgedMissing,
         implicit.acknowledgedExtra,
-        "keep"
+        taxChoice
       );
       if (plan.input === null) {
         throw new Error(plan.error ?? "The purchase order could not be linked.");
@@ -2915,6 +3389,8 @@ export function PurchaseOrderEditorPage({
       if (linked.kind !== "saved") {
         throw new Error("The server answered without a linked purchase order.");
       }
+      onLinkTaxChoice?.(null);
+      setPendingTaxLink(null);
       dispatch({ type: "saveSucceeded", order: linked.order, currency: activeCurrency });
       retainPersistedVersion(linked.order);
       setCompareSource({
@@ -2925,20 +3401,32 @@ export function PurchaseOrderEditorPage({
       loadedSourceForRef.current = linked.order.ID;
       reconciliation.reload();
       onLinked?.(linked.order);
+      onLinkedAutoMatch?.();
+      onLinkResult?.({ ok: true, order: linked.order });
     } catch (error) {
-      const message = errorMessage(
+      const rawMessage = errorMessage(
         error,
         "The purchase order could not be saved. Try again."
       );
+      const refusal = draftLinkRefusalMessage(rawMessage);
       const remedy =
-        sourceCurrency === null
+        refusal !== rawMessage || sourceCurrency === null
           ? ""
           : draftLinkCurrencyRemedy(
               state.sourceState,
               state.currency,
               sourceCurrency
             );
-      setLinkError(remedy === "" ? message : `${message} ${remedy}`);
+      const message =
+        refusal !== rawMessage
+          ? refusal
+          : remedy === ""
+            ? rawMessage
+            : `${rawMessage} ${remedy}`;
+      onLinkTaxChoice?.(null);
+      setPendingTaxLink(null);
+      setLinkError(message);
+      onLinkResult?.({ ok: false, error: message });
     } finally {
       setLinkLoading(false);
     }
@@ -3076,16 +3564,6 @@ export function PurchaseOrderEditorPage({
       onTutorialAction?.();
       return;
     }
-    // #580: a draft may be saved with zero lines, but a saved record may not
-    // be finalized empty. Refuse before persisting or loading the source.
-    if (state.lines.length === 0) {
-      const message = "Add at least one line before Final Save.";
-      dispatch({ type: "saveFailed", error: message });
-      reconciliation.setBlockedAnnouncement(`Final Save is blocked. 1 blocker: ${message}.`);
-      const addLine = document.querySelector<HTMLElement>('[aria-label="Add extra line"]');
-      if (addLine !== null) addLine.focus();
-      return;
-    }
     // Contract section 7: commit the focused input first, before readiness.
     // The inline editor records a differing field as a deliberate keep, so
     // the commit resolves the session item instead of leaving it undecided.
@@ -3108,51 +3586,17 @@ export function PurchaseOrderEditorPage({
         return;
       }
     }
-    // U8: named readiness before any save. Validation blockers use the same
-    // rules as the payload builder; the first blocker is focused so its error
-    // becomes visible. The confirmation never opens while blocked.
+    // D4/C8: every integrity blocker runs validation, marks the invalid header
+    // fields, announces them and focuses the first. Advisory reconciliation
+    // differences never appear here. Save draft does not consult this gate.
     const liveValidation = listValidationBlockers(state, activeCurrency);
-    if (liveValidation.length > 0) {
-      const first = liveValidation[0];
-      dispatch({ type: "saveFailed", error: first.message });
-      reconciliation.setBlockedAnnouncement(
-        `Final Save is blocked. ${liveValidation.length} ${liveValidation.length === 1 ? "blocker" : "blockers"}: ${liveValidation.map((entry) => entry.message).join("; ")}.`
-      );
-      const target = document.querySelector<HTMLElement>(
-        `[aria-label="${first.fieldLabel.replace(/"/g, "")}"]`
-      );
-      if (target !== null) revealIntoView(target);
-      return;
-    }
-    // #628: a draft may be Unassigned; a saved record may not. This is the
-    // gate before the review opens, and it leaves the draft editable.
-    if (!isPurchaseOrderBusinessCategory(state.header.businessCategory)) {
-      const message = "Business category is required to save a purchase order.";
-      dispatch({ type: "saveFailed", error: message });
-      reconciliation.setBlockedAnnouncement(`Final Save is blocked. 1 blocker: ${message}`);
-      const target = document.querySelector<HTMLElement>(
-        '[aria-label="Business category"]'
-      );
-      if (target !== null) revealIntoView(target);
-      return;
-    }
-    // A draft may be saved without a customer PO number, but a finalized
-    // record may not. Refuse before persisting or opening the confirmation so
-    // an empty required field never looks ready to save.
-    if (state.header.poNumber.trim() === "") {
-      const message = "A customer PO number is required before the PO can be saved.";
-      dispatch({ type: "saveFailed", error: message });
-      reconciliation.setBlockedAnnouncement(`Final Save is blocked. 1 blocker: ${message}`);
-      const target = document.querySelector<HTMLElement>(
-        '[aria-label="Customer PO number"]'
-      );
-      if (target !== null) revealIntoView(target);
-      return;
-    }
-    // A remaining quotation decision (an unignored ghost) is exactly what the
-    // inline editor shows, so focus it instead of opening a review.
-    if (reconciliation.blockingCount > 0) {
-      blockedActivate();
+    const blockers = finalSaveBlockersFor(
+      state,
+      liveValidation,
+      reconciliation.blockers,
+      availability
+    );
+    if (announceBlockers(blockers)) {
       return;
     }
     const preview = buildPurchaseOrderUpdate(state, activeCurrency);
@@ -3222,7 +3666,8 @@ export function PurchaseOrderEditorPage({
         activeCurrency,
         implicit.decisions,
         implicit.acknowledgedMissing,
-        implicit.acknowledgedExtra
+        implicit.acknowledgedExtra,
+        { advisory: true }
       );
       if (!gate.canContinue) {
         dispatch({
@@ -3386,7 +3831,8 @@ export function PurchaseOrderEditorPage({
           activeCurrency,
           currentDecisions.decisions,
           currentDecisions.acknowledgedMissing,
-          currentDecisions.acknowledgedExtra
+          currentDecisions.acknowledgedExtra,
+          { advisory: true }
         );
 
   const matchOptions: { value: string; label: string }[] | undefined =
@@ -3479,6 +3925,61 @@ export function PurchaseOrderEditorPage({
 
   return (
     <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
+      {pendingTaxLink !== null ? (
+        <Card className="p-4" role="group" aria-label="Tax basis choice">
+          <SectionHeading
+            title="Tax basis differs from the quotation"
+            hint="Choose which basis the linked draft keeps"
+          />
+          <div className="mt-2 grid gap-2 text-small text-ink-700 sm:grid-cols-2">
+            <p>
+              <span className="font-medium text-ink-950">PO's basis:</span>{" "}
+              {pendingTaxLink.draftLabel}
+            </p>
+            <p>
+              <span className="font-medium text-ink-950">Quotation's basis:</span>{" "}
+              {pendingTaxLink.sourceLabel}
+            </p>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              aria-label="Keep PO's"
+              onClick={() => {
+                onLinkTaxChoice?.(null);
+                const pending = pendingTaxLink;
+                setPendingTaxLink(null);
+                void startDraftLink(pending.target, "keep");
+              }}
+            >
+              Keep PO's
+            </Button>
+            <Button
+              aria-label="Use quotation's"
+              onClick={() => {
+                onLinkTaxChoice?.(null);
+                const pending = pendingTaxLink;
+                setPendingTaxLink(null);
+                void startDraftLink(pending.target, "source");
+              }}
+            >
+              Use quotation's
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label="Cancel link"
+              onClick={() => {
+                onLinkTaxChoice?.(null);
+                setPendingTaxLink(null);
+                setLinkLoading(false);
+                onLinkResult?.({ ok: false, error: "Tax basis choice cancelled." });
+              }}
+            >
+              Cancel link
+            </Button>
+          </div>
+        </Card>
+      ) : null}
       {linkLoading ? (
         <StatusBanner tone="info">
           <span role="status">Saving the draft and linking the quotation…</span>
@@ -3562,14 +4063,14 @@ export function PurchaseOrderEditorPage({
               autoKeep: true,
             })
           }
-          gateUnresolvedCount={
-            validationBlockers.length + reconciliation.blockingCount
-          }
+          gateUnresolvedCount={finalSaveBlockers.length}
           gateBlockedMessage={
-            validationBlockers.length + reconciliation.blockingCount > 0
-              ? `Resolve ${validationBlockers.length + reconciliation.blockingCount} ${validationBlockers.length + reconciliation.blockingCount === 1 ? "blocker" : "blockers"} to enable Final Save: ${[...validationBlockers.map((entry) => entry.label), ...reconciliation.blockers.map((entry) => entry.label)].join("; ")}`
+            finalSaveBlockers.length > 0
+              ? `${finalSaveBlockers.length} ${finalSaveBlockers.length === 1 ? "thing" : "things"} to fix before Final Save`
               : null
           }
+          headerErrors={headerErrors}
+          finalSaveBlockers={blockerLinks}
           onBlockedActivate={blockedActivate}
           totalsInRail
           sourcePanelInRail
@@ -3579,14 +4080,6 @@ export function PurchaseOrderEditorPage({
           aria-label="Source, totals and customer PO document"
           className="flex flex-col gap-4 lg:sticky lg:top-[88px] lg:max-h-[calc(100dvh-176px)] lg:self-start lg:overflow-y-auto"
         >
-          <PurchaseOrderSourceLinkPanel
-            sourceState={state.sourceState}
-            quoteNumber={state.quoteNumber}
-            sourceRevision={state.sourceRevision}
-            correcting={correcting}
-            onChooseSource={onLinkQuotation}
-            compact
-          />
           {railCalculation.error !== null ? (
             <StatusBanner tone="danger">{railCalculation.error}</StatusBanner>
           ) : null}
@@ -3601,25 +4094,28 @@ export function PurchaseOrderEditorPage({
           {state.error !== null ? (
             <StatusBanner tone="danger">{state.error}</StatusBanner>
           ) : null}
-          <PurchaseOrderDocumentPanel
-            compact
-            purchaseOrderId={state.orderId}
-            disabled={state.saving}
-            tutorial={tutorial}
-            resolvePurchaseOrderId={async () => {
-              const outcome = await persistWorkingCopy(false);
-              if (outcome.kind === "saved") return outcome.order.ID;
-              if (outcome.kind === "conflict") {
-                throw new Error(draftLinkConflictWarning(outcome.conflict));
-              }
-              if (outcome.kind === "savedRecord") {
-                throw new Error(
-                  "This purchase order was saved by someone else; reopen it before attaching the customer PO PDF."
-                );
-              }
-              throw new Error(outcome.message);
-            }}
-          />
+          <div role="group" aria-label="Customer PO PDF (optional)" className="grid gap-4">
+            <p className="sr-only">Customer PO PDF (optional)</p>
+            <PurchaseOrderDocumentPanel
+              compact
+              purchaseOrderId={state.orderId}
+              disabled={state.saving}
+              tutorial={tutorial}
+              resolvePurchaseOrderId={async () => {
+                const outcome = await persistWorkingCopy(false);
+                if (outcome.kind === "saved") return outcome.order.ID;
+                if (outcome.kind === "conflict") {
+                  throw new Error(draftLinkConflictWarning(outcome.conflict));
+                }
+                if (outcome.kind === "savedRecord") {
+                  throw new Error(
+                    "This purchase order was saved by someone else; reopen it before attaching the customer PO PDF."
+                  );
+                }
+                throw new Error(outcome.message);
+              }}
+            />
+          </div>
         </aside>
       </div>
       {conflictPrompt}

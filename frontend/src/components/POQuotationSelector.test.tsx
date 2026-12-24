@@ -215,10 +215,14 @@ function atStepThree(revision = 1) {
 
 function render(
   state: POSourceSelectorState,
-  mode: "entry" | "repair" | "link" = "entry"
+  mode: "entry" | "repair" | "link" = "entry",
+  extra: {
+    revisionAvailability?: Record<number, typeof AVAILABILITY>;
+    availabilityLoading?: boolean;
+  } = {}
 ): string {
   // renderToString inserts comment nodes between dynamic text and its
-  // neighbours ("Step <!-- -->2<!-- --> of 3"). They are not content, so the
+  // neighbours ("Step <!-- -->2<!-- --> of 2"). They are not content, so the
   // assertions read the text as a user would.
   return renderToString(
     <POQuotationSelectorView
@@ -228,6 +232,7 @@ function render(
       onConfirm={() => {}}
       onOpenDraft={() => {}}
       mode={mode}
+      {...extra}
     />
   ).replace(/<!-- -->/g, "");
 }
@@ -252,7 +257,7 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-label="Select a quotation for the purchase order"');
-    expect(html).toContain("Step 1 of 3");
+    expect(html).toContain("Step 1 of 2");
     expect(html).toContain('aria-label="Search quotations"');
     expect(html).toContain("1502260001");
     expect(html).toContain("PT. Infineon Technologies Batam");
@@ -363,61 +368,66 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
   });
 });
 
-describe("POQuotationSelectorView step 2 (issue #467)", () => {
-  it("disables Continue until a revision is chosen", () => {
+describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
+  it("disables Link revision until a revision is chosen", () => {
     const html = render(atStepTwo());
-    expect(html).toContain("Step 2 of 3");
-    expect(buttonTagFor(html, "Continue to confirmation")).toContain(" disabled=");
+    expect(html).toContain("Step 2 of 2");
+    expect(buttonTagFor(html, "Link revision")).toContain(" disabled=");
 
     const chosen = render(reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo()));
-    expect(buttonTagFor(chosen, "Continue to confirmation")).not.toContain(" disabled=");
+    expect(buttonTagFor(chosen, "Link revision 0")).not.toContain(" disabled=");
   });
 
   it("shows and auto-selects a sole revision", () => {
     const html = render(atStepTwo(SOLE_REVISION));
     expect(html).toContain("Only issued revision");
     expect(html).toContain("selected automatically");
-    expect(buttonTagFor(html, "Continue to confirmation")).not.toContain(" disabled=");
+    expect(html).toContain("Link revision 0");
+    expect(buttonTagFor(html, "Link revision 0")).not.toContain(" disabled=");
   });
 
   it("offers Back to step 1", () => {
     const html = render(atStepTwo());
     expect(buttonTagFor(html, "Back")).not.toContain(" disabled=");
   });
-});
 
-describe("POQuotationSelectorView step 3 (issue #467)", () => {
-  it("shows the exact pair and enables Confirm when complete", () => {
-    const html = render(atStepThree(1));
-    expect(html).toContain("Step 3 of 3");
-    expect(html).toContain("1502260001");
-    expect(html).toContain("Revision 1");
-    expect(buttonTagFor(html, "Confirm source")).not.toContain(" disabled=");
-    expect(buttonTagFor(html, "Back")).not.toContain(" disabled=");
+  it("has no third step and no leaf checklist", () => {
+    const html = render(atStepTwo());
+    expect(html).not.toContain("Step 3");
+    expect(html).not.toContain("Confirm source");
+    expect(html).not.toContain("Continue to confirmation");
+    expect(html).not.toContain("Quotation item 1");
   });
 
-  it("keeps Confirm disabled when the pair is incomplete", () => {
-    // The guard stated directly: a step-3 screen without a revision must not
-    // be able to commit a link.
-    const broken: POSourceSelectorState = { ...atStepThree(1), selectedRevision: null };
-    const html = render(broken);
-    expect(buttonTagFor(html, "Confirm source")).toContain(" disabled=");
-  });
-
-  it("shows the server revalidation failure beside the choice", () => {
-    const failed = reducerState(
-      [
-        { type: "confirmStarted" },
-        {
-          type: "confirmFailed",
-          error: "This quotation no longer exists. Go back and choose another source.",
-        },
-      ],
-      atStepThree(1)
-    );
-    const html = render(failed);
-    expect(html).toContain("no longer exists");
+  it("shows an inline confirm error at step 2", () => {
+    const state: POSourceSelectorState = {
+      ...reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo()),
+      confirmError: "This quotation is closed",
+    };
+    const html = render(state);
+    expect(html).toContain("This quotation is closed");
     expect(html).toContain('role="alert"');
+  });
+
+  it("disables a closed or fully bought revision from its availability", () => {
+    const state = reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo(SOLE_REVISION));
+    const closed = render(state, "link", {
+      revisionAvailability: {
+        0: { ...AVAILABILITY, revisionNumber: 0, closed: true },
+      },
+    });
+    expect(buttonTagFor(closed, "Revision 0")).toContain(" disabled=");
+    expect(closed).toContain("This quotation is closed");
+    expect(buttonTagFor(closed, "Link revision 0")).toContain(" disabled=");
+
+    const bought = render(state, "link", {
+      revisionAvailability: {
+        0: { ...AVAILABILITY, revisionNumber: 0, allBought: true },
+      },
+    });
+    expect(buttonTagFor(bought, "Revision 0")).toContain(" disabled=");
+    expect(bought).toContain("Every item on this revision is already bought");
+    expect(buttonTagFor(bought, "Link revision 0")).toContain(" disabled=");
   });
 });
 
@@ -482,17 +492,22 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
     }
   });
 
-  it("disables Confirm when the availability read says the source is closed", () => {
-    const state = atStepThree();
-    const closed: POSourceSelectorState = {
-      ...state,
-      availability:
-        state.availability === null
-          ? null
-          : { ...state.availability, closed: true, closedReason: "customer cancelled" },
-    };
-    const html = render(closed);
-    expect(html).toContain("This quotation is closed. Reopen it before ordering.");
-    expect(buttonTagFor(html, "Confirm source")).toContain(" disabled=");
+  it("disables Link revision when the availability read says the source is closed", () => {
+    const state = reducerState(
+      [{ type: "revisionSelected", revision: 0 }],
+      atStepTwo(SOLE_REVISION)
+    );
+    const html = render(state, "link", {
+      revisionAvailability: {
+        0: {
+          ...AVAILABILITY,
+          revisionNumber: 0,
+          closed: true,
+          closedReason: "customer cancelled",
+        },
+      },
+    });
+    expect(html).toContain("This quotation is closed");
+    expect(buttonTagFor(html, "Link revision 0")).toContain(" disabled=");
   });
 });

@@ -1,17 +1,14 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { KeyboardEvent, RefObject } from "react";
 import { errorMessage } from "../errors";
+import { draftLinkRefusalMessage, type PurchaseOrderLinkTaxPrompt } from "../poDraftLink";
 import {
-  availabilityLeafKey,
-  canConfirm,
   canContinue,
   draftOf,
   initialPOSourceSelectorState,
   poSourceQueryDelay,
   poSourceSelectorReducer,
   quotationBlocked,
-  selectableAvailabilityItems,
-  selectionItemsOf,
   selectionOf,
   tabStopIndex,
   visibleRows,
@@ -29,13 +26,15 @@ import type {
   POSourceValidation,
 } from "../poSelector";
 import type { CurrencyInfo } from "../format";
-import { formatQuantityScaled, formatUnitPriceMinor } from "../purchaseOrder";
 import { Button, fieldClass } from "./ui";
 
-// Issue #467: the shared three-step source selector. Step 1 chooses an issued
-// Quotation, step 2 its exact issued revision (auto-selected when there is only
-// one), step 3 confirms. Both PO entry paths mount this same component; the
-// caller receives an exact {quotationId, revisionNumber}.
+// Issue #467, revised for rc3 C2: the shared two-step source selector. Step 1
+// chooses an issued quotation and step 2 its exact issued revision; the step 2
+// primary button (Link revision N) commits. There is no leaf checklist step
+// and no third confirmation page. Both draft linking and admin repair mount
+// this same component; the caller receives an exact {quotationId,
+// revisionNumber} and the selector stays open with an inline message if the
+// caller rejects it (for example a closed or fully bought target).
 //
 // The data loaders are injected rather than imported so the component has no
 // hidden transport, and the pure decisions live in ../poSelector. The view is
@@ -45,15 +44,16 @@ export interface POQuotationSelectorProps {
   open: boolean;
   onClose: () => void;
   /**
-   * "entry" starts a new PO from a free revision; "repair" (#475) moves a saved
+   * "link" starts or replaces a draft's link; "repair" (#475) moves a saved
    * record's link and keeps its own Quotation selectable through excludePOID.
-   * The server gates repair mode on an admin, not this prop.
+   * The server gates repair mode on an admin, not this prop. "entry" remains
+   * accepted for older callers but follows the same two-step rules.
    */
   mode?: "entry" | "repair" | "link";
   /** The saved record being repaired; absent for ordinary entry. */
   excludePOID?: number;
-  /** Receives the confirmed pair. The caller opens PO entry with it (#468).
-   *  A rejected promise keeps the dialog open with its error message. */
+  /** Receives the confirmed pair. The caller may return a promise: a
+   * rejected promise keeps the dialog at step 2 with its plain error message. */
   onConfirm: (
     selection: POSourceSelection,
     items?: POSourceSelectionItem[]
@@ -66,7 +66,7 @@ export interface POQuotationSelectorProps {
   loadRevisions: (quotationId: number) => Promise<POSourceRevision[]>;
   /** Confirm-time server revalidation of the exact pair. */
   validate: (selection: POSourceSelection) => Promise<POSourceValidation>;
-  /** Remaining-quantity read for the chosen revision (#651). */
+  /** Remaining-quantity/closure read for each revision shown at step 2. */
   loadAvailability: (
     quotationId: number,
     revision: number
@@ -75,6 +75,8 @@ export interface POQuotationSelectorProps {
   currency?: CurrencyInfo;
   /** Issue #595: adds the Features Tutorial anchors and practice wording. */
   tutorial?: boolean;
+  /** rc3: the inline tax-basis choice shown while a link awaits its answer. */
+  taxPrompt?: PurchaseOrderLinkTaxPrompt | null;
 }
 
 export interface POQuotationSelectorViewProps {
@@ -82,7 +84,7 @@ export interface POQuotationSelectorViewProps {
   dispatch: (action: POSourceSelectorAction) => void;
   onClose: () => void;
   onConfirm: () => void;
-  /** "entry", "repair" or "link"; changes the wording, never the three-step rules. */
+  /** "entry", "repair" or "link"; changes the wording, never the two-step rules. */
   mode?: "entry" | "repair" | "link";
   /** Opens the existing draft instead of starting a second PO. */
   onOpenDraft?: (activePO: POSourceActivePO) => void;
@@ -94,6 +96,12 @@ export interface POQuotationSelectorViewProps {
   tutorial?: boolean;
   /** Formats the quoted unit price in the source currency. */
   currency?: CurrencyInfo;
+  /** Per-revision availability loaded at step 2 (keyed by revision number). */
+  revisionAvailability?: Readonly<Record<number, POSourceAvailability>>;
+  /** True while the step 2 availability reads are in flight. */
+  availabilityLoading?: boolean;
+  /** rc3: the inline tax-basis choice shown while a link awaits its answer. */
+  taxPrompt?: PurchaseOrderLinkTaxPrompt | null;
 }
 
 // Everything the modal can focus. Disabled buttons (used Quotation rows) are
@@ -122,6 +130,43 @@ function issuedDate(issuedAt: string): string {
   // picker; the clock time adds noise, and slicing avoids locale drift
   // between the desktop and the rendered test.
   return issuedAt.length >= 10 ? issuedAt.slice(0, 10) : issuedAt;
+}
+
+/**
+ * Why a revision cannot be linked: the quotation is closed or every leaf of
+ * this revision is already bought. Plain words, shared with the inline
+ * refusal and the disabled revision row.
+ */
+export function revisionBlockReason(
+  availability: POSourceAvailability | null | undefined,
+  quotationClosed = false
+): string | null {
+  if (availability?.closed === true || quotationClosed) {
+    return "This quotation is closed";
+  }
+  if (availability?.allBought === true) {
+    return "Every item on this revision is already bought";
+  }
+  return null;
+}
+
+/** Whether the step 2 primary action may commit the exact pair. */
+export function canLinkRevision(
+  state: POSourceSelectorState,
+  availability: POSourceAvailability | null | undefined,
+  options: { availabilityLoading?: boolean; quotationClosed?: boolean } = {}
+): boolean {
+  if (
+    state.step !== 2 ||
+    state.selected === null ||
+    state.selectedRevision === null ||
+    state.revisionsLoading ||
+    state.confirming ||
+    options.availabilityLoading === true
+  ) {
+    return false;
+  }
+  return revisionBlockReason(availability, options.quotationClosed ?? false) === null;
 }
 
 function SourceSummary({ state }: { state: POSourceSelectorState }) {
@@ -335,7 +380,32 @@ function StepOne({
 function StepTwo({
   state,
   dispatch,
-}: Pick<POQuotationSelectorViewProps, "state" | "dispatch">) {
+  revisionAvailability,
+  availabilityLoading = false,
+}: Pick<
+  POQuotationSelectorViewProps,
+  "state" | "dispatch" | "revisionAvailability" | "availabilityLoading"
+>) {
+  const availabilityFor = (
+    revision: POSourceRevision
+  ): POSourceAvailability | null | undefined => {
+    if (revisionAvailability !== undefined) {
+      return revisionAvailability[revision.revision];
+    }
+    return state.selectedRevision === revision.revision
+      ? state.availability
+      : undefined;
+  };
+  const selectedAvailability =
+    state.selectedRevision === null
+      ? undefined
+      : revisionAvailability !== undefined
+        ? revisionAvailability[state.selectedRevision]
+        : state.availability;
+  const selectedBlocked = revisionBlockReason(
+    selectedAvailability,
+    state.selected?.closed === true
+  );
   return (
     <div className="grid gap-4">
       <SourceSummary state={state} />
@@ -361,19 +431,28 @@ function StepTwo({
           <ul className="grid max-h-[42vh] gap-2 overflow-y-auto scroll-thin pr-1">
             {state.revisions.map((revision) => {
               const selected = state.selectedRevision === revision.revision;
+              const blocked = revisionBlockReason(
+                availabilityFor(revision),
+                state.selected?.closed === true
+              );
+              const reasonId = `po-revision-blocked-${revision.revision}`;
               return (
-                <li key={revision.revision}>
+                <li key={revision.revision} className="grid gap-1">
                   <button
                     type="button"
                     aria-pressed={selected}
                     aria-label={`Revision ${revision.revision}`}
+                    aria-describedby={blocked !== null ? reasonId : undefined}
+                    disabled={blocked !== null}
                     onClick={() =>
                       dispatch({ type: "revisionSelected", revision: revision.revision })
                     }
-                    className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
-                      selected
-                        ? "border-accent-500 bg-accent-50 text-ink-900"
-                        : "border-rule bg-white text-ink-900 hover:border-accent-400 hover:bg-paper-muted"
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
+                      blocked !== null
+                        ? "cursor-not-allowed border-rule bg-paper-muted text-ink-400"
+                        : selected
+                          ? "cursor-pointer border-accent-500 bg-accent-50 text-ink-900"
+                          : "cursor-pointer border-rule bg-white text-ink-900 hover:border-accent-400 hover:bg-paper-muted"
                     }`}
                   >
                     <span className="text-small font-medium">
@@ -383,157 +462,34 @@ function StepTwo({
                       Issued {issuedDate(revision.issuedAt)}
                     </span>
                   </button>
+                  {blocked !== null ? (
+                    <p
+                      id={reasonId}
+                      className="px-1 text-caption font-medium text-danger-600"
+                    >
+                      {blocked}
+                    </p>
+                  ) : null}
                 </li>
               );
             })}
           </ul>
+          {availabilityLoading ? (
+            <p className="text-caption text-ink-500">
+              Checking remaining quantities…
+            </p>
+          ) : null}
         </>
       )}
+      {selectedBlocked !== null ? (
+        <p role="alert" className="text-small font-medium text-danger-600">
+          {selectedBlocked}
+        </p>
+      ) : null}
       {state.selectedRevision === null && !state.revisionsLoading ? (
         <p className="text-caption text-ink-500">
-          Choose a revision to continue.
+          Choose a revision to link.
         </p>
-      ) : null}
-    </div>
-  );
-}
-
-function StepThree({
-  state,
-  dispatch,
-  mode = "entry",
-  currency,
-}: Pick<
-  POQuotationSelectorViewProps,
-  "state" | "dispatch" | "mode" | "currency"
->) {
-  const isEntry = mode === "entry";
-  const selectable = selectableAvailabilityItems(state.availability);
-  if (!isEntry) {
-    return (
-      <div className="grid gap-4">
-        <SourceSummary state={state} />
-        <div className="rounded-lg border border-rule bg-white px-4 py-3">
-          <p className="text-small font-medium text-ink-900">
-            Revision {state.selectedRevision ?? "not selected"}
-          </p>
-          <p className="text-small text-ink-500">
-            {mode === "repair"
-              ? "The saved purchase order will follow this exact issued revision. Its values are reviewed against it before anything is saved, and its confirmation number and history are kept."
-              : "The purchase order will be linked to this exact issued revision."}
-          </p>
-        </div>
-        {state.confirmError !== null ? (
-          <p role="alert" className="text-small text-danger-600">
-            {state.confirmError}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-  return (
-    <div className="grid gap-4">
-      <SourceSummary state={state} />
-      <div className="rounded-lg border border-rule bg-white px-4 py-3">
-        <p className="text-small font-medium text-ink-900">
-          Revision {state.selectedRevision ?? "not selected"} · remaining items
-        </p>
-        <p className="text-small text-ink-500">
-          Only quotation leaves that still have quantity are listed. Drafts are
-          advisory and do not reserve anything.
-        </p>
-      </div>
-      {state.availabilityError !== null ? (
-        <p role="alert" className="text-small text-danger-600">
-          {state.availabilityError}
-        </p>
-      ) : null}
-      {state.availabilityLoading ? (
-        <p className="py-6 text-center text-small text-ink-500">
-          Loading remaining items…
-        </p>
-      ) : state.availability !== null ? (
-        <>
-          <p className="text-caption text-ink-500">
-            {selectable.length} of {state.availability.items.length} leaves
-            still orderable · {state.availability.savedPoCount} saved ·{" "}
-            {state.availability.draftPoCount} in draft
-          </p>
-          {state.availability.closed ? (
-            <p role="alert" className="text-small text-danger-600">
-              This quotation is closed. Reopen it before ordering.
-            </p>
-          ) : null}
-          {state.availability.legacyHeaderDiscount ? (
-            <p role="alert" className="text-small text-danger-600">
-              This revision carries a legacy whole-order discount. Reissue it
-              with row-only discounts before ordering.
-            </p>
-          ) : null}
-          {!state.availability.closed && selectable.length === 0 ? (
-            <p className="text-small text-danger-600">
-              Every quoted item is bought. Revise the quotation to order more.
-            </p>
-          ) : (
-            <ul className="grid max-h-[42vh] gap-2 overflow-y-auto scroll-thin pr-1">
-              {selectable.map((item) => {
-                const key = availabilityLeafKey(item);
-                const checked = state.selectedLeaves.includes(key);
-                const title =
-                  item.parentDescription !== undefined &&
-                  item.parentDescription !== ""
-                    ? `${item.parentDescription} — ${item.description}`
-                    : item.description;
-                return (
-                  <li key={key}>
-                    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-rule bg-white px-4 py-3 transition hover:border-accent-400">
-                      <input
-                        type="checkbox"
-                        className="mt-1 h-4 w-4 cursor-pointer rounded border-rule accent-accent-700"
-                        checked={checked}
-                        aria-label={`Quotation item ${item.label}, remaining ${formatQuantityScaled(item.remainingQuantityScaled)}`}
-                        onChange={() =>
-                          dispatch({ type: "leafToggled", key })
-                        }
-                      />
-                      <span className="grid flex-1 gap-1">
-                        <span className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="tnum text-small font-semibold">
-                            {item.label}
-                          </span>
-                          <span className="text-caption text-ink-500">
-                            {currency !== undefined
-                              ? `${formatUnitPriceMinor(currency, item.quotedUnitPriceMinor)} / ${item.uom || "unit"}`
-                              : `Quoted ${item.quotedUnitPriceMinor} / ${item.uom || "unit"}`}
-                          </span>
-                        </span>
-                        <span className="text-small">{title}</span>
-                        <span className="flex flex-wrap gap-2 text-caption text-ink-500">
-                          <span>Quoted {formatQuantityScaled(item.quotedQuantityScaled)}</span>
-                          <span>Bought {formatQuantityScaled(item.boughtQuantityScaled)}</span>
-                          <span>In drafts {formatQuantityScaled(item.draftQuantityScaled)}</span>
-                          <span className="font-medium text-accent-700">
-                            Remaining {formatQuantityScaled(item.remainingQuantityScaled)}
-                          </span>
-                          {item.overBoughtQuantityScaled > 0 ? (
-                            <span className="text-danger-600">
-                              Over-bought {formatQuantityScaled(item.overBoughtQuantityScaled)}
-                            </span>
-                          ) : null}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {state.selectedLeaves.length === 0 && selectable.length > 0 ? (
-            <p className="text-caption text-ink-500">
-              Select at least one remaining item to create the purchase order.
-            </p>
-          ) : null}
-        </>
       ) : null}
       {state.confirmError !== null ? (
         <p role="alert" className="text-small text-danger-600">
@@ -554,10 +510,22 @@ export function POQuotationSelectorView({
   dialogRef,
   onKeyDown,
   tutorial = false,
-  currency,
+  revisionAvailability,
+  availabilityLoading = false,
+  taxPrompt = null,
 }: POQuotationSelectorViewProps) {
   const confirming = state.confirming;
   const repairing = mode === "repair";
+  const selectedAvailability =
+    state.selectedRevision === null
+      ? undefined
+      : revisionAvailability !== undefined
+        ? revisionAvailability[state.selectedRevision]
+        : state.availability;
+  const canLink = canLinkRevision(state, selectedAvailability, {
+    availabilityLoading,
+    quotationClosed: state.selected?.closed === true,
+  });
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-5"
@@ -590,11 +558,9 @@ export function POQuotationSelectorView({
                 ? repairing
                   ? "Select the new quotation"
                   : "Select a quotation"
-                : state.step === 2
-                  ? "Select a revision"
-                  : "Confirm the source"}
+                : "Select a revision"}
             </h2>
-            <p className="text-small text-ink-500">Step {state.step} of 3</p>
+            <p className="text-small text-ink-500">Step {state.step} of 2</p>
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
@@ -610,11 +576,56 @@ export function POQuotationSelectorView({
               mode={mode}
               tutorial={tutorial}
             />
-          ) : null}
-          {state.step === 2 ? <StepTwo state={state} dispatch={dispatch} /> : null}
-          {state.step === 3 ? (
-            <StepThree state={state} dispatch={dispatch} mode={mode} currency={currency} />
-          ) : null}
+          ) : (
+            <>
+              <StepTwo
+                state={state}
+                dispatch={dispatch}
+                revisionAvailability={revisionAvailability}
+                availabilityLoading={availabilityLoading}
+              />
+              {taxPrompt !== null ? (
+                <div
+                  role="group"
+                  aria-label="Tax basis choice"
+                  className="mt-4 rounded-lg border border-accent-200 bg-accent-50/60 p-4"
+                >
+                  <p className="text-small font-medium text-ink-950">
+                    Tax basis differs from the quotation
+                  </p>
+                  <p className="mt-1 text-caption text-ink-600">
+                    PO's basis: {taxPrompt.draftLabel} · Quotation's basis:{" "}
+                    {taxPrompt.sourceLabel}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      aria-label="Keep PO's"
+                      onClick={() => taxPrompt.onChoose("keep")}
+                    >
+                      Keep PO's
+                    </Button>
+                    <Button
+                      size="sm"
+                      aria-label="Use quotation's"
+                      onClick={() => taxPrompt.onChoose("source")}
+                    >
+                      Use quotation's
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="Cancel link"
+                      onClick={taxPrompt.onCancel}
+                    >
+                      Cancel link
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-rule px-6 py-4">
@@ -633,27 +644,22 @@ export function POQuotationSelectorView({
             {state.step === 2 ? (
               <Button
                 variant="primary"
-                aria-label="Continue to confirmation"
-                data-tutorial={
-                  tutorial ? "tutorial-selector-continue" : undefined
+                aria-label={
+                  state.selectedRevision === null
+                    ? "Link revision"
+                    : `Link revision ${state.selectedRevision}`
                 }
-                disabled={!canContinue(state)}
-                onClick={() => dispatch({ type: "continue" })}
-              >
-                Continue
-              </Button>
-            ) : null}
-            {state.step === 3 ? (
-              <Button
-                variant="primary"
-                aria-label="Confirm source"
                 data-tutorial={
                   tutorial ? "tutorial-selector-confirm" : undefined
                 }
-                disabled={!canConfirm(state, mode === "entry")}
+                disabled={!canLink}
                 onClick={onConfirm}
               >
-                {confirming ? "Checking…" : "Confirm source"}
+                {confirming
+                  ? "Linking…"
+                  : state.selectedRevision === null
+                    ? "Link revision"
+                    : `Link revision ${state.selectedRevision}`}
               </Button>
             ) : null}
           </div>
@@ -676,11 +682,18 @@ export function POQuotationSelector({
   loadAvailability,
   currency,
   tutorial = false,
+  taxPrompt = null,
 }: POQuotationSelectorProps) {
   const [state, dispatch] = useReducer(
     poSourceSelectorReducer,
     initialPOSourceSelectorState
   );
+  const [revisionAvailability, setRevisionAvailability] = useState<
+    Record<number, POSourceAvailability>
+  >({});
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   // The search term behind the last request. Only a changed term is paused;
   // page and filter changes keep this value and query immediately.
@@ -710,6 +723,10 @@ export function POQuotationSelector({
   useEffect(() => {
     if (!open) {
       dispatch({ type: "reset" });
+      setRevisionAvailability({});
+      setAvailabilityLoading(false);
+      setBusy(false);
+      setConfirmError(null);
     }
   }, [open]);
 
@@ -732,9 +749,8 @@ export function POQuotationSelector({
   // a Quotation removes the row that held focus, and continuing removes the
   // Continue button; without this the active element falls back to <body> and
   // Escape never reaches the dialog's handler. A control that becomes
-  // disabled under focus (a used row, the busy Confirm button) is treated the
-  // same way: focus returns to the dialog rather than to a dead control.
-  // A control the user deliberately focused stays untouched.
+  // disabled under focus is treated the same way: focus returns to the dialog
+  // rather than to a dead control.
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
@@ -749,11 +765,11 @@ export function POQuotationSelector({
     if (abandoned) dialog.focus();
   });
 
-  // Every one of these makes an in-flight confirmation stale. `confirm` also
-  // bumps the token when it starts, so a resolution only matches the request
-  // it belongs to.
+  // Every one of these makes an in-flight confirmation stale.
   useEffect(() => {
     confirmToken.current += 1;
+    setConfirmError(null);
+    setBusy(false);
   }, [open, state.step, state.selected?.id, state.selectedRevision]);
 
   useEffect(
@@ -768,6 +784,8 @@ export function POQuotationSelector({
   // for the next commit.
   const handleClose = useCallback(() => {
     confirmToken.current += 1;
+    setBusy(false);
+    setConfirmError(null);
     onClose();
   }, [onClose]);
 
@@ -860,75 +878,97 @@ export function POQuotationSelector({
     };
   }, [open, state.step, selectedID]);
 
-  const selectedRevision = state.selectedRevision;
+  // Step 2 reads availability for every issued revision so a closed or fully
+  // bought revision can be disabled before staff try to link it.
   useEffect(() => {
-    if (
-      !open ||
-      state.step !== 3 ||
-      mode !== "entry" ||
-      selectedID === null ||
-      selectedRevision === null
-    ) {
+    if (!open || state.step !== 2 || selectedID === null) {
+      setRevisionAvailability({});
+      setAvailabilityLoading(false);
+      return;
+    }
+    const revisions = state.revisions;
+    if (revisions.length === 0) {
+      setRevisionAvailability({});
+      setAvailabilityLoading(false);
       return;
     }
     let stale = false;
-    dispatch({ type: "availabilityLoading" });
-    availabilityLoader
-      .current(selectedID, selectedRevision)
-      .then((availability) => {
-        if (!stale) {
-          dispatch({
-            type: "availabilityLoaded",
-            quotationId: selectedID,
-            revision: selectedRevision,
-            availability,
-          });
+    setRevisionAvailability({});
+    setAvailabilityLoading(true);
+    void Promise.allSettled(
+      revisions.map((revision) =>
+        availabilityLoader
+          .current(selectedID, revision.revision)
+          .then((availability) => [revision.revision, availability] as const)
+      )
+    ).then((results) => {
+      if (stale) return;
+      const map: Record<number, POSourceAvailability> = {};
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          map[result.value[0]] = result.value[1];
         }
-      })
-      .catch((error: unknown) => {
-        if (!stale) {
-          dispatch({
-            type: "availabilityFailed",
-            quotationId: selectedID,
-            error: errorMessage(
-              error,
-              "The remaining items could not be loaded. Try again."
-            ),
-          });
-        }
-      });
+      }
+      setRevisionAvailability(map);
+      setAvailabilityLoading(false);
+    });
     return () => {
       stale = true;
     };
-  }, [open, state.step, mode, selectedID, selectedRevision]);
+  }, [open, state.step, selectedID, state.revisions]);
 
   const confirm = useCallback(async () => {
+    if (
+      state.step !== 2 ||
+      state.selected === null ||
+      state.selectedRevision === null ||
+      state.revisionsLoading ||
+      busy
+    ) {
+      return;
+    }
     const selection = selectionOf(state);
-    if (!canConfirm(state, mode === "entry") || selection === null) return;
-    const items =
-      mode === "entry" ? selectionItemsOf(state) ?? undefined : undefined;
+    if (selection === null) return;
+    const availability = revisionAvailability[state.selectedRevision];
+    const blocked = revisionBlockReason(availability, state.selected.closed);
+    if (availabilityLoading) return;
+    if (blocked !== null) {
+      setConfirmError(blocked);
+      return;
+    }
     const token = ++confirmToken.current;
-    dispatch({ type: "confirmStarted" });
+    setBusy(true);
+    setConfirmError(null);
     try {
       const outcome = await validator.current(selection);
       // Cancel, close, unmount, or a step/selection change invalidates this
       // request while it was in flight. Its answer must not select anything.
       if (token !== confirmToken.current || !openRef.current) return;
       if (!outcome.valid) {
-        dispatch({ type: "confirmFailed", error: validationMessage(outcome.reason) });
+        setConfirmError(validationMessage(outcome.reason));
         return;
       }
-      await onConfirm(selection, items);
+      await onConfirm(selection);
     } catch (error) {
       if (token !== confirmToken.current || !openRef.current) return;
-      dispatch({ type: "confirmFailed", error: errorMessage(error, "The request failed. Try again.") });
+      setConfirmError(
+        draftLinkRefusalMessage(
+          errorMessage(error, "The request failed. Try again.")
+        )
+      );
+    } finally {
+      if (token === confirmToken.current) setBusy(false);
     }
-  }, [state, onConfirm, mode]);
+  }, [state, onConfirm, revisionAvailability, availabilityLoading, busy]);
 
   if (!open) return null;
   return (
     <POQuotationSelectorView
-      state={state}
+      state={{
+        ...state,
+        confirming: busy || state.confirming,
+        confirmError: confirmError ?? state.confirmError,
+      }}
       dispatch={dispatch}
       onClose={handleClose}
       onConfirm={() => void confirm()}
@@ -937,6 +977,9 @@ export function POQuotationSelector({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       tutorial={tutorial}
+      revisionAvailability={revisionAvailability}
+      availabilityLoading={availabilityLoading}
+      taxPrompt={taxPrompt}
     />
   );
 }

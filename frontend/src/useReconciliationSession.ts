@@ -688,9 +688,13 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
   const blockers: SessionBlocker[] = useMemo(
     () =>
       session === null || derivedLineSet === null
-        ? (session?.Items ?? [])
-            .filter((entry) => entry.Status === "unresolved")
-            .map((entry) => ({ kind: "unresolved" as const, label: entry.Label }))
+        ? sessionBlockers({
+            items: session?.Items ?? [],
+            missing: [],
+            extra: [],
+            duplicates: [],
+            unknown: [],
+          })
         : sessionBlockers({
             items: session.Items,
             missing: derivedLineSet.missing.map((entry) => ({

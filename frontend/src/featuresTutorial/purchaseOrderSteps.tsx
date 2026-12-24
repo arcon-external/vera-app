@@ -42,17 +42,18 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     body: (
       <p>
         Every purchase order follows one issued quotation revision. Click{" "}
-        <strong>Link a Quotation</strong> to choose the practice quotation.
+        <strong>Link quotation</strong> to choose the practice quotation.
         Nothing is written to your real quotation or purchase-order lists.
       </p>
     ),
     advance: "click",
   },
-  // Issue #603: the selector is guided one real click at a time instead of
-  // explained as a block. Each micro-step docks the guide, keeps the modal
-  // fully usable and waits for its own control. `onLeave` closes the selector
-  // only when the tour leaves a step *without* its action (Back, Next), so a
-  // fulfilled click keeps the modal open for the next micro-step.
+  // Issue #603, revised for rc3 C2: the selector is guided one real click at a
+  // time, now in two steps (quotation, then its revision). Each micro-step
+  // docks the guide, keeps the modal fully usable and waits for its own
+  // control. `onLeave` closes the selector only when the tour leaves a step
+  // *without* its action (Back, Next), so a fulfilled click keeps the modal
+  // open for the next micro-step.
   {
     id: "po-selector-quotation",
     target: '[data-tutorial="tutorial-quotation-row"]',
@@ -76,35 +77,15 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     },
   },
   {
-    id: "po-selector-continue",
-    target: '[data-tutorial="tutorial-selector-continue"]',
-    title: "Keep revision 0 and continue",
+    id: "po-selector-revision",
+    target: '[data-tutorial="tutorial-selector-confirm"]',
+    title: "Link revision 0",
     body: (
       <p>
         The practice quotation has one issued revision, already selected.{" "}
-        <strong>Continue</strong> moves to the final check.
-      </p>
-    ),
-    spotlight: "none",
-    advance: "click",
-    // Back closes the selector, so it returns to the rail link rather than
-    // to a micro-step whose control is gone with the dialog.
-    backTo: "po-link",
-    onLeave: "close-tutorial-selector",
-    action: {
-      label: "Open the practice selector again",
-      action: "open-tutorial-selector",
-    },
-  },
-  {
-    id: "po-selector-confirm",
-    target: '[data-tutorial="tutorial-selector-confirm"]',
-    title: "Confirm the source",
-    body: (
-      <p>
-        <strong>Confirm source</strong> links the practice order to this exact
-        revision. The selector closes and the source values appear beside your
-        fields; nothing is saved.
+        <strong>Link revision 0</strong> links the practice order to this exact
+        revision; the selector closes and the source values appear beside your
+        fields. Nothing is saved.
       </p>
     ),
     spotlight: "none",

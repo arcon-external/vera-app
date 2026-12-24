@@ -510,58 +510,81 @@ async function renderApp(): Promise<void> {
   await flush();
 }
 
-describe("draft source link through the real App (issue #497)", () => {
-  it("creates the only kind of row the workspace offers: a linked draft", async () => {
+function input(label: string): HTMLInputElement {
+  const found = document.querySelector<HTMLInputElement>(
+    `input[aria-label="${label}"]`
+  );
+  if (found === null) throw new Error(`no input labelled ${label}`);
+  return found;
+}
+
+function type(label: string, value: string): void {
+  const field = input(label);
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value"
+  )?.set;
+  act(() => {
+    setter?.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+describe("blank-first PO editor and two-step link through the real App (rc3 C1/C2)", () => {
+  it("opens the blank editor, links the chosen revision in two steps and keeps typed values", async () => {
     await renderApp();
 
     act(() => button("Open Purchase Orders").click());
     await flush();
-
-    // #655: the Editor tab is the entry page. There is no source-less editor
-    // to link from, and no blank create is reachable.
-    expect(document.body.textContent).toContain(
-      "Start a purchase order from an issued quotation revision."
-    );
-    expect(
-      document.querySelector('button[aria-label="Link a Quotation"]')
-    ).toBeNull();
-    expect(mocks.createBlank).not.toHaveBeenCalled();
-
-    act(() => button("Add Purchase Order from a Quotation").click());
     await flush();
 
-    // Step 1: the exact quotation, then its issued revision.
+    // The Editor tab opens the blank editor immediately and creates nothing.
+    expect(input("Customer PO number")).not.toBeNull();
+    expect(document.body.textContent).toContain("Quotation");
+    expect(document.body.textContent).toContain("Not linked");
+    expect(button("Link quotation")).not.toBeNull();
+    expect(mocks.createBlank).not.toHaveBeenCalled();
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+
+    type("Customer PO number", "APP-LINK");
+    await flush();
+
+    act(() => button("Link quotation").click());
+    await flush();
+    await flush();
+
+    // Step 1: choose the quotation. Step 2: choose its revision and link.
+    expect(document.body.textContent).toContain("Step 1 of 2");
     act(() => button("Quotation 1502260001, PT. Source").click());
     await flush();
+    await flush();
+    expect(document.body.textContent).toContain("Step 2 of 2");
+    expect(document.body.textContent).not.toContain("Step 3");
     act(() => button("Revision 0").click());
     await flush();
-    act(() => button("Continue to confirmation").click());
+    act(() => button("Link revision 0").click());
     await flush();
-    act(() => button("Confirm source").click());
+    await flush();
     await flush();
     await flush();
 
-    // The selector created the row from the exact revision. Nothing created a
-    // source-less draft and no link step ran, because there was nothing to
-    // link: the revision is the source from the first save.
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
-    const createInput = mocks.createDraft.mock.calls[0][0] as {
-      QuotationID: number;
-      RevisionNumber: number;
-    };
-    expect(createInput.QuotationID).toBe(12);
-    expect(createInput.RevisionNumber).toBe(0);
-    expect(mocks.createBlank).not.toHaveBeenCalled();
-    expect(mocks.previewLink).not.toHaveBeenCalled();
-    expect(mocks.linkSource).not.toHaveBeenCalled();
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+    expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
+    const saved = mocks.updateDraft.mock.calls[0][0] as PurchaseOrderUpdateInput;
+    expect(saved.PONumber).toBe("APP-LINK");
+    expect(mocks.previewLink).toHaveBeenCalledWith(41, 12, 0);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
 
-    // The editor opens on the created draft with its live source.
-    const poNumber = document.querySelector<HTMLInputElement>(
-      'input[aria-label="Customer PO number"]'
-    );
-    if (poNumber === null) throw new Error("the created draft did not open");
-    expect(poNumber.value).toBe("");
+    // The selector closed on success; the editor shows the linked header and
+    // keeps the value typed before the link.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(input("Customer PO number").value).toBe("APP-LINK");
     expect(document.body.textContent).toContain("1502260001");
     expect(document.body.textContent).toContain("PT. Source");
+    expect(
+      document.querySelector('button[aria-label="Link quotation"]')
+    ).toBeNull();
+    expect(button("Change")).not.toBeNull();
   });
 });

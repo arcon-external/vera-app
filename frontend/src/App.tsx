@@ -19,7 +19,6 @@ import {
   ListPOSourceRevisions,
   ValidatePOSource,
   GetQuotationAvailability,
-  CreatePurchaseOrderDraft,
   GetPurchaseOrder,
   ReviewPurchaseOrderSource,
   CloseQuotation,
@@ -138,13 +137,13 @@ import {
 } from "./pageHistory";
 import { usePurchaseOrderWorkspace } from "./poWorkspace";
 import { blankPurchaseOrderDraft } from "./purchaseOrder";
+import type { PurchaseOrderLinkTaxPrompt } from "./poDraftLink";
 import { UpdateBanner, useUpdateState } from "./components/UpdateBanner";
 import { EXPORT_DIR_KEY, SettingsPage } from "./components/SettingsPage";
 import { QuotationSettingsPage } from "./components/QuotationSettingsPage";
 import { PurchaseOrderSettingsPage } from "./components/PurchaseOrderSettingsPage";
 import {
   DEFAULT_WORKSPACE_SETTINGS,
-  applyPurchaseOrderDefaults,
   clearPurchaseOrderSettings,
   clearQuotationSettings,
   quotationDefaultsFromSettings,
@@ -600,6 +599,15 @@ function App() {
     quotationId: number;
     revisionNumber: number;
   } | null>(null);
+  // A link request opened from the shared selector returns its outcome here so
+  // a server refusal (closed quotation, fully bought revision) stays inline in
+  // selector step 2 while a success closes the selector.
+  const linkAttemptRef = useRef<{
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  } | null>(null);
+  const [linkTaxPrompt, setLinkTaxPrompt] =
+    useState<PurchaseOrderLinkTaxPrompt | null>(null);
 
   // Issue #595: the Features Tutorial runs once per account/workspace on this
   // device. The practice PO is client-only; these flags never travel to the
@@ -870,6 +878,8 @@ function App() {
     setPOSelectorOpen(true);
   }, [poWorkspace.draft]);
   const closePOSourceSelector = useCallback(() => {
+    linkAttemptRef.current = null;
+    setLinkTaxPrompt(null);
     setPOSelectorOpen(false);
     setPOSelectorMode("entry");
     setPOSelectorRepairID(null);
@@ -1021,71 +1031,27 @@ function App() {
 
   const [checkingSession, setCheckingSession] = useState(true);
 
-  // #499: the archived Quotation's action creates the one PO from the revision
-  // on screen. App owns the workspace transition and the shared source-bound
-  // create path; the detail page only supplies the exact displayed pair. A
-  // refusal is rethrown to the page, which re-reads occupancy so a concurrent
-  // create lands on Open PO draft / View PO instead of a duplicate.
-  //
+  // #499 + rc3 C2: the archived Quotation's Create PO opens the blank editor
+  // with that quotation revision as the pending link target, so the draft
+  // links immediately after creation and still keeps every entered value.
   // The detail page is a read surface: no Quotation, PO or Company edit can be
-  // live while it is mounted (leaving any of those pages already passed the
-  // guard), so this transition has nothing to discard today. It still moves
-  // through the guard below rather than assuming that, and clears the stale
-  // dirty flag the same way the selector's create path clears it.
-  const adoptCreatedPurchaseOrder = useCallback(
-    (draft: backend.PurchaseOrderDTO) => {
-      poLeave.setDirty(false);
-      // Payment terms and Incoterms come from the revision; the saved defaults
-      // only fill a field it left empty, and the received date is applied when
-      // the server stored none.
-      poWorkspace.open(
-        applyPurchaseOrderDefaults(draft, workspaceSettings.purchaseOrder)
-      );
-      setPage("po");
-      pushToast(
-        "success",
-        `Purchase order draft created from quotation ${draft.QuoteNumber}, revision ${draft.SourceRevision}.`
-      );
-    },
-    [
-      poLeave.setDirty,
-      poWorkspace.open,
-      pushToast,
-      workspaceSettings.purchaseOrder,
-    ]
-  );
-
+  // live while it is mounted, so this transition has nothing to discard today;
+  // it still moves through the guard rather than assuming that.
   const createPurchaseOrderFromQuotation = useCallback(
-    async (
-      quotationID: number,
-      revision: number,
-      items?: POSourceSelectionItem[]
-    ) => {
-      const draft = await CreatePurchaseOrderDraft(
-        backend.PurchaseOrderCreateInput.createFrom({
-          QuotationID: quotationID,
-          RevisionNumber: revision,
-          Items: (items ?? []).map((item) => ({
-            QuotationItemNo: item.quotationItemNo,
-            QuotationSubNo: item.quotationSubNo ?? undefined,
-          })),
-          // Issue #492: the received date is a PO fact the source revision
-          // never supplies. Blank means the server stores today in WIB.
-          ReceivedDate: workspaceSettings.purchaseOrder.receivedDate,
-          // #628: the category is chosen in the editor; a new draft is Unassigned.
-          BusinessCategory: "",
-        })
-      );
-      // The cross-workspace move still asks the leave guard. The detail page
-      // holds no editable state, so it answers at once today; routing through
-      // it means a future editable surface cannot be discarded silently.
-      poLeave.request("po", () => adoptCreatedPurchaseOrder(draft));
+    async (quotationID: number, revision: number) => {
+      poLeave.request("po", () => {
+        poLeave.setDirty(false);
+        poWorkspace.close();
+        setPOSelectorMode("link");
+        setPOSelectorRepairID(null);
+        setPendingLinkTarget({
+          quotationId: quotationID,
+          revisionNumber: revision,
+        });
+        setPage("po");
+      });
     },
-    [
-      adoptCreatedPurchaseOrder,
-      poLeave.request,
-      workspaceSettings.purchaseOrder.receivedDate,
-    ]
+    [poLeave.request, poLeave.setDirty, poWorkspace]
   );
 
   // #656: closure is an admin decision and changes what the reports count, so
@@ -3013,7 +2979,8 @@ function App() {
         }
         excludePOID={poSelectorRepairID ?? undefined}
         onClose={closePOSourceSelector}
-        onConfirm={async (selection, items) => {
+        taxPrompt={poSelectorOpen ? linkTaxPrompt : null}
+        onConfirm={async (selection) => {
           if (poSelectorMode === "repair") {
             if (poSelectorRepairID === null) {
               throw new Error("The saved purchase order is no longer open.");
@@ -3030,33 +2997,19 @@ function App() {
             return;
           }
           if (poSelectorMode === "link") {
-            // #497: the shared entry selector's exact pair. The editor saves
-            // the working copy, links it inline and keeps the entered values.
+            // rc3 C2: the selector's Link revision button returns a promise
+            // the editor settles after persisting the draft, previewing and
+            // linking it. A rejection keeps this dialog at step 2 with its
+            // plain refusal; a success lets the editor's onLinkResult close it.
+            setPage("po");
             setPendingLinkTarget({
               quotationId: selection.quotationId,
               revisionNumber: selection.revisionNumber,
             });
-            closePOSourceSelector();
-            setPage("po");
-            return;
+            return new Promise<void>((resolve, reject) => {
+              linkAttemptRef.current = { resolve, reject };
+            });
           }
-          const draft = await CreatePurchaseOrderDraft(
-            backend.PurchaseOrderCreateInput.createFrom({
-              QuotationID: selection.quotationId,
-              RevisionNumber: selection.revisionNumber,
-              Items: (items ?? []).map((item) => ({
-                QuotationItemNo: item.quotationItemNo,
-                QuotationSubNo: item.quotationSubNo ?? undefined,
-              })),
-              // Issue #492: the received date is a PO fact the source revision
-              // never supplies. Blank means the server stores today in WIB.
-              ReceivedDate: workspaceSettings.purchaseOrder.receivedDate,
-              // #628: the category is chosen in the editor; a new draft is Unassigned.
-              BusinessCategory: "",
-            })
-          );
-          adoptCreatedPurchaseOrder(draft);
-          closePOSourceSelector();
         }}
         onOpenDraft={async (activePO) => {
           try {
@@ -3275,17 +3228,42 @@ function App() {
         ) : poShellActions !== null &&
           isPurchaseOrderWorkspacePage(visiblePage) ? (
           <>
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-col gap-1">
               <span className="text-caption text-ink-500">
-                {poShellActions.blockedMessage ?? (
-                  <>
-                    {poShellActions.dirty ? "Unsaved changes" : "All changes saved"}
-                    {poShellActions.sourceLess
-                      ? " · Link a Quotation before Final Save."
-                      : ""}
-                  </>
-                )}
+                {poShellActions.dirty ? "Unsaved changes" : "All changes saved"}
+                {poShellActions.sourceLess
+                  ? " · Link a quotation before Final Save."
+                  : ""}
               </span>
+              {poShellActions.finalSaveBlockers !== undefined &&
+              poShellActions.finalSaveBlockers.length > 0 ? (
+                <div
+                  role="group"
+                  aria-label="Final Save blockers"
+                  className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
+                >
+                  <span className="text-caption font-medium text-ink-700">
+                    {poShellActions.finalSaveBlockers.length}{" "}
+                    {poShellActions.finalSaveBlockers.length === 1
+                      ? "thing"
+                      : "things"}{" "}
+                    to fix before Final Save
+                  </span>
+                  <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+                    {poShellActions.finalSaveBlockers.map((entry) => (
+                      <li key={entry.key} className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={entry.onFocus}
+                          className="cursor-pointer text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                        >
+                          {entry.message}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
             <div
               className="ml-auto flex items-center gap-2.5"
@@ -3327,24 +3305,17 @@ function App() {
                     poShellActions.unresolvedCount > 0 ? true : undefined
                   }
                   disabled={
-                    poShellActions.unresolvedCount === 0 &&
-                    (poShellActions.saving ||
-                      poShellActions.reviewLoading ||
-                      poShellActions.sourceLess)
+                    poShellActions.saving || poShellActions.reviewLoading
                   }
                   title={
                     poShellActions.unresolvedCount > 0
                       ? poShellActions.blockedMessage ?? undefined
                       : poShellActions.sourceLess
-                        ? "Link a Quotation before finalizing; the server also refuses a source-less finalize."
+                        ? "Link a quotation before Final Save."
                         : undefined
                   }
                   onClick={() => {
-                    if (poShellActions.unresolvedCount > 0) {
-                      poShellActions.onBlockedActivate();
-                    } else {
-                      poShellActions?.onFinalSave();
-                    }
+                    poShellActions?.onFinalSave();
                   }}
                 >
                   {poShellActions.reviewLoading ? "Loading review…" : "Final Save"}
@@ -3395,6 +3366,7 @@ function App() {
                 : purchaseOrderTab(preservedPOPage ?? "po")
             }
           pageSize={workspaceSettings.purchaseOrder.listPageSize}
+          blankDraft={blankPODraft}
           currencyOptions={currencyCatalogue ?? []}
           onLinkQuotation={() => {
             if (activeTutorial === "purchase-order") {
@@ -3421,11 +3393,27 @@ function App() {
             );
           }}
           onAdd={() => {
-            setPOSelectorMode("entry");
+            poLeave.setDirty(false);
+            poWorkspace.close();
+            setPOSelectorOpen(false);
+            setPOSelectorMode("link");
             setPOSelectorRepairID(null);
             setPendingLinkTarget(null);
-            setPOSelectorOpen(true);
+            setPage("po");
           }}
+          onLinkResult={(result) => {
+            const attempt = linkAttemptRef.current;
+            linkAttemptRef.current = null;
+            setLinkTaxPrompt(null);
+            if (result.ok) {
+              closePOSourceSelector();
+              setPage("po");
+              attempt?.resolve();
+            } else {
+              attempt?.reject(new Error(result.error));
+            }
+          }}
+          onLinkTaxChoice={setLinkTaxPrompt}
           isAdmin={isAdmin}
           onRepairSource={openSourceRepair}
           onOpen={(id) => void openPurchaseOrder(id)}

@@ -49,13 +49,12 @@ export {
 export type PurchaseOrderLineKind = "quotation" | "extra";
 
 /**
- * The one sentence that keeps the editor and the entry page honest: a
- * purchase order starts from an issued quotation revision, never from an empty
- * form. The Editor tab shows it before anything is open, and it is the
- * refusal if a source-less draft is ever reachable (#655).
+ * A draft may be entered and saved without a quotation. Final Save, however,
+ * requires one live linked revision; this is the sentence the gate and the
+ * link refusal share.
  */
-export const PURCHASE_ORDER_SOURCE_REQUIRED_COPY =
-  "Start a purchase order from an issued quotation revision. The quotation supplies the customer, currency and line items; the customer PO number and dates are entered here.";
+export const PURCHASE_ORDER_LINK_REQUIRED_COPY =
+  "Link a quotation before Final Save.";
 
 /**
  * Reads a stored kind. Only the exact extra value flips a line: an absent or
@@ -66,6 +65,36 @@ export function purchaseOrderLineKindOf(
   raw: string | null | undefined
 ): PurchaseOrderLineKind {
   return raw === "extra" ? "extra" : "quotation";
+}
+
+/**
+ * The kind a brand-new line receives from its reference. A new row with no
+ * quotation reference is an explicit extra, never a silent legacy quotation
+ * line; an existing loaded row keeps its stored kind through
+ * `purchaseOrderLineKindOf`.
+ */
+export function lineKindFor(
+  quotationItemNo: number | null,
+  _quotationSubNo: number | null
+): PurchaseOrderLineKind {
+  return quotationItemNo === null ? "extra" : "quotation";
+}
+
+/**
+ * Display-only legacy state (#655): a row the server stored as a quotation
+ * line with no reference at all. It is never edited, submitted as a kind, or
+ * silently reclassified; it simply renders with its own honest label.
+ */
+export function isLegacyPurchaseOrderLine(line: {
+  lineKind: PurchaseOrderLineKind;
+  quotationItemNo: number | null;
+  quotationSubNo: number | null;
+}): boolean {
+  return (
+    line.lineKind === "quotation" &&
+    line.quotationItemNo === null &&
+    line.quotationSubNo === null
+  );
 }
 
 /** One line as the desktop binding returns it (PascalCase = Wails models). */
@@ -355,6 +384,13 @@ export interface PurchaseOrderLine {
    * payload sends the group's 1-based position instead.
    */
   aggregateKey: number | null;
+  /**
+   * rc3: how the quotation reference was set. "auto" came from the matcher
+   * and can be undone; "manual" was chosen (or cleared) by staff and is never
+   * overwritten by the matcher. Client-only UI state: never submitted and
+   * never part of the dirty snapshot.
+   */
+  matchOrigin?: "auto" | "manual";
 }
 
 /**
@@ -474,6 +510,7 @@ export type PurchaseOrderEditorAction =
       >;
     }
   | { type: "currencyChanged"; code: string; from: CurrencyInfo; to: CurrencyInfo }
+  | { type: "created"; orderId: number; version: number }
   | { type: "saveStarted" }
   | { type: "saveConflict" }
   | { type: "versionAdopted"; version: number }
@@ -1766,6 +1803,11 @@ export function purchaseOrderEditorReducer(
       });
       return { ...state, currency: action.code, lines };
     }
+    case "created":
+      // The first Save/link persisted the transient blank draft. Keep the
+      // working copy and only adopt the server identity, so a failed follow-up
+      // update retries against this row instead of creating a second one.
+      return { ...state, orderId: action.orderId, version: action.version };
     case "saveStarted":
       return { ...state, saving: true, error: null };
     case "saveConflict":

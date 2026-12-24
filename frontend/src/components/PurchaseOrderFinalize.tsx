@@ -257,7 +257,8 @@ export function PurchaseOrderDifferenceReviewView({
     currency,
     decisions,
     acknowledgedMissing,
-    acknowledgedExtra
+    acknowledgedExtra,
+    { advisory: !repairing }
   );
   const comparison = evaluation.comparison;
   const matchedByLineKey = new Map<number, PurchaseOrderSourceLineDTO>();
@@ -423,15 +424,21 @@ export function PurchaseOrderDifferenceReviewView({
               title={
                 repairing
                   ? "Review differences against the new source"
-                  : "Review differences before saving"
+                  : "Differences from the quotation (for reports — nothing to resolve)"
               }
               hint={`${quoteNumber} · revision ${source.RevisionNumber}`}
             />
             <p className="mt-1 max-w-3xl text-body text-ink-500">
               {repairing
                 ? "Repairing the link moves this saved purchase order to another issued revision. Its current values are the starting point; every value that differs needs an explicit choice before the repair can be saved."
-                : "Finalizing records this purchase order's data so later documents can use it. It is not a business approval: the customer's order was already accepted before entry."}
+                : "Finalizing records this purchase order's data so later documents can use it. It is not a business approval: the customer's order was already accepted before entry. Differences below are advisory evidence for reports; nothing here needs a decision before Final Save."}
             </p>
+            {repairing ? null : (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Badge tone="neutral">Advisory evidence</Badge>
+                <Badge tone="internal">For reports</Badge>
+              </div>
+            )}
           </div>
         <Badge tone="accent">{repairing ? "Source repair" : "Final save"}</Badge>
       </div>

@@ -442,7 +442,7 @@ async function render(draft?: PurchaseOrderDTO, opened?: PurchaseOrderDTO): Prom
 
 /** Clicks the top affordance and waits for the persisted draft + review. */
 async function openReview(): Promise<void> {
-  act(() => button("Link a Quotation").click());
+  act(() => button("Link quotation").click());
   await flush();
   await flush();
 }
@@ -483,10 +483,11 @@ describe("draft source link (issue #497)", () => {
     expect(document.querySelector('[data-testid="linked"]')?.textContent).toBe(
       "1502260001:0"
     );
-    expect(document.body.textContent).toContain("Linked source");
+    expect(document.body.textContent).toContain("1502260001");
     expect(
-      document.querySelector('button[aria-label="Link a Quotation"]')
+      document.querySelector('button[aria-label="Link quotation"]')
     ).toBeNull();
+    expect(button("Change")).not.toBeNull();
   });
 
   it("keeps values typed before the link and offers the quotation values instead of applying them", async () => {
@@ -599,7 +600,7 @@ describe("draft source link (issue #497)", () => {
     expect(linkMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the draft tax basis automatically when the bases differ", async () => {
+  it("adopts the quotation tax basis automatically when the draft basis was never touched", async () => {
     reviewForTest = review({
       Source: source({ Lines: [] }),
       SourceTax: {
@@ -614,12 +615,41 @@ describe("draft source link (issue #497)", () => {
     await render();
     await openReview();
 
-    // There is no second question in the inline model: the PO-owned basis is
-    // kept, exactly as the old default did, and the source can still be
-    // adopted on a later link through the source-basis card.
+    // rc3 C2: an untouched draft adopts the source basis; no inline question
+    // interrupts the link.
     expect(linkMock).toHaveBeenCalledTimes(1);
     const linkInput = linkMock.mock.calls[0][0] as PurchaseOrderDraftLinkInput;
-    expect(linkInput.TaxChoice).toBe("keep");
+    expect(linkInput.TaxChoice).toBe("source");
+    expect(document.querySelector('[aria-label="Tax basis choice"]')).toBeNull();
+  });
+
+  it("asks inline Keep PO's / Use quotation's when the basis was touched and differs", async () => {
+    reviewForTest = review({
+      Source: source({ Lines: [] }),
+      SourceTax: {
+        TaxZone: "NonFTZ",
+        TaxType: "Goods",
+        ServiceCategory: "",
+        TaxCategory: "",
+        PpnBps: 1100,
+      },
+      TaxChoiceRequired: true,
+    });
+    await render();
+    chooseSelect("Tax zone", "Non-FTZ");
+    await flush();
+    await openReview();
+
+    expect(linkMock).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Tax basis differs from the quotation");
+    expect(button("Keep PO's")).not.toBeNull();
+    act(() => button("Use quotation's").click());
+    await flush();
+    await flush();
+    await flush();
+    expect(linkMock).toHaveBeenCalledTimes(1);
+    const linkInput = linkMock.mock.calls[0][0] as PurchaseOrderDraftLinkInput;
+    expect(linkInput.TaxChoice).toBe("source");
   });
 
   it("edits the currency and retries the link after the mismatch", async () => {
@@ -632,7 +662,7 @@ describe("draft source link (issue #497)", () => {
     // relabelled USD.
     chooseSelect("Currency", "USD");
     await flush();
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await flush();
     await flush();
 
@@ -675,7 +705,7 @@ describe("draft source link (issue #497)", () => {
     expect(document.querySelector('[data-testid="linked"]')?.textContent).toBe(
       "1502260001:0"
     );
-    expect(document.body.textContent).toContain("Linked source");
+    expect(document.body.textContent).toContain("1502260001");
   });
 
   it("edits a former draft's currency and basis before relinking", async () => {
@@ -712,7 +742,7 @@ describe("draft source link (issue #497)", () => {
 
     chooseSelect("Currency", "USD");
     await flush();
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await flush();
     await flush();
 
@@ -733,7 +763,7 @@ describe("draft source link (issue #497)", () => {
     type("Received date", "");
     await flush();
 
-    act(() => button("Link a Quotation").click());
+    act(() => button("Link quotation").click());
     await flush();
     await flush();
 

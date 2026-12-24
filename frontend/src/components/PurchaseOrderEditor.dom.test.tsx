@@ -448,11 +448,16 @@ describe("PO business category (#628)", () => {
       document.querySelectorAll<HTMLElement>('[role="alert"]')
     ).map((alert) => alert.textContent ?? "");
     expect(alerts.join(" ")).toContain(
-      "Business category is required to save a purchase order."
+      "Choose a business category before Final Save."
     );
     // Still the editor, still editable: no review opened and no save happened.
     expect(inputValue("Customer PO number")).toBe("PO-1");
     expect(document.querySelector('[aria-label="Business category"]')).not.toBeNull();
+    // rc3 C8: the invalid shared Select is marked and focused.
+    expect(
+      document.querySelector('[data-invalid-field="Business category"]')
+    ).not.toBeNull();
+    expect(document.activeElement).toBe(button("Business category"));
   });
 });
 

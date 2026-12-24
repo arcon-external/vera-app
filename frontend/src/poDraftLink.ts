@@ -25,6 +25,15 @@ import {
   type PurchaseOrderUpdateInput,
 } from "./purchaseOrder";
 
+/** The inline tax-basis choice when a touched draft's basis differs from the
+ * quotation revision it is about to link. */
+export interface PurchaseOrderLinkTaxPrompt {
+  draftLabel: string;
+  sourceLabel: string;
+  onChoose: (choice: "keep" | "source") => void;
+  onCancel: () => void;
+}
+
 /** The explicit tax-basis choice a link may need. */
 export type PurchaseOrderDraftTaxChoice = "" | "keep" | "source";
 
@@ -116,28 +125,55 @@ export function draftLinkCurrencyRemedy(
   return `This draft is fixed in ${draftCurrency}; the quotation is in ${sourceCurrency}. Choose a quotation in ${draftCurrency}. Amounts are never converted.`;
 }
 
-/** The differences the review decided, in the payload's shape. */
+/** The differences the review decided, in the payload's shape. Undecided
+ * advisory differences are omitted rather than sent as undefined. */
 function draftLinkDecisions(
   differences: Array<{ key: string }>,
   decisions: POReviewDecisions
 ): Array<{ Key: string; Choice: POReviewChoice }> {
-  return differences.map((difference) => ({
-    Key: difference.key,
-    Choice: decisions[difference.key]!,
-  }));
+  const result: Array<{ Key: string; Choice: POReviewChoice }> = [];
+  for (const difference of differences) {
+    const choice = decisions[difference.key];
+    if (choice === undefined) continue;
+    result.push({ Key: difference.key, Choice: choice });
+  }
+  return result;
 }
 
 /**
- * Builds both writes a link commits: the ordinary draft save that stores the
- * applied review (Use Quotation choices and corrected line matches), and the
- * link itself. It refuses what the server refuses -- an unresolved difference,
- * an unacknowledged missing/extra line, a required tax choice, a currency
- * mismatch -- so the button cannot promise a save the server will reject.
+ * What staff do about a differing tax basis. If the quotation matches the
+ * draft's basis no choice is needed; an untouched draft adopts the source
+ * basis, while a basis staff edited is kept and asks for the inline choice.
+ */
+export function draftLinkTaxChoiceFor(
+  taxChoiceRequired: boolean,
+  basisTouched: boolean
+): PurchaseOrderDraftTaxChoice | null {
+  if (!taxChoiceRequired) return "keep";
+  return basisTouched ? null : "source";
+}
+
+/** Plain words for a link refusal: a closed quotation or a fully bought one. */
+export function draftLinkRefusalMessage(message: string): string {
+  if (/closed/i.test(message)) return "This quotation is closed";
+  if (/bought|no remaining quantity/i.test(message)) {
+    return "Every item on this revision is already bought";
+  }
+  return message;
+}
+
+/** One readable tax basis side for the inline choice: "FTZ / Goods". */
+export function draftLinkBasisLabel(basis: PurchaseOrderDraftTaxBasisDTO): string {
+  return draftTaxBasisLabel(basis);
+}
+
+/**
+ * Builds the link payload. The draft save is performed by the caller before
+ * this request, so the payload states only the exact pair, resolved advisory
+ * decisions and the tax choice; the misleading unused update field is gone.
  */
 export interface DraftLinkPlan {
-  /** The draft save that persists the applied review values. */
-  update: PurchaseOrderUpdateInput | null;
-  /** The link request that becomes authoritative after that save. */
+  /** The link request that becomes authoritative after the draft save. */
   input: PurchaseOrderDraftLinkInput | null;
   error: string | null;
 }
@@ -157,25 +193,24 @@ export function planDraftLink(
     currency,
     decisions,
     acknowledgedMissing,
-    acknowledgedExtra
+    acknowledgedExtra,
+    { advisory: true }
   );
   if (!evaluation.canContinue) {
     return {
-      update: null,
       input: null,
-      error: evaluation.blockers[0] ?? "Resolve every difference before linking the source.",
+      error: evaluation.blockers[0] ?? "Resolve the blocking errors before linking the source.",
     };
   }
   const taxError = draftLinkTaxChoiceError(review, taxChoice);
   if (taxError !== null) {
-    return { update: null, input: null, error: taxError };
+    return { input: null, error: taxError };
   }
   const update = buildPurchaseOrderUpdate(evaluation.applied, currency);
   if (update.input === null) {
-    return { update: null, input: null, error: update.error ?? "The purchase order is incomplete." };
+    return { input: null, error: update.error ?? "The purchase order is incomplete." };
   }
   return {
-    update: update.input,
     input: {
       ID: evaluation.applied.orderId,
       ExpectedVersion: evaluation.applied.version,

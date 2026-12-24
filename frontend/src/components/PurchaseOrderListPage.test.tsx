@@ -106,13 +106,24 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(html).not.toContain("<table");
   });
 
-  it("shows the unfiltered empty state with the real entry point", () => {
+  it("shows the unfiltered empty state with the blank-first entry point", () => {
     const html = render();
     expect(html).toContain("No purchase orders yet");
-    expect(html).toContain("Start one from an issued quotation revision.");
-    const add = buttonTagFor(html, "Add Purchase Order from a Quotation");
+    expect(html).toContain(
+      "Start a new purchase order and link its quotation when you&#x27;re ready."
+    );
+    const add = buttonTagFor(html, "New purchase order");
     expect(add).not.toContain(" disabled=");
     expect(html).not.toContain("<table");
+  });
+
+  it("shows the drafts empty state copy and New purchase order button", () => {
+    const html = render({ mode: "drafts" });
+    expect(html).toContain("No drafts yet");
+    expect(html).toContain(
+      "Start a new purchase order and link its quotation when you&#x27;re ready."
+    );
+    expect(buttonTagFor(html, "New purchase order")).not.toContain(" disabled=");
   });
 
   it("shows a filtered empty state with an enabled reset", () => {

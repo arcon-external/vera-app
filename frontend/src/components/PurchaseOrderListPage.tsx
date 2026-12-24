@@ -250,17 +250,17 @@ export function PurchaseOrderListView({
   const emptyTitle = filtered
     ? "No purchase order matches these filters"
     : mode === "drafts"
-      ? "No draft purchase orders"
+      ? "No drafts yet"
       : mode === "archive"
         ? "No saved purchase orders yet"
         : "No purchase orders yet";
   const emptyBody = filtered
     ? "Clear the filters to see the whole archive."
     : mode === "drafts"
-      ? "Start one from an issued quotation revision."
+      ? "Start a new purchase order and link its quotation when you're ready."
       : mode === "archive"
         ? "Saved records appear here after a draft is finalized."
-        : "Start one from an issued quotation revision.";
+        : "Start a new purchase order and link its quotation when you're ready.";
 
   // Ticket 03: removable chips under search below 1024. The pinned tab state
   // is the tab, never a chip.
@@ -347,10 +347,10 @@ export function PurchaseOrderListView({
         </div>
         <Button
           variant="primary"
-          aria-label="Add Purchase Order from a Quotation"
+          aria-label="New purchase order"
           onClick={onAdd}
         >
-          Add Purchase Order from a Quotation
+          New purchase order
         </Button>
       </header>
 
@@ -635,10 +635,10 @@ export function PurchaseOrderListView({
             ) : (
               <Button
                 variant="primary"
-                aria-label="Add Purchase Order from a Quotation"
+                aria-label="New purchase order"
                 onClick={onAdd}
               >
-                Add Purchase Order from a Quotation
+                New purchase order
               </Button>
             )}
           </div>

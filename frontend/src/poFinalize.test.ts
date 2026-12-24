@@ -703,11 +703,59 @@ describe("final-save payload", () => {
     expect(result.input?.AssignConfirmationNumber).toBe(false);
   });
 
-  it("refuses to build a payload with unresolved differences", () => {
+  it("treats an undecided difference as advisory evidence and omits undefined choices", () => {
     const state = stateFrom(order({ PaymentTerms: "30 days" }));
     const result = buildFinalizeInput(state, SOURCE, USD, "none", {}, [], [], true);
-    expect(result.input).toBeNull();
-    expect(result.error).toContain("Payment terms");
+    expect(result.error).toBeNull();
+    expect(result.input).not.toBeNull();
+    expect(result.input?.Decisions).toEqual([]);
+    expect(result.input?.PaymentTerms).toBe("30 days");
+  });
+
+  it("allows missing and extra lines without acknowledgements under D4", () => {
+    const base = order();
+    const state = stateFrom(
+      order({
+        Items: [
+          { ...base.Items[0], QuotationItemNo: null, QuotationSubNo: null },
+          {
+            ...base.Items[1],
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            Description: "Freight",
+            DiscountEnabled: false,
+            DiscountPercent: 0,
+          },
+        ],
+      })
+    );
+    const result = buildFinalizeInput(state, SOURCE, USD, "none", {}, [], [], true);
+    expect(result.error).toBeNull();
+    expect(result.input?.Items).toHaveLength(2);
+  });
+
+  it("keeps duplicate and unknown references blocking under D4", () => {
+    const base = order();
+    const duplicate = stateFrom(
+      order({
+        Items: [
+          base.Items[0],
+          { ...base.Items[1], QuotationItemNo: 1, QuotationSubNo: null },
+        ],
+      })
+    );
+    const dup = evaluateReview(duplicate, SOURCE, USD, {}, [], [], { advisory: true });
+    expect(dup.canContinue).toBe(false);
+    expect(dup.blockers.join("\n")).toContain("matches a quotation line another line already uses");
+
+    const unknown = stateFrom(
+      order({
+        Items: [{ ...base.Items[0], QuotationItemNo: 99, QuotationSubNo: null }],
+      })
+    );
+    const unk = evaluateReview(unknown, SOURCE, USD, {}, [], [], { advisory: true });
+    expect(unk.canContinue).toBe(false);
+    expect(unk.blockers.join("\n")).toContain("which does not exist");
   });
 
   it("detects a saved record", () => {
@@ -880,14 +928,8 @@ describe("aggregate groups through the finalize, repair and link paths (#654)", 
     };
     const plan = planDraftLink(stateFrom(groupedReviewOrder()), preview, USD, {}, [], [], "keep");
     expect(plan.error).toBeNull();
-    expect(plan.update!.AggregateGroups).toEqual([
-      {
-        Title: "Combined items",
-        OrderedQuantityScaled: 10000,
-        OrderedUoM: "Lot",
-        ShowChildrenToCustomer: true,
-      },
-    ]);
-    expect(plan.update!.Items.map((item) => item.AggregateGroupIndex)).toEqual([1, 1]);
+    expect(plan.input).not.toBeNull();
+    expect(plan.input?.TargetQuotationID).toBe(SOURCE.QuotationID);
+    expect(plan.input?.Decisions).toEqual([]);
   });
 });
