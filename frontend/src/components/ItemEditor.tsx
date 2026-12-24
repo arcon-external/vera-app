@@ -414,7 +414,8 @@ interface ItemEditorProps {
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  onPasteSubRows: (
+  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
+  onPasteSubRows?: (
     key: number,
     event: React.ClipboardEvent<HTMLTextAreaElement>
   ) => void;
@@ -430,7 +431,7 @@ interface ItemEditorProps {
     bulletIndex: number,
     value: string
   ) => void;
-  onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
   /** Display-group keys (EditorItem.key) currently selected. */
   selectedItemKeys?: ReadonlySet<number>;
   /** Pointer/keyboard selection gesture on a row's rail or background. */
@@ -895,6 +896,8 @@ export function ItemEditor({
             <Button
               variant="ghost"
               size="sm"
+              aria-label="Add extra line"
+              data-tutorial="po-add-line"
               onClick={onAddItem}
               leading={
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -902,7 +905,7 @@ export function ItemEditor({
                 </svg>
               }
             >
-              Add line
+              Add extra line
             </Button>
           </div>
           {items.length > 0 ? (
@@ -1788,7 +1791,8 @@ const PoLineRow = memo(function PoLineRow({
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  onPasteSubRows: (
+  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
+  onPasteSubRows?: (
     key: number,
     event: React.ClipboardEvent<HTMLTextAreaElement>
   ) => void;
@@ -1804,7 +1808,7 @@ const PoLineRow = memo(function PoLineRow({
     bulletIndex: number,
     value: string
   ) => void;
-  onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
 }) {
   const [subListFocused, setSubListFocused] = useState(false);
   const hasSubItems = item.subItems.length > 0;
@@ -2032,7 +2036,7 @@ const PoLineRow = memo(function PoLineRow({
           onChange={(event) =>
             onChange(item.key, "description", event.target.value)
           }
-          onPaste={(event) => onPasteItems(item.key, event)}
+          onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
           onFocus={() => onLineFieldFocus?.(item.key, "description")}
           onBlur={() => onLineFieldBlur?.(item.key, "description")}
           className={`${
@@ -2282,7 +2286,8 @@ const PoLineRow = memo(function PoLineRow({
               ) : null}
             </div>
           </div>
-          {subListFocused || item.subItems.length === 0 ? (
+          {onPasteSubRows !== undefined &&
+          (subListFocused || item.subItems.length === 0) ? (
             <div className={`${PO_LINE_GRID} mt-1`}>
               <textarea
                 value=""
@@ -2711,11 +2716,11 @@ export const ItemRow = memo(function ItemRow({
   onRemoveSubRow: (key: number, subId: number) => void;
   onPatchSubRow: (key: number, subId: number, patch: Partial<EditorSubItem>) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  onPasteSubRows: (key: number, event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
+  onPasteSubRows?: (key: number, event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onAddSubBullet: (key: number, subId: number) => void;
   onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
   onSubBulletChange: (key: number, subId: number, bulletIndex: number, value: string) => void;
-  onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
 }) {
   const purchaseOrder = mode === "purchase-order";
   const hasSubItems = item.subItems.length > 0;
@@ -3187,7 +3192,7 @@ export const ItemRow = memo(function ItemRow({
             onChange={(event) =>
               onChange(item.key, "description", event.target.value)
             }
-            onPaste={(event) => onPasteItems(item.key, event)}
+            onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
             onFocus={() => onLineFieldFocus?.(item.key, "description")}
             onBlur={() => onLineFieldBlur?.(item.key, "description")}
             className={`${
@@ -3446,7 +3451,7 @@ export const ItemRow = memo(function ItemRow({
             rows={1}
             aria-label={`Paste sub-item rows for line ${index + 1}`}
             placeholder="Or paste rows from Excel: description, qty, UoM, unit cost, margin %"
-            onPaste={(event) => onPasteSubRows(item.key, event)}
+            onPaste={onPasteSubRows === undefined ? undefined : (event) => onPasteSubRows(item.key, event)}
             className="mt-2 w-full resize-none rounded-md border border-dashed border-rule bg-white/70 px-2.5 py-2 text-caption text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400"
           />
         </div>

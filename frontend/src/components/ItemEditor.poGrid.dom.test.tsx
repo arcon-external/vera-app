@@ -109,11 +109,9 @@ function mount(props: ItemProps = {}): void {
         onRemoveSubRow={noop}
         onPatchSubRow={noop}
         onMoveSubRow={noop}
-        onPasteSubRows={noop}
         onAddSubBullet={noop}
         onRemoveSubBullet={noop}
         onSubBulletChange={noop}
-        onPasteItems={noop}
         mode="purchase-order"
         {...props}
       />
@@ -363,12 +361,10 @@ describe("PO split line and sub-item grid rows", () => {
           onRemoveSubRow={noop}
           onPatchSubRow={noop}
           onMoveSubRow={noop}
-          onPasteSubRows={noop}
           onAddSubBullet={addBullet}
           onRemoveSubBullet={noop}
           onSubBulletChange={noop}
-          onPasteItems={noop}
-          mode="purchase-order"
+            mode="purchase-order"
         />
       );
     }
@@ -381,7 +377,7 @@ describe("PO split line and sub-item grid rows", () => {
   });
 
   it("shows the PO paste row only while the sub-item list is focused within", () => {
-    mount({ items: [splitItem()] });
+    mount({ items: [splitItem()], onPasteSubRows: noop });
     expect(
       host.querySelector('textarea[aria-label="Paste sub-item rows for line 1"]')
     ).toBeNull();
@@ -483,7 +479,26 @@ describe("PO line grid composition (#722 rc4)", () => {
     expect(qty?.parentElement?.querySelector("p")).toBeNull();
   });
 
-  it("shows the empty state inside the same card, with Add line and no column header", () => {
+  it("renders no paste field in PO mode when paste is not wired, even with a sub-item focused", () => {
+    mount({ items: [splitItem()] });
+    const subInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Description for sub-item 1 of line 1"]'
+    );
+    if (subInput === null) throw new Error("no sub-item description");
+    act(() => subInput.focus());
+    expect(host.querySelector('textarea[aria-label^="Paste sub-item rows"]')).toBeNull();
+  });
+
+  it("renders no paste field in PO mode, with or without sub-items", () => {
+    mount({ items: [], allowEmpty: true });
+    expect(host.querySelector('textarea[aria-label^="Paste sub-item rows"]')).toBeNull();
+    expect(host.textContent).not.toContain("paste rows from Excel");
+    mount({});
+    expect(host.querySelector('textarea[aria-label^="Paste sub-item rows"]')).toBeNull();
+    expect(host.textContent).not.toContain("paste rows from Excel");
+  });
+
+  it("shows the empty state inside the same card, with Add extra line and no column header", () => {
     const onAddItem = vi.fn();
     mount({ items: [], allowEmpty: true, onAddItem });
     expect(host.querySelector("[data-po-line-header]")).toBeNull();
@@ -491,9 +506,9 @@ describe("PO line grid composition (#722 rc4)", () => {
       "No lines yet. Add the customer's first line."
     );
     const add = Array.from(host.querySelectorAll("button")).find(
-      (candidate) => candidate.textContent?.trim() === "Add line"
+      (candidate) => candidate.textContent?.trim() === "Add extra line"
     );
-    if (add === undefined) throw new Error("no Add line");
+    if (add === undefined) throw new Error("no Add extra line");
     act(() => add.click());
     expect(onAddItem).toHaveBeenCalledTimes(1);
   });
