@@ -139,11 +139,28 @@ func formatMoney(code string, minor int64) string {
 	return currency.Decorate(code, bare)
 }
 
-// formatSignedMoney exists for call sites that read a value as profit or loss.
-// The established convention is the same string as formatMoney: the minus sits
-// inside the currency affixes, never between the symbol and the digits.
+// trueMinus is U+2212, the sign every Reports surface prints for a loss
+// (screen, PDF, and the workbook's visible text).
+const trueMinus = "\u2212"
+
+// formatSignedMoney is the Reports PDF's money: a negative amount prints the
+// true minus before the currency symbol ("−Rp30.000.000"), exactly like the
+// screen's reportMoney in frontend/src/poReportSigned.ts. formatMoney keeps the
+// sign inside the affixes for the quotation-era parity fixture.
 func formatSignedMoney(code string, minor int64) string {
-	return formatMoney(code, minor)
+	if minor >= 0 {
+		return formatMoney(code, minor)
+	}
+	return trueMinus + currency.Decorate(code, currency.FormatAmount(code, uint64(-(minor+1))+1))
+}
+
+// formatSignedPct is formatPct with the true minus ("−20.00%"), the screen's
+// reportBps. A nil ratio is still "-".
+func formatSignedPct(bps *int64) string {
+	if bps != nil && *bps < 0 {
+		return trueMinus + formatPct(intPtr(-*bps))
+	}
+	return formatPct(bps)
 }
 
 // formatCount renders a count with en-US grouping, matching the screen's
@@ -219,7 +236,7 @@ func compactMoney(code string, value float64) string {
 	prefix, suffix := currency.Affixes(code)
 	bare := compactNumber(value)
 	if negative {
-		return prefix + "-" + bare + suffix
+		return trueMinus + prefix + bare + suffix
 	}
 	return prefix + bare + suffix
 }

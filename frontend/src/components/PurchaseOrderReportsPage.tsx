@@ -9,10 +9,9 @@ import {
 } from "react";
 import { errorMessage } from "../errors";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportBps, reportMoney } from "../poReportSigned";
 import {
   displayedReportPeriod,
-  formatReportBps,
   formatReportCount,
   initialReportFilters,
   reportFilterKey,
@@ -167,7 +166,7 @@ export interface PurchaseOrderReportsViewProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function negativeClass(value: number): string {
@@ -213,7 +212,7 @@ function MetricCells({
         {money(entry, metrics.marginMinor)}
       </td>
       <td className="tnum whitespace-nowrap py-3 pr-5 text-right align-middle text-ink-700">
-        {formatReportBps(metrics.marginBps)}
+        {reportBps(metrics.marginBps)}
       </td>
     </>
   );

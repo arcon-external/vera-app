@@ -221,7 +221,9 @@ func moneyNumberFormat(info currency.Info) string {
 }
 
 // varianceMoneyNumberFormat is the ordinary money format with negatives in
-// red. Only variance rows use it; ordinary amounts keep the plain parentheses.
+// red and a true minus (U+2212) before the symbol, the sign the Reports screen
+// and PDF print for a loss. Only variance rows use it; ordinary amounts keep
+// the plain parentheses.
 func varianceMoneyNumberFormat(info currency.Info) string {
 	digits := "#,##0"
 	if info.Exponent > 0 {
@@ -235,7 +237,7 @@ func varianceMoneyNumberFormat(info currency.Info) string {
 		return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 	}
 	positive := quote(prefix) + digits + quote(suffix)
-	return positive + ";[Red](" + positive + ");\"-\""
+	return positive + ";[Red]\"" + trueMinus + "\"" + positive + ";\"-\""
 }
 
 func (b *reportWorkbook) newStyles() (workbookStyles, error) {
@@ -814,9 +816,11 @@ func (b *reportWorkbook) renderSummary(snapshot poreport.Report) error {
 		{"Quantity extra amount", variance.QuantityExtraIncomeAmountMinor},
 		{"Quantity extra margin", variance.QuantityExtraIncomeMarginMinor},
 		{"Price extra income", variance.PriceExtraIncomeMinor},
-		{"Price loss", variance.PriceLossMinor},
-		{"Closed loss amount", variance.ClosedLossAmountMinor},
-		{"Closed loss margin", variance.ClosedLossMarginMinor},
+		// The server reports a loss as a positive magnitude; the screen shows
+		// it as a negative contribution, so the cell carries that sign.
+		{"Price loss", -variance.PriceLossMinor},
+		{"Closed loss amount", -variance.ClosedLossAmountMinor},
+		{"Closed loss margin", -variance.ClosedLossMarginMinor},
 		{"Net realized amount", variance.NetRealizedVarianceAmountMinor},
 		{"Net realized margin", variance.NetRealizedVarianceMarginMinor},
 	}

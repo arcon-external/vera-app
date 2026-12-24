@@ -1046,7 +1046,7 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
     const marginLabel = labels.find((label) => label.textContent === "Margin");
     if (marginLabel === undefined) throw new Error("no Margin row");
     const marginValue = marginLabel.nextElementSibling;
-    expect(marginValue?.textContent).toContain("Rp-");
+    expect(marginValue?.textContent).toContain("−Rp");
     expect(marginValue?.className).toContain("text-danger-300");
     expect(marginValue?.className).not.toContain("text-danger-700");
   });

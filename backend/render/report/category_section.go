@@ -110,7 +110,7 @@ func (r *reportRenderer) planCategoryCard(item resolvedCategory, width float64, 
 		r.money(item.Metrics.CostedMinor),
 		r.money(item.Metrics.CapitalMinor),
 		r.signedMoney(item.Metrics.MarginMinor),
-		formatPct(item.Metrics.MarginBps),
+		formatSignedPct(item.Metrics.MarginBps),
 	}
 	plan.Metrics = make([]cardMetricPlan, 0, len(categoryMetricLabels))
 	for index, label := range categoryMetricLabels {
@@ -198,7 +198,7 @@ func (r *reportRenderer) drawAggregateCategories() {
 			r.money(category.CostedMinor),
 			r.money(category.CapitalMinor),
 			r.signedMoney(category.MarginMinor),
-			formatPct(category.MarginBps),
+			formatSignedPct(category.MarginBps),
 		}})
 	}
 	total := r.totalRowFor(source, "Total")

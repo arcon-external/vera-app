@@ -7,7 +7,7 @@
 // is the only promise made about recomputation; no value is extrapolated here.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportMoney } from "../poReportSigned";
 import type {
   PurchaseOrderReportCurrentProjectionRemainder,
   PurchaseOrderReportData,
@@ -42,7 +42,7 @@ export interface PurchaseOrderReportProjectionStatusProps {
 }
 
 function money(currency: CurrencyInfo | null, minor: number): string {
-  return currency === null ? "-" : formatMoney(currency, minor);
+  return reportMoney(currency, minor);
 }
 
 function modeLabel(mode: string): string {

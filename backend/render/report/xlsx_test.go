@@ -292,7 +292,14 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 	assertNumber(t, "Unsold margin", labelNumber(t, workbook, "Unsold margin"), 1_000_000)
 	assertNumber(t, "Fulfillment %", labelNumber(t, workbook, "Fulfillment %"), 0.625)
 	assertNumber(t, "Quantity extra amount", labelNumber(t, workbook, "Quantity extra amount"), 2_000_000)
-	assertNumber(t, "Price loss", labelNumber(t, workbook, "Price loss"), 250_000)
+	assertNumber(t, "Price loss", labelNumber(t, workbook, "Price loss"), -250_000)
+	assertNumber(t, "Closed loss amount", labelNumber(t, workbook, "Closed loss amount"), -1_000_000)
+	assertNumber(t, "Closed loss margin", labelNumber(t, workbook, "Closed loss margin"), -400_000)
+	lossFormat := cellNumberFormat(t, workbook, "Summary",
+		fmt.Sprintf("B%d", rowNumberWithLabel(t, workbook, "Summary", "Price loss")))
+	if !strings.Contains(lossFormat, "\u2212") {
+		t.Errorf("loss number format = %q; want a true minus", lossFormat)
+	}
 	assertNumber(t, "Net realized amount", labelNumber(t, workbook, "Net realized amount"), -1_500_000)
 
 	if got := cellAt(summaryValue(t, workbook, "Available currencies"), 1); got != "IDR, USD" {
