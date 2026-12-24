@@ -21,14 +21,19 @@ export interface PurchaseOrderSourceCardProps {
   correcting?: boolean;
   onLinkQuotation?: () => void;
   className?: string;
+  /** Groups that start open; for static renders only, staff open them by click. */
+  initiallyOpenGroups?: ReadonlyArray<"differences" | "missing" | "extra">;
 }
 
 type ComparisonGroup = "differences" | "missing" | "extra";
 
+// Rows share one box: label block left, count right, text on the card's content
+// edge. The button rows bleed their hover fill 4px outward (-mx-1 + px-1) so a
+// static row and a button row put the same text on the same line.
 const ROW_BUTTON =
-  "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1 text-left text-small transition-colors hover:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
+  "-mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1.5 text-left text-small transition-colors hover:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
 const ROW_STATIC =
-  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-1 py-1 text-small text-ink-500";
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1.5 text-small text-ink-500";
 
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -69,12 +74,14 @@ function CheckIcon() {
 function ComparisonSection({
   comparison,
   lines,
+  initiallyOpen,
 }: {
   comparison: POComparison;
   lines: ReadonlyArray<{ description: string }>;
+  initiallyOpen: ReadonlyArray<ComparisonGroup>;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<ComparisonGroup>>(
-    () => new Set()
+    () => new Set(initiallyOpen)
   );
   const idBase = useId();
   const toggle = (group: ComparisonGroup) =>
@@ -132,7 +139,7 @@ function ComparisonSection({
         {open ? (
           <ul
             id={listId}
-            className="scroll-thin ml-[18px] mt-1 max-h-44 overflow-y-auto border-l border-rule pl-3 text-small text-ink-600"
+            className="scroll-thin mb-1 ml-1.5 mt-0.5 max-h-44 space-y-1 overflow-y-auto border-l border-rule pl-3 text-small text-ink-600"
           >
             {items}
           </ul>
@@ -144,7 +151,7 @@ function ComparisonSection({
   return (
     <section
       aria-label="Comparison with the quotation"
-      className="mt-4 border-t border-rule pt-3"
+      className="mt-4 border-t border-rule pt-2"
     >
       {matches ? (
         <p className="flex items-center gap-1.5 text-small font-medium text-success-700">
@@ -152,21 +159,24 @@ function ComparisonSection({
           <span>Matches the quotation</span>
         </p>
       ) : (
-        <ul className="grid gap-0.5">
+        <ul>
           {row(
             "differences",
             "Field differences",
             differenceCount,
             comparison.differences.map((difference) => (
-              <li key={`difference:${difference.key}`} className="py-0.5">
+              <li key={`difference:${difference.key}`}>
                 <span className="font-medium text-ink-800">
                   {difference.label}
                 </span>
-                {" — PO "}
-                <span className="tnum">{difference.poValue || "(empty)"}</span>
-                {" · Quotation "}
-                <span className="tnum">
-                  {difference.sourceValue || "(empty)"}
+                <span className="sr-only"> — </span>
+                <span className="block text-ink-500">
+                  {"PO "}
+                  <span className="tnum">{difference.poValue || "(empty)"}</span>
+                  {" · Quotation "}
+                  <span className="tnum">
+                    {difference.sourceValue || "(empty)"}
+                  </span>
                 </span>
               </li>
             ))
@@ -178,7 +188,7 @@ function ComparisonSection({
             comparison.missing.map((line) => {
               const label = sourceLabel(line);
               return (
-                <li key={`missing:${label}`} className="py-0.5">
+                <li key={`missing:${label}`}>
                   <span className="tnum font-medium text-ink-800">{label}</span>
                   {` ${line.Description}`}
                 </li>
@@ -190,7 +200,7 @@ function ComparisonSection({
             "Extra lines",
             extraCount,
             comparison.extraLineNumbers.map((lineNumber) => (
-              <li key={`extra:${lineNumber}`} className="py-0.5">
+              <li key={`extra:${lineNumber}`}>
                 <span className="font-medium text-ink-800">
                   Line <span className="tnum">{lineNumber}</span>
                 </span>
@@ -225,6 +235,7 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
   correcting = false,
   onLinkQuotation,
   className = "",
+  initiallyOpenGroups = [],
 }: PurchaseOrderSourceCardProps) {
   const linked = sourceState === "live";
   const title = `Revision ${sourceRevision} · ${customerName}`;
@@ -235,7 +246,7 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
       aria-label="Quotation link"
       className={`rounded-xl border border-rule bg-white p-4 shadow-card ${className}`}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex min-h-7 items-center justify-between gap-3">
         <span className="text-micro font-medium uppercase tracking-[0.14em] text-ink-500">
           Quotation
         </span>
@@ -266,13 +277,16 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
 
       {linked ? (
         <>
-          <p className="tnum mt-3 truncate text-display font-semibold text-ink-950">
+          <p className="tnum mt-2 truncate text-display font-semibold text-ink-950">
             {quoteNumber}
           </p>
-          <p className="mt-1 truncate text-small text-ink-500" title={title}>
-            {"Revision "}
-            <span className="tnum">{sourceRevision}</span>
-            {` · ${customerName}`}
+          <p className="mt-0.5 truncate text-small text-ink-700" title={title}>
+            <span className="text-ink-500">
+              {"Revision "}
+              <span className="tnum">{sourceRevision}</span>
+              {" · "}
+            </span>
+            {customerName}
           </p>
         </>
       ) : (
@@ -292,7 +306,11 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
       )}
 
       {quoteComparison !== null ? (
-        <ComparisonSection comparison={quoteComparison} lines={lines} />
+        <ComparisonSection
+          comparison={quoteComparison}
+          lines={lines}
+          initiallyOpen={initiallyOpenGroups}
+        />
       ) : null}
     </section>
   );
