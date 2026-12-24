@@ -40,7 +40,7 @@ import {
   useState,
 } from "react";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportBps, reportMoney } from "../poReportSigned";
 import type {
   PurchaseOrderReportCurrentProjection,
   PurchaseOrderReportData,
@@ -208,7 +208,7 @@ function chartViewHint(bucket: string, period: ReportPeriodMode | null): string 
 }
 
 function money(currency: CurrencyInfo | null, minor: number): string {
-  return currency === null ? "-" : formatMoney(currency, minor);
+  return reportMoney(currency, minor);
 }
 
 function nearestBucket(layout: ReportChartLayout, contentX: number): number | null {
@@ -327,7 +327,7 @@ function ChartTooltip({
       },
       {
         label: "Projected margin %",
-        value: formatReportBps(bucket.marginBps),
+        value: reportBps(bucket.marginBps),
       },
       {
         label: "Sample",
@@ -404,7 +404,7 @@ function ChartTooltip({
       },
       ...marginRows.map((row) => ({
         label: row.label,
-        value: formatReportBps(row.bps),
+        value: reportBps(row.bps),
         swatch: row.swatch,
         marginKey: row.key,
       })),
@@ -1280,7 +1280,7 @@ export function PurchaseOrderReportChart({
           )}, projected margin ${money(
             currency,
             activeBucket.marginMinor
-          )}, ${resolvedMarginScopeLabel} ${formatReportBps(
+          )}, ${resolvedMarginScopeLabel} ${reportBps(
             activeBucket.marginBps
           )}, sample ${formatReportCount(
             activeBucket.projectedDetail.sampleSize
@@ -1298,7 +1298,7 @@ export function PurchaseOrderReportChart({
           )}, margin ${money(
             currency,
             activeBucket.marginMinor
-          )}, ${resolvedMarginScopeLabel} ${formatReportBps(
+          )}, ${resolvedMarginScopeLabel} ${reportBps(
             activeBucket.marginBps
           )}, coverage ${formatReportBps(activeBucket.coverageBps)}.`;
   const announcement =

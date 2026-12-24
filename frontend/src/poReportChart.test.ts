@@ -229,7 +229,7 @@ describe("shared nice-scale fixture (issue #631)", () => {
 describe("chart axes formatting (issue #631)", () => {
   it("formats compact money with the currency's own exponent and affixes", () => {
     expect(compactChartMoney(IDR, 150_000_000)).toBe("Rp150M");
-    expect(compactChartMoney(IDR, -150_000_000)).toBe("Rp-150M");
+    expect(compactChartMoney(IDR, -150_000_000)).toBe("−Rp150M");
     expect(compactChartMoney(IDR, 0)).toBe("Rp0");
     expect(compactChartMoney(IDR, 9_000_000_000_000_000)).toBe("Rp9P");
     expect(compactChartMoney(USD, 5)).toBe("$0.05");
@@ -241,9 +241,9 @@ describe("chart axes formatting (issue #631)", () => {
   it("formats percent ticks as a percentage, compacting only extreme values", () => {
     expect(formatPercentTick(0)).toBe("0%");
     expect(formatPercentTick(12.5)).toBe("12.5%");
-    expect(formatPercentTick(-8.33)).toBe("-8.33%");
+    expect(formatPercentTick(-8.33)).toBe("−8.33%");
     expect(formatPercentTick(10_000)).toBe("10K%");
-    expect(formatPercentTick(-10_000)).toBe("-10K%");
+    expect(formatPercentTick(-10_000)).toBe("−10K%");
   });
 
   it("uses the bucket's own short vocabulary", () => {
@@ -972,7 +972,7 @@ describe("two-panel margin chart (issue #724)", () => {
       6
     );
     const latest = layout.labels.find((label) => label.kind === "overall");
-    expect(latest?.text).toContain("-500%");
+    expect(latest?.text).toContain("−500%");
   });
 
   it("falls back to all values when there are no complete actual periods", () => {

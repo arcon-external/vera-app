@@ -204,7 +204,7 @@ func (r *reportRenderer) drawCategoryTable() {
 			r.money(category.CostedMinor),
 			r.money(category.CapitalMinor),
 			r.signedMoney(category.MarginMinor),
-			formatPct(category.MarginBps),
+			formatSignedPct(category.MarginBps),
 		}})
 	}
 	total := r.totalRowFor(source, "Total")
@@ -288,7 +288,7 @@ func (r *reportRenderer) drawPeriodTable() {
 			r.money(period.CostedMinor),
 			r.money(period.CapitalMinor),
 			r.signedMoney(period.MarginMinor),
-			formatPct(period.MarginBps),
+			formatSignedPct(period.MarginBps),
 		}})
 	}
 	total := r.totalRow("Total")
@@ -307,6 +307,6 @@ func (r *reportRenderer) totalRowFor(source poreport.Report, label string) table
 		r.money(source.Totals.CostedMinor),
 		r.money(source.Totals.CapitalMinor),
 		r.signedMoney(source.Totals.MarginMinor),
-		formatPct(source.Totals.MarginBps),
+		formatSignedPct(source.Totals.MarginBps),
 	}}
 }

@@ -107,7 +107,7 @@ func TestBinaryPDFTextMatchesTheLayout(t *testing.T) {
 		"(FM)",
 		"Unassigned",
 		"(UNASSIGNED)",
-		"Rp-30.000.000",
+		"−Rp30.000.000",
 		"-",
 		"Definitions",
 	)

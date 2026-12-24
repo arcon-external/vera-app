@@ -5,7 +5,7 @@
 // PurchaseOrderReportMonthTable's vertical metric table instead of this table.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportBps, reportMoney } from "../poReportSigned";
 import {
   monthLabel,
   monthUnavailableLabel,
@@ -13,7 +13,6 @@ import {
   type PurchaseOrderMonthAggregateRow,
 } from "../poReportComparison";
 import {
-  formatReportBps,
   formatReportCount,
   formatReportDate,
   reportCategoryLabel,
@@ -29,7 +28,7 @@ export interface PurchaseOrderReportMonthAggregateProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function rowValues(
@@ -49,7 +48,7 @@ function rowValues(
     },
     {
       label: "Margin %",
-      value: metrics ? formatReportBps(metrics.marginBps) : "-",
+      value: metrics ? reportBps(metrics.marginBps) : "-",
     },
   ];
 }
@@ -68,7 +67,7 @@ function totalCells(
       value: money(entry, total.marginMinor),
       negative: total.marginMinor < 0,
     },
-    { label: "Margin %", value: formatReportBps(total.marginBps) },
+    { label: "Margin %", value: reportBps(total.marginBps) },
   ];
 }
 
@@ -274,7 +273,7 @@ export function PurchaseOrderReportMonthAggregate({
                       </span>
                       <span className="whitespace-nowrap">
                         Margin {money(entry, forecast.estimate.margin)} ·{" "}
-                        {formatReportBps(forecast.estimate.marginBps)}
+                        {reportBps(forecast.estimate.marginBps)}
                       </span>
                     </p>
                   </div>

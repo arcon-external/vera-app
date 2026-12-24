@@ -719,7 +719,7 @@ func TestCategoryComparisonCardsPrintExactMoneyZeroRowsAndNoGhost(t *testing.T) 
 		},
 		poreport.CategoryFab: {
 			formatSignedMoney("IDR", -2_000_000),
-			formatPct(fixtureRatio(-2_000_000, 9_000_000)),
+			formatSignedPct(fixtureRatio(-2_000_000, 9_000_000)),
 		},
 		poreport.CategoryOthers:     {"0", formatMoney("IDR", 0), "-"},
 		poreport.CategoryUnassigned: {"-"},

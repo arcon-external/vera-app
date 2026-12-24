@@ -121,7 +121,7 @@ func (r *reportRenderer) currency() string {
 }
 
 func (r *reportRenderer) money(minor int64) string {
-	return formatMoney(r.currency(), minor)
+	return formatSignedMoney(r.currency(), minor)
 }
 
 func (r *reportRenderer) signedMoney(minor int64) string {
@@ -222,7 +222,7 @@ func (r *reportRenderer) drawKPIs() {
 		{"PO AMOUNT", r.money(totals.AmountMinor), pal.emphasis},
 		{"CAPITAL", r.money(totals.CapitalMinor), pal.emphasis},
 		{"PO MARGIN", r.signedMoney(totals.MarginMinor), marginColor(pal, totals.MarginMinor)},
-		{"PO MARGIN %", formatPct(totals.MarginBps), marginColor(pal, totals.MarginMinor)},
+		{"PO MARGIN %", formatSignedPct(totals.MarginBps), marginColor(pal, totals.MarginMinor)},
 	}
 	linesByKPI := make([][]string, len(kpis))
 	maxLines := 1
@@ -261,7 +261,7 @@ func (r *reportRenderer) drawKPIs() {
 		// the gross amount would quote a percentage the server did not compute.
 		nonExtra := totals.AmountMinor - totals.ExtraExpenseMinor
 		coverage = fmt.Sprintf("Costed %s of %s (%s) of the non-extra amount",
-			r.money(totals.CostedMinor), r.money(nonExtra), formatPct(totals.CoverageBps))
+			r.money(totals.CostedMinor), r.money(nonExtra), formatSignedPct(totals.CoverageBps))
 		if totals.UncostedMinor != 0 {
 			coverage += fmt.Sprintf("  ·  Uncosted %s", r.money(totals.UncostedMinor))
 		} else {
@@ -273,14 +273,14 @@ func (r *reportRenderer) drawKPIs() {
 		// The non-extra denominator is zero: coverage is unknown, never 0% or
 		// 100% profit.
 		coverage = fmt.Sprintf("This range carries only extra expense  ·  Coverage %s  ·  Extra expense %s is pass-through: no cost and no margin",
-			formatPct(totals.CoverageBps), r.money(totals.ExtraExpenseMinor))
+			formatSignedPct(totals.CoverageBps), r.money(totals.ExtraExpenseMinor))
 	case totals.UncostedMinor != 0:
 		coverage = fmt.Sprintf("Costed %s of %s (%s)  ·  Uncosted %s",
 			r.money(totals.CostedMinor), r.money(totals.AmountMinor),
-			formatPct(totals.CoverageBps), r.money(totals.UncostedMinor))
+			formatSignedPct(totals.CoverageBps), r.money(totals.UncostedMinor))
 	case totals.AmountMinor != 0:
 		coverage = fmt.Sprintf("Costed %s of %s (%s)  ·  every amount in this range has a known source cost",
-			r.money(totals.CostedMinor), r.money(totals.AmountMinor), formatPct(totals.CoverageBps))
+			r.money(totals.CostedMinor), r.money(totals.AmountMinor), formatSignedPct(totals.CoverageBps))
 	}
 	if coverage != "" {
 		for _, line := range r.faces.wrap(coverage, 7.5, contentWidth, false) {
