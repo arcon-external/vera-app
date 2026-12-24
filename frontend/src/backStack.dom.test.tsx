@@ -8,6 +8,7 @@ import type { PurchaseOrderReviewDTO } from "./poFinalize";
 import { purchaseOrderReportFixture } from "./poReportFixtures";
 import { initialReportFilters, toReportQuery } from "./poReportPage";
 import { ToastProvider } from "./toast";
+import { markFeaturesTutorialComplete } from "./featuresTutorial";
 import { todayWIB } from "./workspaceSettings";
 
 // Ticket 02: the page-history stack for Home → workspace → settings.
@@ -487,6 +488,10 @@ function withinActionBar(label: string): HTMLButtonElement | null {
 }
 
 describe("PO back stack (ticket 02)", () => {
+  beforeEach(() => {
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "purchase-order");
+  });
+
   it("Home → workspace → settings → workspace → Home keeps a dirty editor with no prompt", async () => {
     await openStoredDraft();
 
@@ -732,6 +737,11 @@ describe("PO back stack (ticket 02)", () => {
 });
 
 describe("Quotation back stack (ticket 02)", () => {
+  beforeEach(() => {
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "quotation");
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "purchase-order");
+  });
+
   it("Home → editor → settings → editor → Home keeps a dirty editor with no prompt", async () => {
     await renderApp();
     await act(async () => {
@@ -762,6 +772,11 @@ describe("Quotation back stack (ticket 02)", () => {
 });
 
 describe("Quotation note counts as entered work (#535)", () => {
+  beforeEach(() => {
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "quotation");
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "purchase-order");
+  });
+
   it("a note-only edit marks the editor dirty and enables Save draft", async () => {
     await renderApp();
     await act(async () => {
@@ -788,6 +803,10 @@ describe("Quotation note counts as entered work (#535)", () => {
 });
 
 describe("sign-out clears the stack (ticket 02)", () => {
+  beforeEach(() => {
+    markFeaturesTutorialComplete(window.localStorage, USER.ID, "purchase-order");
+  });
+
   it("no unsaved workspace, history or scroll survives sign-out", async () => {
     await openStoredDraft();
     typeInto(input("Customer PO number"), "SIGNOUT-PO-502");
@@ -1202,37 +1221,34 @@ describe("Features Tutorial (issue #595)", () => {
   it("accepts the first quotation ghost and explains the updated line", { timeout: 40000 }, async () => {
     await walkToGhostIntro();
 
-    // The intro points at the first split ghost and explains what it shows.
-    expect(ghostCards()).toHaveLength(3);
+    // The intro points at the first unclaimed leaf card and explains what it
+    // shows: the practice order claims items 1-3 by reference, leaving item 4.
+    expect(ghostCards()).toHaveLength(1);
     const firstGhost = ghostCards()[0];
-    expect(firstGhost.textContent).toContain("Quotation item 2");
-    expect(firstGhost.textContent).toContain("Tutorial split package (MOCK)");
-    expect(firstGhost.textContent).toContain("Tutorial split part A (MOCK)");
-    expect(firstGhost.textContent).toContain("Tutorial scope A1");
-    expect(document.body.textContent).toContain("parent");
-    expect(document.body.textContent).toContain("scope");
+    expect(firstGhost.textContent).toContain("Quotation 4");
+    expect(firstGhost.textContent).toContain("Tutorial unmatched item (MOCK)");
+    expect(document.body.textContent).toContain("reference");
 
     act(() => button("Next step").click());
     await waitForTutorialStep("po-ghost-choice");
-    await waitForBeacon("Select");
+    await waitForBeacon("Click");
     expect(
-      document.querySelector('[data-tutorial="po-ghost-actions"]')
+      document.querySelector('[data-tutorial="po-ghost-accept"]')
+    ).not.toBeNull();
+    expect(
+      document.querySelector('[data-tutorial="po-ghost-reject"]')
     ).not.toBeNull();
     expect(input("Quantity for sub-item 1 of line 2").value).toBe("3");
 
-    act(() => button("Use quotation 2").click());
+    act(() => button("Add quotation item 4").click());
     await waitForTutorialStep("po-ghost-result");
 
-    // Accepting removes that ghost and puts the quotation values on the line.
-    expect(ghostCards()).toHaveLength(2);
-    expect(input("Quantity for sub-item 1 of line 2").value).toBe("2");
-    // The result step points at the line that owned the ghost.
-    expect(
-      document.querySelector(
-        '[data-tutorial="po-lines"] input[aria-label="Description for line 2"]'
-      )
-    ).not.toBeNull();
-    expect(document.body.textContent).toContain("brings its ghost back");
+    // Adding removes that ghost and puts the quotation item on the order.
+    expect(ghostCards()).toHaveLength(0);
+    expect(input("Description for line 5").value).toBe(
+      "Tutorial unmatched item (MOCK)"
+    );
+    expect(document.body.textContent).toContain("brings its quotation item back");
 
     act(() => button("Next step").click());
     await waitForTutorialStep("po-extra");
@@ -1243,25 +1259,21 @@ describe("Features Tutorial (issue #595)", () => {
     expect(mocks.saveReconciliation).not.toHaveBeenCalled();
   });
 
-  it("ignores the first quotation ghost, keeps the PO value and explains the omission", { timeout: 40000 }, async () => {
+  it("hides the first quotation ghost for the session and keeps the PO values", { timeout: 40000 }, async () => {
     await walkToGhostIntro();
     act(() => button("Next step").click());
     await waitForTutorialStep("po-ghost-choice");
-    await waitForBeacon("Select");
+    await waitForBeacon("Click");
     expect(input("Quantity for sub-item 1 of line 2").value).toBe("3");
 
-    act(() => button("Ignore quotation 2").click());
+    act(() => button("Hide quotation item 4").click());
     await waitForTutorialStep("po-ghost-result");
 
-    // Ignoring removes the ghost but leaves the entered PO values untouched.
-    expect(ghostCards()).toHaveLength(2);
+    // Hiding removes the ghost for this session only and leaves the entered
+    // PO values untouched; nothing is recorded.
+    expect(ghostCards()).toHaveLength(0);
     expect(input("Quantity for sub-item 1 of line 2").value).toBe("3");
-    expect(
-      document.querySelector(
-        '[data-tutorial="po-lines"] input[aria-label="Description for line 2"]'
-      )
-    ).not.toBeNull();
-    expect(document.body.textContent).toContain("omission is recorded");
+    expect(document.body.textContent).toContain("stays unbought");
 
     act(() => button("Next step").click());
     await waitForTutorialStep("po-extra");

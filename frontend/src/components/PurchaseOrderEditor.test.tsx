@@ -195,8 +195,9 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain('aria-label="Description for line 1"');
     expect(html).toContain('aria-label="Quantity for line 1"');
     expect(html).toContain('aria-label="Unit price for line 1"');
-    expect(html).toContain("Quotation item 1");
-    expect(html).toContain("Quotation item 2.1");
+    expect(html).toContain("Quotation 1");
+    expect(html).toContain("Quotation item 2");
+    expect(html).toContain("Quotation 2.1");
     expect(html).toContain('value="2.5"');
     expect(html).toContain('value="$1,250.50"');
     expect(html).toContain('value="1"');

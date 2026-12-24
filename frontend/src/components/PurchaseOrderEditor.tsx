@@ -33,13 +33,14 @@ import {
   calculatePurchaseOrder,
   listValidationBlockers,
   initialPurchaseOrderEditorState,
-  isLegacyPurchaseOrderLine,
   isPurchaseOrderBusinessCategory,
   isPurchaseOrderDirty,
   latestPersistedVersion,
   lineKindFor,
   newPurchaseOrderLineKey,
   parseQuantityScaled,
+  parseUnitPriceMinor,
+  purchaseOrderVarianceBadges,
   PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS,
   PURCHASE_ORDER_LINK_REQUIRED_COPY,
   purchaseOrderEditorReducer,
@@ -69,22 +70,46 @@ import {
   type PurchaseOrderDraftTaxChoice,
   type PurchaseOrderLinkTaxPrompt,
 } from "../poDraftLink";
-import { focusFirstInvalidField } from "../invalidField";
+import { focusFirstInvalidField, quantityError, unitPriceError } from "../invalidField";
 import type { POSourceAvailability } from "../poSelector";
+import {
+  applyMatches,
+  claimedRefs,
+  clearMatch,
+  ghostGroups as buildGhostGroups,
+  isLegacyLine,
+  lineFromLeaf,
+  lineRef,
+  matchLines,
+  matchPickerOptions,
+  sourceLeaves,
+  unknownRefs,
+  type MatchCandidate,
+  type SourceLeaf,
+} from "../poSourceMatch";
+import {
+  applySelection,
+  clearSelection,
+  pruneSelection,
+  type SelectionGesture,
+  type SelectionState,
+} from "../lineSelection";
 import {
   InlineQuoteField,
   InlineQuoteSelect,
   type InlineQuoteMode,
   type InlineQuoteValue,
 } from "./QuoteInlineField";
-import { QuotationGhost } from "./QuotationGhost";
 import { PurchaseOrderAggregateHeader } from "./PurchaseOrderAggregateHeader";
 import {
-  groupSourceItems,
-  linesFromSourceItem,
-  sourceItemApplied,
-  type SourceItem,
-} from "../poSourceItems";
+  PurchaseOrderGhostPanel,
+  PurchaseOrderSelectionBar,
+} from "./PurchaseOrderGhostPanel";
+import {
+  PurchaseOrderLineMatch,
+  type LineMatchOption,
+  type LineMatchState,
+} from "./PurchaseOrderLineMatch";
 import { PurchaseOrderDocumentPanel } from "./PurchaseOrderDocumentPanel";
 import { PurchaseOrderConflictPrompt } from "./PurchaseOrderConflictPrompt";
 import { emitFeaturesTutorialAdvance } from "./FeaturesTutorial";
@@ -132,11 +157,7 @@ import type {
   HeaderFieldKey,
   ReconciliationSourceValues,
 } from "../poReconciliation";
-import {
-  hasAckRecording,
-  sourceLineRef,
-  type LineField,
-} from "../poReconciliation.lines";
+import { hasAckRecording, type LineField } from "../poReconciliation.lines";
 import {
   wailsReconciliationTransport,
   type ReconciliationTransport,
@@ -169,6 +190,75 @@ export interface FinalSaveBlockerLink {
   message: string;
   onFocus: () => void;
 }
+
+interface EditorStableActions {
+  aggregateKeyOf: (item: EditorItem) => string;
+  renderAggregateHeader: (key: string) => React.ReactNode;
+  renderItemMeta: (item: EditorItem, index: number) => React.ReactNode;
+  renderSubItemMeta: (
+    item: EditorItem,
+    sub: EditorSubItem,
+    index: number,
+    subIndex: number
+  ) => React.ReactNode;
+  onItemSelect: (
+    itemKey: number,
+    index: number,
+    gesture: SelectionGesture
+  ) => void;
+  itemTone: (item: EditorItem) => "error" | "warning" | "matched" | undefined;
+  fieldError: (
+    item: EditorItem,
+    sub: EditorSubItem | null,
+    field: "description" | "quantity" | "unitPrice" | "uom"
+  ) => string | null;
+  onToggleAggregate: (key: string) => void;
+  onLineFieldFocus: (itemKey: number, field: EditorLineField, subId?: number) => void;
+  onLineFieldBlur: (itemKey: number, field: EditorLineField, subId?: number) => void;
+  onLineSelectCommit: (
+    itemKey: number,
+    field: EditorLineField,
+    value: string,
+    subId?: number
+  ) => void;
+  onAddItem: () => void;
+  onRemoveItem: (key: number) => void;
+  onChange: (
+    key: number,
+    field: keyof EditorItem,
+    value: string | string[] | boolean
+  ) => void;
+  onAddBullet: (key: number) => void;
+  onRemoveBullet: (key: number, bulletIndex: number) => void;
+  onBulletChange: (key: number, bulletIndex: number, value: string) => void;
+  onEnableSubItems: (key: number) => void;
+  onAddSubRow: (key: number) => void;
+  onRemoveSubRow: (key: number, subId: number) => void;
+  onPatchSubRow: (key: number, subId: number, patch: Partial<EditorSubItem>) => void;
+  onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
+  onAddSubBullet: (key: number, subId: number) => void;
+  onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
+  onSubBulletChange: (
+    key: number,
+    subId: number,
+    bulletIndex: number,
+    value: string
+  ) => void;
+}
+
+const noop = () => undefined;
+type AutoMatchLineSnapshot = {
+  lineKind: PurchaseOrderLineKind;
+  quotationItemNo: number | null;
+  quotationSubNo: number | null;
+  groupKey: string;
+  parentDescription: string;
+  quotedUnitPriceMinor?: number | null;
+  remainingQuantityScaled?: number | null;
+};
+const EMPTY_CURRENCY_OPTIONS: CurrencyInfo[] = [];
+const EMPTY_HEADER_ERRORS: HeaderFieldErrors = {};
+const EMPTY_BLOCKERS: FinalSaveBlockerLink[] = [];
 
 export interface PurchaseOrderEditorViewProps {
   state: PurchaseOrderEditorState;
@@ -207,22 +297,14 @@ export interface PurchaseOrderEditorViewProps {
   onCommitField?: (field: HeaderFieldKey, explicitValue?: string) => void;
   onFocusField?: (field: HeaderFieldKey) => void;
   onFocusLine?: (lineKey: string, field: LineField) => void;
-  /** U1: which line's match select is expanded (only one at a time). */
-  openMatchLineKey?: string | null;
-  onToggleMatch?: (lineKey: string) => void;
   /** U1: removal that moves focus and announces; falls back to plain dispatch. */
   onRemoveLine?: (lineKey: string) => void;
   /** U1: adding a line focuses the new description and announces it. */
   onAddLine?: () => void;
-  /** Records an ignored quotation item as an explicit omission. */
-  onIgnoreQuotationItem?: (item: SourceItem) => void;
   /**
-   * Ticket 05: line reconciliation wiring. Match choices come from the
-   * linked source; blur commits each line field; feedback keys are
-   * `clientKey:field`. Absent in harnesses without a source.
+   * Ticket 05: line reconciliation wiring: blur commits each line field;
+   * feedback keys are `clientKey:field`. Absent in harnesses without a source.
    */
-  matchOptions?: { value: string; label: string }[];
-  onMatchChange?: (lineKey: string, quotationItemNo: number | null, quotationSubNo: number | null) => void;
   onCommitLine?: (
     lineKey: string,
     field: LineField,
@@ -255,6 +337,10 @@ export interface PurchaseOrderEditorViewProps {
   headerErrors?: HeaderFieldErrors;
   /** rc3: every reason Final Save cannot proceed, listed near the action bar. */
   finalSaveBlockers?: FinalSaveBlockerLink[];
+  /** rc3: bumped after a draft link commits; the view auto-matches once. */
+  autoMatchToken?: number;
+  /** rc3: true after a Final Save attempt (line field errors become visible). */
+  validationAttempted?: boolean;
 }
 
 export interface PurchaseOrderEditorPageProps {
@@ -540,15 +626,6 @@ function withoutSourceBasis(input: PurchaseOrderUpdateInput): Record<string, unk
   return rest;
 }
 
-function matchLabel(line: PurchaseOrderLine): string {
-  if (isLegacyPurchaseOrderLine(line)) {
-    return "Legacy line — no quotation match";
-  }
-  if (line.quotationItemNo === null) return "Extra line (no quotation match)";
-  if (line.quotationSubNo === null) return `Quotation item ${line.quotationItemNo}`;
-  return `Quotation item ${line.quotationItemNo}.${line.quotationSubNo}`;
-}
-
 export interface FinalSaveBlockerItem {
   key: string;
   label: string;
@@ -612,6 +689,19 @@ export function finalSaveBlockersFor(
       target: "field",
     });
   }
+  // rc3 C8: a line's description is required alongside its quantity and price.
+  // Listed before the numeric validation blockers so the focus helper reaches
+  // the description input first, matching document order.
+  state.lines.forEach((line, index) => {
+    if (line.description.trim() !== "") return;
+    blockers.push({
+      key: `line:${index + 1}:description`,
+      label: `Line ${index + 1} description`,
+      message: `Line ${index + 1}: Enter a description.`,
+      fieldLabel: `Description for line ${index + 1}`,
+      target: "field",
+    });
+  });
   for (const entry of validationBlockers) {
     blockers.push({
       key: entry.key,
@@ -773,7 +863,7 @@ export function PurchaseOrderEditorView({
   state,
   dispatch,
   currency,
-  currencyOptions = [],
+  currencyOptions = EMPTY_CURRENCY_OPTIONS,
   uomOptions,
   incotermOptions,
   quoteSource = null,
@@ -792,13 +882,8 @@ export function PurchaseOrderEditorView({
   onCommitField,
   onFocusField,
   onFocusLine,
-  openMatchLineKey,
-  onToggleMatch,
   onRemoveLine,
   onAddLine,
-  onIgnoreQuotationItem,
-  matchOptions,
-  onMatchChange,
   onCommitLine,
   gateUnresolvedCount = 0,
   gateBlockedMessage = null,
@@ -807,10 +892,12 @@ export function PurchaseOrderEditorView({
   sourcePanelInRail = false,
   tutorialReveal = null,
   tutorial = false,
-  headerErrors = {},
-  finalSaveBlockers = [],
+  headerErrors = EMPTY_HEADER_ERRORS,
+  finalSaveBlockers = EMPTY_BLOCKERS,
+  autoMatchToken = 0,
+  validationAttempted = false,
 }: PurchaseOrderEditorViewProps) {
-  const dirty = isPurchaseOrderDirty(state);
+  const dirty = useMemo(() => isPurchaseOrderDirty(state), [state]);
   const correcting = mode === "correction";
   const quoteBarForcedOpen =
     tutorialReveal === QUOTE_BAR_REVEAL ||
@@ -823,7 +910,10 @@ export function PurchaseOrderEditorView({
     currencyOptions.find((option) => option.code === state.currency) ?? currency;
   // The panel and the save guard read the same pure calculation, so the number
   // on screen is the number the payload will carry.
-  const calculation = calculatePurchaseOrder(state, activeCurrency);
+  const calculation = useMemo(
+    () => calculatePurchaseOrder(state, activeCurrency),
+    [state, activeCurrency]
+  );
 
   // #573: the flat rows are grouped for the quotation line-item component.
   // Every edit maps back onto the rows that own the value; the parent row of a
@@ -835,43 +925,175 @@ export function PurchaseOrderEditorView({
     () => editorItemsFromGroups(groups, activeCurrency),
     [groups, activeCurrency]
   );
+  const groupByKey = useMemo(
+    () => new Map(groups.map((group) => [group.key, group] as const)),
+    [groups]
+  );
   const [inlineUsedFields, setInlineUsedFields] = useState<Set<string>>(new Set());
   const [inlineOriginalFields, setInlineOriginalFields] = useState<Set<string>>(new Set());
   const inlineOriginalValues = useRef<Record<string, string>>({});
-  const [ghostRejected, setGhostRejected] = useState<Set<number>>(new Set());
 
-  const sourceItems = useMemo(
-    () => groupSourceItems(quoteLines ?? [], availability),
+  // rc3 C4/C6: reference-based ghosts. A leaf is claimed by its reference
+  // alone (never by price or quantity); hidden refs last this session only.
+  const leaves = useMemo(
+    () => sourceLeaves(quoteLines ?? [], availability),
     [quoteLines, availability]
   );
-  const ghostAttachments = useMemo(() => {
-    const attached: { item: SourceItem; groupKey: string; lineKey: number }[] = [];
-    const referenced = new Set<number>();
-    const ghosted = new Set<number>();
-    for (const group of groups) {
-      const itemNo =
-        group.groupKey.startsWith("q:")
-          ? Number(group.groupKey.slice(2))
-          : group.lines[0]?.quotationItemNo ?? null;
-      if (itemNo === null) continue;
-      referenced.add(itemNo);
-      if (ghosted.has(itemNo)) continue;
-      const item = sourceItems.find((entry) => entry.itemNo === itemNo);
-      if (item === undefined) continue;
-      if (ghostRejected.has(itemNo)) continue;
-      if (sourceItemApplied(item, state.lines, activeCurrency)) continue;
-      ghosted.add(itemNo);
-      attached.push({ item, groupKey: group.groupKey, lineKey: group.lines[0].key });
+  const [hiddenRefs, setHiddenRefs] = useState<Set<string>>(() => new Set());
+  const ghostGroups = useMemo(
+    () => buildGhostGroups(leaves, state.lines, hiddenRefs),
+    [leaves, state.lines, hiddenRefs]
+  );
+  const ghostLeafRefs = useMemo(
+    () => ghostGroups.flatMap((group) => group.leaves.map((leaf) => leaf.ref)),
+    [ghostGroups]
+  );
+  const ghostCount = ghostLeafRefs.length;
+
+  const claims = useMemo(() => claimedRefs(state.lines), [state.lines]);
+  const unknownByLineKey = useMemo(
+    () =>
+      quoteLines === null
+        ? new Map<number, string>()
+        : unknownRefs(state.lines, leaves),
+    [state.lines, leaves, quoteLines]
+  );
+  const lineNumberByKey = useMemo(() => {
+    const map = new Map<number, number>();
+    state.lines.forEach((line, index) => map.set(line.key, index + 1));
+    return map;
+  }, [state.lines]);
+  const hiddenLeafCount = useMemo(() => {
+    if (hiddenRefs.size === 0) return 0;
+    const leafByRef = new Map(leaves.map((leaf) => [leaf.ref, leaf] as const));
+    let count = 0;
+    for (const ref of hiddenRefs) {
+      const leaf = leafByRef.get(ref);
+      if (leaf === undefined) continue;
+      if (claims.claimed.has(ref)) continue;
+      if (
+        leaf.remainingQuantityScaled !== null &&
+        leaf.remainingQuantityScaled <= 0
+      ) {
+        continue;
+      }
+      count += 1;
     }
-    const unmatched = sourceItems.filter(
-      (item) =>
-        !referenced.has(item.itemNo) &&
-        !ghosted.has(item.itemNo) &&
-        !ghostRejected.has(item.itemNo)
+    return count;
+  }, [hiddenRefs, leaves, claims.claimed]);
+  const hasLinkedQuotation =
+    state.sourceState === "live" && quoteLines !== null;
+  const pickerRefsSignature = state.lines
+    .map((line) => `${line.key}:${lineRef(line) ?? ""}`)
+    .join("|");
+  const pickerOptionsCacheRef = useRef<{
+    leaves: SourceLeaf[];
+    signature: string;
+    map: Map<number, LineMatchOption[]>;
+  } | null>(null);
+  const pickerOptionsByLineKey = useMemo(() => {
+    if (!hasLinkedQuotation || quoteLines === null) {
+      pickerOptionsCacheRef.current = null;
+      return null;
+    }
+    const cached = pickerOptionsCacheRef.current;
+    if (
+      cached !== null &&
+      cached.leaves === leaves &&
+      cached.signature === pickerRefsSignature
+    ) {
+      return cached.map;
+    }
+    const byLine = new Map<number, LineMatchOption[]>();
+    for (const line of state.lines) {
+      const next = matchPickerOptions(leaves, state.lines, line.key);
+      const previous = cached?.map.get(line.key);
+      if (
+        cached !== null &&
+        cached.leaves === leaves &&
+        previous !== undefined &&
+        previous.length === next.length
+      ) {
+        // Update the existing option objects in place so rows that are not
+        // re-rendered still see current claimed-by line numbers when their
+        // picker opens (LineMatch reads the same array reference).
+        for (let index = 0; index < next.length; index++) {
+          Object.assign(previous[index], next[index]);
+        }
+        byLine.set(line.key, previous);
+      } else {
+        byLine.set(line.key, next);
+      }
+    }
+    pickerOptionsCacheRef.current = {
+      leaves,
+      signature: pickerRefsSignature,
+      map: byLine,
+    };
+    return byLine;
+  }, [hasLinkedQuotation, quoteLines, leaves, state.lines, pickerRefsSignature]);
+
+  // rc3 C5: suggestions/ambiguous results per clientKey; auto-matched lines
+  // remember they can still be undone back to a manual extra.
+  const [matchHints, setMatchHints] = useState<
+    Record<string, { suggestion?: MatchCandidate | null; ambiguous?: MatchCandidate[] | null }>
+  >({});
+  const [autoMatchedKeys, setAutoMatchedKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [autoMatchNotice, setAutoMatchNotice] = useState<{
+    count: number;
+    snapshots: ReadonlyMap<string, AutoMatchLineSnapshot>;
+  } | null>(null);
+  const autoMatchHandledRef = useRef(autoMatchToken);
+  useEffect(() => {
+    if (autoMatchToken === autoMatchHandledRef.current) return;
+    autoMatchHandledRef.current = autoMatchToken;
+    if (state.sourceState !== "live" || quoteLines === null) return;
+    const matchLeaves = sourceLeaves(quoteLines, availability);
+    const result = matchLines(state.lines, matchLeaves);
+    if (result.suggestions.size > 0 || result.ambiguous.size > 0) {
+      setMatchHints((current) => {
+        const next = { ...current };
+        for (const [clientKey, candidate] of result.suggestions) {
+          next[clientKey] = { suggestion: candidate, ambiguous: null };
+        }
+        for (const [clientKey, candidates] of result.ambiguous) {
+          next[clientKey] = { suggestion: null, ambiguous: candidates };
+        }
+        return next;
+      });
+    }
+    if (result.assignments.size === 0) return;
+    const snapshots = new Map<string, AutoMatchLineSnapshot>();
+    for (const line of state.lines) {
+      if (!result.assignments.has(line.clientKey)) continue;
+      snapshots.set(line.clientKey, {
+        lineKind: line.lineKind,
+        quotationItemNo: line.quotationItemNo,
+        quotationSubNo: line.quotationSubNo,
+        groupKey: line.groupKey,
+        parentDescription: line.parentDescription,
+        quotedUnitPriceMinor: line.quotedUnitPriceMinor,
+        remainingQuantityScaled: line.remainingQuantityScaled,
+      });
+    }
+    const matchedLines = applyMatches(
+      state.lines,
+      matchLeaves,
+      result.assignments,
+      "auto"
     );
-    return { attached, unmatched };
-  }, [groups, sourceItems, state.lines, activeCurrency, ghostRejected]);
-  const ghostCount = ghostAttachments.attached.length + ghostAttachments.unmatched.length;
+    dispatch({ type: "linesReplaced", lines: matchedLines });
+    setAutoMatchNotice({ count: result.assignments.size, snapshots });
+  }, [autoMatchToken, state.lines, state.sourceState, quoteLines, availability, dispatch]);
+
+  // rc3 C8.1: field errors appear after that field was blurred once or after
+  // a Final Save attempt.
+  const [blurredFields, setBlurredFields] = useState<Set<string>>(() => new Set());
+  const [collapsedAggregateKeys, setCollapsedAggregateKeys] = useState<Set<string>>(
+    () => new Set()
+  );
 
   // rc3 C2/D4: the comparison panel beside the editor lists advisory
   // differences for reports; it never gates Final Save and carries no
@@ -904,15 +1126,85 @@ export function PurchaseOrderEditorView({
     activeCurrency,
   ]);
 
-  // #654: aggregate mode is a deliberate second presentation layer, never the
-  // default. Selection is UI state only; the rows and their allocations are
-  // untouched until Group is pressed.
-  const [aggregateMode, setAggregateMode] = useState(false);
-  const [selectedLineKeys, setSelectedLineKeys] = useState<Set<number>>(new Set());
-  const [selectedGhostItemNos, setSelectedGhostItemNos] = useState<Set<number>>(
-    new Set()
+  // rc3 C7: one selection state for display groups and ghost leaves. The
+  // order is display items first, then ghost refs in panel order.
+  const [selection, setSelection] = useState<SelectionState>(() =>
+    clearSelection()
   );
   const [focusAggregateKey, setFocusAggregateKey] = useState<number | null>(null);
+
+  const selectionOrder = useMemo(
+    () => [
+      ...editorItems.map((item) => `item:${item.key}`),
+      ...ghostLeafRefs.map((ref) => `ghost:${ref}`),
+    ],
+    [editorItems, ghostLeafRefs]
+  );
+  const ghostSelectionSignature = ghostLeafRefs
+    .map((ref) => (selection.selected.has(`ghost:${ref}`) ? "1" : "0"))
+    .join("");
+  const selectedGhostRefsOrdered = useMemo(
+    () =>
+      ghostLeafRefs.filter((ref) => selection.selected.has(`ghost:${ref}`)),
+    // Only the ghost part of the selection matters here; a line selection
+    // gesture must not re-render the ghost panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ghostLeafRefs, ghostSelectionSignature]
+  );
+  const selectedItemKeySet = useMemo(
+    () =>
+      new Set(
+        editorItems
+          .filter((item) => selection.selected.has(`item:${item.key}`))
+          .map((item) => item.key)
+      ),
+    [editorItems, selection.selected]
+  );
+  const selectedGhostRefSet = useMemo(
+    () => new Set(selectedGhostRefsOrdered),
+    [selectedGhostRefsOrdered]
+  );
+  const selectedCount = selectedItemKeySet.size + selectedGhostRefSet.size;
+  const selectedMatchedCount = useMemo(() => {
+    let matched = 0;
+    for (const key of selectedItemKeySet) {
+      const group = groupByKey.get(key);
+      if (group !== undefined && group.lines.some((line) => lineRef(line) !== null)) {
+        matched += 1;
+      }
+    }
+    return matched;
+  }, [selectedItemKeySet, groupByKey]);
+
+  useEffect(() => {
+    setSelection((current) => pruneSelection(current, selectionOrder));
+  }, [selectionOrder]);
+
+  useEffect(() => {
+    if (selection.selected.size === 0) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === "TEXTAREA") return;
+        if (tag === "INPUT") {
+          const type = (target as HTMLInputElement).type;
+          if (
+            !["checkbox", "radio", "button", "submit", "reset", "file", "range", "color"].includes(
+              type
+            )
+          ) {
+            return;
+          }
+        }
+        if (target.isContentEditable) return;
+      }
+      setSelection(clearSelection());
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [selection.selected.size]);
 
   const aggregateGroupByKey = useMemo(
     () => new Map(state.aggregateGroups.map((group) => [group.key, group] as const)),
@@ -920,7 +1212,7 @@ export function PurchaseOrderEditorView({
   );
 
   const aggregateKeyForItem = (item: EditorItem): string => {
-    const group = groupForItem(item.key);
+    const group = groupByKey.get(item.key);
     const key = group?.lines[0] !== undefined ? aggregateKeyOf(group.lines[0]) : null;
     return key === null ? "" : String(key);
   };
@@ -936,28 +1228,11 @@ export function PurchaseOrderEditorView({
     input.select();
   }, [focusAggregateKey, state.aggregateGroups.length]);
 
-  const changeAggregateMode = (on: boolean) => {
-    setAggregateMode(on);
-    if (!on) {
-      setSelectedLineKeys(new Set());
-      setSelectedGhostItemNos(new Set());
-    }
-  };
-
-  const toggleLineSelection = (lineKey: number) => {
-    setSelectedLineKeys((current) => {
+  const toggleCollapsedAggregate = (key: string) => {
+    setCollapsedAggregateKeys((current) => {
       const next = new Set(current);
-      if (next.has(lineKey)) next.delete(lineKey);
-      else next.add(lineKey);
-      return next;
-    });
-  };
-
-  const toggleGhostSelection = (itemNo: number) => {
-    setSelectedGhostItemNos((current) => {
-      const next = new Set(current);
-      if (next.has(itemNo)) next.delete(itemNo);
-      else next.add(itemNo);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -967,33 +1242,48 @@ export function PurchaseOrderEditorView({
       ? "Lot"
       : uomOptions[0]?.value ?? "";
 
-  const selectedCount = selectedLineKeys.size + selectedGhostItemNos.size;
+  const handleItemSelect = (
+    itemKey: number,
+    _index: number,
+    gesture: SelectionGesture
+  ) => {
+    setSelection((current) =>
+      applySelection(current, `item:${itemKey}`, selectionOrder, gesture)
+    );
+  };
+
+  const handleGhostSelect = (ref: string, gesture: SelectionGesture) => {
+    setSelection((current) =>
+      applySelection(current, `ghost:${ref}`, selectionOrder, gesture)
+    );
+  };
+
+  const clearSelected = () => setSelection(clearSelection());
 
   /**
    * Materializes the selected ghosts, moves every selected display group into
    * one new aggregate at the earliest selected position, then drops any header
-   * left childless by the move. Grouping one item is valid; grouping nothing is
-   * refused before this is called.
+   * left childless by the move.
    */
   const groupSelection = () => {
     if (selectedCount === 0) return;
+    const leafByRef = new Map(leaves.map((leaf) => [leaf.ref, leaf] as const));
     let startKey = Math.max(
       state.nextKey,
       ...state.lines.map((line) => line.key + 1),
       1
     );
     const fresh: PurchaseOrderLine[] = [];
-    for (const itemNo of selectedGhostItemNos) {
-      const item = sourceItems.find((entry) => entry.itemNo === itemNo);
-      if (item === undefined) continue;
-      const rows = linesFromSourceItem(item, activeCurrency, startKey);
-      startKey += rows.length;
-      fresh.push(...rows);
+    for (const ref of selectedGhostRefsOrdered) {
+      const leaf = leafByRef.get(ref);
+      if (leaf === undefined) continue;
+      fresh.push(lineFromLeaf(leaf, activeCurrency, startKey));
+      startKey += 1;
     }
     const key = state.nextAggregateKey;
     const lines = groupIntoAggregate(
       state.lines,
-      [...selectedLineKeys],
+      [...selectedItemKeySet],
       fresh,
       key
     );
@@ -1012,9 +1302,36 @@ export function PurchaseOrderEditorView({
         .map((line) => line.key),
     });
     dispatch({ type: "aggregatePruned" });
-    setSelectedLineKeys(new Set());
-    setSelectedGhostItemNos(new Set());
+    setSelection(clearSelection());
     setFocusAggregateKey(key);
+  };
+
+  const deleteSelection = () => {
+    if (selectedCount === 0) return;
+    let lines = [...state.lines];
+    const removedKeys = new Set<number>();
+    for (const itemKey of selectedItemKeySet) {
+      const group = groupByKey.get(itemKey);
+      if (group === undefined) continue;
+      if (group.groupKey === "") {
+        removedKeys.add(group.lines[0].key);
+      } else {
+        for (const line of group.lines) removedKeys.add(line.key);
+      }
+    }
+    if (removedKeys.size > 0) {
+      lines = lines.filter((line) => !removedKeys.has(line.key));
+      dispatch({ type: "linesReplaced", lines });
+      dispatch({ type: "aggregatePruned" });
+    }
+    if (selectedGhostRefSet.size > 0) {
+      setHiddenRefs((current) => {
+        const next = new Set(current);
+        for (const ref of selectedGhostRefSet) next.add(ref);
+        return next;
+      });
+    }
+    setSelection(clearSelection());
   };
 
   const aggregateHeaderFor = (key: string) => {
@@ -1028,6 +1345,7 @@ export function PurchaseOrderEditorView({
       total === null || quantity === null
         ? null
         : aggregateDisplayUnitPriceMinor(total, quantity);
+    const collapsed = collapsedAggregateKeys.has(key);
     return (
       <PurchaseOrderAggregateHeader
         group={group}
@@ -1045,6 +1363,8 @@ export function PurchaseOrderEditorView({
         onUngroup={() =>
           dispatch({ type: "aggregateUngrouped", key: numeric })
         }
+        collapsed={collapsed}
+        onToggleCollapsed={() => toggleCollapsedAggregate(key)}
       />
     );
   };
@@ -1062,127 +1382,462 @@ export function PurchaseOrderEditorView({
         )
     );
 
-  const applyGhost = (
-    item: SourceItem,
-    target?: { groupKey?: string; lineKey?: number }
-  ) => {
-    const startKey = Math.max(
+  const addGhostRefs = (refs: string[]) => {
+    if (refs.length === 0) return;
+    const leafByRef = new Map(leaves.map((leaf) => [leaf.ref, leaf] as const));
+    const claimed = new Set(
+      state.lines.map((line) => lineRef(line)).filter((ref): ref is string => ref !== null)
+    );
+    const lines = [...state.lines];
+    let nextKey = Math.max(
       state.nextKey,
       ...state.lines.map((line) => line.key + 1),
       1
     );
-    // #654: replacing a display group that sits inside an aggregate must keep
-    // its membership; the fresh rows inherit the target group's aggregate key.
-    const targetLine =
-      target?.groupKey !== undefined && target.groupKey !== ""
-        ? state.lines.find((line) => line.groupKey === target.groupKey)
-        : target?.lineKey !== undefined
-          ? state.lines.find((line) => line.key === target.lineKey)
-          : undefined;
-    const fresh = linesFromSourceItem(
-      item,
-      activeCurrency,
-      startKey,
-      targetLine !== undefined ? aggregateKeyOf(targetLine) : null
-    );
-    let next: PurchaseOrderLine[] = [];
-    let replaced = false;
-    for (const line of state.lines) {
-      if (target?.groupKey !== undefined && target.groupKey !== "" && line.groupKey === target.groupKey) {
-        if (!replaced) {
-          next.push(...fresh);
-          replaced = true;
+    const added: string[] = [];
+    for (const ref of refs) {
+      if (claimed.has(ref) || added.includes(ref)) continue;
+      const leaf = leafByRef.get(ref);
+      if (leaf === undefined) continue;
+      let insertAt = lines.length;
+      let aggregateKey: number | null = null;
+      if (leaf.groupKey !== "") {
+        let lastSibling = -1;
+        for (let index = 0; index < lines.length; index++) {
+          if (lines[index].groupKey === leaf.groupKey) lastSibling = index;
         }
-        continue;
+        if (lastSibling !== -1) {
+          insertAt = lastSibling + 1;
+          aggregateKey = aggregateKeyOf(lines[lastSibling]);
+        }
       }
-      if (target?.lineKey !== undefined && line.key === target.lineKey) {
-        next.push(...fresh);
-        replaced = true;
-        continue;
-      }
-      next.push(line);
-    }
-    if (!replaced) next = [...state.lines, ...fresh];
-    setSelectedGhostItemNos((current) => {
-      if (!current.has(item.itemNo)) return current;
-      const nextSelected = new Set(current);
-      nextSelected.delete(item.itemNo);
-      return nextSelected;
-    });
-    dispatch({ type: "linesReplaced", lines: next });
-  };
-
-  const rejectGhost = (item: SourceItem) => {
-    setSelectedGhostItemNos((current) => {
-      if (!current.has(item.itemNo)) return current;
-      const nextSelected = new Set(current);
-      nextSelected.delete(item.itemNo);
-      return nextSelected;
-    });
-    setGhostRejected((current) => new Set(current).add(item.itemNo));
-    onIgnoreQuotationItem?.(item);
-  };
-
-  const acceptAllGhosts = () => {
-    let next = [...state.lines];
-    let startKey = Math.max(state.nextKey, ...state.lines.map((line) => line.key + 1), 1);
-    const apply = (item: SourceItem, target?: { groupKey?: string; lineKey?: number }) => {
-      // #654: a replacement keeps the target display group's aggregate key,
-      // exactly as the single-ghost path does.
-      const targetLine =
-        target?.groupKey !== undefined && target.groupKey !== ""
-          ? next.find((line) => line.groupKey === target.groupKey)
-          : target?.lineKey !== undefined
-            ? next.find((line) => line.key === target.lineKey)
-            : undefined;
-      const fresh = linesFromSourceItem(
-        item,
-        activeCurrency,
-        startKey,
-        targetLine !== undefined ? aggregateKeyOf(targetLine) : null
+      lines.splice(
+        insertAt,
+        0,
+        lineFromLeaf(leaf, activeCurrency, nextKey++, aggregateKey)
       );
-      startKey += fresh.length;
-      let replaced = false;
-      const built: PurchaseOrderLine[] = [];
-      for (const line of next) {
-        if (target?.groupKey !== undefined && target.groupKey !== "" && line.groupKey === target.groupKey) {
-          if (!replaced) {
-            built.push(...fresh);
-            replaced = true;
-          }
-          continue;
-        }
-        if (target?.lineKey !== undefined && line.key === target.lineKey) {
-          built.push(...fresh);
-          replaced = true;
-          continue;
-        }
-        built.push(line);
-      }
-      next = replaced ? built : [...next, ...fresh];
-    };
-    for (const attachment of ghostAttachments.attached) {
-      apply(attachment.item, { groupKey: attachment.groupKey, lineKey: attachment.lineKey });
+      claimed.add(ref);
+      added.push(ref);
     }
-    for (const item of ghostAttachments.unmatched) apply(item);
-    setSelectedGhostItemNos(new Set());
-    dispatch({ type: "linesReplaced", lines: next });
-  };
-
-  const rejectAllGhosts = () => {
-    setSelectedGhostItemNos(new Set());
-    setGhostRejected((current) => {
+    if (added.length === 0) return;
+    setHiddenRefs((current) => {
+      if (!added.some((ref) => current.has(ref))) return current;
       const next = new Set(current);
-      for (const attachment of ghostAttachments.attached) next.add(attachment.item.itemNo);
-      for (const item of ghostAttachments.unmatched) next.add(item.itemNo);
+      for (const ref of added) next.delete(ref);
       return next;
     });
-    for (const attachment of ghostAttachments.attached) {
-      onIgnoreQuotationItem?.(attachment.item);
+    dispatch({ type: "linesReplaced", lines });
+  };
+
+  const hideGhostRefs = (refs: string[]) => {
+    if (refs.length === 0) return;
+    setHiddenRefs((current) => {
+      const next = new Set(current);
+      for (const ref of refs) next.add(ref);
+      return next;
+    });
+  };
+
+  const varianceTextsFor = (line: PurchaseOrderLine): string[] =>
+    purchaseOrderVarianceBadges(
+      {
+        quantityScaled: parseQuantityScaled(line.quantity) ?? 0,
+        unitPriceMinor: parseUnitPriceMinor(activeCurrency, line.unitPrice),
+        quotedUnitPriceMinor: line.quotedUnitPriceMinor,
+        remainingQuantityScaled: line.remainingQuantityScaled,
+      },
+      activeCurrency
+    ).map((badge) => badge.label);
+
+  const intrinsicLineFieldError = (
+    line: PurchaseOrderLine,
+    field: EditorLineField
+  ): string | null => {
+    if (field === "description") {
+      return line.description.trim() === "" ? "Enter a description." : null;
     }
-    for (const item of ghostAttachments.unmatched) {
-      onIgnoreQuotationItem?.(item);
+    if (field === "quantity") return quantityError(line.quantity);
+    if (field === "unitPrice") {
+      return unitPriceError(
+        parseUnitPriceMinor(activeCurrency, line.unitPrice),
+        line.unitPrice
+      );
     }
+    return null;
+  };
+
+  const lineFieldError = (
+    line: PurchaseOrderLine,
+    field: EditorLineField
+  ): string | null => {
+    if (!validationAttempted && !blurredFields.has(`${line.key}:${field}`)) {
+      return null;
+    }
+    return intrinsicLineFieldError(line, field);
+  };
+
+  const fieldErrorFor = (
+    item: EditorItem,
+    sub: EditorSubItem | null,
+    field: "description" | "quantity" | "unitPrice" | "uom"
+  ): string | null => {
+    if (sub === null) {
+      const group = groupByKey.get(item.key);
+      if (group === undefined || group.groupKey !== "") return null;
+      const line = group.lines[0];
+      return line === undefined ? null : lineFieldError(line, field);
+    }
+    const line = state.lines.find((entry) => entry.key === sub.id);
+    return line === undefined ? null : lineFieldError(line, field);
+  };
+
+  const itemToneFor = (item: EditorItem): "error" | "warning" | "matched" | undefined => {
+    const group = groupByKey.get(item.key);
+    if (group === undefined || group.lines.length === 0) return undefined;
+    const rowError = group.lines.some((line) => {
+      if (isLegacyLine(line)) return false;
+      const ref = lineRef(line);
+      if (ref === null) return false;
+      if (unknownByLineKey.has(line.key)) return true;
+      const duplicates = claims.duplicates.get(ref);
+      if (duplicates !== undefined && duplicates.length > 1) return true;
+      return (
+        lineFieldError(line, "description") !== null ||
+        lineFieldError(line, "quantity") !== null ||
+        lineFieldError(line, "unitPrice") !== null
+      );
+    });
+    if (rowError) return "error";
+    const warning = group.lines.some(
+      (line) =>
+        isLegacyLine(line) ||
+        lineRef(line) === null ||
+        varianceTextsFor(line).length > 0
+    );
+    if (warning) return "warning";
+    if (
+      group.lines.every(
+        (line) =>
+          lineRef(line) !== null &&
+          !isLegacyLine(line) &&
+          varianceTextsFor(line).length === 0
+      )
+    ) {
+      return "matched";
+    }
+    return undefined;
+  };
+
+  const lineMatchStateFor = (line: PurchaseOrderLine): LineMatchState => {
+    if (isLegacyLine(line)) return { kind: "legacy" };
+    const ref = lineRef(line);
+    if (ref === null) return { kind: "extra" };
+    const unknown = unknownByLineKey.get(line.key);
+    if (unknown !== undefined) return { kind: "unknown", ref: unknown };
+    const duplicates = claims.duplicates.get(ref);
+    if (duplicates !== undefined && duplicates.length > 1) {
+      return {
+        kind: "duplicate",
+        ref,
+        otherLines: duplicates
+          .filter((key) => key !== line.key)
+          .map((key) => lineNumberByKey.get(key) ?? key),
+      };
+    }
+    return {
+      kind: "matched",
+      ref,
+      origin: line.matchOrigin === "auto" ? "auto" : "manual",
+    };
+  };
+
+  const rowItemCacheRef = useRef<{
+    currency: CurrencyInfo;
+    leaves: SourceLeaf[];
+    validationAttempted: boolean;
+    entries: Map<
+      number,
+      {
+        item: EditorItem;
+        parentDescription: string;
+        groupKey: string;
+        lines: PurchaseOrderLine[];
+        blurSig: string;
+        hintRefs: unknown[];
+        autoFlags: boolean[];
+        matchSig: string;
+        tone: string;
+      }
+    >;
+  } | null>(null);
+  const cachedEditorItems = useMemo(() => {
+    const previous = rowItemCacheRef.current;
+    const reusableGlobal =
+      previous !== null &&
+      previous.currency === activeCurrency &&
+      previous.leaves === leaves &&
+      previous.validationAttempted === validationAttempted;
+    const entries = new Map<
+      number,
+      {
+        item: EditorItem;
+        parentDescription: string;
+        groupKey: string;
+        lines: PurchaseOrderLine[];
+        blurSig: string;
+        hintRefs: unknown[];
+        autoFlags: boolean[];
+        matchSig: string;
+        tone: string;
+      }
+    >();
+    const items = editorItems.map((item, index) => {
+      const group = groups[index];
+      if (group === undefined) return item;
+      const blurSig = group.lines
+        .map(
+          (line) =>
+            `${line.key}:${blurredFields.has(`${line.key}:description`) ? 1 : 0}${
+              blurredFields.has(`${line.key}:quantity`) ? 1 : 0
+            }${blurredFields.has(`${line.key}:unitPrice`) ? 1 : 0}`
+        )
+        .join(",");
+      const hintRefs = group.lines.map(
+        (line) => matchHints[line.clientKey] as unknown
+      );
+      const autoFlags = group.lines.map((line) =>
+        autoMatchedKeys.has(line.clientKey)
+      );
+      const matchSig = group.lines
+        .map((line) => {
+          const state = lineMatchStateFor(line);
+          switch (state.kind) {
+            case "matched":
+              return `m:${state.ref}:${state.origin}`;
+            case "unknown":
+              return `u:${state.ref}`;
+            case "duplicate":
+              return `d:${state.ref}:${state.otherLines.join(",")}`;
+            case "extra":
+              return "e";
+            case "legacy":
+              return "l";
+          }
+        })
+        .join("|");
+      const tone = itemToneFor(item) ?? "";
+      const before = previous?.entries.get(group.key);
+      const canReuse =
+        reusableGlobal &&
+        before !== undefined &&
+        before.parentDescription === group.parentDescription &&
+        before.groupKey === group.groupKey &&
+        before.lines.length === group.lines.length &&
+        before.lines.every(
+          (line, lineIndex) => line === group.lines[lineIndex]
+        ) &&
+        before.blurSig === blurSig &&
+        before.matchSig === matchSig &&
+        before.tone === tone &&
+        before.hintRefs.length === hintRefs.length &&
+        before.hintRefs.every(
+          (hint, hintIndex) => hint === hintRefs[hintIndex]
+        ) &&
+        before.autoFlags.length === autoFlags.length &&
+        before.autoFlags.every(
+          (flag, flagIndex) => flag === autoFlags[flagIndex]
+        );
+      const chosen =
+        canReuse && before !== undefined ? before.item : { ...item };
+      entries.set(group.key, {
+        item: chosen,
+        parentDescription: group.parentDescription,
+        groupKey: group.groupKey,
+        lines: group.lines,
+        blurSig,
+        hintRefs,
+        autoFlags,
+        matchSig,
+        tone,
+      });
+      return chosen;
+    });
+    rowItemCacheRef.current = {
+      currency: activeCurrency,
+      leaves,
+      validationAttempted,
+      entries,
+    };
+    return items;
+  }, [
+    editorItems,
+    groups,
+    activeCurrency,
+    leaves,
+    validationAttempted,
+    blurredFields,
+    matchHints,
+    autoMatchedKeys,
+  ]);
+
+  const clearMatchHint = (clientKey: string) => {
+    setMatchHints((current) => {
+      if (!(clientKey in current)) return current;
+      const next = { ...current };
+      delete next[clientKey];
+      return next;
+    });
+  };
+
+  const clearAutoMatchedKey = (clientKey: string) => {
+    setAutoMatchedKeys((current) => {
+      if (!current.has(clientKey)) return current;
+      const next = new Set(current);
+      next.delete(clientKey);
+      return next;
+    });
+  };
+
+  const chooseLineMatch = (line: PurchaseOrderLine, ref: string | null) => {
+    clearMatchHint(line.clientKey);
+    clearAutoMatchedKey(line.clientKey);
+    if (ref === null) {
+      dispatch({
+        type: "linesReplaced",
+        lines: state.lines.map((entry) =>
+          entry.clientKey === line.clientKey ? clearMatch(entry) : entry
+        ),
+      });
+      return;
+    }
+    dispatch({
+      type: "linesReplaced",
+      lines: applyMatches(
+        state.lines,
+        leaves,
+        new Map([[line.clientKey, ref]]),
+        "manual"
+      ),
+    });
+  };
+
+  const acceptLineSuggestion = (
+    line: PurchaseOrderLine,
+    candidate: MatchCandidate
+  ) => {
+    clearMatchHint(line.clientKey);
+    clearAutoMatchedKey(line.clientKey);
+    dispatch({
+      type: "linesReplaced",
+      lines: applyMatches(
+        state.lines,
+        leaves,
+        new Map([[line.clientKey, candidate.ref]]),
+        "manual"
+      ),
+    });
+  };
+
+  const dismissLineSuggestion = (line: PurchaseOrderLine) => {
+    clearMatchHint(line.clientKey);
+    clearAutoMatchedKey(line.clientKey);
+    dispatch({
+      type: "lineChanged",
+      key: line.key,
+      patch: { matchOrigin: "manual" },
+    });
+  };
+
+  const undoAutoLineMatch = (line: PurchaseOrderLine) => {
+    clearMatchHint(line.clientKey);
+    clearAutoMatchedKey(line.clientKey);
+    dispatch({
+      type: "linesReplaced",
+      lines: state.lines.map((entry) =>
+        entry.clientKey === line.clientKey ? clearMatch(entry) : entry
+      ),
+    });
+  };
+
+  const markFieldBlurred = (lineKey: number, field: EditorLineField) => {
+    setBlurredFields((current) => {
+      const key = `${lineKey}:${field}`;
+      if (current.has(key)) return current;
+      const next = new Set(current);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const runBlurAutoMatch = (line: PurchaseOrderLine) => {
+    if (quoteLines === null || leaves.length === 0) return;
+    const result = matchLines(state.lines, leaves, {
+      onlyClientKeys: new Set([line.clientKey]),
+    });
+    if (result.assignments.has(line.clientKey)) {
+      clearMatchHint(line.clientKey);
+      setAutoMatchedKeys((current) => {
+        const next = new Set(current);
+        next.add(line.clientKey);
+        return next;
+      });
+      dispatch({
+        type: "linesReplaced",
+        lines: applyMatches(state.lines, leaves, result.assignments, "auto"),
+      });
+      return;
+    }
+    const suggestion = result.suggestions.get(line.clientKey);
+    if (suggestion !== undefined) {
+      setMatchHints((current) => ({
+        ...current,
+        [line.clientKey]: { suggestion, ambiguous: null },
+      }));
+      return;
+    }
+    const ambiguous = result.ambiguous.get(line.clientKey);
+    if (ambiguous !== undefined) {
+      setMatchHints((current) => ({
+        ...current,
+        [line.clientKey]: { suggestion: null, ambiguous },
+      }));
+      return;
+    }
+    clearMatchHint(line.clientKey);
+  };
+
+  const undoAutoMatchNotice = () => {
+    if (autoMatchNotice === null) return;
+    const { snapshots } = autoMatchNotice;
+    const keys = new Set(snapshots.keys());
+    const lines = state.lines.map((line) => {
+      const snapshot = snapshots.get(line.clientKey);
+      if (snapshot === undefined) return line;
+      return {
+        ...line,
+        ...snapshot,
+        matchOrigin: "manual" as const,
+      };
+    });
+    setAutoMatchNotice(null);
+    setAutoMatchedKeys((current) => {
+      if (![...keys].some((key) => current.has(key))) return current;
+      const next = new Set(current);
+      for (const key of keys) next.delete(key);
+      return next;
+    });
+    setMatchHints((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const key of keys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    dispatch({ type: "linesReplaced", lines });
   };
 
   const inlineMode = (
@@ -1255,8 +1910,6 @@ export function PurchaseOrderEditorView({
     groups.find((group) => group.key === key);
   const lineForKey = (key: number) =>
     state.lines.find((line) => line.key === key);
-  const flatIndexOf = (key: number) =>
-    state.lines.findIndex((line) => line.key === key);
 
   const addLine = () => {
     if (onAddLine !== undefined) onAddLine();
@@ -1387,7 +2040,14 @@ export function PurchaseOrderEditorView({
       return;
     }
     const line = subId !== undefined ? lineForKey(subId) : lineForKey(itemKey);
-    if (line !== undefined) onCommitLine?.(line.clientKey, field);
+    if (line === undefined) return;
+    if (field === "description" || field === "quantity" || field === "unitPrice" || field === "uom") {
+      markFieldBlurred(line.key, field);
+    }
+    onCommitLine?.(line.clientKey, field);
+    if (field === "description" || field === "uom") {
+      runBlurAutoMatch(line);
+    }
   };
 
   const commitEditorSelect = (
@@ -1488,114 +2148,65 @@ export function PurchaseOrderEditorView({
     );
   };
 
-  const matchMetaFor = (line: PurchaseOrderLine, label: string) => {
-    if (
-      matchOptions === undefined ||
-      onMatchChange === undefined ||
-      onToggleMatch === undefined
-    ) {
-      return (
-        <span className="text-caption text-ink-400">
-          {matchLabel(line)}
-        </span>
-      );
-    }
-    const reference =
-      line.quotationItemNo === null
-        ? null
-        : line.quotationSubNo === null
-          ? String(line.quotationItemNo)
-          : `${line.quotationItemNo}.${line.quotationSubNo}`;
-    const legacy = isLegacyPurchaseOrderLine(line);
-    const legacyValue = "__legacy_line__";
-    const legacyOptions = legacy
-      ? [
-          { value: legacyValue, label: "Legacy line — no quotation match" },
-          ...matchOptions,
-        ]
-      : matchOptions;
-    const open = openMatchLineKey === line.clientKey;
+  const renderLineMatch = (line: PurchaseOrderLine, label: string) => {
+    const hint = matchHints[line.clientKey];
+    const options =
+      pickerOptionsByLineKey === null
+        ? undefined
+        : pickerOptionsByLineKey.get(line.key);
+    const legacyDiscountPercent = line.discountEnabled
+      ? Number.isFinite(Number(line.discountPercent))
+        ? Number(line.discountPercent)
+        : 0
+      : null;
+    const hasMatchOption = options !== undefined;
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-rule bg-paper-subtle px-2 py-0.5 text-micro font-medium uppercase text-ink-500">
-          {legacy
-            ? "Legacy line — no quotation match"
-            : reference === null
-              ? "Extra line"
-              : `Quotation ${reference}`}
-        </span>
-        <button
-          type="button"
-          aria-label={`Change quotation match for ${label}`}
-          aria-expanded={open}
-          onClick={() => onToggleMatch(line.clientKey)}
-          className="cursor-pointer rounded-md px-2 py-1 text-small font-medium text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-        >
-          Change
-        </button>
-        {open ? (
-          <Select
-            ariaLabel={`Line ${flatIndexOf(line.key) + 1} quotation match`}
-            value={legacy ? legacyValue : reference ?? ""}
-            options={legacyOptions}
-            onChange={(value) => {
-              const text = String(value);
-              if (text === legacyValue) return;
-              if (text === "") {
-                onMatchChange(line.clientKey, null, null);
-                return;
-              }
-              const [head, tail] = text.split(".");
-              const itemNo = Number(head);
-              if (!Number.isInteger(itemNo) || itemNo < 1) return;
-              onMatchChange(
-                line.clientKey,
-                itemNo,
-                tail === undefined ? null : Number(tail)
-              );
-            }}
-          />
-        ) : null}
-      </div>
+      <PurchaseOrderLineMatch
+        lineLabel={label}
+        state={lineMatchStateFor(line)}
+        options={options}
+        variance={varianceTextsFor(line)}
+        suggestion={hint?.suggestion ?? null}
+        ambiguous={hint?.ambiguous ?? null}
+        justAutoMatched={autoMatchedKeys.has(line.clientKey)}
+        legacyDiscountPercent={legacyDiscountPercent}
+        onChoose={
+          hasMatchOption ? (ref) => chooseLineMatch(line, ref) : undefined
+        }
+        onAcceptSuggestion={
+          hint?.suggestion
+            ? () => acceptLineSuggestion(line, hint.suggestion as MatchCandidate)
+            : undefined
+        }
+        onDismissSuggestion={
+          hint?.suggestion || hint?.ambiguous
+            ? () => dismissLineSuggestion(line)
+            : undefined
+        }
+        onUndoAutoMatch={
+          autoMatchedKeys.has(line.clientKey)
+            ? () => undoAutoLineMatch(line)
+            : undefined
+        }
+      />
     );
   };
 
   const renderItemMeta = (item: EditorItem, index: number) => {
     const group = groupForItem(item.key);
     if (group === undefined) return null;
-    let meta: React.ReactNode;
     if (group.groupKey === "") {
-      meta = matchMetaFor(group.lines[0], `Line ${index + 1}`);
-    } else {
-      const first = group.lines[0];
-      meta = (
-        <span className="text-caption text-ink-500">
-          {first?.quotationItemNo != null
-            ? `Quotation item ${first.quotationItemNo}`
-            : "Split line"}{" "}
-          · {group.lines.length} sub-item
-          {group.lines.length === 1 ? "" : "s"}
-        </span>
-      );
+      return renderLineMatch(group.lines[0], `Line ${index + 1}`);
     }
-    if (!aggregateMode) return meta;
-    // #654: grouping an existing display group is a selection of the whole
-    // group (a split package is never split), so the key is the first row.
-    const lineKey = group.lines[0].key;
+    const first = group.lines[0];
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-caption text-ink-600">
-          <input
-            type="checkbox"
-            aria-label={`Select line ${index + 1} for an aggregate line`}
-            className="size-4 cursor-pointer rounded border-rule-strong accent-accent-700"
-            checked={selectedLineKeys.has(lineKey)}
-            onChange={() => toggleLineSelection(lineKey)}
-          />
-          Select for aggregate
-        </label>
-        {meta}
-      </div>
+      <span className="text-caption text-ink-500">
+        {first?.quotationItemNo != null
+          ? `Quotation item ${first.quotationItemNo}`
+          : "Split line"}{" "}
+        · {group.lines.length} sub-item
+        {group.lines.length === 1 ? "" : "s"}
+      </span>
     );
   };
 
@@ -1607,8 +2218,142 @@ export function PurchaseOrderEditorView({
   ) => {
     const line = lineForKey(sub.id);
     if (line === undefined) return null;
-    return matchMetaFor(line, `Sub-item ${subIndex + 1} of line ${index + 1}`);
+    return renderLineMatch(line, `Sub-item ${subIndex + 1} of line ${index + 1}`);
   };
+
+  // #718 performance: ItemEditor memoizes each row. Route every callback
+  // through one stable object so a selection gesture only re-renders the
+  // rows whose selection changed, not all 200 rows.
+  const editorActionsRef = useRef<EditorStableActions | null>(null);
+  editorActionsRef.current = {
+    aggregateKeyOf: aggregateKeyForItem,
+    renderAggregateHeader: (key) => aggregateHeaderFor(key),
+    renderItemMeta: (item, index) => renderItemMeta(item, index),
+    renderSubItemMeta: (item, sub, index, subIndex) =>
+      renderSubItemMeta(item, sub, index, subIndex),
+    onItemSelect: handleItemSelect,
+    itemTone: itemToneFor,
+    fieldError: fieldErrorFor,
+    onToggleAggregate: toggleCollapsedAggregate,
+    onLineFieldFocus: focusEditorLineField,
+    onLineFieldBlur: commitEditorLineField,
+    onLineSelectCommit: commitEditorSelect,
+    onAddItem: addLine,
+    onRemoveItem: removeEditorItem,
+    onChange: changeEditorItem,
+    onAddBullet: addBullet,
+    onRemoveBullet: removeBullet,
+    onBulletChange: changeBullet,
+    onEnableSubItems: enableSubItems,
+    onAddSubRow: addSubRow,
+    onRemoveSubRow: removeSubRow,
+    onPatchSubRow: patchSubRow,
+    onMoveSubRow: moveSubRow,
+    onAddSubBullet: addSubBullet,
+    onRemoveSubBullet: removeSubBullet,
+    onSubBulletChange: changeSubBullet,
+  };
+  const stableEditorActions = useMemo<EditorStableActions>(() => {
+    const current = () => editorActionsRef.current as EditorStableActions;
+    return {
+      aggregateKeyOf: (item) => current().aggregateKeyOf(item),
+      renderAggregateHeader: (key) => current().renderAggregateHeader(key),
+      renderItemMeta: (item, index) => current().renderItemMeta(item, index),
+      renderSubItemMeta: (item, sub, index, subIndex) =>
+        current().renderSubItemMeta(item, sub, index, subIndex),
+      onItemSelect: (itemKey, index, gesture) =>
+        current().onItemSelect(itemKey, index, gesture),
+      itemTone: (item) => current().itemTone(item),
+      fieldError: (item, sub, field) => current().fieldError(item, sub, field),
+      onToggleAggregate: (key) => current().onToggleAggregate(key),
+      onLineFieldFocus: (itemKey, field, subId) =>
+        current().onLineFieldFocus(itemKey, field, subId),
+      onLineFieldBlur: (itemKey, field, subId) =>
+        current().onLineFieldBlur(itemKey, field, subId),
+      onLineSelectCommit: (itemKey, field, value, subId) =>
+        current().onLineSelectCommit(itemKey, field, value, subId),
+      onAddItem: () => current().onAddItem(),
+      onRemoveItem: (key) => current().onRemoveItem(key),
+      onChange: (key, field, value) => current().onChange(key, field, value),
+      onAddBullet: (key) => current().onAddBullet(key),
+      onRemoveBullet: (key, bulletIndex) =>
+        current().onRemoveBullet(key, bulletIndex),
+      onBulletChange: (key, bulletIndex, value) =>
+        current().onBulletChange(key, bulletIndex, value),
+      onEnableSubItems: (key) => current().onEnableSubItems(key),
+      onAddSubRow: (key) => current().onAddSubRow(key),
+      onRemoveSubRow: (key, subId) => current().onRemoveSubRow(key, subId),
+      onPatchSubRow: (key, subId, patch) =>
+        current().onPatchSubRow(key, subId, patch),
+      onMoveSubRow: (key, subId, direction) =>
+        current().onMoveSubRow(key, subId, direction),
+      onAddSubBullet: (key, subId) => current().onAddSubBullet(key, subId),
+      onRemoveSubBullet: (key, subId, bulletIndex) =>
+        current().onRemoveSubBullet(key, subId, bulletIndex),
+      onSubBulletChange: (key, subId, bulletIndex, value) =>
+        current().onSubBulletChange(key, subId, bulletIndex, value),
+    };
+  }, []);
+
+  const ghostActionsRef = useRef<{
+    onSelect: (ref: string, gesture: SelectionGesture) => void;
+    onAdd: (refs: string[]) => void;
+    onHide: (refs: string[]) => void;
+    onShowHidden: () => void;
+  } | null>(null);
+  ghostActionsRef.current = {
+    onSelect: handleGhostSelect,
+    onAdd: addGhostRefs,
+    onHide: hideGhostRefs,
+    onShowHidden: () => setHiddenRefs(new Set()),
+  };
+  const stableGhostActions = useMemo(
+    () => ({
+      onSelect: (ref: string, gesture: SelectionGesture) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onSelect(
+          ref,
+          gesture
+        ),
+      onAdd: (refs: string[]) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onAdd(
+          refs
+        ),
+      onHide: (refs: string[]) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onHide(
+          refs
+        ),
+      onShowHidden: () =>
+        (
+          ghostActionsRef.current as NonNullable<
+            typeof ghostActionsRef.current
+          >
+        ).onShowHidden(),
+    }),
+    []
+  );
+  const ghostPanel = useMemo(
+    () => (
+      <PurchaseOrderGhostPanel
+        groups={ghostGroups}
+        currency={activeCurrency}
+        selectedRefs={selectedGhostRefSet}
+        onSelect={stableGhostActions.onSelect}
+        onAdd={stableGhostActions.onAdd}
+        onHide={stableGhostActions.onHide}
+        tutorial={tutorial}
+        hiddenCount={hiddenLeafCount}
+        onShowHidden={stableGhostActions.onShowHidden}
+      />
+    ),
+    [
+      ghostGroups,
+      activeCurrency,
+      selectedGhostRefSet,
+      stableGhostActions,
+      tutorial,
+      hiddenLeafCount,
+    ]
+  );
 
   const neverLinked = state.sourceState === "never";
   const sourceLess = state.sourceState !== "live";
@@ -1617,735 +2362,852 @@ export function PurchaseOrderEditorView({
     state.taxType !== ""
       ? `${state.taxType}${state.serviceCategory !== "" ? ` / ${state.serviceCategory}` : ""}`
       : state.taxCategory;
-  return (
-    <div className="animate-step-in flex flex-col gap-6">
-      <section className="relative overflow-hidden rounded-[14px] bg-accent-800 px-5 py-5 text-white shadow-card sm:px-6 sm:py-6">
-        <div className="pointer-events-none absolute -bottom-8 right-4 select-none text-[122px] font-bold leading-none tracking-[-0.08em] text-white/5">
-          PO
-        </div>
-        <div className="relative z-10 flex items-center justify-between gap-3">
-          <span className="text-micro uppercase tracking-[0.18em] text-accent-200">
-            Purchase order
-          </span>
-          <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-micro uppercase tracking-wide">
-            {correcting ? "Correction" : "Draft"}
-          </span>
-        </div>
-        <div className="relative z-10 mt-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
-            <h1 className="tnum text-[30px] font-semibold leading-none tracking-[-0.035em] sm:text-[34px]">
-              {state.header.poNumber.trim() !== ""
-                ? state.header.poNumber
-                : "New purchase order"}
-            </h1>
-            <p className="mt-2 truncate text-small text-accent-100">
-              {neverLinked ? "No customer yet" : state.customerName}
-              {state.header.billingAddress !== "" ? ` · ${state.header.billingAddress}` : ""}
+  // Keep the static form chrome out of selection-driven renders: selection
+  // lives in this view, and React skips a memoized element whose identity is
+  // unchanged even while the line grid updates on each selection gesture.
+  const chromeSections = useMemo(
+    () => (
+      <>
+          <section className="relative overflow-hidden rounded-[14px] bg-accent-800 px-5 py-5 text-white shadow-card sm:px-6 sm:py-6">
+            <div className="pointer-events-none absolute -bottom-8 right-4 select-none text-[122px] font-bold leading-none tracking-[-0.08em] text-white/5">
+              PO
+            </div>
+            <div className="relative z-10 flex items-center justify-between gap-3">
+              <span className="text-micro uppercase tracking-[0.18em] text-accent-200">
+                Purchase order
+              </span>
+              <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-micro uppercase tracking-wide">
+                {correcting ? "Correction" : "Draft"}
+              </span>
+            </div>
+            <div className="relative z-10 mt-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+              <div className="min-w-0">
+                <h1 className="tnum text-[30px] font-semibold leading-none tracking-[-0.035em] sm:text-[34px]">
+                  {state.header.poNumber.trim() !== ""
+                    ? state.header.poNumber
+                    : "New purchase order"}
+                </h1>
+                <p className="mt-2 truncate text-small text-accent-100">
+                  {neverLinked ? "No customer yet" : state.customerName}
+                  {state.header.billingAddress !== "" ? ` · ${state.header.billingAddress}` : ""}
+                </p>
+              </div>
+              <div className="shrink-0 text-micro uppercase tracking-[0.1em] text-accent-300 sm:text-right">
+                <span>Source quotation</span>
+                <strong className="mt-1 block text-small normal-case tracking-normal text-white">
+                  {neverLinked
+                    ? "Not linked"
+                    : `${state.quoteNumber} · rev ${String(state.sourceRevision).padStart(2, "0")}`}
+                </strong>
+              </div>
+            </div>
+            <div className="relative z-10 mt-5 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/15 pt-3 text-small text-accent-100">
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Issued</span>
+                {displayPurchaseOrderDate(state.header.poDate)}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Delivery</span>
+                {displayPurchaseOrderDate(state.header.requestedDeliveryDate)}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Terms</span>
+                {state.header.incoterms || "-"} · {state.currency.toUpperCase()}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Tax</span>
+                {basisLabel || "-"}
+              </span>
+            </div>
+            <p className="relative z-10 mt-3 text-caption text-accent-200">
+              {correcting
+                ? `Editing version ${state.version}. The previous values are kept in the correction history.`
+                : transient
+                  ? "Not saved yet. Save draft stores it so you can continue later."
+                  : `Loaded at version ${state.version}.`}
+              {sourceLess ? " · Source missing" : ""}
             </p>
-          </div>
-          <div className="shrink-0 text-micro uppercase tracking-[0.1em] text-accent-300 sm:text-right">
-            <span>Source quotation</span>
-            <strong className="mt-1 block text-small normal-case tracking-normal text-white">
-              {neverLinked
-                ? "Not linked"
-                : `${state.quoteNumber} · rev ${String(state.sourceRevision).padStart(2, "0")}`}
-            </strong>
-          </div>
-        </div>
-        <div className="relative z-10 mt-5 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/15 pt-3 text-small text-accent-100">
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Issued</span>
-            {displayPurchaseOrderDate(state.header.poDate)}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Delivery</span>
-            {displayPurchaseOrderDate(state.header.requestedDeliveryDate)}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Terms</span>
-            {state.header.incoterms || "-"} · {state.currency.toUpperCase()}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Tax</span>
-            {basisLabel || "-"}
-          </span>
-        </div>
-        <p className="relative z-10 mt-3 text-caption text-accent-200">
-          {correcting
-            ? `Editing version ${state.version}. The previous values are kept in the correction history.`
-            : transient
-              ? "Not saved yet. Save draft stores it so you can continue later."
-              : `Loaded at version ${state.version}.`}
-          {sourceLess ? " · Source missing" : ""}
-        </p>
-      </section>
-
-      {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
-          · Not linked" with the Link quotation control; a live draft shows
-          the quotation number, revision and customer with a draft-only Change
-          action. A correction has its own repair path and no re-link here. */}
-      <section
-        data-tutorial="po-link"
-        aria-label="Quotation link"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
-      >
-        {state.sourceState === "live" ? (
-          <>
-            <p className="text-small text-ink-700">
-              <span className="font-semibold text-ink-950">Quotation</span>{" "}
-              <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
-              · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
-              {state.customerName}
-            </p>
-            {!correcting && onLinkQuotation !== undefined ? (
-              <Button
-                size="sm"
-                aria-label="Change"
-                data-tutorial="po-link-button"
-                onClick={onLinkQuotation}
-              >
-                Change
-              </Button>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <p className="text-small text-ink-700">
-              <span className="font-semibold text-ink-950">Quotation</span> · Not linked
-              {state.sourceState === "former" ? (
-                <span className="text-caption text-ink-500">
-                  {" "}
-                  · The previous source was removed.
-                </span>
-              ) : null}
-            </p>
-            {!correcting ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
-                aria-label="Link quotation"
-                data-tutorial="po-link-button"
-                onClick={onLinkQuotation}
-                disabled={onLinkQuotation === undefined}
-              >
-                Link quotation
-              </Button>
-            ) : null}
-          </>
-        )}
-      </section>
-
-      {quoteComparison !== null ? (
-        <Card className="p-4" aria-label="Comparison with the quotation">
-          <SectionHeading
-            title="Differences from the quotation (for reports — nothing to resolve)"
-            hint="Advisory evidence for reports"
-          />
-          {quoteComparison.differences.length === 0 &&
-          quoteComparison.missing.length === 0 &&
-          quoteComparison.extraLineNumbers.length === 0 ? (
-            <p className="mt-2 text-small text-ink-500">
-              Every compared value matches the quotation revision.
-            </p>
-          ) : (
-            <ul className="mt-2 grid gap-2 text-small">
-              {quoteComparison.differences.map((difference) => (
-                <li
-                  key={`difference:${difference.key}`}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                >
-                  <Badge tone="neutral">Difference</Badge>
-                  <span className="font-medium text-ink-900">
-                    {difference.label}
-                  </span>
-                  <span className="text-ink-600">
-                    PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
-                    · Quotation{" "}
-                    <span className="tnum">{difference.sourceValue || "(empty)"}</span>
-                  </span>
-                </li>
-              ))}
-              {quoteComparison.missing.map((line) => (
-                <li
-                  key={`missing:${line.LineLabel}`}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                >
-                  <Badge tone="internal">Missing</Badge>
-                  <span className="font-medium text-ink-900">
-                    Quotation line {line.LineLabel}
-                  </span>
-                  <span className="text-ink-600">{line.Description}</span>
-                </li>
-              ))}
-              {quoteComparison.extraLineNumbers.map((lineNumber) => {
-                const line = state.lines[lineNumber - 1];
-                return (
-                  <li
-                    key={`extra:${lineNumber}`}
-                    className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+          </section>
+    
+          {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
+              · Not linked" with the Link quotation control; a live draft shows
+              the quotation number, revision and customer with a draft-only Change
+              action. A correction has its own repair path and no re-link here. */}
+          <section
+            data-tutorial="po-link"
+            aria-label="Quotation link"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
+          >
+            {state.sourceState === "live" ? (
+              <>
+                <p className="text-small text-ink-700">
+                  <span className="font-semibold text-ink-950">Quotation</span>{" "}
+                  <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
+                  · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
+                  {state.customerName}
+                </p>
+                {!correcting && onLinkQuotation !== undefined ? (
+                  <Button
+                    size="sm"
+                    aria-label="Change"
+                    data-tutorial="po-link-button"
+                    onClick={onLinkQuotation}
                   >
-                    <Badge tone="internal">Extra</Badge>
-                    <span className="font-medium text-ink-900">
-                      Line {lineNumber}
+                    Change
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <p className="text-small text-ink-700">
+                  <span className="font-semibold text-ink-950">Quotation</span> · Not linked
+                  {state.sourceState === "former" ? (
+                    <span className="text-caption text-ink-500">
+                      {" "}
+                      · The previous source was removed.
                     </span>
-                    <span className="text-ink-600">
-                      {line?.description || "(no description)"}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <p className="mt-3 text-caption text-ink-500">
-            These differences are recorded for reports; nothing here needs a
-            decision before Final Save.
-          </p>
-        </Card>
-      ) : null}
-
-      {/* #580: the PO-owned details sit directly under the hero, which reads
-          the same state and updates as they change. The customer, quotation
-          identity, currency and tax basis are source snapshots, not controls
-          here. */}
-      <Card className="p-4" data-tutorial="po-header">
-        <SectionHeading
-          title="Purchase order details"
-          hint="Editable on this purchase order"
-        />
-        {state.sourceState === "live" ? (
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2 text-[10px] text-ink-600">
-            <span className="font-semibold uppercase tracking-[0.1em] text-ink-500">
-              Legend
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-rule bg-white" />
-              Your value
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-blue-500 bg-blue-50" />
-              Quotation value available
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-success-400 bg-success-50" />
-              Using quotation value
-            </span>
-          </div>
-        ) : null}
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Business category
-            </span>
-            <Select
-              ariaLabel="Business category"
-              value={state.header.businessCategory}
-              options={PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS}
-              invalid={headerErrors.businessCategory !== undefined}
-              errorMessage={headerErrors.businessCategory}
-              onChange={(value) =>
-                dispatch({
-                  type: "headerChanged",
-                  patch: {
-                    businessCategory: value as PurchaseOrderBusinessCategory,
-                  },
-                })
-              }
-            />
-            <p
-              className={
-                state.header.businessCategory === "" &&
-                headerErrors.businessCategory === undefined
-                  ? "text-caption font-medium text-danger-700"
-                  : "text-caption text-ink-500"
-              }
-            >
-              {state.header.businessCategory === ""
-                ? "Required before Final Save or a correction."
-                : "Used in purchase order reports."}
-            </p>
-          </div>
-          <Field
-            label="Customer PO number"
-            value={state.header.poNumber}
-            placeholder="Required before Final Save"
-            invalid={headerErrors.poNumber !== undefined}
-            errorMessage={headerErrors.poNumber}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { poNumber: value } })
-            }
-          />
-          <Field
-            label="PO date"
-            type="date"
-            value={state.header.poDate}
-            invalid={headerErrors.poDate !== undefined}
-            errorMessage={headerErrors.poDate}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { poDate: value } })
-            }
-          />
-          <Field
-            label="Received date"
-            type="date"
-            value={state.header.receivedDate}
-            invalid={headerErrors.receivedDate !== undefined}
-            errorMessage={headerErrors.receivedDate}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { receivedDate: value } })
-            }
-          />
-          <Field
-            label="Requested delivery date"
-            type="date"
-            value={state.header.requestedDeliveryDate}
-            invalid={headerErrors.requestedDeliveryDate !== undefined}
-            errorMessage={headerErrors.requestedDeliveryDate}
-            onChange={(value) =>
-              dispatch({
-                type: "headerChanged",
-                patch: { requestedDeliveryDate: value },
-              })
-            }
-          />
-          <div className="grid gap-1.5">
-            <InlineQuoteField
-              dataTutorial="po-payment-terms"
-              label="Payment terms"
-              value={state.header.paymentTerms}
-              placeholder="e.g. 50% advance, balance 30 days after delivery"
-              forcedOpen={quoteBarForcedOpen}
-              quoteBarTutorialAnchor="po-quote-bar"
-              offerBothChoices={quoteBarForcedOpen}
-              onQuoteResolved={resolveQuoteBar}
-              quote={inlineQuote(
-                "header:paymentTerms",
-                state.header.paymentTerms,
-                quoteSource?.paymentTerms,
-                (next) =>
-                  dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
-              )}
-              onChange={(value) => {
-                changeInlineField("header:paymentTerms", value);
-                dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
-              }}
-              onFocus={() => onFocusField?.("header:paymentTerms")}
-              onBlur={() => onCommitField?.("header:paymentTerms")}
-            />
-            {headerErrors.paymentTerms !== undefined ? (
-              <p className="text-caption font-medium text-danger-600">
-                {headerErrors.paymentTerms}
-              </p>
-            ) : null}
-          </div>
-          <InlineQuoteSelect
-            label="Incoterms"
-            value={state.header.incoterms}
-            options={incotermOptions}
-            quote={inlineQuote(
-              "header:incoterms",
-              state.header.incoterms,
-              quoteSource?.incoterms,
-              (next) =>
-                dispatch({ type: "headerChanged", patch: { incoterms: next } })
+                  ) : null}
+                </p>
+                {!correcting ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
+                    aria-label="Link quotation"
+                    data-tutorial="po-link-button"
+                    onClick={onLinkQuotation}
+                    disabled={onLinkQuotation === undefined}
+                  >
+                    Link quotation
+                  </Button>
+                ) : null}
+              </>
             )}
-            onChange={(value) => {
-              changeInlineField("header:incoterms", value);
-              dispatch({ type: "headerChanged", patch: { incoterms: value } });
-            }}
-            onFocus={() => onFocusField?.("header:incoterms")}
-            onBlur={() => onCommitField?.("header:incoterms")}
-          />
-        </div>
-        {correcting ? null : (
-          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
-            <input
-              type="checkbox"
-              aria-label="Generate a confirmation number when this purchase order is saved"
-              className="peer sr-only"
-              checked={state.header.confirmationRequested}
-              onChange={(event) =>
-                dispatch({
-                  type: "headerChanged",
-                  patch: { confirmationRequested: event.target.checked },
-                })
-              }
+          </section>
+    
+          {quoteComparison !== null ? (
+            <Card className="p-4" aria-label="Comparison with the quotation">
+              <SectionHeading
+                title="Differences from the quotation (for reports — nothing to resolve)"
+                hint="Advisory evidence for reports"
+              />
+              {quoteComparison.differences.length === 0 &&
+              quoteComparison.missing.length === 0 &&
+              quoteComparison.extraLineNumbers.length === 0 ? (
+                <p className="mt-2 text-small text-ink-500">
+                  Every compared value matches the quotation revision.
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-2 text-small">
+                  {quoteComparison.differences.map((difference) => (
+                    <li
+                      key={`difference:${difference.key}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                    >
+                      <Badge tone="neutral">Difference</Badge>
+                      <span className="font-medium text-ink-900">
+                        {difference.label}
+                      </span>
+                      <span className="text-ink-600">
+                        PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
+                        · Quotation{" "}
+                        <span className="tnum">{difference.sourceValue || "(empty)"}</span>
+                      </span>
+                    </li>
+                  ))}
+                  {quoteComparison.missing.map((line) => (
+                    <li
+                      key={`missing:${line.LineLabel}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                    >
+                      <Badge tone="internal">Missing</Badge>
+                      <span className="font-medium text-ink-900">
+                        Quotation line {line.LineLabel}
+                      </span>
+                      <span className="text-ink-600">{line.Description}</span>
+                    </li>
+                  ))}
+                  {quoteComparison.extraLineNumbers.map((lineNumber) => {
+                    const line = state.lines[lineNumber - 1];
+                    return (
+                      <li
+                        key={`extra:${lineNumber}`}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                      >
+                        <Badge tone="internal">Extra</Badge>
+                        <span className="font-medium text-ink-900">
+                          Line {lineNumber}
+                        </span>
+                        <span className="text-ink-600">
+                          {line?.description || "(no description)"}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <p className="mt-3 text-caption text-ink-500">
+                These differences are recorded for reports; nothing here needs a
+                decision before Final Save.
+              </p>
+            </Card>
+          ) : null}
+    
+          {/* #580: the PO-owned details sit directly under the hero, which reads
+              the same state and updates as they change. The customer, quotation
+              identity, currency and tax basis are source snapshots, not controls
+              here. */}
+          <Card className="p-4" data-tutorial="po-header">
+            <SectionHeading
+              title="Purchase order details"
+              hint="Editable on this purchase order"
             />
-            <span
-              aria-hidden="true"
-              className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-paper-muted transition after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition after:content-[''] peer-checked:bg-accent-800 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-500/40"
-            />
-            <span className="grid gap-0.5">
-              <span className="flex flex-wrap items-center gap-2">
-                <span className="text-small font-medium text-ink-900">
-                  Generate a confirmation number
+            {state.sourceState === "live" ? (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2 text-[10px] text-ink-600">
+                <span className="font-semibold uppercase tracking-[0.1em] text-ink-500">
+                  Legend
                 </span>
-                <span className="rounded-full border border-internal-200 bg-internal-50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-internal-700">
-                  Optional
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-rule bg-white" />
+                  Your value
                 </span>
-              </span>
-              <span className="text-caption text-ink-500">
-                Issued at Final Save and cannot be edited afterwards. Saving a
-                draft does not use a number.
-              </span>
-            </span>
-          </label>
-        )}
-        <p className="mt-4 text-caption text-ink-500">
-          {state.sourceState === "never"
-            ? "Customer, quotation link and printed totals are filled when a quotation is linked. Currency and tax basis below are editable until then."
-            : state.sourceState === "former"
-              ? "The former quotation remains the reference for the printed totals and lines. Currency and tax basis below are editable until a new link."
-              : "The customer, quotation number and revision, currency and tax basis are snapshots of the issued quotation revision and cannot be edited here."}
-        </p>
-      </Card>
-
-      {!correcting && state.sourceState === "live" ? (
-        <Card className="p-4" data-tutorial="po-source-basis">
-          <SectionHeading
-            title="Source basis"
-            hint={`From quotation ${state.quoteNumber} · revision ${state.sourceRevision}`}
-          />
-          <div className="mt-3 grid gap-4 sm:grid-cols-3">
-            <LockedField
-              label="Currency"
-              value={`${activeCurrency.code} (${activeCurrency.symbol})`}
-            />
-            <LockedField
-              label="Tax zone"
-              value={
-                TAX_ZONE_OPTIONS.find((option) => option.value === state.taxZone)
-                  ?.label ?? state.taxZone
-              }
-            />
-            <LockedField
-              label="Tax type"
-              value={
-                TAX_TYPE_OPTIONS.find((option) => option.value === state.taxType)
-                  ?.label ?? state.taxType
-              }
-            />
-          </div>
-          <p className="mt-3 text-caption text-ink-500">
-            Currency and tax basis come from the linked quotation and are part of
-            its snapshot. They cannot be changed without a correction.
-          </p>
-        </Card>
-      ) : null}
-
-      {state.error !== null ? (
-        <StatusBanner tone="danger">{state.error}</StatusBanner>
-      ) : null}
-
-      {correcting ? (
-        <Card className="p-4">
-          <SectionHeading
-            title="Correction"
-            hint="A reason is required and kept with the replaced values"
-          />
-          <label className="mt-2 grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Reason for this correction
-            </span>
-            <textarea
-              aria-label="Correction reason"
-              className={`${fieldClass} min-h-20 resize-y`}
-              placeholder="What changed and why, for the people who will read this record later"
-              value={correctionReason}
-              onChange={(event) => onCorrectionReasonChange?.(event.target.value)}
-            />
-          </label>
-          <div className="mt-3 grid gap-1 text-caption text-ink-500">
-            <p>
-              <span className="font-medium text-ink-700">Customer PO number:</span>{" "}
-              <span className="tnum">{state.header.poNumber || "-"}</span>
-            </p>
-            <p>
-              <span className="font-medium text-ink-700">Confirmation number:</span>{" "}
-              <span className="tnum">{confirmationNumber || "Not assigned"}</span>
-            </p>
-            <p>
-              The customer, quotation link, currency, tax basis, UUID and
-              confirmation number are protected. They cannot be changed here;
-              repairing a quotation link is its own permission (#475).
-            </p>
-          </div>
-        </Card>
-      ) : null}
-
-      {/* A never- or formerly-linked draft is still before a link, so the
-          source basis stays editable until one commits. */}
-      {sourceLess && !correcting ? (
-        <Card className="p-4">
-          <SectionHeading
-            title="Source basis"
-            hint={
-              state.sourceState === "former"
-                ? "Editable until a new quotation is linked; the former source remains the reference and the server computes PPN"
-                : "Editable until a quotation is linked; the server computes PPN"
-            }
-          />
-          <div className="mt-3 grid gap-4 sm:grid-cols-3">
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Currency</span>
-              <Select
-                ariaLabel="Currency"
-                value={state.currency}
-                options={currencyOptions.map((option) => ({
-                  value: option.code,
-                  label: `${option.code} (${option.symbol})`,
-                }))}
-                onChange={(value) => {
-                  const next = currencyOptions.find(
-                    (option) => option.code === value
-                  );
-                  if (next === undefined || next.code === state.currency) return;
-                  dispatch({
-                    type: "currencyChanged",
-                    code: next.code,
-                    from: activeCurrency,
-                    to: next,
-                  });
-                }}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Tax zone</span>
-              <Select
-                ariaLabel="Tax zone"
-                value={state.taxZone}
-                options={TAX_ZONE_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-                onChange={(value) =>
-                  dispatch({
-                    type: "sourceBasisChanged",
-                    patch: { taxZone: String(value) },
-                  })
-                }
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Tax type</span>
-              <Select
-                ariaLabel="Tax type"
-                value={state.taxType}
-                options={TAX_TYPE_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-                onChange={(value) =>
-                  dispatch({
-                    type: "sourceBasisChanged",
-                    patch: { taxType: String(value) },
-                  })
-                }
-              />
-            </div>
-            {state.taxType === "Services" ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-blue-500 bg-blue-50" />
+                  Quotation value available
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-success-400 bg-success-50" />
+                  Using quotation value
+                </span>
+              </div>
+            ) : null}
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
                 <span className="text-small font-medium text-ink-700">
-                  Service category
+                  Business category
                 </span>
                 <Select
-                  ariaLabel="Service category"
-                  value={state.serviceCategory || "NonConstruction"}
-                  options={SERVICE_CATEGORY_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: option.label,
-                  }))}
+                  ariaLabel="Business category"
+                  value={state.header.businessCategory}
+                  options={PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS}
+                  invalid={headerErrors.businessCategory !== undefined}
+                  errorMessage={headerErrors.businessCategory}
                   onChange={(value) =>
                     dispatch({
-                      type: "sourceBasisChanged",
-                      patch: { serviceCategory: String(value) },
+                      type: "headerChanged",
+                      patch: {
+                        businessCategory: value as PurchaseOrderBusinessCategory,
+                      },
                     })
                   }
                 />
+                <p
+                  className={
+                    state.header.businessCategory === "" &&
+                    headerErrors.businessCategory === undefined
+                      ? "text-caption font-medium text-danger-700"
+                      : "text-caption text-ink-500"
+                  }
+                >
+                  {state.header.businessCategory === ""
+                    ? "Required before Final Save or a correction."
+                    : "Used in purchase order reports."}
+                </p>
               </div>
-            ) : null}
-          </div>
-          <p className="mt-3 text-caption text-ink-500">
-            Currency and tax basis are PO-owned until a quotation is linked.
-            Choosing a different currency never converts an amount; amounts are
-            entered in the selected currency. PPN is derived by the server from
-            this basis; linking a quotation keeps it while the quotation values
-            appear inline for comparison.
-          </p>
-        </Card>
-      ) : null}
-
-      <Card className="p-4">
-        <SectionHeading
-          title="Addresses and contacts"
-          hint="Commercial contact details for this order"
-        />
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <TextAreaField
-            label="Billing address"
-            value={state.header.billingAddress}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { billingAddress: value } })
-            }
-          />
-          <TextAreaField
-            label="Delivery address"
-            value={state.header.deliveryAddress}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { deliveryAddress: value } })
-            }
-          />
-        </div>
-        <div className="mt-4 grid gap-4 border-t border-rule pt-4 sm:grid-cols-3">
-          <Field
-            label="Ship-to code"
-            value={state.header.shipToCode}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { shipToCode: value } })
-            }
-          />
-          <Field
-            label="Contact email"
-            type="email"
-            value={state.header.contactEmail}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { contactEmail: value } })
-            }
-          />
-          <Field
-            label="Contact phone"
-            value={state.header.contactPhone}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { contactPhone: value } })
-            }
-          />
-        </div>
-      </Card>
-
-      <div data-tutorial="po-lines">
-        <SectionHeading
-          title="Line items"
-          hint={`${groups.length} ${groups.length === 1 ? "line" : "lines"}${
-            subItemCount > 0
-              ? ` · ${subItemCount} sub-item${subItemCount === 1 ? "" : "s"}`
-              : ""
-          }${
-            ghostCount > 0
-              ? ` · ${ghostCount} quotation item${ghostCount === 1 ? "" : "s"} available`
-              : ""
-          }`}
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5 text-small text-ink-700">
+              <Field
+                label="Customer PO number"
+                value={state.header.poNumber}
+                placeholder="Required before Final Save"
+                invalid={headerErrors.poNumber !== undefined}
+                errorMessage={headerErrors.poNumber}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { poNumber: value } })
+                }
+              />
+              <Field
+                label="PO date"
+                type="date"
+                value={state.header.poDate}
+                invalid={headerErrors.poDate !== undefined}
+                errorMessage={headerErrors.poDate}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { poDate: value } })
+                }
+              />
+              <Field
+                label="Received date"
+                type="date"
+                value={state.header.receivedDate}
+                invalid={headerErrors.receivedDate !== undefined}
+                errorMessage={headerErrors.receivedDate}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { receivedDate: value } })
+                }
+              />
+              <Field
+                label="Requested delivery date"
+                type="date"
+                value={state.header.requestedDeliveryDate}
+                invalid={headerErrors.requestedDeliveryDate !== undefined}
+                errorMessage={headerErrors.requestedDeliveryDate}
+                onChange={(value) =>
+                  dispatch({
+                    type: "headerChanged",
+                    patch: { requestedDeliveryDate: value },
+                  })
+                }
+              />
+              <div className="grid gap-1.5">
+                <InlineQuoteField
+                  dataTutorial="po-payment-terms"
+                  label="Payment terms"
+                  value={state.header.paymentTerms}
+                  placeholder="e.g. 50% advance, balance 30 days after delivery"
+                  forcedOpen={quoteBarForcedOpen}
+                  quoteBarTutorialAnchor="po-quote-bar"
+                  offerBothChoices={quoteBarForcedOpen}
+                  onQuoteResolved={resolveQuoteBar}
+                  quote={inlineQuote(
+                    "header:paymentTerms",
+                    state.header.paymentTerms,
+                    quoteSource?.paymentTerms,
+                    (next) =>
+                      dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
+                  )}
+                  onChange={(value) => {
+                    changeInlineField("header:paymentTerms", value);
+                    dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
+                  }}
+                  onFocus={() => onFocusField?.("header:paymentTerms")}
+                  onBlur={() => onCommitField?.("header:paymentTerms")}
+                />
+                {headerErrors.paymentTerms !== undefined ? (
+                  <p className="text-caption font-medium text-danger-600">
+                    {headerErrors.paymentTerms}
+                  </p>
+                ) : null}
+              </div>
+              <InlineQuoteSelect
+                label="Incoterms"
+                value={state.header.incoterms}
+                options={incotermOptions}
+                quote={inlineQuote(
+                  "header:incoterms",
+                  state.header.incoterms,
+                  quoteSource?.incoterms,
+                  (next) =>
+                    dispatch({ type: "headerChanged", patch: { incoterms: next } })
+                )}
+                onChange={(value) => {
+                  changeInlineField("header:incoterms", value);
+                  dispatch({ type: "headerChanged", patch: { incoterms: value } });
+                }}
+                onFocus={() => onFocusField?.("header:incoterms")}
+                onBlur={() => onCommitField?.("header:incoterms")}
+              />
+            </div>
+            {correcting ? null : (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
                 <input
                   type="checkbox"
-                  aria-label="Aggregate mode"
-                  className="size-4 cursor-pointer rounded border-rule-strong accent-accent-700"
-                  checked={aggregateMode}
-                  onChange={(event) => changeAggregateMode(event.target.checked)}
+                  aria-label="Generate a confirmation number when this purchase order is saved"
+                  className="peer sr-only"
+                  checked={state.header.confirmationRequested}
+                  onChange={(event) =>
+                    dispatch({
+                      type: "headerChanged",
+                      patch: { confirmationRequested: event.target.checked },
+                    })
+                  }
                 />
-                Aggregate mode
+                <span
+                  aria-hidden="true"
+                  className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-paper-muted transition after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition after:content-[''] peer-checked:bg-accent-800 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-500/40"
+                />
+                <span className="grid gap-0.5">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-small font-medium text-ink-900">
+                      Generate a confirmation number
+                    </span>
+                    <span className="rounded-full border border-internal-200 bg-internal-50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-internal-700">
+                      Optional
+                    </span>
+                  </span>
+                  <span className="text-caption text-ink-500">
+                    Issued at Final Save and cannot be edited afterwards. Saving a
+                    draft does not use a number.
+                  </span>
+                </span>
               </label>
-              <Button
-                size="sm"
-                aria-label="Add extra line"
-                data-tutorial="po-add-line"
-                onClick={addLine}
-              >
-                Add extra line
-              </Button>
+            )}
+            <p className="mt-4 text-caption text-ink-500">
+              {state.sourceState === "never"
+                ? "Customer, quotation link and printed totals are filled when a quotation is linked. Currency and tax basis below are editable until then."
+                : state.sourceState === "former"
+                  ? "The former quotation remains the reference for the printed totals and lines. Currency and tax basis below are editable until a new link."
+                  : "The customer, quotation number and revision, currency and tax basis are snapshots of the issued quotation revision and cannot be edited here."}
+            </p>
+          </Card>
+    
+          {!correcting && state.sourceState === "live" ? (
+            <Card className="p-4" data-tutorial="po-source-basis">
+              <SectionHeading
+                title="Source basis"
+                hint={`From quotation ${state.quoteNumber} · revision ${state.sourceRevision}`}
+              />
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <LockedField
+                  label="Currency"
+                  value={`${activeCurrency.code} (${activeCurrency.symbol})`}
+                />
+                <LockedField
+                  label="Tax zone"
+                  value={
+                    TAX_ZONE_OPTIONS.find((option) => option.value === state.taxZone)
+                      ?.label ?? state.taxZone
+                  }
+                />
+                <LockedField
+                  label="Tax type"
+                  value={
+                    TAX_TYPE_OPTIONS.find((option) => option.value === state.taxType)
+                      ?.label ?? state.taxType
+                  }
+                />
+              </div>
+              <p className="mt-3 text-caption text-ink-500">
+                Currency and tax basis come from the linked quotation and are part of
+                its snapshot. They cannot be changed without a correction.
+              </p>
+            </Card>
+          ) : null}
+    
+          {state.error !== null ? (
+            <StatusBanner tone="danger">{state.error}</StatusBanner>
+          ) : null}
+    
+          {correcting ? (
+            <Card className="p-4">
+              <SectionHeading
+                title="Correction"
+                hint="A reason is required and kept with the replaced values"
+              />
+              <label className="mt-2 grid gap-1.5">
+                <span className="text-small font-medium text-ink-700">
+                  Reason for this correction
+                </span>
+                <textarea
+                  aria-label="Correction reason"
+                  className={`${fieldClass} min-h-20 resize-y`}
+                  placeholder="What changed and why, for the people who will read this record later"
+                  value={correctionReason}
+                  onChange={(event) => onCorrectionReasonChange?.(event.target.value)}
+                />
+              </label>
+              <div className="mt-3 grid gap-1 text-caption text-ink-500">
+                <p>
+                  <span className="font-medium text-ink-700">Customer PO number:</span>{" "}
+                  <span className="tnum">{state.header.poNumber || "-"}</span>
+                </p>
+                <p>
+                  <span className="font-medium text-ink-700">Confirmation number:</span>{" "}
+                  <span className="tnum">{confirmationNumber || "Not assigned"}</span>
+                </p>
+                <p>
+                  The customer, quotation link, currency, tax basis, UUID and
+                  confirmation number are protected. They cannot be changed here;
+                  repairing a quotation link is its own permission (#475).
+                </p>
+              </div>
+            </Card>
+          ) : null}
+    
+          {/* A never- or formerly-linked draft is still before a link, so the
+              source basis stays editable until one commits. */}
+          {sourceLess && !correcting ? (
+            <Card className="p-4">
+              <SectionHeading
+                title="Source basis"
+                hint={
+                  state.sourceState === "former"
+                    ? "Editable until a new quotation is linked; the former source remains the reference and the server computes PPN"
+                    : "Editable until a quotation is linked; the server computes PPN"
+                }
+              />
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Currency</span>
+                  <Select
+                    ariaLabel="Currency"
+                    value={state.currency}
+                    options={currencyOptions.map((option) => ({
+                      value: option.code,
+                      label: `${option.code} (${option.symbol})`,
+                    }))}
+                    onChange={(value) => {
+                      const next = currencyOptions.find(
+                        (option) => option.code === value
+                      );
+                      if (next === undefined || next.code === state.currency) return;
+                      dispatch({
+                        type: "currencyChanged",
+                        code: next.code,
+                        from: activeCurrency,
+                        to: next,
+                      });
+                    }}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Tax zone</span>
+                  <Select
+                    ariaLabel="Tax zone"
+                    value={state.taxZone}
+                    options={TAX_ZONE_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: option.label,
+                    }))}
+                    onChange={(value) =>
+                      dispatch({
+                        type: "sourceBasisChanged",
+                        patch: { taxZone: String(value) },
+                      })
+                    }
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Tax type</span>
+                  <Select
+                    ariaLabel="Tax type"
+                    value={state.taxType}
+                    options={TAX_TYPE_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: option.label,
+                    }))}
+                    onChange={(value) =>
+                      dispatch({
+                        type: "sourceBasisChanged",
+                        patch: { taxType: String(value) },
+                      })
+                    }
+                  />
+                </div>
+                {state.taxType === "Services" ? (
+                  <div className="grid gap-1.5">
+                    <span className="text-small font-medium text-ink-700">
+                      Service category
+                    </span>
+                    <Select
+                      ariaLabel="Service category"
+                      value={state.serviceCategory || "NonConstruction"}
+                      options={SERVICE_CATEGORY_OPTIONS.map((option) => ({
+                        value: option.value,
+                        label: option.label,
+                      }))}
+                      onChange={(value) =>
+                        dispatch({
+                          type: "sourceBasisChanged",
+                          patch: { serviceCategory: String(value) },
+                        })
+                      }
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <p className="mt-3 text-caption text-ink-500">
+                Currency and tax basis are PO-owned until a quotation is linked.
+                Choosing a different currency never converts an amount; amounts are
+                entered in the selected currency. PPN is derived by the server from
+                this basis; linking a quotation keeps it while the quotation values
+                appear inline for comparison.
+              </p>
+            </Card>
+          ) : null}
+    
+          <Card className="p-4">
+            <SectionHeading
+              title="Addresses and contacts"
+              hint="Commercial contact details for this order"
+            />
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <TextAreaField
+                label="Billing address"
+                value={state.header.billingAddress}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { billingAddress: value } })
+                }
+              />
+              <TextAreaField
+                label="Delivery address"
+                value={state.header.deliveryAddress}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { deliveryAddress: value } })
+                }
+              />
             </div>
-          }
-        />
-        {aggregateMode ? (
-          <div className="sticky top-0 z-10 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 shadow-card">
-            <span className="text-small text-ink-700">
-              <span className="tnum">{selectedCount}</span> selected ·{" "}
+            <div className="mt-4 grid gap-4 border-t border-rule pt-4 sm:grid-cols-3">
+              <Field
+                label="Ship-to code"
+                value={state.header.shipToCode}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { shipToCode: value } })
+                }
+              />
+              <Field
+                label="Contact email"
+                type="email"
+                value={state.header.contactEmail}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { contactEmail: value } })
+                }
+              />
+              <Field
+                label="Contact phone"
+                value={state.header.contactPhone}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { contactPhone: value } })
+                }
+              />
+            </div>
+          </Card>
+      </>
+    ),
+    [
+      state,
+      dispatch,
+      activeCurrency,
+      currencyOptions,
+      incotermOptions,
+      quoteSource,
+      quoteComparison,
+      headerErrors,
+      correcting,
+      confirmationNumber,
+      correctionReason,
+      onCorrectionReasonChange,
+      onCommitField,
+      onFocusField,
+      onLinkQuotation,
+      quoteBarForcedOpen,
+      tutorial,
+      tutorialReveal,
+      inlineUsedFields,
+      inlineOriginalFields,
+    ]
+  );
+  const tailSections = useMemo(
+    () => (
+      <>
+            {totalsInRail ? null : (
+              <>
+                {calculation.error !== null ? (
+                  <StatusBanner tone="danger">{calculation.error}</StatusBanner>
+                ) : null}
+                <PurchaseOrderTotals
+                  totals={calculation.totals}
+                  currency={activeCurrency}
+                  ppnBps={state.ppnBps}
+                  printedTotals={state.printedTotals}
+                  sourceRevision={state.sourceRevision}
+                  printedTotalsKnown={state.printedTotalsKnown}
+                />
+                {state.error !== null ? (
+                  <StatusBanner tone="danger">{state.error}</StatusBanner>
+                ) : null}
+              </>
+            )}
+      
+            {actionsInShell ? null : (
+            <>
+            <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
+              <span className="text-caption text-ink-500">
+                {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
+                {correcting
+                  ? "Saving keeps the replaced values and reason in the correction history."
+                  : sourceLess
+                    ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
+                    : "Final Save confirms the values shown here; the quotation values are already inline."}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {actionsInShell ? null : (
+                  <>
+                    <Button aria-label={correcting ? "Cancel correction" : "Cancel draft"} onClick={onCancel}>
+                      Cancel
+                    </Button>
+                    <Button
+                      aria-label={correcting ? "Save correction" : "Save draft"}
+                      disabled={state.saving || finalSaving}
+                      onClick={onSave}
+                    >
+                      {state.saving
+                        ? "Saving…"
+                        : correcting
+                          ? "Save correction"
+                          : "Save draft"}
+                    </Button>
+                    {correcting ? null : (
+                      <Button
+                        variant="primary"
+                        aria-label="Final Save"
+                        aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
+                        disabled={state.saving || finalSaving}
+                        title={
+                          gateUnresolvedCount > 0
+                            ? gateBlockedMessage ?? undefined
+                            : sourceLess
+                              ? "Link a quotation before Final Save."
+                              : undefined
+                        }
+                        onClick={() => {
+                          if (gateUnresolvedCount > 0) onBlockedActivate?.();
+                          else onFinalSave();
+                        }}
+                      >
+                        {finalSaving ? "Preparing…" : "Final Save"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            </>
+            )}
+      </>
+    ),
+    [
+      totalsInRail,
+      calculation,
+      activeCurrency,
+      state,
+      actionsInShell,
+      finalSaveBlockers,
+      dirty,
+      correcting,
+      sourceLess,
+      finalSaving,
+      gateUnresolvedCount,
+      gateBlockedMessage,
+      onCancel,
+      onSave,
+      onBlockedActivate,
+      onFinalSave,
+    ]
+  );
+  const lineSectionHeader = useMemo(
+    () => (
+              <SectionHeading
+                title="Line items"
+                hint={`${groups.length} ${groups.length === 1 ? "line" : "lines"}${
+                  subItemCount > 0
+                    ? ` · ${subItemCount} sub-item${subItemCount === 1 ? "" : "s"}`
+                    : ""
+                }${
+                  ghostCount > 0
+                    ? ` · ${ghostCount} quotation item${ghostCount === 1 ? "" : "s"} available`
+                    : ""
+                }`}
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      aria-label="Add extra line"
+                      data-tutorial="po-add-line"
+                      onClick={stableEditorActions.onAddItem}
+                    >
+                      Add extra line
+                    </Button>
+                  </div>
+                }
+              />
+    ),
+    [groups.length, subItemCount, ghostCount, stableEditorActions]
+  );
+  return (
+    <div className="animate-step-in flex flex-col gap-6">
+      {chromeSections}
+
+      <div data-tutorial="po-lines">
+        {lineSectionHeader}
+        {autoMatchNotice !== null ? (
+          <div
+            role="status"
+            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-accent-200 bg-accent-50 px-3 py-2 text-small text-ink-800"
+          >
+            <span>
+              Matched {autoMatchNotice.count}{" "}
+              {autoMatchNotice.count === 1 ? "line" : "lines"} to quotation
+              items by description and unit.
             </span>
             <Button
               size="xs"
-              aria-label="Group selected items into an aggregate line"
-              disabled={selectedCount === 0}
-              onClick={groupSelection}
+              variant="secondary"
+              aria-label="Undo auto-match"
+              onClick={undoAutoMatchNotice}
             >
-              Group into an aggregate line
+              Undo
             </Button>
-            <span className="text-caption text-ink-500">
-              Select on-order lines and quotation cards. A split package moves
-              whole.
-            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label="Dismiss auto-match notice"
+              onClick={() => setAutoMatchNotice(null)}
+            >
+              Dismiss
+            </Button>
           </div>
         ) : null}
+        <PurchaseOrderSelectionBar
+          count={selectedCount}
+          canAggregate={selectedCount >= 2}
+          matchedCount={selectedMatchedCount}
+          ghostCount={selectedGhostRefSet.size}
+          onAggregate={groupSelection}
+          onDelete={deleteSelection}
+          onClear={clearSelected}
+        />
         {state.lines.length === 0 ? (
           <p className="rounded-lg border border-dashed border-rule px-4 py-8 text-center text-small text-ink-500">
             No lines yet. Add the customer's first line.
           </p>
         ) : (
           <ItemEditor
-            items={editorItems}
+            items={cachedEditorItems}
             currency={activeCurrency}
             uomOptions={uomOptions}
             mode="purchase-order"
-            renderAfterItem={(item) => {
-              const group = groupForItem(item.key);
-              if (group === undefined) return null;
-              const attachment = ghostAttachments.attached.find((entry) =>
-                group.groupKey !== ""
-                  ? entry.groupKey === group.groupKey
-                  : entry.lineKey === group.lines[0]?.key
-              );
-              if (attachment === undefined) return null;
-              const filled = group.lines.some(
-                (line) =>
-                  line.description.trim() !== "" ||
-                  line.quantity.trim() !== "" ||
-                  line.unitPrice.trim() !== ""
-              );
-              return (
-                <div className="px-3 pb-3 pt-1">
-                  <QuotationGhost
-                    item={attachment.item}
-                    currency={activeCurrency}
-                    existing={filled}
-                    pointer
-                    tutorial={tutorial}
-                    onAccept={() =>
-                      applyGhost(attachment.item, {
-                        groupKey: attachment.groupKey,
-                        lineKey: attachment.lineKey,
-                      })
-                    }
-                    onReject={() => rejectGhost(attachment.item)}
-                  />
-                </div>
-              );
-            }}
             allowMergeSubItems={false}
             allowEmpty
-            aggregateKeyOf={aggregateKeyForItem}
-            renderAggregateHeader={aggregateHeaderFor}
-            renderItemMeta={renderItemMeta}
-            renderSubItemMeta={renderSubItemMeta}
-            onLineFieldFocus={focusEditorLineField}
-            onLineFieldBlur={commitEditorLineField}
-            onLineSelectCommit={commitEditorSelect}
-            onAddItem={addLine}
-            onRemoveItem={removeEditorItem}
-            onChange={changeEditorItem}
-            onAddBullet={addBullet}
-            onRemoveBullet={removeBullet}
-            onBulletChange={changeBullet}
-            onEnableSubItems={enableSubItems}
-            onDisableSubItems={() => undefined}
-            onAddSubRow={addSubRow}
-            onRemoveSubRow={removeSubRow}
-            onPatchSubRow={patchSubRow}
-            onMoveSubRow={moveSubRow}
-            onPasteSubRows={() => undefined}
-            onAddSubBullet={addSubBullet}
-            onRemoveSubBullet={removeSubBullet}
-            onSubBulletChange={changeSubBullet}
-            onPasteItems={() => undefined}
+            aggregateKeyOf={stableEditorActions.aggregateKeyOf}
+            renderAggregateHeader={stableEditorActions.renderAggregateHeader}
+            renderItemMeta={stableEditorActions.renderItemMeta}
+            renderSubItemMeta={stableEditorActions.renderSubItemMeta}
+            selectedItemKeys={selectedItemKeySet}
+            onItemSelect={stableEditorActions.onItemSelect}
+            itemTone={stableEditorActions.itemTone}
+            fieldError={stableEditorActions.fieldError}
+            collapsedAggregateKeys={collapsedAggregateKeys}
+            onToggleAggregate={stableEditorActions.onToggleAggregate}
+            onLineFieldFocus={stableEditorActions.onLineFieldFocus}
+            onLineFieldBlur={stableEditorActions.onLineFieldBlur}
+            onLineSelectCommit={stableEditorActions.onLineSelectCommit}
+            onAddItem={stableEditorActions.onAddItem}
+            onRemoveItem={stableEditorActions.onRemoveItem}
+            onChange={stableEditorActions.onChange}
+            onAddBullet={stableEditorActions.onAddBullet}
+            onRemoveBullet={stableEditorActions.onRemoveBullet}
+            onBulletChange={stableEditorActions.onBulletChange}
+            onEnableSubItems={stableEditorActions.onEnableSubItems}
+            onDisableSubItems={noop}
+            onAddSubRow={stableEditorActions.onAddSubRow}
+            onRemoveSubRow={stableEditorActions.onRemoveSubRow}
+            onPatchSubRow={stableEditorActions.onPatchSubRow}
+            onMoveSubRow={stableEditorActions.onMoveSubRow}
+            onPasteSubRows={noop}
+            onAddSubBullet={stableEditorActions.onAddSubBullet}
+            onRemoveSubBullet={stableEditorActions.onRemoveSubBullet}
+            onSubBulletChange={stableEditorActions.onSubBulletChange}
+            onPasteItems={noop}
           />
         )}
 
@@ -2353,6 +3215,8 @@ export function PurchaseOrderEditorView({
           const index = state.aggregateGroups.findIndex(
             (entry) => entry.key === group.key
           );
+          const key = String(group.key);
+          const collapsed = collapsedAggregateKeys.has(key);
           return (
             <div
               key={`orphan-aggregate:${group.key}`}
@@ -2372,6 +3236,9 @@ export function PurchaseOrderEditorView({
                 onUngroup={() =>
                   dispatch({ type: "aggregateUngrouped", key: group.key })
                 }
+                collapsed={collapsed}
+                onToggleCollapsed={() => toggleCollapsedAggregate(key)}
+                invalid
               />
               <p className="border-t border-rule bg-paper-subtle px-3 py-2 text-caption text-ink-500">
                 This saved aggregate has no lines left. Ungroup it to clear it.
@@ -2380,138 +3247,10 @@ export function PurchaseOrderEditorView({
           );
         })}
 
-        {ghostCount > 0 ? (
-          <div className="mt-4 rounded-xl border border-accent-200 bg-accent-50/30 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-small font-semibold text-ink-900">
-                  Quotation items · {ghostCount}
-                </p>
-                <p className="text-caption text-ink-600">
-                  Use what the customer ordered; ignore the rest. A matching quotation item
-                  appears under its line.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button size="sm" onClick={acceptAllGhosts}>
-                  Use all
-                </Button>
-                <Button size="sm" variant="secondary" onClick={rejectAllGhosts}>
-                  Ignore all
-                </Button>
-              </div>
-            </div>
-            {ghostAttachments.unmatched.length > 0 ? (
-              <div className="mt-3 grid gap-2">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-500">
-                  Not on this order yet
-                </p>
-                {ghostAttachments.unmatched.map((item) => (
-                  <QuotationGhost
-                    key={item.itemNo}
-                    item={item}
-                    currency={activeCurrency}
-                    tutorial={tutorial}
-                    selection={
-                      aggregateMode
-                        ? {
-                            selected: selectedGhostItemNos.has(item.itemNo),
-                            onToggle: () => toggleGhostSelection(item.itemNo),
-                            label: `Select quotation item ${item.label} for an aggregate line`,
-                          }
-                        : undefined
-                    }
-                    onAccept={() => applyGhost(item)}
-                    onReject={() => rejectGhost(item)}
-                  />
-                ))}
-              </div>
-            ) : null}
-            {ghostAttachments.attached.length > 0 ? (
-              <p className="mt-3 text-[10px] text-ink-500">
-                {ghostAttachments.attached.length} matching item
-                {ghostAttachments.attached.length === 1 ? "" : "s"} show under the line itself.
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+        {ghostPanel}
       </div>
 
-      {totalsInRail ? null : (
-        <>
-          {calculation.error !== null ? (
-            <StatusBanner tone="danger">{calculation.error}</StatusBanner>
-          ) : null}
-          <PurchaseOrderTotals
-            totals={calculation.totals}
-            currency={activeCurrency}
-            ppnBps={state.ppnBps}
-            printedTotals={state.printedTotals}
-            sourceRevision={state.sourceRevision}
-            printedTotalsKnown={state.printedTotalsKnown}
-          />
-          {state.error !== null ? (
-            <StatusBanner tone="danger">{state.error}</StatusBanner>
-          ) : null}
-        </>
-      )}
-
-      {actionsInShell ? null : (
-      <>
-      <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
-        <span className="text-caption text-ink-500">
-          {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
-          {correcting
-            ? "Saving keeps the replaced values and reason in the correction history."
-            : sourceLess
-              ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
-              : "Final Save confirms the values shown here; the quotation values are already inline."}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {actionsInShell ? null : (
-            <>
-              <Button aria-label={correcting ? "Cancel correction" : "Cancel draft"} onClick={onCancel}>
-                Cancel
-              </Button>
-              <Button
-                aria-label={correcting ? "Save correction" : "Save draft"}
-                disabled={state.saving || finalSaving}
-                onClick={onSave}
-              >
-                {state.saving
-                  ? "Saving…"
-                  : correcting
-                    ? "Save correction"
-                    : "Save draft"}
-              </Button>
-              {correcting ? null : (
-                <Button
-                  variant="primary"
-                  aria-label="Final Save"
-                  aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
-                  disabled={state.saving || finalSaving}
-                  title={
-                    gateUnresolvedCount > 0
-                      ? gateBlockedMessage ?? undefined
-                      : sourceLess
-                        ? "Link a quotation before Final Save."
-                        : undefined
-                  }
-                  onClick={() => {
-                    if (gateUnresolvedCount > 0) onBlockedActivate?.();
-                    else onFinalSave();
-                  }}
-                >
-                  {finalSaving ? "Preparing…" : "Final Save"}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      </>
-      )}
+      {tailSections}
     </div>
   );
 }
@@ -2547,7 +3286,7 @@ function revealIntoView(target: HTMLElement): void {
 export function PurchaseOrderEditorPage({
   order,
   currency,
-  currencyOptions = [],
+  currencyOptions = EMPTY_CURRENCY_OPTIONS,
   uomOptions,
   incotermOptions,
   onLinkQuotation,
@@ -2687,12 +3426,10 @@ export function PurchaseOrderEditorPage({
   const [compareSource, setCompareSource] = useState<ReconciliationSourceValues | null>(null);
   // Ticket 05: source lines for line matching; loaded with the scalars.
   const [compareLines, setCompareLines] = useState<PurchaseOrderSourceLineDTO[] | null>(null);
-  const [openMatchLineKey, setOpenMatchLineKey] = useState<string | null>(null);
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const addLine = () => {
     const at = state.lines.length + 1;
     dispatch({ type: "lineAdded", uom: uomOptions[0]?.value ?? "" });
-    setOpenMatchLineKey(null);
     setPendingFocus(`Description for line ${at}`);
     reconciliation.announce(`Extra line ${at} added.`);
   };
@@ -2781,6 +3518,7 @@ export function PurchaseOrderEditorPage({
   });
 
   const [validationAttempted, setValidationAttempted] = useState(false);
+  const [autoMatchToken, setAutoMatchToken] = useState(0);
   const [pendingBlockerFocus, setPendingBlockerFocus] =
     useState<FinalSaveBlockerItem | null>(null);
   const finalSaveBlockers = useMemo(
@@ -2804,7 +3542,8 @@ export function PurchaseOrderEditorPage({
       target = document.querySelector<HTMLElement>('[aria-label="Add extra line"]');
     } else if (blocker.target === "match") {
       target =
-        document.querySelector<HTMLElement>("[data-quotation-ghost] button") ??
+        document.querySelector<HTMLElement>('[aria-label^="Quotation match for "]') ??
+        document.querySelector<HTMLElement>('[data-quotation-ghost] button') ??
         document.querySelector<HTMLElement>('[aria-label^="Change quotation match"]');
     } else {
       const invalid = document.querySelector<HTMLElement>(
@@ -3400,6 +4139,7 @@ export function PurchaseOrderEditorPage({
       setCompareLines(loaded.Source.Lines);
       loadedSourceForRef.current = linked.order.ID;
       reconciliation.reload();
+      setAutoMatchToken((value) => value + 1);
       onLinked?.(linked.order);
       onLinkedAutoMatch?.();
       onLinkResult?.({ ok: true, order: linked.order });
@@ -3835,41 +4575,6 @@ export function PurchaseOrderEditorPage({
           { advisory: true }
         );
 
-  const matchOptions: { value: string; label: string }[] | undefined =
-    compareLines === null
-      ? undefined
-      : [
-          { value: "", label: "Extra line (no quotation match)" },
-          ...compareLines.map((entry) => ({
-            value: sourceLineRef(entry.QuotationItemNo, entry.QuotationSubNo),
-            label: `Quotation item ${sourceLineRef(entry.QuotationItemNo, entry.QuotationSubNo)} · ${entry.Description}`,
-          })),
-          ...state.lines
-            .filter(
-              (line) =>
-                line.quotationItemNo !== null &&
-                !compareLines.some(
-                  (entry) =>
-                    sourceLineRef(entry.QuotationItemNo, entry.QuotationSubNo) ===
-                    sourceLineRef(line.quotationItemNo ?? 0, line.quotationSubNo)
-                )
-            )
-            .map((line) => ({
-              value: sourceLineRef(line.quotationItemNo ?? 0, line.quotationSubNo),
-              label: `Quotation item ${sourceLineRef(line.quotationItemNo ?? 0, line.quotationSubNo)} (not in source)`,
-            })),
-        ];
-  // A rejected ghost is an explicit omission: record it against every source
-  // line the item covers so the persisted session and the shell gate agree.
-  const ignoreQuotationItem = (item: SourceItem) => {
-    const references =
-      item.subItems.length > 0
-        ? item.subItems.map((sub) => `${item.itemNo}.${sub.subNo}`)
-        : [String(item.itemNo)];
-    for (const reference of references) {
-      reconciliation.acknowledgeMissing(`source:${reference}:match`);
-    }
-  };
   // U1: immediate removal keeps review history server-side; focus moves to
   // the next line's description (or Add extra line) and never falls to body.
   const removeLine = (clientKey: string) => {
@@ -3877,7 +4582,6 @@ export function PurchaseOrderEditorPage({
     if (at === -1) return;
     const target = editorStateRef.current.lines[at + 1];
     dispatch({ type: "lineRemoved", key: state.lines[at]?.key ?? -1 });
-    setOpenMatchLineKey(null);
     if (target !== undefined) {
       const nextAt = state.lines.findIndex((line) => line.clientKey === target.clientKey);
       setPendingFocus(
@@ -4033,31 +4737,10 @@ export function PurchaseOrderEditorPage({
             focusedFieldRef.current = null;
             focusedLineRef.current = { clientKey: lineKey, field };
           }}
-          onIgnoreQuotationItem={ignoreQuotationItem}
-          openMatchLineKey={openMatchLineKey}
-          onToggleMatch={(lineKey) =>
-            setOpenMatchLineKey((current) => (current === lineKey ? null : lineKey))
-          }
           onRemoveLine={removeLine}
           onAddLine={addLine}
-          matchOptions={matchOptions}
-          onMatchChange={(lineKey, quotationItemNo, quotationSubNo) => {
-            const target = state.lines.find((line) => line.clientKey === lineKey);
-            if (target === undefined) return;
-            // #655: the kind follows the reference. Choosing a match makes the
-            // line quotation-backed (and it gains an allocation on save);
-            // clearing it makes an explicit extra, never a silent legacy
-            // quotation line that strict mode would refuse.
-            dispatch({
-              type: "lineChanged",
-              key: target.key,
-              patch: {
-                quotationItemNo,
-                quotationSubNo,
-                lineKind: quotationItemNo === null ? "extra" : "quotation",
-              },
-            });
-          }}
+          autoMatchToken={autoMatchToken}
+          validationAttempted={validationAttempted}
           onCommitLine={(lineKey, field, explicitRaw) =>
             reconciliation.commitLine(lineKey, field, explicitRaw, {
               autoKeep: true,

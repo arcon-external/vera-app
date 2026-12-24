@@ -160,6 +160,37 @@ describe("PurchaseOrderGhostPanel rendering", () => {
     expect(host.textContent).toBe("");
   });
 
+  it("shows Show N hidden at the end of the header and keeps a one-line header when all groups are hidden", () => {
+    const props = renderPanel({
+      groups: [],
+      hiddenCount: 2,
+      onShowHidden: vi.fn(),
+    });
+    expect(host.querySelector("[data-quotation-ghost-panel]")).not.toBeNull();
+    const show = byLabel<HTMLButtonElement>(
+      "Show 2 hidden quotation items"
+    );
+    expect(show.textContent?.trim()).toBe("Show 2 hidden");
+    click(show);
+    expect(props.onShowHidden).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+
+    renderPanel({
+      groups: [plainGroup(1)],
+      hiddenCount: 1,
+      onShowHidden: vi.fn(),
+    });
+    const header = host.querySelector<HTMLElement>(
+      "[data-quotation-ghost-panel] > div"
+    );
+    if (header === null) throw new Error("no ghost panel header");
+    const buttons = Array.from(header.querySelectorAll("button"));
+    expect(buttons.at(-1)?.getAttribute("aria-label")).toBe(
+      "Show 1 hidden quotation items"
+    );
+    expect(buttons.at(-1)?.textContent?.trim()).toBe("Show 1 hidden");
+  });
+
   it("shows the section header, leaf count, caption and bulk actions", () => {
     const props = renderPanel({
       groups: [
