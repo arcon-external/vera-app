@@ -2698,9 +2698,10 @@ function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [page, user, showHelp, confirmingNew, pendingPaste, handleExport, handlePrepare, requestNewQuotation, whatsNew, dismissWhatsNew, poSelectorOpen, poLeave.request, poLeave.pendingPage, poLeave.keepEditing, openAccountSettings]);
 
-  // PO source selector loaders (#467). The modal owns the three steps; these
-  // callbacks are its only transport, so the component stays free of hidden
-  // API assumptions and both entry paths reuse the same server data.
+  // PO source selector loaders (#467). The modal owns both steps (quotation,
+  // then revision); these callbacks are its only transport, so the component
+  // stays free of hidden API assumptions and both entry paths reuse the same
+  // server data.
   const loadPOSourcePage = useCallback(
     async (query: POSourceQuery): Promise<POSourcePage> => {
       const page = await ListPOSourceQuotations({

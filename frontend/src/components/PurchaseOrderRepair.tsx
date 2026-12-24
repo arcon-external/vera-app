@@ -29,7 +29,7 @@ import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from ".
 // Issue #475: the admin source-link repair.
 //
 // The saved record's own values are the starting point. The admin picks a new
-// issued revision through the same three-step selector (repair mode), reviews
+// issued revision through the same two-step selector (repair mode), reviews
 // every difference against it with the #471 rules (no choice preselected),
 // corrects any line match, and must type the reason the history keeps. Only
 // then does the repair write; success returns to the saved view, which shows
