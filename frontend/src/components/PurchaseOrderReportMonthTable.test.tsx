@@ -251,6 +251,24 @@ describe("comparison card reuses the same vertical table (issue #642)", () => {
     expect(document.querySelector("[data-month-evidence='estimated']")).not.toBeNull();
   });
 
+  it("fills its grid row and gives every metric row one shared height", () => {
+    const readout = currentReadout();
+    const card = renderCard(readout, true);
+    const monthCard = card.querySelector<HTMLElement>("[data-month-card]");
+    expect(monthCard?.className).toContain("h-full");
+    const rows = monthCard?.querySelectorAll<HTMLElement>("tbody tr") ?? [];
+    expect(rows.length).toBe(6);
+    for (const row of rows) {
+      expect(row.className).toContain("h-10");
+    }
+    for (const cell of monthCard?.querySelectorAll<HTMLElement>(
+      "[data-month-metric]"
+    ) ?? []) {
+      expect(cell.className).toContain("text-right");
+      expect(cell.className).toContain("tabular-nums");
+    }
+  });
+
   it("shows a per-card retry and no money when its year source failed", () => {
     const readout = resolveMonthReadout({
       overview: purchaseOrderReportMonthFixture(),

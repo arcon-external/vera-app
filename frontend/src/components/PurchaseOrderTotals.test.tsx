@@ -58,7 +58,8 @@ describe("PurchaseOrderTotals (issue #470)", () => {
     expect(html).toContain("Line totals");
     expect(html).toContain("$3,546.25");
     expect(html).toContain("Row discounts");
-    expect(html).toContain("$-312.62");
+    expect(html).toContain("−$312.62");
+    expect(html).not.toContain("$-");
     expect(html).toContain("Subtotal");
     expect(html).toContain("$3,233.63");
     // The whole-PO discount and the signed adjustment are retired (#573).
@@ -103,6 +104,15 @@ describe("PurchaseOrderTotals (issue #470)", () => {
     expect(html).toContain("Printed grand total");
     expect(html).toContain("$3,607.50");
     expect(html).toContain("kept as printed");
+  });
+
+  it("prints printed discounts with the true minus outside the symbol", () => {
+    const html = render({
+      printedTotals: { ...PRINTED, discountMinor: 5000 },
+    });
+    expect(html).toContain("Printed discount");
+    expect(html).toContain("−$50.00");
+    expect(html).not.toContain("$-");
   });
 
   it("shows a pending state instead of fabricated zeros", () => {

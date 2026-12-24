@@ -725,8 +725,8 @@ describe("Reports figures (issue #630)", () => {
     const unassigned = rows.find((row) =>
       row.textContent?.includes("Unassigned")
     );
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
-    expect(fabrication?.textContent).toContain("-20.00%");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
+    expect(fabrication?.textContent).toContain("−20.00%");
     expect(unassigned?.textContent).toContain("-");
     expect(unassigned?.textContent).not.toContain("0.00%");
   });
@@ -1958,12 +1958,12 @@ describe("independent month browser (issue #641)", () => {
     const margin = monthBrowser().querySelector(
       '[data-month-metric="PO margin"]'
     );
-    expect(margin?.textContent).toContain("Rp-1.000.000");
+    expect(margin?.textContent).toContain("−Rp1.000.000");
     expect(margin?.className).toContain("text-danger-700");
     expect(
       monthBrowser().querySelector('[data-month-metric="PO margin %"]')
         ?.textContent
-    ).toBe("-100.00%");
+    ).toBe("−100.00%");
   });
 
   it("never paints old money under a loading or failed new month", async () => {
@@ -2921,7 +2921,7 @@ describe("month comparison (issue #642)", () => {
     ).toHaveLength(3);
     expect(
       document.querySelectorAll("[data-comparison-last-odd]")
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
   it("discloses independently generated source timestamps across a selection", async () => {
@@ -3715,7 +3715,7 @@ describe("category comparison (issue #643)", () => {
     expect(aggregate).not.toBeNull();
     const fabrication = browser!.querySelector('[data-category-row="FAB"]');
     expect(fabrication?.textContent).toContain("Rp120.000.000");
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
     expect(
       browser!.querySelector('[data-category-row="UNASSIGNED"]')
     ).not.toBeNull();

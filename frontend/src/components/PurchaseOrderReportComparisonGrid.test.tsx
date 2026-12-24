@@ -19,11 +19,24 @@ function wrappers(html: string): string[] {
 }
 
 describe("PurchaseOrderReportComparisonGrid", () => {
-  it("renders one column below lg and two at lg or wider", () => {
+  it("renders one column below lg and two at lg or wider, stretching rows", () => {
     const html = grid(<div>January</div>);
     expect(html).toContain("data-comparison-grid");
     expect(html).toContain("grid-cols-1");
     expect(html).toContain("lg:grid-cols-2");
+    expect(html).toContain("items-stretch");
+  });
+
+  it("stretches every card wrapper to fill its shared row height", () => {
+    const html = grid(
+      [
+        <div key="january">January</div>,
+        <div key="february">February</div>,
+      ]
+    );
+    for (const card of wrappers(html)) {
+      expect(card).toContain("h-full");
+    }
   });
 
   it("wraps every supplied child in canonical order, verbatim", () => {
@@ -47,7 +60,7 @@ describe("PurchaseOrderReportComparisonGrid", () => {
     expect(html).toContain("<div>March</div>");
   });
 
-  it("spans only an odd final card, and only in the two-column layout", () => {
+  it("keeps an odd final card in its own column instead of spanning", () => {
     const three = grid(
       [
         <div key="january">January</div>,
@@ -56,13 +69,14 @@ describe("PurchaseOrderReportComparisonGrid", () => {
       ]
     );
     const cards = wrappers(three);
-    expect(cards[0]).not.toContain("data-comparison-last-odd");
-    expect(cards[1]).not.toContain("data-comparison-last-odd");
-    expect(cards[2]).toContain("data-comparison-last-odd");
-    expect(cards[2]).toContain("lg:col-span-2");
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      expect(card).not.toContain("data-comparison-last-odd");
+      expect(card).not.toContain("col-span-2");
+    }
   });
 
-  it("leaves an even final card unspanned and spans a lone odd card", () => {
+  it("leaves an even final card in its column too", () => {
     const four = grid(
       [
         <div key="january">January</div>,
@@ -72,15 +86,14 @@ describe("PurchaseOrderReportComparisonGrid", () => {
       ]
     );
     expect(four).not.toContain("data-comparison-last-odd");
-    expect(four).not.toContain("lg:col-span-2");
+    expect(four).not.toContain("col-span-2");
 
     const one = wrappers(
       grid(<div>January</div>)
     );
     expect(one).toHaveLength(1);
-    // A lone card is the odd final card and takes the full two-column row.
-    expect(one[0]).toContain("data-comparison-last-odd");
-    expect(one[0]).toContain("lg:col-span-2");
+    expect(one[0]).not.toContain("data-comparison-last-odd");
+    expect(one[0]).not.toContain("col-span-2");
   });
 
   it("renders an empty grid when there are no children", () => {

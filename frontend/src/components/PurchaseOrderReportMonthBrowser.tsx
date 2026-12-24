@@ -247,7 +247,7 @@ export function PurchaseOrderReportMonthBrowser({
                 ref={(node) => {
                   cardRefs.current.set(month, node);
                 }}
-                className="min-w-0"
+                className="h-full min-w-0"
               >
                 <PurchaseOrderReportMonthCard
                   readout={readouts[index]}

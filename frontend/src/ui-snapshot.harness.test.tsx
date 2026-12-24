@@ -43,6 +43,8 @@ import { AdminDashboard } from "./components/AdminDashboard";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
 import { PurchaseOrderReportChart } from "./components/PurchaseOrderReportChart";
 import { PurchaseOrderFulfillmentCardView } from "./components/PurchaseOrderFulfillmentCard";
+import { PurchaseOrderSourceCard } from "./components/PurchaseOrderSourceCard";
+import type { POComparison } from "./poFinalize";
 import { PurchaseOrderReportPickerView } from "./components/PurchaseOrderReportPicker";
 import {
   normalizePurchaseOrderReport,
@@ -2323,7 +2325,74 @@ function categoryLinesReport(): PurchaseOrderReportData {
   return report;
 }
 
+
+// #723: the source card in its real home — the editor's sticky 320/340px rail
+// beside a stand-in editor column (the real editor needs its whole reducer).
+function sourceRailComparison(): POComparison {
+  return {
+    matched: [],
+    missing: [
+      {
+        QuotationItemNo: 3,
+        QuotationSubNo: 1,
+        LineLabel: "3.1",
+        Description: "Cooling package delivery and installation",
+        UoM: "Unit",
+        QuantityScaled: 10000,
+        UnitPriceMinor: 5000,
+        DiscountEnabled: false,
+        DiscountPercent: 0,
+      },
+      {
+        QuotationItemNo: 4,
+        QuotationSubNo: null,
+        LineLabel: "4",
+        Description: "Commissioning",
+        UoM: "Lot",
+        QuantityScaled: 10000,
+        UnitPriceMinor: 5000,
+        DiscountEnabled: false,
+        DiscountPercent: 0,
+      },
+    ],
+    extraLineNumbers: [5],
+    duplicateLineNumbers: [],
+    differences: [
+      { key: "header:paymentTerms", label: "Payment terms", poValue: "", sourceValue: "30 days" },
+      { key: "line:1:unitPrice", label: "Line 1 unit price", poValue: "Rp10.000", sourceValue: "Rp12.000" },
+    ],
+    suggestions: [],
+    blocking: [],
+  } as unknown as POComparison;
+}
+
+function SourceCardInRail({ open }: { open: boolean }): ReactElement {
+  return (
+    <div className="w-full">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-h-[420px] rounded-xl border border-rule bg-white p-4 text-small text-ink-500 shadow-card">
+          Editor column stand-in
+        </div>
+        <aside className="lg:sticky lg:top-[88px] lg:flex lg:flex-col lg:gap-4 lg:self-start">
+          <PurchaseOrderSourceCard
+            sourceState="live"
+            quoteNumber="1502260007"
+            sourceRevision={2}
+            customerName="PT. Infineon Technologies Batam"
+            lines={[{ description: "A" }, { description: "B" }, { description: "C" }, { description: "D" }, { description: "Freight surcharge" }]}
+            quoteComparison={sourceRailComparison()}
+            onLinkQuotation={() => undefined}
+            initiallyOpenGroups={open ? ["differences", "missing", "extra"] : []}
+          />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
 const CASES: SnapshotCase[] = [
+  { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
+  { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
   {
     // Ticket #536: the "Stay signed in" window, idle and with the last
     // operational failure shown. The 360 render is the informative one: the
@@ -2935,10 +3004,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: three selected months, chronological, with the odd final card
-    // spanning the last row above the lg breakpoint. The same vertical metric
-    // table is used as the single-month table. Cropped to its heading so the
-    // screenshot frames the section, not the report's top.
+    // Issue #642: three selected months, chronological, in the shared grid;
+    // every row shares one height and the odd final card keeps its own column
+    // width. The same vertical metric table is used as the single-month
+    // table. Cropped to its heading so the screenshot frames the section, not
+    // the report's top.
     name: "ReportsMonthComparisonGrid",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3028,8 +3098,9 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: three independently selected Business categories: the
-    // two-column grid's pair plus the full-width odd final card. Cropped to the
-    // section heading so the screenshot frames By category, not the report top.
+    // two-column grid's pair plus the odd final card in its own column. Cropped
+    // to the section heading so the screenshot frames By category, not the
+    // report top.
     name: "ReportsCategoryComparisonGrid",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -3041,8 +3112,8 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: All categories in the remembered Individual display: five
-    // vertical cards, two pairs and the full-width fifth card. The 360 render
-    // is the narrow-window read of the one-column grid and exact money.
+    // vertical cards, two pairs and the fifth card in its own column. The 360
+    // render is the narrow-window read of the one-column grid and exact money.
     name: "ReportsCategoryAllIndividual",
     cropToHeading: "By category",
     element: categoryComparisonView(

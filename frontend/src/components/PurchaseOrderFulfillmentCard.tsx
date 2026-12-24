@@ -239,30 +239,30 @@ function PaginationRow({
 // instead of growing a column to fit one long value.
 const FULFILLMENT_COLUMN_WIDTHS = [
   "5%", // item
-  "16%", // description
+  "13%", // description
   "6%", // quoted
   "6%", // bought
   "6%", // unsold
   "6%", // over-bought
-  "12%", // realized
-  "12%", // unsold value
-  "13%", // variance
-  "18%", // saved POs
+  "14%", // realized (label + figure on one line at xl)
+  "14%", // unsold value
+  "16%", // variance
+  "14%", // saved POs
 ] as const;
 
 // The table starts at md, where ten fixed columns are tight, and gets its normal
 // reading size at xl. The quantity headers are one short word each, so they stay
 // a step smaller at every width to fit their 6% columns.
 const TABLE_HEAD_CELL =
-  "px-2 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-3";
+  "px-2 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 @min-[70rem]:px-3";
 const TABLE_HEAD_ITEM =
-  "px-1 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-2";
+  "px-1 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 @min-[70rem]:px-2";
 const TABLE_HEAD_QUANTITY =
-  "px-1 py-2.5 text-right text-[9px] font-medium uppercase tracking-[0.06em] text-ink-500 xl:px-2 xl:text-micro";
-const TABLE_BODY_CELL = "px-2 py-2.5 xl:px-3";
-const TABLE_ITEM_CELL = "px-1 py-2.5 xl:px-2";
+  "px-1 py-2.5 text-right text-[9px] font-medium uppercase tracking-[0.06em] text-ink-500 @min-[70rem]:px-2 @min-[70rem]:text-micro";
+const TABLE_BODY_CELL = "px-2 py-2.5 @min-[70rem]:px-3";
+const TABLE_ITEM_CELL = "px-1 py-2.5 @min-[70rem]:px-2";
 const TABLE_QUANTITY_CELL =
-  "tnum tabular-nums whitespace-nowrap px-1 py-2.5 text-right text-small text-ink-900 xl:px-2";
+  "tnum tabular-nums whitespace-nowrap px-1 py-2.5 text-right text-small text-ink-900 @min-[70rem]:px-2";
 
 function FulfillmentColgroup() {
   return (
@@ -288,14 +288,14 @@ function MoneyLine({
   narrow?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-0 xl:flex-row xl:items-baseline xl:justify-between xl:gap-3">
-      <dt className="text-[10px] text-ink-500 xl:text-caption">{label}</dt>
+    <div className="flex flex-col gap-0 @min-[70rem]:flex-row @min-[70rem]:items-baseline @min-[70rem]:justify-between @min-[70rem]:gap-2">
+      <dt className="whitespace-nowrap text-[10px] text-ink-500 @min-[70rem]:text-caption">{label}</dt>
       <dd
         data-fulfillment-money={narrow ? undefined : name}
         data-fulfillment-narrow-money={narrow ? name : undefined}
         className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
           negative ? "text-danger-700" : "text-ink-950"
-        } xl:text-right`}
+        } @min-[70rem]:text-right`}
       >
         {value}
       </dd>
@@ -732,6 +732,26 @@ function NarrowQuotationItems({
   );
 }
 
+// rc4 (#726 round 2): the collapsed quotation row is one column grid shared by
+// every row, and the expanded detail table switches on the same container
+// query. Identity (quote + status, customer, subject) is the flexible column
+// takes two thirds of the slack (min 20rem) and the progress bar the other third (min 10rem); the rest are sized to content:
+// (caption "3 of 5 fully bought" + percent), realized/unsold/closed loss 7rem
+// each (fits "−Rp999.999.999"), chevron 1.5rem and the always-present 9rem
+// action column, so a row without Close/Reopen never shifts.
+//
+// Breakpoint arithmetic: fixed tracks 10+21+1.5+9 = 41.5rem plus six gap-x-4
+// gaps (6rem) = 47.5rem. The header sits inside the article border and px-4
+// (2.1rem), so identity = container - 49.6rem. At 70rem identity is 20.4rem
+// (326px); a 1258px viewport (container 72rem) gives ~22rem and 1280 ~24rem.
+// Below 70rem the same markup stays the compact card.
+const FULFILLMENT_SUMMARY_TRACKS =
+  "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem] @min-[70rem]:items-center @min-[70rem]:gap-x-4";
+const FULFILLMENT_TOGGLE_TRACKS =
+  "@min-[70rem]:col-span-6 @min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem] @min-[70rem]:items-center @min-[70rem]:gap-x-4";
+const FULFILLMENT_COLUMN_HEAD =
+  "text-micro font-medium uppercase tracking-[0.1em] text-ink-500";
+
 function QuotationBlock({
   quotation,
   entry,
@@ -805,7 +825,10 @@ function QuotationBlock({
       data-fulfillment-expanded={expanded ? "true" : "false"}
       className="overflow-hidden rounded-lg border border-rule bg-white"
     >
-      <header className="flex flex-wrap items-start gap-3 px-4 py-3">
+      <header
+        data-fulfillment-row-header=""
+        className={`grid grid-cols-1 gap-y-2 px-4 py-3 ${FULFILLMENT_SUMMARY_TRACKS}`}
+      >
         <button
           type="button"
           data-fulfillment-toggle={quotation.quoteNumber}
@@ -818,14 +841,17 @@ function QuotationBlock({
               onToggle();
             }
           }}
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+          className={`grid min-w-0 grid-cols-6 items-start gap-x-3 gap-y-2 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @min-[70rem]:col-start-1 @min-[70rem]:row-start-1 @min-[70rem]:gap-y-0 ${FULFILLMENT_TOGGLE_TRACKS}`}
         >
-          <span className="min-w-0 max-w-[14rem]">
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="tnum tabular-nums text-body font-semibold text-ink-950">
+          <span className="col-span-5 col-start-1 row-start-1 min-w-0 @min-[70rem]:col-span-1 @min-[70rem]:col-start-1 @min-[70rem]:row-start-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="tnum tabular-nums truncate text-body font-semibold text-ink-950">
                 <HighlightText text={quotation.quoteNumber} search={search} />
               </span>
-              <span data-fulfillment-status={quotation.status}>
+              <span
+                data-fulfillment-status={quotation.status}
+                className="shrink-0"
+              >
                 <Badge tone={fulfillmentStatusTone(quotation.status)}>
                   {fulfillmentStatusLabel(quotation.status)}
                 </Badge>
@@ -838,26 +864,34 @@ function QuotationBlock({
               <HighlightText text={quotation.customerName} search={search} />
             </span>
           </span>
-          {subject === "" ? null : (
-            <span
-              data-fulfillment-subject=""
-              title={subject}
-              className="min-w-0 max-w-[20rem] truncate text-small text-ink-500"
-            >
-              <HighlightText text={subject} search={search} />
-            </span>
-          )}
+          <span
+            data-fulfillment-subject=""
+            title={subject === "" ? undefined : subject}
+            className="col-span-6 min-w-0 truncate text-small text-ink-500 @min-[70rem]:col-span-1 @min-[70rem]:col-start-1 @min-[70rem]:row-start-2"
+          >
+            <HighlightText text={subject} search={search} />
+          </span>
           <span
             data-fulfillment-leaf-summary=""
-            className="flex min-w-[10.5rem] flex-col gap-1"
+            className="col-span-6 flex min-w-0 flex-col gap-1 @min-[70rem]:col-span-1 @min-[70rem]:col-start-2 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center"
           >
-            <span className="tnum tabular-nums text-caption text-ink-600">
-              {leafSummary.fullyBought} of {leafSummary.leaves} leaves fully
-              bought
+            <span className="flex items-baseline justify-between gap-2 text-caption text-ink-600">
+              <span
+                className="tnum tabular-nums truncate"
+                title={`${leafSummary.fullyBought} of ${leafSummary.leaves} leaves fully bought`}
+              >
+                {leafSummary.fullyBought} of {leafSummary.leaves} fully bought
+              </span>
+              <span
+                data-fulfillment-percent=""
+                className="tnum tabular-nums shrink-0 text-ink-500"
+              >
+                {progress}%
+              </span>
             </span>
             <span
               aria-hidden="true"
-              className="block h-1.5 w-24 overflow-hidden rounded-full bg-paper-muted"
+              className="block h-1.5 w-full overflow-hidden rounded-full bg-paper-muted"
             >
               <span
                 data-fulfillment-progress={`${leafSummary.fullyBought}/${leafSummary.leaves}`}
@@ -866,12 +900,11 @@ function QuotationBlock({
               />
             </span>
           </span>
-          <span
-            data-fulfillment-summary-totals=""
-            className="flex flex-wrap items-baseline gap-x-4 gap-y-1"
-          >
-            <span className="flex items-baseline gap-1.5">
-              <span className="text-caption text-ink-500">Realized</span>
+          <span data-fulfillment-summary-totals="" className="contents">
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-3 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
+                Realized
+              </span>
               <span
                 data-fulfillment-summary-money="realized"
                 className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
@@ -879,8 +912,10 @@ function QuotationBlock({
                 {money(entry, moneySummary.realizedMinor)}
               </span>
             </span>
-            <span className="flex items-baseline gap-1.5">
-              <span className="text-caption text-ink-500">Unsold</span>
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-4 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
+                Unsold
+              </span>
               <span
                 data-fulfillment-summary-money="unsold"
                 className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
@@ -888,8 +923,10 @@ function QuotationBlock({
                 {money(entry, moneySummary.unsoldMinor)}
               </span>
             </span>
-            <span className="flex items-baseline gap-1.5">
-              <span className="text-caption text-ink-500">Closed loss</span>
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-5 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
+                Closed loss
+              </span>
               <span
                 data-fulfillment-summary-money="closed-loss"
                 className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
@@ -912,7 +949,7 @@ function QuotationBlock({
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
-            className={`ml-auto shrink-0 text-ink-400 transition-transform duration-150 ease-out-quart ${
+            className={`col-start-6 row-start-1 shrink-0 justify-self-end self-center text-ink-400 transition-transform duration-150 ease-out-quart @min-[70rem]:col-span-1 @min-[70rem]:row-span-2 @min-[70rem]:justify-self-center ${
               expanded ? "rotate-180" : ""
             }`}
           >
@@ -922,7 +959,7 @@ function QuotationBlock({
         {closureButton === null ? null : (
           <span
             data-fulfillment-closure-action={quotation.status}
-            className="shrink-0"
+            className="justify-self-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-7 @min-[70rem]:row-start-1"
           >
             {closureButton}
           </span>
@@ -958,20 +995,20 @@ function QuotationBlock({
             </div>
 
       {/*
-        Below md: a stacked block per item. The numbers never scroll
+        Below the grid breakpoint (70rem container): a stacked block per item. The numbers never scroll
         horizontally; they sit in a quantity grid (two columns at phone width,
         four from sm), a two-column value grid and full-width variance and
         contribution lists.
       */}
-      <div className="md:hidden" data-fulfillment-narrow="">
+      <div className="@min-[70rem]:hidden" data-fulfillment-narrow="">
         <NarrowQuotationItems quotation={quotation} entry={entry} />
       </div>
 
       {/*
-        md and up: one fixed table. Both quotation tables share
+        From the grid breakpoint: one fixed table. Both quotation tables share
         FULFILLMENT_COLUMN_WIDTHS, so their bodies line up across the screen.
       */}
-      <div className="hidden md:block">
+      <div className="hidden @min-[70rem]:block">
         <table
           data-fulfillment-table=""
           className="w-full table-fixed border-collapse text-left text-body"
@@ -998,7 +1035,7 @@ function QuotationBlock({
           {quotation.items.length === 0 ? (
             <tbody>
               <tr>
-                <td colSpan={10} className="px-2 py-3 text-small text-ink-500 xl:px-3">
+                <td colSpan={10} className="px-2 py-3 text-small text-ink-500 @min-[70rem]:px-3">
                   No priced leaves on this quotation.
                 </td>
               </tr>
@@ -1011,7 +1048,7 @@ function QuotationBlock({
                     <th
                       scope="colgroup"
                       colSpan={10}
-                      className="bg-paper-subtle/40 px-2 py-1.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-3"
+                      className="bg-paper-subtle/40 px-2 py-1.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 @min-[70rem]:px-3"
                     >
                       {group.title}
                     </th>
@@ -1233,11 +1270,12 @@ export function PurchaseOrderFulfillmentCardView({
           >
             Fulfillment
           </h2>
-          <p className="mt-1 max-w-3xl text-small leading-relaxed text-ink-500">
-            What each quotation asked for, what saved purchase orders actually
-            bought, and what is still unsold or closed. No date filter: bought
-            state spans revisions and time, so a date range would answer half
-            the question.
+          <p
+            className="mt-1 text-small text-ink-500"
+            title="No date filter: bought state spans revisions and time, so a date range would answer half the question."
+          >
+            What each quotation asked for, what saved POs bought, and what is
+            left.
           </p>
         </div>
       </header>
@@ -1380,7 +1418,7 @@ export function PurchaseOrderFulfillmentCardView({
             />
           </div>
           <div
-            className="mt-3"
+            className="mt-3 @container"
             data-fulfillment-rows=""
             aria-busy={busy ? "true" : "false"}
           >
@@ -1453,24 +1491,49 @@ export function PurchaseOrderFulfillmentCardView({
                 </div>
               )
             ) : (
-              <div className="space-y-3">
-                {page.quotations.map((quotation) => (
-                  <QuotationBlock
-                    key={quotation.quotationId}
-                    quotation={quotation}
-                    entry={entry}
-                    isAdmin={isAdmin}
-                    closurePending={
-                      closurePendingId === quotation.quotationId
-                    }
-                    expanded={expandedQuotationIds.has(quotation.quotationId)}
-                    onToggle={() => onToggleQuotation?.(quotation.quotationId)}
-                    search={appliedSearch}
-                    onCloseQuotation={onCloseQuotation}
-                    onReopenQuotation={onReopenQuotation}
-                  />
-                ))}
-              </div>
+              <>
+                {/* The shared column header replaces the per-row money
+                    captions at the grid breakpoint (those become sr-only).
+                    It is aria-hidden because every row keeps its own
+                    accessible labels, and it never sticks. */}
+                <div
+                  data-fulfillment-column-header=""
+                  aria-hidden="true"
+                  className={`hidden border-x border-transparent px-4 pb-1.5 @min-[70rem]:grid ${FULFILLMENT_SUMMARY_TRACKS}`}
+                >
+                  <span className={FULFILLMENT_COLUMN_HEAD}>Quotation</span>
+                  <span className={FULFILLMENT_COLUMN_HEAD}>Fulfillment</span>
+                  <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
+                    Realized
+                  </span>
+                  <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
+                    Unsold
+                  </span>
+                  <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
+                    Closed loss
+                  </span>
+                  <span />
+                  <span />
+                </div>
+                <div className="mt-2 space-y-3">
+                  {page.quotations.map((quotation) => (
+                    <QuotationBlock
+                      key={quotation.quotationId}
+                      quotation={quotation}
+                      entry={entry}
+                      isAdmin={isAdmin}
+                      closurePending={
+                        closurePendingId === quotation.quotationId
+                      }
+                      expanded={expandedQuotationIds.has(quotation.quotationId)}
+                      onToggle={() => onToggleQuotation?.(quotation.quotationId)}
+                      search={appliedSearch}
+                      onCloseQuotation={onCloseQuotation}
+                      onReopenQuotation={onReopenQuotation}
+                    />
+                  ))}
+                </div>
+              </>
             )}
           </div>
           <div className="mt-3">

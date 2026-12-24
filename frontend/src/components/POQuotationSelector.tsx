@@ -256,8 +256,15 @@ function StepOne({
                 : row.savedPoCount > 0
                   ? "Partial"
                   : "Open";
+            const showFooter =
+              blocked || (draft !== null && onOpenDraft !== undefined);
             return (
-              <li key={row.id} className="grid gap-1">
+              <li
+                key={row.id}
+                className={`overflow-hidden rounded-lg border border-rule ${
+                  blocked ? "bg-paper-muted" : "bg-white"
+                }`}
+              >
                 <button
                   type="button"
                   disabled={blocked}
@@ -272,10 +279,10 @@ function StepOne({
                       allowUnavailable: !isEntry,
                     })
                   }
-                  className={`grid w-full gap-1 rounded-lg border px-4 py-3 text-left transition ${
+                  className={`grid w-full gap-1 px-4 py-3 text-left transition ${
                     blocked
-                      ? "cursor-not-allowed border-rule bg-paper-muted text-ink-400"
-                      : "cursor-pointer border-rule bg-white text-ink-900 hover:border-accent-400 hover:bg-paper-muted"
+                      ? "cursor-not-allowed text-ink-400"
+                      : "cursor-pointer text-ink-900 hover:bg-paper-muted"
                   }`}
                 >
                   <span className="flex flex-wrap items-baseline justify-between gap-2">
@@ -322,28 +329,33 @@ function StepOne({
                     ) : null}
                   </span>
                 </button>
-                {/* The reason sits outside the disabled button: a disabled
-                    control's descendants are not uniformly exposed, so the
-                    description is a sibling the button points at. */}
-                {blocked ? (
-                  <p
-                    id={reasonId}
-                    className="px-1 text-caption font-medium text-danger-600"
-                  >
-                    {closed
-                      ? "This quotation is closed. Reopen it before ordering."
-                      : "Every quoted item is bought. Revise the quotation to order more."}
-                  </p>
-                ) : null}
-                {draft !== null && onOpenDraft !== undefined ? (
-                  <div className="px-1">
-                    <Button
-                      size="sm"
-                      aria-label={`Open draft for Quotation ${row.quoteNumber}`}
-                      onClick={() => onOpenDraft(draft)}
-                    >
-                      Open draft
-                    </Button>
+                {/* The refusal message is outside the disabled button: a
+                    disabled control's descendants are not uniformly exposed,
+                    so the description is a sibling the button points at. Both
+                    it and the draft action live in the card's own footer, so
+                    each quotation is one self-contained unit. */}
+                {showFooter ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule px-4 py-2.5">
+                    {blocked ? (
+                      <p
+                        id={reasonId}
+                        className="min-w-0 text-caption font-medium text-danger-600"
+                      >
+                        {closed
+                          ? "This quotation is closed. Reopen it before ordering."
+                          : "Every quoted item is bought. Revise the quotation to order more."}
+                      </p>
+                    ) : null}
+                    {draft !== null && onOpenDraft !== undefined ? (
+                      <Button
+                        size="sm"
+                        className="ml-auto"
+                        aria-label={`Open draft for Quotation ${row.quoteNumber}`}
+                        onClick={() => onOpenDraft(draft)}
+                      >
+                        Open draft
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
               </li>
