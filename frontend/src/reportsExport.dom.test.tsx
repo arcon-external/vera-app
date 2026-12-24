@@ -124,6 +124,14 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
+// Issue #741: Home now reads its own data. This file is about another
+// workspace, so the home's reads are quiet here and every binding count below
+// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
+vi.mock("./homeSource", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./homeSource")>();
+  const { quietHomeSource } = await import("./components/home/homeFixtures");
+  return { ...actual, createHomeSource: quietHomeSource };
+});
 vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@backend/backend/AuthAPI")>();
   return {
@@ -1576,7 +1584,7 @@ describe("report freshness through the real App (issue #645)", () => {
       // The whole authenticated workspace was discarded: Reports unmounted and
       // the shell returned Home.
       expect(document.getElementById("reports-heading")).toBeNull();
-      expect(document.body.textContent).toContain("Open Reports");
+      expect(document.querySelector('button[aria-label="Open Reports"]')).not.toBeNull();
 
       // Visiting again starts a fresh mount with the default selection; the
       // previous account's cached evidence and selection are gone.

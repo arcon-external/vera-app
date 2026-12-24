@@ -84,6 +84,14 @@ const mocks = vi.hoisted(() => ({
   getPurchaseOrderReport: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
 }));
 
+// Issue #741: Home now reads its own data. This file is about another
+// workspace, so the home's reads are quiet here and every binding count below
+// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
+vi.mock("./homeSource", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./homeSource")>();
+  const { quietHomeSource } = await import("./components/home/homeFixtures");
+  return { ...actual, createHomeSource: quietHomeSource };
+});
 vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@backend/backend/AuthAPI")>();
   return {
@@ -1317,16 +1325,19 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     mocks.currentUser.mockResolvedValue(admin);
   }
 
-  it("offers Reports to an admin after the four document workspaces and before Admin", async () => {
+  // #741: the home's workspace dock lists what can be opened first, then the
+  // two coming-later workspaces, so Reports now follows Purchase Orders.
+  it("offers Reports to an admin after Purchase Orders, before Admin and the coming-later workspaces", async () => {
     useAdminSession();
     await renderApp();
 
     const labels = [
       "Open Quotation",
       "Open Purchase Orders",
+      "Open Reports",
+      "Open Admin Dashboard",
       "Delivery Order (coming later)",
       "Invoice (coming later)",
-      "Open Reports",
     ];
     const positions = labels.map((label) =>
       Array.from(document.querySelectorAll<HTMLButtonElement>("button")).findIndex(
@@ -1339,7 +1350,7 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     expect(button("Open Reports").disabled).toBe(false);
   });
 
-  it("shows Reports to an admin as well, with Admin Dashboard last", async () => {
+  it("shows Reports to an admin as well, with Admin Dashboard after it", async () => {
     const admin = { ...USER, ID: 8, DisplayName: "Ada Admin", Role: "admin" };
     mocks.restoreSession.mockResolvedValue(admin);
     mocks.currentUser.mockResolvedValue(admin);
