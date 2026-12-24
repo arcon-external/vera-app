@@ -14,7 +14,7 @@ const GROUPS: { title: string; ids: ActionId[] }[] = [
   },
   {
     title: "Pages",
-    ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp"],
+    ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp", "focusSearch"],
   },
   {
     title: "Archive",

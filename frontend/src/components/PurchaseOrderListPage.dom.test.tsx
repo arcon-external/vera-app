@@ -63,6 +63,23 @@ function click(element: Element): void {
   });
 }
 
+/** rc5 (#733): the filters live behind the Filters button; open it first. */
+function openFilters(): void {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    'button[aria-controls="po-list-filters"]'
+  );
+  if (trigger === null) throw new Error("no Filters button");
+  if (trigger.getAttribute("aria-expanded") !== "true") click(trigger);
+}
+
+function buttonWithText(text: string): HTMLButtonElement {
+  const found = Array.from(document.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent?.trim() === text
+  );
+  if (found === undefined) throw new Error(`no button reading ${text}`);
+  return found;
+}
+
 describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -96,6 +113,8 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     expect(listMock.mock.calls[0][0].PageSize).toBe(15);
 
     // The control is enabled and opens the three real modes.
+    openFilters();
+    expect(document.getElementById("po-list-filters")?.hidden).toBe(false);
     click(button("Source"));
     const options = Array.from(
       document.querySelectorAll<HTMLElement>('[role="option"]')
@@ -127,11 +146,11 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     expect(listMock.mock.calls[2][0].SourceMissing).toBe("exclude");
     expect(container.textContent).toContain("1 filter active");
 
-    // Reset clears the source predicate with the rest of the filters.
-    click(button("Reset filters"));
+    // Clear filters clears the source predicate with the rest of the filters.
+    click(buttonWithText("Clear filters"));
     await flush();
     expect(listMock.mock.calls[3][0].SourceMissing).toBe("any");
-    expect(container.textContent).toContain("No filters");
+    expect(container.textContent).toContain("No filters active");
   });
 
   it("queries All categories first, then exactly the chosen category", async () => {
@@ -143,6 +162,7 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     await flush();
     expect(listMock.mock.calls[0][0].Category).toBe("");
 
+    openFilters();
     click(button("Business category"));
     const options = Array.from(
       document.querySelectorAll<HTMLElement>('[role="option"]')
@@ -398,7 +418,7 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     );
   });
 
-  it("toggles the filter panel and removes one dimension through its chip", async () => {
+  it("opens the Filters panel and removes one dimension through its chip (#733)", async () => {
     const dispatch = vi.fn();
     await renderView({
       dispatch,
@@ -414,15 +434,32 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
         },
       }),
     });
-    const toggle = button("Show filters");
+    const toggle = button("Filters, 2 active");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     click(toggle);
-    expect(button("Hide filters").getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById("po-list-filters")?.hidden).toBe(false);
 
-    click(button("Remove ACME filter"));
+    // The search is the field's, never a chip.
+    expect(
+      document.querySelector('button[aria-label="Remove ACME filter"]')
+    ).toBeNull();
+    click(button("Remove Customer: PT. Buyer filter"));
     expect(dispatch).toHaveBeenCalledWith({
       type: "filtersChanged",
-      patch: { search: "" },
+      patch: { customerIds: [] },
+    });
+
+    // Clear filters keeps the search text.
+    dispatch.mockClear();
+    click(buttonWithText("Clear filters"));
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0][0].patch).not.toHaveProperty("search");
+    expect(dispatch.mock.calls[0][0].patch).toMatchObject({
+      customerIds: [],
+      state: "",
+      sourceMissing: "any",
+      category: "",
     });
   });
 
