@@ -54,14 +54,14 @@ export class ErrorBoundary extends Component<
             <button
               type="button"
               onClick={() => this.setState({ error: null })}
-              className="inline-flex min-h-9 cursor-pointer items-center rounded-lg border border-rule-strong bg-white px-4 py-2.5 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900"
+              className="inline-flex min-h-9 items-center rounded-lg border border-rule-strong bg-white px-4 py-2.5 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900"
             >
               Try again
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex min-h-9 cursor-pointer items-center rounded-lg bg-accent-700 px-4 py-2.5 text-small font-medium text-white transition-colors duration-150 hover:bg-accent-600"
+              className="inline-flex min-h-9 items-center rounded-lg bg-accent-700 px-4 py-2.5 text-small font-medium text-white transition-colors duration-150 hover:bg-accent-600"
             >
               Reload
             </button>

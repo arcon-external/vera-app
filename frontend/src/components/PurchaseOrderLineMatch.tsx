@@ -352,7 +352,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     chipToneClass[chipTone]
   }${
     chipInteractive
-      ? ` cursor-pointer transition-colors duration-150 ease-out-quart ${chipHoverClass[chipTone]} outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40`
+      ? ` transition-colors duration-150 ease-out-quart ${chipHoverClass[chipTone]} outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40`
       : ""
   }`;
   const chipSuggestionClass =
@@ -452,7 +452,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
                     onClick={() => chooseOption(option)}
                     className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-small transition-colors duration-100 ${
                       option.disabled
-                        ? "cursor-not-allowed text-ink-300"
+                        ? "text-ink-300"
                         : index === safeActive
                           ? "bg-accent-50 font-medium text-accent-800"
                           : "text-ink-700"
@@ -509,14 +509,14 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
           <button
             type="button"
             onClick={onAcceptSuggestion}
-            className="cursor-pointer font-semibold text-accent-700 underline underline-offset-2 outline-hidden hover:text-accent-900 focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="font-semibold text-accent-700 underline underline-offset-2 outline-hidden hover:text-accent-900 focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             Match
           </button>
           <button
             type="button"
             onClick={onDismissSuggestion}
-            className="cursor-pointer text-accent-600 underline underline-offset-2 outline-hidden hover:text-accent-800 focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="text-accent-600 underline underline-offset-2 outline-hidden hover:text-accent-800 focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             Dismiss
           </button>
@@ -526,7 +526,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
         <button
           type="button"
           onClick={() => openMenu(ambiguousList.map((candidate) => candidate.ref))}
-          className={`${chipSuggestionClass} cursor-pointer transition-colors duration-150 ease-out-quart outline-hidden hover:bg-accent-100 focus-visible:ring-2 focus-visible:ring-accent-500/40`}
+          className={`${chipSuggestionClass} transition-colors duration-150 ease-out-quart outline-hidden hover:bg-accent-100 focus-visible:ring-2 focus-visible:ring-accent-500/40`}
         >
           Choose match ({ambiguousList.length} candidates)
         </button>
@@ -540,7 +540,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
           <button
             type="button"
             onClick={onUndoAutoMatch}
-            className="cursor-pointer font-medium text-success-700 underline underline-offset-2 outline-hidden hover:text-success-900 focus-visible:ring-2 focus-visible:ring-success-500/40"
+            className="font-medium text-success-700 underline underline-offset-2 outline-hidden hover:text-success-900 focus-visible:ring-2 focus-visible:ring-success-500/40"
           >
             Undo
           </button>

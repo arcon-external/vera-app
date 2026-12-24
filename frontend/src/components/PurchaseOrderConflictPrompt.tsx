@@ -67,7 +67,7 @@ export function PurchaseOrderConflictPrompt({
             <Button
               variant="primary"
               aria-label="Correct saved record"
-              disabled={overwriting}
+              busy={overwriting}
               onClick={onCorrectSaved}
             >
               {overwriting ? "Opening the correction…" : "Correct saved record"}
@@ -76,7 +76,7 @@ export function PurchaseOrderConflictPrompt({
             <Button
               variant="dangerSolid"
               aria-label="Overwrite"
-              disabled={overwriting}
+              busy={overwriting}
               onClick={onOverwrite}
             >
               {overwriting ? "Overwriting…" : "Overwrite"}

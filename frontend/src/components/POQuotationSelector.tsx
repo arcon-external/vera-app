@@ -214,10 +214,10 @@ function StepOne({
           inputRef={searchRef}
           className="min-w-0 flex-1 basis-56 sm:max-w-[24rem]"
         />
-        <label className="inline-flex cursor-pointer items-center gap-2 text-small text-ink-700">
+        <label className="inline-flex items-center gap-2 text-small text-ink-700">
           <input
             type="checkbox"
-            className="h-4 w-4 cursor-pointer rounded border-rule accent-accent-700"
+            className="h-4 w-4 rounded border-rule accent-accent-700"
             checked={state.hideUsed}
             onChange={(event) =>
               dispatch({ type: "hideUsedChanged", hideUsed: event.target.checked })
@@ -292,8 +292,8 @@ function StepOne({
                   }
                   className={`grid w-full gap-1 px-4 py-3 text-left transition ${
                     blocked
-                      ? "cursor-not-allowed text-ink-400"
-                      : "cursor-pointer text-ink-900 hover:bg-paper-muted"
+                      ? "text-ink-400"
+                      : "text-ink-900 hover:bg-paper-muted"
                   }`}
                 >
                   <span className="flex flex-wrap items-baseline justify-between gap-2">
@@ -450,10 +450,10 @@ function StepTwo({
                     }
                     className={`flex w-full items-center justify-between gap-3 rounded-lg border px-4 py-3 text-left transition ${
                       blocked !== null
-                        ? "cursor-not-allowed border-rule bg-paper-muted text-ink-400"
+                        ? "border-rule bg-paper-muted text-ink-400"
                         : selected
-                          ? "cursor-pointer border-accent-500 bg-accent-50 text-ink-900"
-                          : "cursor-pointer border-rule bg-white text-ink-900 hover:border-accent-400 hover:bg-paper-muted"
+                          ? "border-accent-500 bg-accent-50 text-ink-900"
+                          : "border-rule bg-white text-ink-900 hover:border-accent-400 hover:bg-paper-muted"
                     }`}
                   >
                     <span className="text-small font-medium">
@@ -674,6 +674,7 @@ export function POQuotationSelectorView({
                     : `Link revision ${state.selectedRevision}`
                 }
                 data-tutorial={tutorial ? "tutorial-selector-confirm" : undefined}
+                busy={confirming}
                 disabled={!canLink}
                 onClick={onConfirm}
               >

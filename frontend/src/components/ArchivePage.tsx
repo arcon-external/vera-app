@@ -252,7 +252,7 @@ export function ArchiveView({
             />
           }
           actions={
-            <Button onClick={() => list.reload()} disabled={loading} className="h-10 min-h-10 py-0">
+            <Button onClick={() => list.reload()} busy={loading} className="h-10 min-h-10 py-0">
               Refresh
             </Button>
           }
@@ -327,8 +327,9 @@ export function ArchiveView({
                   <tr
                     key={row.ID}
                     data-archive-row={index}
+                    data-row-open=""
                     onClick={() => onOpenQuotation(row.ID, row.RevisionNumber)}
-                    className={`group cursor-pointer transition-colors duration-150 hover:bg-paper-subtle/60 ${
+                    className={`group transition-colors duration-150 hover:bg-paper-subtle/60 ${
                       activeIndex === index ? "bg-paper-subtle" : ""
                     }`}
                   >
@@ -389,8 +390,9 @@ export function ArchiveView({
               <li key={row.ID}>
                 <article
                   aria-label={`Quotation ${row.QuoteNumber}`}
+                  data-row-open=""
                   onClick={() => onOpenQuotation(row.ID, row.RevisionNumber)}
-                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                  className="rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

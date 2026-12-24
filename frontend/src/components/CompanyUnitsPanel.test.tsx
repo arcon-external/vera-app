@@ -212,7 +212,6 @@ describe("CompanyUnitsPanel", () => {
     expect(canonical).toContain("bg-[right_0.6rem_center]");
     expect(canonical).toContain("bg-no-repeat");
     expect(canonical).toContain("pr-7");
-    expect(canonical).toContain("cursor-pointer");
     expect(canonical).toContain("background-image");
     expect(canonical).toContain("data:image/svg+xml");
     // The picker keeps its cap: it is a short-control field, not full-bleed.

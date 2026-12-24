@@ -42,7 +42,7 @@ export function RecoveryBanner({
               variant="primary"
               size="sm"
               onClick={onRestore}
-              disabled={busy}
+              busy={busy}
             >
               {busy ? "Restoring…" : "Restore"}
             </Button>

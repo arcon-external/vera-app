@@ -36,7 +36,7 @@ export function ThemeColorField(props: {
           value={pickerValue}
           onChange={(event) => onChange(event.target.value)}
           aria-label={`${section} ${label} color picker`}
-          className="h-9 w-10 shrink-0 cursor-pointer rounded-md border border-rule bg-white p-1"
+          className="h-9 w-10 shrink-0 rounded-md border border-rule bg-white p-1"
         />
         <input
           type="text"

@@ -278,7 +278,8 @@ export function PurchaseOrderRepairConfirmationView({
         <Button
           variant="primary"
           aria-label={actionLabel}
-          disabled={saving || stale || reasonError !== null || customerLocked}
+          busy={saving}
+          disabled={stale || reasonError !== null || customerLocked}
           onClick={onSave}
         >
           {saving

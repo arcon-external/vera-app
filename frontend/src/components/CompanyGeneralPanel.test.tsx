@@ -362,7 +362,6 @@ describe("CompanyGeneralPanel currency picker", () => {
     expect(select).toContain("bg-[right_0.6rem_center]");
     expect(select).toContain("bg-no-repeat");
     expect(select).toContain("pr-7");
-    expect(select).toContain("cursor-pointer");
     // The chevron itself is the inline SVG background, not a sprite file.
     expect(select).toContain("background-image");
     expect(select).toContain("data:image/svg+xml");

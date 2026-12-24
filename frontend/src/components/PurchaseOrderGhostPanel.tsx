@@ -109,7 +109,7 @@ function SelectionCheckbox({
           toggle: !event.shiftKey,
         });
       }}
-      className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-rule-strong accent-accent-700"
+      className="mt-0.5 size-4 shrink-0 rounded border-rule-strong accent-accent-700"
     />
   );
 }
@@ -173,6 +173,7 @@ function PlainGhostCard({
   return (
     <div
       data-quotation-ghost={leaf.itemNo}
+      data-row-select=""
       data-selected={selected ? "true" : undefined}
       onClick={(event) => {
         if (interactiveTarget(event.target)) return;
@@ -181,7 +182,7 @@ function PlainGhostCard({
           toggle: event.metaKey || event.ctrlKey,
         });
       }}
-      className={`cursor-pointer rounded-xl border border-dashed border-accent-300 p-3 transition-colors ${
+      className={`rounded-xl border border-dashed border-accent-300 p-3 transition-colors ${
         selected
           ? "bg-accent-50 ring-1 ring-accent-400"
           : "bg-accent-50/30 hover:bg-accent-50/60"
@@ -284,6 +285,7 @@ function SplitGhostCard({
           return (
             <li
               key={leaf.ref}
+              data-row-select=""
               data-selected={selected ? "true" : undefined}
               onClick={(event) => {
                 if (interactiveTarget(event.target)) return;
@@ -292,7 +294,7 @@ function SplitGhostCard({
                   toggle: event.metaKey || event.ctrlKey,
                 });
               }}
-              className={`flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 transition-colors ${
+              className={`flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors ${
                 selected
                   ? "bg-accent-50 ring-1 ring-accent-400"
                   : "bg-white/40 hover:bg-white/70"
@@ -355,7 +357,7 @@ export function PurchaseOrderGhostPanel(props: PurchaseOrderGhostPanelProps) {
         type="button"
         aria-label={`Show ${hiddenCount} hidden quotation items`}
         onClick={props.onShowHidden}
-        className="cursor-pointer rounded-md px-2 py-1 text-caption font-medium text-ink-500 underline-offset-2 transition-colors duration-150 hover:text-ink-800 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+        className="rounded-md px-2 py-1 text-caption font-medium text-ink-500 underline-offset-2 transition-colors duration-150 hover:text-ink-800 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
       >
         Show {hiddenCount} hidden
       </button>
@@ -458,7 +460,7 @@ const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const barControlClass =
-  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45";
 
 export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps) {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -538,7 +540,7 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         event.stopPropagation();
         props.onClear();
       }}
-      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-ink-950 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="text-small font-semibold">{`${props.count} selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
@@ -553,7 +555,7 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
           disabled={!props.canAggregate}
           title={props.canAggregate ? undefined : "Select two or more items"}
           onClick={props.onAggregate}
-          className={`${barControlClass} bg-white text-ink-950 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/70`}
+          className={`${barControlClass} bg-white text-accent-800 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/80`}
         >
           Aggregate
         </button>
@@ -562,12 +564,12 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         <button
           type="button"
           onClick={requestDelete}
-          className={`${barControlClass} text-danger-200 hover:bg-white/10`}
+          className={`${barControlClass} text-danger-100 hover:bg-white/10`}
         >
           {ghostsOnly ? "Hide" : "Delete"}
           <kbd
             aria-hidden="true"
-            className="ml-1 rounded border border-danger-200/30 px-1 text-micro text-danger-200/70"
+            className="ml-1 rounded border border-white/30 px-1 text-micro text-danger-100/85"
           >
             {deleteKeyLabel()}
           </kbd>
@@ -608,12 +610,12 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         type="button"
         aria-label="Clear selection"
         onClick={props.onClear}
-        className={`${barControlClass} text-white/80 hover:bg-white/10`}
+        className={`${barControlClass} text-white/90 hover:bg-white/10`}
       >
         Clear
         <kbd
           aria-hidden="true"
-          className="ml-1 rounded border border-white/25 px-1 text-micro text-white/65"
+          className="ml-1 rounded border border-white/30 px-1 text-micro text-white/80"
         >
           Esc
         </kbd>

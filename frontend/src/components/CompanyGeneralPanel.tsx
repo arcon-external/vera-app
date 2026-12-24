@@ -113,7 +113,7 @@ export function CompanyGeneralPanel(props: {  /** The two edited profile fields.
               value={displayCode}
               disabled={catalogue === null}
               onChange={(event) => onCurrencyChange(event.target.value)}
-              className={`${fieldClass} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
+              className={`${fieldClass} appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
               style={currencyChevronStyle}
               aria-label="Company currency"
             >
@@ -177,7 +177,7 @@ export function CompanyGeneralPanel(props: {  /** The two edited profile fields.
                 variant="secondary"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={logoBusy}
+                busy={logoBusy}
               >
                 {logoBusy ? "Uploading…" : hasLogo ? "Replace logo" : "Upload logo"}
               </Button>
