@@ -4,9 +4,10 @@ import type { EditorItem } from "./ItemEditor";
 import { ItemEditor } from "./ItemEditor";
 import { ITEM_EDITOR_QUOTATION_GOLDEN } from "./ItemEditor.quotationGolden";
 
-// The new selection / tone / aggregate-tree props are PO-only. The quotation
-// editor passes none of them, so its markup must remain byte-identical to the
-// pre-rc3 output (one split line and one bulleted line).
+// The selection / tone / aggregate-tree props are PO-only. The quotation
+// editor passes none of them, so its markup must stay byte-identical to the
+// golden (one split line and one bulleted line). #735 re-baselined the golden
+// deliberately when the quotation moved to the two-tier line grid.
 const noop = () => {};
 
 const SPLIT: EditorItem = {
@@ -99,7 +100,7 @@ function renderQuotation(): string {
 }
 
 describe("ItemEditor quotation parity", () => {
-  it("renders byte-identical quotation markup before and after the PO-only props", () => {
+  it("renders byte-identical quotation markup to the golden, untouched by the PO-only props", () => {
     const html = renderQuotation();
     expect(html).toBe(ITEM_EDITOR_QUOTATION_GOLDEN);
     expect(html).not.toContain("Select line");
