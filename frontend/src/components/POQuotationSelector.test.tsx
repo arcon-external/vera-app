@@ -234,6 +234,54 @@ function buttonTagFor(html: string, label: string): string {
   return button.slice(0, button.indexOf(">") + 1);
 }
 
+// Issue #730: a grid with a max height and overflow, holding items with
+// overflow-hidden, shrinks every row track to fit (a grid item with non-visible
+// overflow has min size 0), so 15 rows collapsed to ~45px slivers. Rows keep
+// their natural height; the modal body is the only scroll region and the pager
+// sits in the modal footer.
+describe("POQuotationSelectorView layout (issue #730)", () => {
+  const many = Array.from({ length: 15 }, (_, i) => ({
+    ...QUOTATION,
+    id: 100 + i,
+    quoteNumber: `15952600${String(i).padStart(2, "0")}`,
+  }));
+
+  it("lists rows in a plain list, with no nested scroll region or height cap", () => {
+    const html = render(stepOneState({ rows: many, total: 40, totalPages: 3 }));
+    const lists = html.split("<ul").slice(1).map((c) => c.slice(0, c.indexOf(">")));
+    expect(lists.length).toBeGreaterThan(0);
+    for (const tag of lists) {
+      expect(tag).not.toMatch(/max-h-|overflow-/);
+      expect(tag).not.toContain("grid");
+    }
+    expect(html.split("overflow-y-auto").length - 1).toBe(1);
+  });
+
+  it("renders the pager in the modal footer, after the scroll region", () => {
+    const html = render(stepOneState({ rows: many, total: 40, totalPages: 3 }));
+    const scrollEnd = html.indexOf("overflow-y-auto");
+    expect(html.indexOf('aria-label="Previous page"')).toBeGreaterThan(
+      html.lastIndexOf("</ul>")
+    );
+    expect(scrollEnd).toBeGreaterThan(-1);
+    expect(html).toContain('data-testid="po-selector-footer"');
+    expect(html.indexOf('data-testid="po-selector-footer"')).toBeLessThan(
+      html.indexOf('aria-label="Previous page"')
+    );
+  });
+
+  it("leaves no empty footer band on step 1 without paging controls", () => {
+    const html = render(stepOneState({ rows: many, total: 15, totalPages: 1 }));
+    expect(html).not.toContain("<div></div><div></div>");
+  });
+
+  it("does not cap the revision list either", () => {
+    const html = render(atStepTwo());
+    const lists = html.split("<ul").slice(1).map((c) => c.slice(0, c.indexOf(">")));
+    for (const tag of lists) expect(tag).not.toMatch(/max-h-|overflow-/);
+  });
+});
+
 describe("POQuotationSelectorView step 1 (issue #467)", () => {
   it("renders a dialog with search, page position and both rows", () => {
     const html = render(stepOneState());

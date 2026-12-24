@@ -309,6 +309,21 @@ const PO_SELECTOR_STEP_ONE = {
   total: 17,
   totalPages: 2,
 };
+// Issue #730: a full page (15 rows) as the reviewer's real data showed it, so
+// the case proves rows keep their natural height and the pager stays pinned.
+const PO_SELECTOR_FULL_PAGE = {
+  ...PO_SELECTOR_STEP_ONE,
+  rows: Array.from({ length: 15 }, (_, i) => ({
+    ...PO_SELECTOR_ROWS[0],
+    id: 200 + i,
+    quoteNumber: `15${90 + (i % 6)}26000${(i % 9) + 1}`,
+    activePO: null,
+    latestRevision: 0,
+    issuedRevisionCount: 1,
+  })),
+  total: 40,
+  totalPages: 3,
+};
 const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
   poSourceSelectorReducer(PO_SELECTOR_STEP_ONE, {
     type: "quotationSelected",
@@ -4140,6 +4155,20 @@ const CASES: SnapshotCase[] = [
         onClose={() => undefined}
         onConfirm={() => undefined}
         onOpenDraft={() => undefined}
+      />
+    ),
+  },
+  {
+    // Issue #730: a full page of 15 rows inside the dialog. Rows must keep their
+    // natural height, the dialog body is the one scroll region and the pager
+    // sits in the dialog footer.
+    name: "POSelectorFullPage",
+    element: (
+      <POQuotationSelectorView
+        state={PO_SELECTOR_FULL_PAGE}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
       />
     ),
   },
