@@ -665,7 +665,7 @@ function ChartLegend({
                 aria-pressed={model.overallVisible}
                 aria-label={`Show or hide the ${marginLabel} line`}
                 onClick={onToggleOverall}
-                className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
                   model.overallVisible
                     ? "border-rule-strong bg-white text-ink-800"
                     : "border-dashed border-rule bg-transparent text-ink-400 hover:text-ink-700"
@@ -728,7 +728,7 @@ function ChartLegend({
                   onMouseLeave={() => onHighlight(null)}
                   onFocus={() => onHighlight(category.code)}
                   onBlur={() => onHighlight(null)}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                  className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-caption transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
                     category.visible
                       ? "border-rule-strong bg-white text-ink-800"
                       : "border-dashed border-rule bg-transparent text-ink-400 hover:text-ink-700"
@@ -2347,7 +2347,7 @@ export function PurchaseOrderReportChart({
           data-report-chart-details=""
           className="mt-3 border-t border-rule pt-2"
         >
-          <summary className="w-fit cursor-pointer select-none py-1 text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
+          <summary className="w-fit select-none py-1 text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
             How to read this chart
           </summary>
           <div className="mt-2 grid gap-3">

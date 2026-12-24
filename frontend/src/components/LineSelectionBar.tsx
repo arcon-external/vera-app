@@ -7,7 +7,7 @@ import { Button } from "./ui";
  * Esc). It carries the purchase order bar's look, without Aggregate.
  */
 const barControlClass =
-  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45";
 
 export function LineSelectionBar({
   count,

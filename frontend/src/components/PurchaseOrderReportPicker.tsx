@@ -61,7 +61,7 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
 }
 
 function pickerOptionClass(selected: boolean): string {
-  return `flex min-h-11 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-small font-medium transition-colors duration-150 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 ${
+  return `flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-small font-medium transition-colors duration-150 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 ${
     selected
       ? "border-accent-300 bg-accent-50 text-accent-900 hover:bg-accent-100"
       : "border-rule bg-white text-ink-700 hover:border-ink-300 hover:bg-paper-subtle hover:text-ink-900"
@@ -115,7 +115,7 @@ function Chevron({ direction }: { direction: "left" | "right" }) {
 }
 
 const PAGE_BUTTON_CLASS =
-  "flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-lg text-ink-600 transition-colors duration-150 ease-out-quart hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
+  "flex min-h-11 min-w-11 items-center justify-center rounded-lg text-ink-600 transition-colors duration-150 ease-out-quart hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
 
 function ReportPickerSurface({
   title,
@@ -179,7 +179,7 @@ function ReportPickerSurface({
             data-picker-close
             aria-label="Close picker"
             onClick={onClose}
-            className="flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-rule bg-white text-ink-600 transition-colors duration-150 ease-out-quart hover:border-ink-300 hover:bg-paper-subtle hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-rule bg-white text-ink-600 transition-colors duration-150 ease-out-quart hover:border-ink-300 hover:bg-paper-subtle hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             <svg
               width="18"

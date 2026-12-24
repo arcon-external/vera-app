@@ -292,7 +292,7 @@ function SavedPanelState({ state, onReload }: {
             onReload?.();
             state.reload();
           }}
-          className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
+          className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
         >
           Reload
         </button>
@@ -375,7 +375,7 @@ export function SavedReconciliationPanel({
           <button
             type="button"
             onClick={state.retry}
-            className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
+            className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
           >
             Try again
           </button>
@@ -396,7 +396,7 @@ export function SavedReconciliationPanel({
             <button
               type="button"
               onClick={state.backToCurrent}
-              className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 self-start rounded-lg border border-rule-strong bg-white px-3 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 self-start rounded-lg border border-rule-strong bg-white px-3 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
               Back to current session
             </button>
@@ -432,7 +432,7 @@ export function SavedReconciliationPanel({
           {state.previous.length === 0 ? null : (
             <div className="mt-3 shrink-0 border-t border-rule pt-2">
               <details>
-                <summary className="cursor-pointer text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
+                <summary className="text-small font-medium text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40">
                   Session history ({state.previous.length})
                 </summary>
                 <ul id={listId} className="mt-2 flex flex-col gap-1">
@@ -494,7 +494,7 @@ export function SavedReconciliationTrigger({
       aria-expanded={open}
       aria-label={words.ariaLabel}
       onClick={onOpen}
-      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full cursor-pointer items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
+      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
     >
       <span className="flex min-w-0 items-baseline gap-2">
         <span className="text-small font-medium text-ink-700">{words.text}</span>

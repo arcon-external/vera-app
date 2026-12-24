@@ -788,7 +788,7 @@ export function ItemEditor({
               type="button"
               data-aggregate-hidden-summary=""
               onClick={() => onToggleAggregate?.(run.key)}
-              className={`block w-full cursor-pointer px-4 pb-2.5 text-left text-caption text-ink-500 transition-colors duration-150 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 ${PO_LINE_DESCRIPTION_INSET}`}
+              className={`block w-full px-4 pb-2.5 text-left text-caption text-ink-500 transition-colors duration-150 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 ${PO_LINE_DESCRIPTION_INSET}`}
             >
               <span className="tnum tabular-nums">{run.items.length}</span> item
               {run.items.length === 1 ? "" : "s"} hidden
@@ -1008,7 +1008,7 @@ function WrappingLine({
 /** Line-grid control (PO and quotation): one fixed height shared by every
  *  field, sub-item and menu. */
 const gridCellClass =
-  "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:cursor-not-allowed disabled:bg-paper-subtle disabled:text-ink-500";
+  "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:bg-paper-subtle disabled:text-ink-500";
 
 /** #739: the description cell. The same box, but a wrapping textarea: at
  *  least today's 36px (21px line + 6.5px padding top and bottom + border),
@@ -1084,7 +1084,7 @@ function UoMSelect({
   const loading = options.length === 0;
   const known = options.some((option) => option.value === value);
   const baseClass = gridCellClass;
-  const selectClass = `${error === null ? baseClass : invalidCellClass(baseClass)} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`;
+  const selectClass = `${error === null ? baseClass : invalidCellClass(baseClass)} appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`;
   return (
     <select
       {...dataAttrs}
@@ -1275,7 +1275,7 @@ function RowMenu({
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}
         onKeyDown={onTriggerKeyDown}
-        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+        className="flex h-8 w-8 items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <circle cx="3" cy="8" r="1.4" />
@@ -1305,10 +1305,10 @@ function RowMenu({
               onClick={() => choose(item)}
               className={`flex w-full items-center gap-2 px-3 py-2 text-left text-small outline-hidden transition-colors duration-100 focus-visible:outline-hidden ${
                 item.disabled
-                  ? "cursor-not-allowed text-ink-300"
+                  ? "text-ink-300"
                   : item.tone === "danger"
-                    ? "cursor-pointer text-ink-700 hover:bg-danger-50 hover:text-danger-700 focus-visible:bg-danger-50 focus-visible:text-danger-700"
-                    : "cursor-pointer text-ink-700 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800"
+                    ? "text-ink-700 hover:bg-danger-50 hover:text-danger-700 focus-visible:bg-danger-50 focus-visible:text-danger-700"
+                    : "text-ink-700 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800"
               }`}
             >
               {item.label}
@@ -1434,7 +1434,7 @@ function DetailLinesToggle({
       type="button"
       aria-expanded={expanded}
       onClick={onToggle}
-      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:ring-2 focus-visible:ring-accent-500/40"
+      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:ring-2 focus-visible:ring-accent-500/40"
     >
       <svg
         width="10"
@@ -1512,7 +1512,7 @@ function DetailLines({
             type="button"
             aria-label={`Remove ${ariaLabel(lineIndex + 1)}`}
             onClick={() => onRemove(lineIndex)}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
           >
             <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <path d="M4 4l8 8M12 4l-8 8" />
@@ -1524,7 +1524,7 @@ function DetailLines({
         <button
           type="button"
           onClick={onAdd}
-          className="inline-flex h-7 w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+          className="inline-flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
         >
           <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
             <path d="M8 3.333v9.334M3.333 8h9.334" />
@@ -1656,7 +1656,7 @@ function LeadCell({
           onChange={() => undefined}
           onClick={selection.onClick}
           onKeyDown={selection.onKeyDown}
-          className={`peer absolute left-0 top-1/2 size-4 -translate-y-1/2 cursor-pointer rounded border-rule-strong accent-accent-700 transition-opacity duration-150 @3xl:left-auto @3xl:right-0 ${
+          className={`peer absolute left-0 top-1/2 size-4 -translate-y-1/2 rounded border-rule-strong accent-accent-700 transition-opacity duration-150 @3xl:left-auto @3xl:right-0 ${
             selection.selected
               ? "opacity-100"
               : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
@@ -1937,6 +1937,7 @@ const PoLineRow = memo(function PoLineRow({
     <div
       className={rowClassName}
       data-item-key={item.key}
+      data-row-select={selectionEnabled ? "" : undefined}
       data-selected={selected ? "true" : undefined}
       data-tone={tone}
       data-in-aggregate={inAggregate ? "" : undefined}
@@ -2226,7 +2227,7 @@ const PoLineRow = memo(function PoLineRow({
               <button
                 type="button"
                 onClick={() => onAddSubRow(item.key)}
-                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
                 <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                   <path d="M8 3.333v9.334M3.333 8h9.334" />
@@ -2238,7 +2239,7 @@ const PoLineRow = memo(function PoLineRow({
                   type="button"
                   onClick={() => onDisableSubItems(item.key)}
                   title="The sub-item descriptions return as description lines; quantities, costs and margins are discarded."
-                  className="inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 text-caption text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-danger-600 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                  className="inline-flex h-7 items-center rounded-md px-1.5 text-caption text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-danger-600 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                 >
                   Convert back to a plain line
                 </button>
@@ -2580,7 +2581,7 @@ function ToggleSwitch({
       aria-label={label}
       data-tutorial={tutorialAnchor}
       onClick={onToggle}
-      className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
+      className={`relative inline-flex h-[22px] w-[40px] shrink-0 items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
         checked
           ? "border-accent-700 bg-accent-600"
           : "border-rule-strong bg-paper-sunk"
@@ -3050,6 +3051,7 @@ const ItemRow = memo(function ItemRow({
                 }`
               : ""
           }`}
+          data-row-select={selectionEnabled ? "" : undefined}
           onClick={selectionEnabled ? handleRowClick : undefined}
           onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
         >
@@ -3060,7 +3062,7 @@ const ItemRow = memo(function ItemRow({
               type="button"
               aria-expanded={showPanel}
               onClick={togglePanel}
-              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-rule bg-paper-subtle px-2 text-caption text-ink-600 transition-colors duration-150 hover:border-ink-300 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-rule bg-paper-subtle px-2 text-caption text-ink-600 transition-colors duration-150 hover:border-ink-300 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
               <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true" className={`transition-transform duration-150 ease-out-quart ${showPanel ? "rotate-90" : ""}`}>
                 <path d="M6 3.5l4 4.5-4 4.5" />
@@ -3155,7 +3157,7 @@ const ItemRow = memo(function ItemRow({
                 <button
                   type="button"
                   onClick={() => onAddSubRow(item.key)}
-                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-600 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-600 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                 >
                   <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
                     <path d="M8 3.333v9.334M3.333 8h9.334" />
@@ -3195,6 +3197,7 @@ const ItemRow = memo(function ItemRow({
             ? "bg-danger-50/50"
             : "hover:bg-paper-subtle/40"
       }${selectionEnabled ? " group/row" : ""}`}
+      data-row-select={selectionEnabled ? "" : undefined}
       onClick={selectionEnabled ? handleRowClick : undefined}
       onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
     >

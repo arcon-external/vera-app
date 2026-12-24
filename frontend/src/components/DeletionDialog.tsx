@@ -321,11 +321,11 @@ export function DeletionDialogView({
             {preview.Scopes.map((option) => (
               <label
                 key={option.Scope}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${
+                className={`flex items-start gap-3 rounded-lg border p-3 ${
                   state.scope === option.Scope
                     ? "border-accent-500 bg-accent-50/40"
                     : "border-rule bg-white"
-                } ${option.Available ? "" : "cursor-not-allowed opacity-60"}`}
+                } ${option.Available ? "" : "opacity-60"}`}
               >
                 <input
                   type="radio"

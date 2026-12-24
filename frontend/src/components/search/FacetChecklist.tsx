@@ -63,7 +63,7 @@ export function FacetChecklist({
               <button
                 type="button"
                 onClick={onClear}
-                className="cursor-pointer rounded font-medium text-accent-700 underline-offset-4 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                className="rounded font-medium text-accent-700 underline-offset-4 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
                 Clear
               </button>
@@ -94,10 +94,10 @@ export function FacetChecklist({
             <ul className="max-h-44 overflow-y-auto scroll-thin py-1">
               {visible.map((option) => (
                 <li key={String(option.value)}>
-                  <label className="flex min-h-8 cursor-pointer items-center gap-2.5 px-3 py-1.5 text-small text-ink-700 transition-colors hover:bg-paper-subtle">
+                  <label className="flex min-h-8 items-center gap-2.5 px-3 py-1.5 text-small text-ink-700 transition-colors hover:bg-paper-subtle">
                     <input
                       type="checkbox"
-                      className="h-4 w-4 shrink-0 cursor-pointer rounded border-rule accent-accent-700"
+                      className="h-4 w-4 shrink-0 rounded border-rule accent-accent-700"
                       checked={selected.includes(option.value)}
                       aria-label={optionAriaLabel?.(option) ?? option.label}
                       onChange={() => onToggle(option.value)}

@@ -38,6 +38,90 @@
   textarea {
     font-variant-numeric: tabular-nums;
   }
+
+  /* The cursor map (#743, docs/ui/cursor-map.md). Roles are keyed on what an
+     element does, not on a class, so a new control is mapped the day it is
+     written. Role rules sit in :where() (specificity 0) so a deliberate
+     utility still wins; the disabled rules come last and beat the roles. */
+  :where(label) {
+    cursor: default;
+  }
+
+  :where(
+      button,
+      a[href],
+      summary,
+      select,
+      [role="button"],
+      [role="link"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="menuitemradio"],
+      [role="menuitemcheckbox"],
+      [role="option"],
+      [role="switch"],
+      [role="checkbox"],
+      [role="radio"],
+      [role="combobox"],
+      [role="treeitem"],
+      input[type="checkbox"],
+      input[type="radio"],
+      input[type="file"],
+      input[type="color"],
+      input[type="button"],
+      input[type="submit"],
+      input[type="reset"],
+      input[type="range"],
+      label:has(input[type="checkbox"], input[type="radio"], input[type="file"], input[type="color"], select),
+      [data-row-select],
+      [data-row-open]
+    ) {
+    cursor: pointer;
+  }
+
+  :where(
+      input:not([type]),
+      input[type="text"],
+      input[type="number"],
+      input[type="search"],
+      input[type="email"],
+      input[type="password"],
+      input[type="tel"],
+      input[type="url"],
+      input[type="date"],
+      input[type="month"],
+      input[type="datetime-local"],
+      textarea,
+      [contenteditable=""],
+      [contenteditable="true"]
+    ) {
+    cursor: text;
+  }
+
+  :where(abbr[title], [data-cursor-help]) {
+    cursor: help;
+  }
+
+  :where([data-chart-surface]) {
+    cursor: crosshair;
+  }
+
+  /* A region running a blocking request. Controls inside keep their own role. */
+  :where([aria-busy="true"]:not(input, textarea, select, button)) {
+    cursor: progress;
+  }
+
+  :disabled,
+  [aria-disabled="true"],
+  label:has(:disabled) {
+    cursor: not-allowed;
+  }
+
+  /* A disabled control whose own request is running: the work is happening,
+     it is not refused. */
+  button[aria-busy="true"]:disabled {
+    cursor: progress;
+  }
 }
 
 @layer utilities {

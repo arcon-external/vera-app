@@ -265,7 +265,7 @@ function ProfileCard({
               user.DisplayName.slice(0, 2).toUpperCase()
             )}
           </span>
-          <label className="cursor-pointer text-caption font-medium text-accent-700 hover:underline">
+          <label className="text-caption font-medium text-accent-700 hover:underline">
             Choose picture
             <input
               type="file"
@@ -298,7 +298,7 @@ function ProfileCard({
             />
           </label>
           <div>
-            <Button type="submit" variant="primary" disabled={busy}>
+            <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined}>
               {busy ? "Saving…" : "Save profile"}
             </Button>
           </div>
@@ -1183,7 +1183,7 @@ function PasswordCard() {
           </label>
         </div>
         <div>
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined}>
             {busy ? "Changing…" : "Change password"}
           </Button>
         </div>
@@ -1218,7 +1218,7 @@ export function BackupCard() {
         snapshot first and signs everyone out.
       </p>
       <div className="mt-4">
-        <Button variant="secondary" onClick={() => void download()} disabled={busy}>
+        <Button variant="secondary" onClick={() => void download()} disabled={busy} aria-busy={busy || undefined}>
           {busy ? "Preparing…" : "Download latest backup"}
         </Button>
       </div>
@@ -1282,7 +1282,7 @@ export function RestoreCard() {
           />
         </label>
         <div>
-          <Button variant="danger" onClick={() => void restore()} disabled={busy || !armed}>
+          <Button variant="danger" onClick={() => void restore()} disabled={busy || !armed} aria-busy={busy || undefined}>
             {busy ? "Restoring… (this takes a while)" : "Select backup and restore"}
           </Button>
         </div>

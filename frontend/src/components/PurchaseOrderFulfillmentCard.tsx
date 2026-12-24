@@ -1268,7 +1268,7 @@ export function PurchaseOrderFulfillmentCardView({
                   <button
                     type="button"
                     aria-label={`Go to page ${totalPages}`}
-                    className="cursor-pointer rounded-sm font-medium text-accent-700 underline decoration-accent-300 underline-offset-2 transition-colors hover:text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                    className="rounded-sm font-medium text-accent-700 underline decoration-accent-300 underline-offset-2 transition-colors hover:text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                     onClick={() => goToPage(totalPages)}
                   >
                     Go to page {totalPages}

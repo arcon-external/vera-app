@@ -3259,7 +3259,7 @@ function App() {
                         <button
                           type="button"
                           onClick={entry.onFocus}
-                          className="cursor-pointer text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                          className="text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                         >
                           {entry.message}
                         </button>

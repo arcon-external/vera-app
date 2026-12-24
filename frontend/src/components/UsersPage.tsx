@@ -203,7 +203,7 @@ export function UsersPage() {
             title="Click to copy"
             aria-label={`Copy invite code for ${invite.email}`}
             onClick={() => void copyInviteCode(invite.token)}
-            className="tnum inline-flex cursor-pointer items-center gap-1.5 rounded border border-transparent bg-white/70 px-1.5 py-0.5 transition hover:border-rule-strong hover:bg-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="tnum inline-flex items-center gap-1.5 rounded border border-transparent bg-white/70 px-1.5 py-0.5 transition hover:border-rule-strong hover:bg-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             <svg
               width="12"
@@ -324,7 +324,7 @@ export function UsersPage() {
                           aria-label={`Role for ${user.Email}`}
                           value={user.Role}
                           onChange={(event) => void handleRole(user, event.target.value)}
-                          className="cursor-pointer rounded-md border border-transparent bg-transparent py-1 pr-1 text-body text-ink-800 outline-hidden transition hover:border-rule focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
+                          className="rounded-md border border-transparent bg-transparent py-1 pr-1 text-body text-ink-800 outline-hidden transition hover:border-rule focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
                         >
                           <option value="staff">Staff</option>
                           <option value="admin">Admin</option>
@@ -753,7 +753,7 @@ function CreateUserForm({
           />
         </label>
         <div className="flex items-end gap-2">
-          <Button type="submit" variant="primary" disabled={busy} className="flex-1">
+          <Button type="submit" variant="primary" disabled={busy} aria-busy={busy || undefined} className="flex-1">
             {busy ? "Creating…" : "Create account"}
           </Button>
           <Button type="button" variant="ghost" onClick={onCancel}>

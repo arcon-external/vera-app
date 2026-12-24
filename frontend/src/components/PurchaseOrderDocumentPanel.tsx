@@ -159,7 +159,7 @@ export function PurchaseOrderDocumentPanelView({
           </p>
           {earlierVersions.length > 0 ? (
             <details className="mt-1 text-caption text-ink-500">
-              <summary className="w-fit cursor-pointer select-none font-medium text-ink-600">
+              <summary className="w-fit select-none font-medium text-ink-600">
                 {`Earlier versions (${earlierVersions.length})`}
               </summary>
               <ul className="mt-1 grid gap-0.5">

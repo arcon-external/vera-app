@@ -171,7 +171,7 @@ export function PurchaseOrderAggregateHeader({
           aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}
           aria-expanded={!collapsed}
           onClick={onToggleCollapsed}
-          className="order-1 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-500 transition-colors duration-150 hover:bg-accent-100 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @3xl:col-start-1 @3xl:row-start-1 @3xl:mt-1.5 @3xl:justify-self-start"
+          className="order-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors duration-150 hover:bg-accent-100 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @3xl:col-start-1 @3xl:row-start-1 @3xl:mt-1.5 @3xl:justify-self-start"
         >
           <svg
             width="12"
@@ -248,7 +248,7 @@ export function PurchaseOrderAggregateHeader({
                 else setMenuOpen(true);
               }
             }}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <circle cx="3" cy="8" r="1.4" />
@@ -274,7 +274,7 @@ export function PurchaseOrderAggregateHeader({
                   setCustomerDisplayOpen((open) => !open);
                   menuTriggerRef.current?.focus();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
               >
                 Customer display…
               </button>
@@ -286,7 +286,7 @@ export function PurchaseOrderAggregateHeader({
                   setMenuOpen(false);
                   onUngroup();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
               >
                 Ungroup
               </button>
@@ -386,7 +386,7 @@ export function PurchaseOrderAggregateHeader({
             type="checkbox"
             role="switch"
             aria-label={`Show children to the customer for ${label}`}
-            className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-rule-strong accent-accent-700"
+            className="mt-0.5 size-4 shrink-0 rounded border-rule-strong accent-accent-700"
             checked={group.showChildrenToCustomer}
             onChange={(event) =>
               onChange({ showChildrenToCustomer: event.target.checked })

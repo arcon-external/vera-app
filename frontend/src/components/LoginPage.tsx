@@ -452,7 +452,7 @@ export function LoginPage({
                 </span>
               </span>
             </label>
-            <Button type="submit" variant="dark" disabled={busy} className="mt-1 w-full">
+            <Button type="submit" variant="dark" disabled={busy} aria-busy={busy || undefined} className="mt-1 w-full">
               {busy ? "Signing in…" : "Sign in"}
             </Button>
             <p className="text-center text-caption text-ink-500">
@@ -544,7 +544,7 @@ export function LoginPage({
                 className={inputClass}
               />
             </label>
-            <Button type="submit" variant="dark" disabled={busy} className="mt-1 w-full">
+            <Button type="submit" variant="dark" disabled={busy} aria-busy={busy || undefined} className="mt-1 w-full">
               {busy ? "Activating…" : "Activate account"}
             </Button>
             <p className="text-center text-caption text-ink-500">

@@ -49,7 +49,7 @@ export function pageItems(page: number, pages: number): PageItem[] {
 }
 
 const navButton =
-  "inline-flex h-[38px] min-w-[38px] cursor-pointer items-center justify-center rounded-lg border px-2.5 text-small font-medium tnum transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:cursor-not-allowed disabled:opacity-50 max-sm:h-11 max-sm:min-w-11";
+  "inline-flex h-[38px] min-w-[38px] items-center justify-center rounded-lg border px-2.5 text-small font-medium tnum transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:opacity-50 max-sm:h-11 max-sm:min-w-11";
 
 function Chevron({ direction }: { direction: "left" | "right" }) {
   return (

@@ -113,7 +113,7 @@ export function CompanyGeneralPanel(props: {  /** The two edited profile fields.
               value={displayCode}
               disabled={catalogue === null}
               onChange={(event) => onCurrencyChange(event.target.value)}
-              className={`${fieldClass} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
+              className={`${fieldClass} appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
               style={currencyChevronStyle}
               aria-label="Company currency"
             >

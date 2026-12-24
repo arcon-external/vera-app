@@ -256,8 +256,9 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
                 {rows.map((row) => (
                   <tr
                     key={row.ID}
+                    data-row-open=""
                     onClick={() => void handleOpen(row.ID)}
-                    className="group cursor-pointer transition-colors duration-150 hover:bg-paper-subtle/60"
+                    className="group transition-colors duration-150 hover:bg-paper-subtle/60"
                   >
                     <td className="max-w-[380px] px-5 py-3 align-middle">
                       <button
@@ -314,8 +315,9 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
               <li key={row.ID}>
                 <article
                   aria-label={`Draft ${row.DisplayName}`}
+                  data-row-open=""
                   onClick={() => void handleOpen(row.ID)}
-                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                  className="rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
                 >
                   <p className="line-clamp-2 text-body font-medium text-ink-900">
                     <HighlightMatches text={row.DisplayName} query={list.committed} />

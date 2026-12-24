@@ -798,7 +798,7 @@ export function FinalSaveBlockerSummary({
             <button
               type="button"
               onClick={entry.onFocus}
-              className="cursor-pointer text-left text-small text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="text-left text-small text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
               {entry.message}
             </button>
@@ -2551,7 +2551,7 @@ export function PurchaseOrderEditorView({
               />
             </div>
             {correcting ? null : (
-              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
+              <label className="mt-4 flex items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
                 <input
                   type="checkbox"
                   aria-label="Generate a confirmation number when this purchase order is saved"

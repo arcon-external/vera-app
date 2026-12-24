@@ -114,7 +114,7 @@ export function DiffValue({
     selected ? "ring-2 ring-accent-500/40" : "",
     muted ? "opacity-80" : "",
     onSelect
-      ? "cursor-pointer transition-[border-color,background-color,box-shadow] duration-150 ease-out-quart hover:border-accent-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50"
+      ? "transition-[border-color,background-color,box-shadow] duration-150 ease-out-quart hover:border-accent-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50"
       : "",
   ]
     .filter((part) => part !== "")
