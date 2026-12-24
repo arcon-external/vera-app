@@ -242,6 +242,23 @@ describe("quotation line grid (#735)", () => {
     expect(onRemoveItem).toHaveBeenCalledWith(0);
   });
 
+  it("gives the description the full card width when the row stacks", () => {
+    // Below 48rem the number and ⋯ share the top line and the description
+    // wraps under them at full width; at the grid it keeps its span.
+    mount({ items: [line({ subItems: [sub()], unitPrice: "" })] });
+    for (const label of ["Description for line 1", "Description for sub-item 1 of line 1"]) {
+      const cell = labelled(label).parentElement as HTMLElement;
+      expect(cell.className).toContain("order-last");
+      expect(cell.className).toContain("basis-full");
+      expect(cell.className).toContain("@3xl:order-none");
+      expect(cell.parentElement?.className).toContain("flex-wrap");
+      // DOM order stays number, description, menu, so Tab order is unchanged.
+      const kids = Array.from(cell.parentElement?.children ?? []);
+      expect(kids.indexOf(cell)).toBe(1);
+      expect(kids[2]?.className).toContain("ml-auto");
+    }
+  });
+
   it("lifts the row with an open menu above the next row", () => {
     // Rows keep the entry animation's transform, so each is its own
     // stacking context and the next row would paint over the menu.

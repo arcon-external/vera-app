@@ -2872,9 +2872,12 @@ const ItemRow = memo(function ItemRow({
   });
 
   const tier1 = (
-    <div className="flex items-start gap-2 @3xl:contents">
+    // Stacked (below 48rem): number and ⋯ share the top line and the
+    // description takes the full card width under them. Visual order only;
+    // the DOM (and so Tab order) is unchanged, and the grid ignores it.
+    <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
       <LeadCell number={String(number)} />
-      <div className={`min-w-0 flex-1 @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
+      <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
         <input
           type="text"
           {...gridCell(0)}
@@ -2896,7 +2899,7 @@ const ItemRow = memo(function ItemRow({
           }${hasSubItems ? " font-medium" : ""}`}
         />
       </div>
-      <div className="flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1">
+      <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
         <RowMenu
           label={`line ${number}`}
           items={menuItems}
@@ -3372,9 +3375,9 @@ function SubRow({
         loss ? "bg-danger-50/50" : ""
       }`}
     >
-      <div className="flex items-start gap-2 @3xl:contents">
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell number={`${index + 1}.${subIndex + 1}`} />
-        <div className={`min-w-0 flex-1 @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
           <input
             type="text"
             aria-label={`Description for ${label}`}
@@ -3392,7 +3395,7 @@ function SubRow({
             }
           />
         </div>
-        <div className="flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1">
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
           <RowMenu label={label} items={menuItems} />
         </div>
       </div>
