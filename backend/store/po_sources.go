@@ -27,6 +27,26 @@ var ErrPOSourceInvalid = errors.New("purchase order source query is invalid")
 // of the API contract, not a caller preference.
 const POSourcePageSize = 15
 
+// POSourceQueueAwaiting is the only queue selector the source list accepts
+// (issue #741): the quotations still waiting for a purchase order.
+const POSourceQueueAwaiting = "awaiting"
+
+// posSourceAwaitingPredicate is the one definition of "waiting for a purchase
+// order": an issued quotation that is still open, has at least one leaf left
+// to buy, and has no draft purchase order in hand. The queue's page and total
+// share this predicate, and nothing else may re-derive the population.
+const posSourceAwaitingPredicate = `q.closed_at IS NULL
+	AND COALESCE(ss.remaining_leaf_count, 0) > 0
+	AND COALESCE(po_counts.draft_count, 0) = 0`
+
+type posSourceListQuery struct {
+	page        int
+	search      string
+	hideUsed    bool
+	excludePOID int64
+	awaiting    bool
+}
+
 // POSourceActivePO is the active Purchase Order occupying a Quotation: its id
 // and whether it is still a draft or already saved (issue #468). The selector
 // offers "Open draft" for a draft and keeps a saved record disabled.
@@ -149,12 +169,41 @@ const (
 // A non-zero id that is not an active PO of this organization is refused,
 // never silently treated as "nothing to exclude".
 func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search string, hideUsed bool, excludePOID int64) ([]POSourceQuotation, int, error) {
+	return s.listPOSourceQuotations(ctx, posSourceListQuery{
+		page:        page,
+		search:      search,
+		hideUsed:    hideUsed,
+		excludePOID: excludePOID,
+	})
+}
+
+// ListAwaitingPOSourceQuotations lists the queue=awaiting population (issue
+// #741) — issued quotations that are not closed, have remaining leaves and no
+// draft purchase order — lapsed offers first with the oldest validUntil first,
+// then validUntil ascending (NULLs last), then newest issue first. Search and
+// pagination share the same predicate, so total is the full awaiting count.
+func (s *Store) ListAwaitingPOSourceQuotations(ctx context.Context, page int, search string) ([]POSourceQuotation, int, error) {
+	return s.listPOSourceQuotations(ctx, posSourceListQuery{
+		page:     page,
+		search:   search,
+		awaiting: true,
+	})
+}
+
+func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQuery) ([]POSourceQuotation, int, error) {
+	page := query.page
+	search := query.search
+	hideUsed := query.hideUsed
+	excludePOID := query.excludePOID
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	if excludePOID < 0 {
 		return nil, 0, fmt.Errorf("%w: the excluded purchase order id must not be negative", ErrPOSourceInvalid)
+	}
+	if query.awaiting && (hideUsed || excludePOID > 0) {
+		return nil, 0, fmt.Errorf("%w: queue=awaiting cannot be combined with hideUsed or excludePOId", ErrPOSourceInvalid)
 	}
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -188,6 +237,7 @@ func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search str
 			"%w: page %d is past the largest representable offset", ErrPOSourceInvalid, page)
 	}
 	offset := int64(page-1) * POSourcePageSize
+	now := time.Now()
 
 	// The latest revision supplies the row's subject and badges. Bought state is
 	// derived from allocations across every revision, exactly as the
@@ -284,6 +334,11 @@ func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search str
 	// it visible (and disabled by the client): the filter is about "nothing
 	// left to buy", while a closed row still explains where the remainder went.
 	where := " WHERE (NOT $1 OR NOT COALESCE(ss.all_bought, FALSE) OR q.closed_at IS NOT NULL)"
+	if query.awaiting {
+		// $1 stays in the statement so the shared CTE/parameter layout does
+		// not change; the helper refuses a conflicting hideUsed above.
+		where = " WHERE ($1 IS FALSE) AND " + posSourceAwaitingPredicate
+	}
 	args := []any{hideUsed, org.ID, excludePOID}
 	if term := strings.TrimSpace(search); term != "" {
 		pattern := "%" + escapeLike(term) + "%"
@@ -315,6 +370,22 @@ func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search str
 		return nil, 0, fmt.Errorf("count po source quotations: %w", err)
 	}
 
+	pageArgs := append([]any{}, args...)
+	orderBy := "q.id DESC"
+	limitPlaceholder := len(pageArgs) + 1
+	offsetPlaceholder := len(pageArgs) + 2
+	if query.awaiting {
+		pageArgs = append(pageArgs, companyToday(now).Format(time.DateOnly))
+		todayPlaceholder := fmt.Sprintf("$%d", len(pageArgs))
+		issuedDay := "(l.created_at AT TIME ZONE 'Asia/Jakarta')::date"
+		validUntilExpr := fmt.Sprintf("(%s + l.validity_days)", issuedDay)
+		expiredExpr := fmt.Sprintf("(%s < %s::date)", validUntilExpr, todayPlaceholder)
+		orderBy = fmt.Sprintf(
+			"%s DESC, %s ASC NULLS LAST, l.created_at DESC, q.id DESC",
+			expiredExpr, validUntilExpr)
+		limitPlaceholder = len(pageArgs) + 1
+		offsetPlaceholder = len(pageArgs) + 2
+	}
 	rows, err := pool.Query(ctx, availability+fmt.Sprintf(`
 		SELECT q.id, q.quote_number, c.legal_name, l.subject,
 		       l.revision_number, counts.issued_revision_count,
@@ -327,16 +398,15 @@ func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search str
 		       (l.discount_percent > 0),
 		       q.closed_at, q.closed_reason, l.created_at, l.validity_days
 		%s%s
-		ORDER BY q.id DESC
-		LIMIT $%d OFFSET $%d`, from, where, len(args)+1, len(args)+2),
-		append(args, POSourcePageSize, offset)...)
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d`, from, where, orderBy, limitPlaceholder, offsetPlaceholder),
+		append(pageArgs, POSourcePageSize, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list po source quotations: %w", err)
 	}
 	defer rows.Close()
 
 	quotations := make([]POSourceQuotation, 0, POSourcePageSize)
-	now := time.Now()
 	for rows.Next() {
 		var quotation POSourceQuotation
 		var activeID pgtype.Int8
