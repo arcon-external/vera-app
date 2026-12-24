@@ -190,6 +190,66 @@ export interface FinalSaveBlockerLink {
   onFocus: () => void;
 }
 
+interface EditorStableActions {
+  aggregateKeyOf: (item: EditorItem) => string;
+  renderAggregateHeader: (key: string) => React.ReactNode;
+  renderItemMeta: (item: EditorItem, index: number) => React.ReactNode;
+  renderSubItemMeta: (
+    item: EditorItem,
+    sub: EditorSubItem,
+    index: number,
+    subIndex: number
+  ) => React.ReactNode;
+  onItemSelect: (
+    itemKey: number,
+    index: number,
+    gesture: SelectionGesture
+  ) => void;
+  itemTone: (item: EditorItem) => "error" | "warning" | "matched" | undefined;
+  fieldError: (
+    item: EditorItem,
+    sub: EditorSubItem | null,
+    field: "description" | "quantity" | "unitPrice" | "uom"
+  ) => string | null;
+  onToggleAggregate: (key: string) => void;
+  onLineFieldFocus: (itemKey: number, field: EditorLineField, subId?: number) => void;
+  onLineFieldBlur: (itemKey: number, field: EditorLineField, subId?: number) => void;
+  onLineSelectCommit: (
+    itemKey: number,
+    field: EditorLineField,
+    value: string,
+    subId?: number
+  ) => void;
+  onAddItem: () => void;
+  onRemoveItem: (key: number) => void;
+  onChange: (
+    key: number,
+    field: keyof EditorItem,
+    value: string | string[] | boolean
+  ) => void;
+  onAddBullet: (key: number) => void;
+  onRemoveBullet: (key: number, bulletIndex: number) => void;
+  onBulletChange: (key: number, bulletIndex: number, value: string) => void;
+  onEnableSubItems: (key: number) => void;
+  onAddSubRow: (key: number) => void;
+  onRemoveSubRow: (key: number, subId: number) => void;
+  onPatchSubRow: (key: number, subId: number, patch: Partial<EditorSubItem>) => void;
+  onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
+  onAddSubBullet: (key: number, subId: number) => void;
+  onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
+  onSubBulletChange: (
+    key: number,
+    subId: number,
+    bulletIndex: number,
+    value: string
+  ) => void;
+}
+
+const noop = () => undefined;
+const EMPTY_CURRENCY_OPTIONS: CurrencyInfo[] = [];
+const EMPTY_HEADER_ERRORS: HeaderFieldErrors = {};
+const EMPTY_BLOCKERS: FinalSaveBlockerLink[] = [];
+
 export interface PurchaseOrderEditorViewProps {
   state: PurchaseOrderEditorState;
   dispatch: (action: PurchaseOrderEditorAction) => void;
@@ -793,7 +853,7 @@ export function PurchaseOrderEditorView({
   state,
   dispatch,
   currency,
-  currencyOptions = [],
+  currencyOptions = EMPTY_CURRENCY_OPTIONS,
   uomOptions,
   incotermOptions,
   quoteSource = null,
@@ -822,12 +882,12 @@ export function PurchaseOrderEditorView({
   sourcePanelInRail = false,
   tutorialReveal = null,
   tutorial = false,
-  headerErrors = {},
-  finalSaveBlockers = [],
+  headerErrors = EMPTY_HEADER_ERRORS,
+  finalSaveBlockers = EMPTY_BLOCKERS,
   autoMatchToken = 0,
   validationAttempted = false,
 }: PurchaseOrderEditorViewProps) {
-  const dirty = isPurchaseOrderDirty(state);
+  const dirty = useMemo(() => isPurchaseOrderDirty(state), [state]);
   const correcting = mode === "correction";
   const quoteBarForcedOpen =
     tutorialReveal === QUOTE_BAR_REVEAL ||
@@ -840,7 +900,10 @@ export function PurchaseOrderEditorView({
     currencyOptions.find((option) => option.code === state.currency) ?? currency;
   // The panel and the save guard read the same pure calculation, so the number
   // on screen is the number the payload will carry.
-  const calculation = calculatePurchaseOrder(state, activeCurrency);
+  const calculation = useMemo(
+    () => calculatePurchaseOrder(state, activeCurrency),
+    [state, activeCurrency]
+  );
 
   // #573: the flat rows are grouped for the quotation line-item component.
   // Every edit maps back onto the rows that own the value; the parent row of a
@@ -848,10 +911,36 @@ export function PurchaseOrderEditorView({
   const groups = useMemo(() => groupPurchaseOrderLines(state.lines), [state.lines]);
   const plainGroupCount = groups.filter((group) => group.groupKey === "").length;
   const subItemCount = state.lines.length - plainGroupCount;
-  const editorItems = useMemo(
-    () => editorItemsFromGroups(groups, activeCurrency),
-    [groups, activeCurrency]
-  );
+  const editorItemsCacheRef = useRef<{
+    groups: typeof groups;
+    currency: CurrencyInfo;
+    items: EditorItem[];
+  } | null>(null);
+  const editorItems = useMemo(() => {
+    const fresh = editorItemsFromGroups(groups, activeCurrency);
+    const previous = editorItemsCacheRef.current;
+    const items =
+      previous !== null && previous.currency === activeCurrency
+        ? fresh.map((item, index) => {
+            const beforeGroup = previous.groups[index];
+            const group = groups[index];
+            if (
+              previous.items[index] !== undefined &&
+              beforeGroup !== undefined &&
+              group !== undefined &&
+              beforeGroup.key === group.key &&
+              beforeGroup.parentDescription === group.parentDescription &&
+              beforeGroup.lines.length === group.lines.length &&
+              beforeGroup.lines.every((line, lineIndex) => line === group.lines[lineIndex])
+            ) {
+              return previous.items[index];
+            }
+            return item;
+          })
+        : fresh;
+    editorItemsCacheRef.current = { groups, currency: activeCurrency, items };
+    return items;
+  }, [groups, activeCurrency]);
   const groupByKey = useMemo(
     () => new Map(groups.map((group) => [group.key, group] as const)),
     [groups]
@@ -879,8 +968,11 @@ export function PurchaseOrderEditorView({
 
   const claims = useMemo(() => claimedRefs(state.lines), [state.lines]);
   const unknownByLineKey = useMemo(
-    () => unknownRefs(state.lines, leaves),
-    [state.lines, leaves]
+    () =>
+      quoteLines === null
+        ? new Map<number, string>()
+        : unknownRefs(state.lines, leaves),
+    [state.lines, leaves, quoteLines]
   );
   const lineNumberByKey = useMemo(() => {
     const map = new Map<number, number>();
@@ -917,6 +1009,18 @@ export function PurchaseOrderEditorView({
     if (state.sourceState !== "live" || quoteLines === null) return;
     const matchLeaves = sourceLeaves(quoteLines, availability);
     const result = matchLines(state.lines, matchLeaves);
+    if (result.suggestions.size > 0 || result.ambiguous.size > 0) {
+      setMatchHints((current) => {
+        const next = { ...current };
+        for (const [clientKey, candidate] of result.suggestions) {
+          next[clientKey] = { suggestion: candidate, ambiguous: null };
+        }
+        for (const [clientKey, candidates] of result.ambiguous) {
+          next[clientKey] = { suggestion: null, ambiguous: candidates };
+        }
+        return next;
+      });
+    }
     if (result.assignments.size === 0) return;
     const previousLines = state.lines;
     const matchedLines = applyMatches(
@@ -981,10 +1085,16 @@ export function PurchaseOrderEditorView({
     ],
     [editorItems, ghostLeafRefs]
   );
+  const ghostSelectionSignature = ghostLeafRefs
+    .map((ref) => (selection.selected.has(`ghost:${ref}`) ? "1" : "0"))
+    .join("");
   const selectedGhostRefsOrdered = useMemo(
     () =>
       ghostLeafRefs.filter((ref) => selection.selected.has(`ghost:${ref}`)),
-    [ghostLeafRefs, selection.selected]
+    // Only the ghost part of the selection matters here; a line selection
+    // gesture must not re-render the ghost panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ghostLeafRefs, ghostSelectionSignature]
   );
   const selectedItemKeySet = useMemo(
     () =>
@@ -1900,6 +2010,129 @@ export function PurchaseOrderEditorView({
     return renderLineMatch(line, `Sub-item ${subIndex + 1} of line ${index + 1}`);
   };
 
+  // #718 performance: ItemEditor memoizes each row. Route every callback
+  // through one stable object so a selection gesture only re-renders the
+  // rows whose selection changed, not all 200 rows.
+  const editorActionsRef = useRef<EditorStableActions | null>(null);
+  editorActionsRef.current = {
+    aggregateKeyOf: aggregateKeyForItem,
+    renderAggregateHeader: (key) => aggregateHeaderFor(key),
+    renderItemMeta: (item, index) => renderItemMeta(item, index),
+    renderSubItemMeta: (item, sub, index, subIndex) =>
+      renderSubItemMeta(item, sub, index, subIndex),
+    onItemSelect: handleItemSelect,
+    itemTone: itemToneFor,
+    fieldError: fieldErrorFor,
+    onToggleAggregate: toggleCollapsedAggregate,
+    onLineFieldFocus: focusEditorLineField,
+    onLineFieldBlur: commitEditorLineField,
+    onLineSelectCommit: commitEditorSelect,
+    onAddItem: addLine,
+    onRemoveItem: removeEditorItem,
+    onChange: changeEditorItem,
+    onAddBullet: addBullet,
+    onRemoveBullet: removeBullet,
+    onBulletChange: changeBullet,
+    onEnableSubItems: enableSubItems,
+    onAddSubRow: addSubRow,
+    onRemoveSubRow: removeSubRow,
+    onPatchSubRow: patchSubRow,
+    onMoveSubRow: moveSubRow,
+    onAddSubBullet: addSubBullet,
+    onRemoveSubBullet: removeSubBullet,
+    onSubBulletChange: changeSubBullet,
+  };
+  const stableEditorActions = useMemo<EditorStableActions>(() => {
+    const current = () => editorActionsRef.current as EditorStableActions;
+    return {
+      aggregateKeyOf: (item) => current().aggregateKeyOf(item),
+      renderAggregateHeader: (key) => current().renderAggregateHeader(key),
+      renderItemMeta: (item, index) => current().renderItemMeta(item, index),
+      renderSubItemMeta: (item, sub, index, subIndex) =>
+        current().renderSubItemMeta(item, sub, index, subIndex),
+      onItemSelect: (itemKey, index, gesture) =>
+        current().onItemSelect(itemKey, index, gesture),
+      itemTone: (item) => current().itemTone(item),
+      fieldError: (item, sub, field) => current().fieldError(item, sub, field),
+      onToggleAggregate: (key) => current().onToggleAggregate(key),
+      onLineFieldFocus: (itemKey, field, subId) =>
+        current().onLineFieldFocus(itemKey, field, subId),
+      onLineFieldBlur: (itemKey, field, subId) =>
+        current().onLineFieldBlur(itemKey, field, subId),
+      onLineSelectCommit: (itemKey, field, value, subId) =>
+        current().onLineSelectCommit(itemKey, field, value, subId),
+      onAddItem: () => current().onAddItem(),
+      onRemoveItem: (key) => current().onRemoveItem(key),
+      onChange: (key, field, value) => current().onChange(key, field, value),
+      onAddBullet: (key) => current().onAddBullet(key),
+      onRemoveBullet: (key, bulletIndex) =>
+        current().onRemoveBullet(key, bulletIndex),
+      onBulletChange: (key, bulletIndex, value) =>
+        current().onBulletChange(key, bulletIndex, value),
+      onEnableSubItems: (key) => current().onEnableSubItems(key),
+      onAddSubRow: (key) => current().onAddSubRow(key),
+      onRemoveSubRow: (key, subId) => current().onRemoveSubRow(key, subId),
+      onPatchSubRow: (key, subId, patch) =>
+        current().onPatchSubRow(key, subId, patch),
+      onMoveSubRow: (key, subId, direction) =>
+        current().onMoveSubRow(key, subId, direction),
+      onAddSubBullet: (key, subId) => current().onAddSubBullet(key, subId),
+      onRemoveSubBullet: (key, subId, bulletIndex) =>
+        current().onRemoveSubBullet(key, subId, bulletIndex),
+      onSubBulletChange: (key, subId, bulletIndex, value) =>
+        current().onSubBulletChange(key, subId, bulletIndex, value),
+    };
+  }, []);
+
+  const ghostActionsRef = useRef<{
+    onSelect: (ref: string, gesture: SelectionGesture) => void;
+    onAdd: (refs: string[]) => void;
+    onHide: (refs: string[]) => void;
+  } | null>(null);
+  ghostActionsRef.current = {
+    onSelect: handleGhostSelect,
+    onAdd: addGhostRefs,
+    onHide: hideGhostRefs,
+  };
+  const stableGhostActions = useMemo(
+    () => ({
+      onSelect: (ref: string, gesture: SelectionGesture) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onSelect(
+          ref,
+          gesture
+        ),
+      onAdd: (refs: string[]) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onAdd(
+          refs
+        ),
+      onHide: (refs: string[]) =>
+        (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onHide(
+          refs
+        ),
+    }),
+    []
+  );
+  const ghostPanel = useMemo(
+    () => (
+      <PurchaseOrderGhostPanel
+        groups={ghostGroups}
+        currency={activeCurrency}
+        selectedRefs={selectedGhostRefSet}
+        onSelect={stableGhostActions.onSelect}
+        onAdd={stableGhostActions.onAdd}
+        onHide={stableGhostActions.onHide}
+        tutorial={tutorial}
+      />
+    ),
+    [
+      ghostGroups,
+      activeCurrency,
+      selectedGhostRefSet,
+      stableGhostActions,
+      tutorial,
+    ]
+  );
+
   const neverLinked = state.sourceState === "never";
   const sourceLess = state.sourceState !== "live";
   const transient = state.orderId === 0;
@@ -1907,636 +2140,773 @@ export function PurchaseOrderEditorView({
     state.taxType !== ""
       ? `${state.taxType}${state.serviceCategory !== "" ? ` / ${state.serviceCategory}` : ""}`
       : state.taxCategory;
-  return (
-    <div className="animate-step-in flex flex-col gap-6">
-      <section className="relative overflow-hidden rounded-[14px] bg-accent-800 px-5 py-5 text-white shadow-card sm:px-6 sm:py-6">
-        <div className="pointer-events-none absolute -bottom-8 right-4 select-none text-[122px] font-bold leading-none tracking-[-0.08em] text-white/5">
-          PO
-        </div>
-        <div className="relative z-10 flex items-center justify-between gap-3">
-          <span className="text-micro uppercase tracking-[0.18em] text-accent-200">
-            Purchase order
-          </span>
-          <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-micro uppercase tracking-wide">
-            {correcting ? "Correction" : "Draft"}
-          </span>
-        </div>
-        <div className="relative z-10 mt-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
-            <h1 className="tnum text-[30px] font-semibold leading-none tracking-[-0.035em] sm:text-[34px]">
-              {state.header.poNumber.trim() !== ""
-                ? state.header.poNumber
-                : "New purchase order"}
-            </h1>
-            <p className="mt-2 truncate text-small text-accent-100">
-              {neverLinked ? "No customer yet" : state.customerName}
-              {state.header.billingAddress !== "" ? ` · ${state.header.billingAddress}` : ""}
+  // Keep the static form chrome out of selection-driven renders: selection
+  // lives in this view, and React skips a memoized element whose identity is
+  // unchanged even while the line grid updates on each selection gesture.
+  const chromeSections = useMemo(
+    () => (
+      <>
+          <section className="relative overflow-hidden rounded-[14px] bg-accent-800 px-5 py-5 text-white shadow-card sm:px-6 sm:py-6">
+            <div className="pointer-events-none absolute -bottom-8 right-4 select-none text-[122px] font-bold leading-none tracking-[-0.08em] text-white/5">
+              PO
+            </div>
+            <div className="relative z-10 flex items-center justify-between gap-3">
+              <span className="text-micro uppercase tracking-[0.18em] text-accent-200">
+                Purchase order
+              </span>
+              <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-micro uppercase tracking-wide">
+                {correcting ? "Correction" : "Draft"}
+              </span>
+            </div>
+            <div className="relative z-10 mt-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+              <div className="min-w-0">
+                <h1 className="tnum text-[30px] font-semibold leading-none tracking-[-0.035em] sm:text-[34px]">
+                  {state.header.poNumber.trim() !== ""
+                    ? state.header.poNumber
+                    : "New purchase order"}
+                </h1>
+                <p className="mt-2 truncate text-small text-accent-100">
+                  {neverLinked ? "No customer yet" : state.customerName}
+                  {state.header.billingAddress !== "" ? ` · ${state.header.billingAddress}` : ""}
+                </p>
+              </div>
+              <div className="shrink-0 text-micro uppercase tracking-[0.1em] text-accent-300 sm:text-right">
+                <span>Source quotation</span>
+                <strong className="mt-1 block text-small normal-case tracking-normal text-white">
+                  {neverLinked
+                    ? "Not linked"
+                    : `${state.quoteNumber} · rev ${String(state.sourceRevision).padStart(2, "0")}`}
+                </strong>
+              </div>
+            </div>
+            <div className="relative z-10 mt-5 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/15 pt-3 text-small text-accent-100">
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Issued</span>
+                {displayPurchaseOrderDate(state.header.poDate)}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Delivery</span>
+                {displayPurchaseOrderDate(state.header.requestedDeliveryDate)}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Terms</span>
+                {state.header.incoterms || "-"} · {state.currency.toUpperCase()}
+              </span>
+              <span>
+                <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Tax</span>
+                {basisLabel || "-"}
+              </span>
+            </div>
+            <p className="relative z-10 mt-3 text-caption text-accent-200">
+              {correcting
+                ? `Editing version ${state.version}. The previous values are kept in the correction history.`
+                : transient
+                  ? "Not saved yet. Save draft stores it so you can continue later."
+                  : `Loaded at version ${state.version}.`}
+              {sourceLess ? " · Source missing" : ""}
             </p>
-          </div>
-          <div className="shrink-0 text-micro uppercase tracking-[0.1em] text-accent-300 sm:text-right">
-            <span>Source quotation</span>
-            <strong className="mt-1 block text-small normal-case tracking-normal text-white">
-              {neverLinked
-                ? "Not linked"
-                : `${state.quoteNumber} · rev ${String(state.sourceRevision).padStart(2, "0")}`}
-            </strong>
-          </div>
-        </div>
-        <div className="relative z-10 mt-5 flex flex-wrap gap-x-7 gap-y-3 border-t border-white/15 pt-3 text-small text-accent-100">
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Issued</span>
-            {displayPurchaseOrderDate(state.header.poDate)}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Delivery</span>
-            {displayPurchaseOrderDate(state.header.requestedDeliveryDate)}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Terms</span>
-            {state.header.incoterms || "-"} · {state.currency.toUpperCase()}
-          </span>
-          <span>
-            <span className="block text-[9px] uppercase tracking-[0.14em] text-accent-300">Tax</span>
-            {basisLabel || "-"}
-          </span>
-        </div>
-        <p className="relative z-10 mt-3 text-caption text-accent-200">
-          {correcting
-            ? `Editing version ${state.version}. The previous values are kept in the correction history.`
-            : transient
-              ? "Not saved yet. Save draft stores it so you can continue later."
-              : `Loaded at version ${state.version}.`}
-          {sourceLess ? " · Source missing" : ""}
-        </p>
-      </section>
-
-      {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
-          · Not linked" with the Link quotation control; a live draft shows
-          the quotation number, revision and customer with a draft-only Change
-          action. A correction has its own repair path and no re-link here. */}
-      <section
-        data-tutorial="po-link"
-        aria-label="Quotation link"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
-      >
-        {state.sourceState === "live" ? (
-          <>
-            <p className="text-small text-ink-700">
-              <span className="font-semibold text-ink-950">Quotation</span>{" "}
-              <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
-              · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
-              {state.customerName}
-            </p>
-            {!correcting && onLinkQuotation !== undefined ? (
-              <Button
-                size="sm"
-                aria-label="Change"
-                data-tutorial="po-link-button"
-                onClick={onLinkQuotation}
-              >
-                Change
-              </Button>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <p className="text-small text-ink-700">
-              <span className="font-semibold text-ink-950">Quotation</span> · Not linked
-              {state.sourceState === "former" ? (
-                <span className="text-caption text-ink-500">
-                  {" "}
-                  · The previous source was removed.
-                </span>
-              ) : null}
-            </p>
-            {!correcting ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
-                aria-label="Link quotation"
-                data-tutorial="po-link-button"
-                onClick={onLinkQuotation}
-                disabled={onLinkQuotation === undefined}
-              >
-                Link quotation
-              </Button>
-            ) : null}
-          </>
-        )}
-      </section>
-
-      {quoteComparison !== null ? (
-        <Card className="p-4" aria-label="Comparison with the quotation">
-          <SectionHeading
-            title="Differences from the quotation (for reports — nothing to resolve)"
-            hint="Advisory evidence for reports"
-          />
-          {quoteComparison.differences.length === 0 &&
-          quoteComparison.missing.length === 0 &&
-          quoteComparison.extraLineNumbers.length === 0 ? (
-            <p className="mt-2 text-small text-ink-500">
-              Every compared value matches the quotation revision.
-            </p>
-          ) : (
-            <ul className="mt-2 grid gap-2 text-small">
-              {quoteComparison.differences.map((difference) => (
-                <li
-                  key={`difference:${difference.key}`}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                >
-                  <Badge tone="neutral">Difference</Badge>
-                  <span className="font-medium text-ink-900">
-                    {difference.label}
-                  </span>
-                  <span className="text-ink-600">
-                    PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
-                    · Quotation{" "}
-                    <span className="tnum">{difference.sourceValue || "(empty)"}</span>
-                  </span>
-                </li>
-              ))}
-              {quoteComparison.missing.map((line) => (
-                <li
-                  key={`missing:${line.LineLabel}`}
-                  className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                >
-                  <Badge tone="internal">Missing</Badge>
-                  <span className="font-medium text-ink-900">
-                    Quotation line {line.LineLabel}
-                  </span>
-                  <span className="text-ink-600">{line.Description}</span>
-                </li>
-              ))}
-              {quoteComparison.extraLineNumbers.map((lineNumber) => {
-                const line = state.lines[lineNumber - 1];
-                return (
-                  <li
-                    key={`extra:${lineNumber}`}
-                    className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+          </section>
+    
+          {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
+              · Not linked" with the Link quotation control; a live draft shows
+              the quotation number, revision and customer with a draft-only Change
+              action. A correction has its own repair path and no re-link here. */}
+          <section
+            data-tutorial="po-link"
+            aria-label="Quotation link"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
+          >
+            {state.sourceState === "live" ? (
+              <>
+                <p className="text-small text-ink-700">
+                  <span className="font-semibold text-ink-950">Quotation</span>{" "}
+                  <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
+                  · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
+                  {state.customerName}
+                </p>
+                {!correcting && onLinkQuotation !== undefined ? (
+                  <Button
+                    size="sm"
+                    aria-label="Change"
+                    data-tutorial="po-link-button"
+                    onClick={onLinkQuotation}
                   >
-                    <Badge tone="internal">Extra</Badge>
-                    <span className="font-medium text-ink-900">
-                      Line {lineNumber}
+                    Change
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <p className="text-small text-ink-700">
+                  <span className="font-semibold text-ink-950">Quotation</span> · Not linked
+                  {state.sourceState === "former" ? (
+                    <span className="text-caption text-ink-500">
+                      {" "}
+                      · The previous source was removed.
                     </span>
-                    <span className="text-ink-600">
-                      {line?.description || "(no description)"}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <p className="mt-3 text-caption text-ink-500">
-            These differences are recorded for reports; nothing here needs a
-            decision before Final Save.
-          </p>
-        </Card>
-      ) : null}
-
-      {/* #580: the PO-owned details sit directly under the hero, which reads
-          the same state and updates as they change. The customer, quotation
-          identity, currency and tax basis are source snapshots, not controls
-          here. */}
-      <Card className="p-4" data-tutorial="po-header">
-        <SectionHeading
-          title="Purchase order details"
-          hint="Editable on this purchase order"
-        />
-        {state.sourceState === "live" ? (
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2 text-[10px] text-ink-600">
-            <span className="font-semibold uppercase tracking-[0.1em] text-ink-500">
-              Legend
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-rule bg-white" />
-              Your value
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-blue-500 bg-blue-50" />
-              Quotation value available
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-3 rounded-sm border border-success-400 bg-success-50" />
-              Using quotation value
-            </span>
-          </div>
-        ) : null}
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Business category
-            </span>
-            <Select
-              ariaLabel="Business category"
-              value={state.header.businessCategory}
-              options={PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS}
-              invalid={headerErrors.businessCategory !== undefined}
-              errorMessage={headerErrors.businessCategory}
-              onChange={(value) =>
-                dispatch({
-                  type: "headerChanged",
-                  patch: {
-                    businessCategory: value as PurchaseOrderBusinessCategory,
-                  },
-                })
-              }
-            />
-            <p
-              className={
-                state.header.businessCategory === "" &&
-                headerErrors.businessCategory === undefined
-                  ? "text-caption font-medium text-danger-700"
-                  : "text-caption text-ink-500"
-              }
-            >
-              {state.header.businessCategory === ""
-                ? "Required before Final Save or a correction."
-                : "Used in purchase order reports."}
-            </p>
-          </div>
-          <Field
-            label="Customer PO number"
-            value={state.header.poNumber}
-            placeholder="Required before Final Save"
-            invalid={headerErrors.poNumber !== undefined}
-            errorMessage={headerErrors.poNumber}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { poNumber: value } })
-            }
-          />
-          <Field
-            label="PO date"
-            type="date"
-            value={state.header.poDate}
-            invalid={headerErrors.poDate !== undefined}
-            errorMessage={headerErrors.poDate}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { poDate: value } })
-            }
-          />
-          <Field
-            label="Received date"
-            type="date"
-            value={state.header.receivedDate}
-            invalid={headerErrors.receivedDate !== undefined}
-            errorMessage={headerErrors.receivedDate}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { receivedDate: value } })
-            }
-          />
-          <Field
-            label="Requested delivery date"
-            type="date"
-            value={state.header.requestedDeliveryDate}
-            invalid={headerErrors.requestedDeliveryDate !== undefined}
-            errorMessage={headerErrors.requestedDeliveryDate}
-            onChange={(value) =>
-              dispatch({
-                type: "headerChanged",
-                patch: { requestedDeliveryDate: value },
-              })
-            }
-          />
-          <div className="grid gap-1.5">
-            <InlineQuoteField
-              dataTutorial="po-payment-terms"
-              label="Payment terms"
-              value={state.header.paymentTerms}
-              placeholder="e.g. 50% advance, balance 30 days after delivery"
-              forcedOpen={quoteBarForcedOpen}
-              quoteBarTutorialAnchor="po-quote-bar"
-              offerBothChoices={quoteBarForcedOpen}
-              onQuoteResolved={resolveQuoteBar}
-              quote={inlineQuote(
-                "header:paymentTerms",
-                state.header.paymentTerms,
-                quoteSource?.paymentTerms,
-                (next) =>
-                  dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
-              )}
-              onChange={(value) => {
-                changeInlineField("header:paymentTerms", value);
-                dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
-              }}
-              onFocus={() => onFocusField?.("header:paymentTerms")}
-              onBlur={() => onCommitField?.("header:paymentTerms")}
-            />
-            {headerErrors.paymentTerms !== undefined ? (
-              <p className="text-caption font-medium text-danger-600">
-                {headerErrors.paymentTerms}
-              </p>
-            ) : null}
-          </div>
-          <InlineQuoteSelect
-            label="Incoterms"
-            value={state.header.incoterms}
-            options={incotermOptions}
-            quote={inlineQuote(
-              "header:incoterms",
-              state.header.incoterms,
-              quoteSource?.incoterms,
-              (next) =>
-                dispatch({ type: "headerChanged", patch: { incoterms: next } })
+                  ) : null}
+                </p>
+                {!correcting ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
+                    aria-label="Link quotation"
+                    data-tutorial="po-link-button"
+                    onClick={onLinkQuotation}
+                    disabled={onLinkQuotation === undefined}
+                  >
+                    Link quotation
+                  </Button>
+                ) : null}
+              </>
             )}
-            onChange={(value) => {
-              changeInlineField("header:incoterms", value);
-              dispatch({ type: "headerChanged", patch: { incoterms: value } });
-            }}
-            onFocus={() => onFocusField?.("header:incoterms")}
-            onBlur={() => onCommitField?.("header:incoterms")}
-          />
-        </div>
-        {correcting ? null : (
-          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
-            <input
-              type="checkbox"
-              aria-label="Generate a confirmation number when this purchase order is saved"
-              className="peer sr-only"
-              checked={state.header.confirmationRequested}
-              onChange={(event) =>
-                dispatch({
-                  type: "headerChanged",
-                  patch: { confirmationRequested: event.target.checked },
-                })
-              }
+          </section>
+    
+          {quoteComparison !== null ? (
+            <Card className="p-4" aria-label="Comparison with the quotation">
+              <SectionHeading
+                title="Differences from the quotation (for reports — nothing to resolve)"
+                hint="Advisory evidence for reports"
+              />
+              {quoteComparison.differences.length === 0 &&
+              quoteComparison.missing.length === 0 &&
+              quoteComparison.extraLineNumbers.length === 0 ? (
+                <p className="mt-2 text-small text-ink-500">
+                  Every compared value matches the quotation revision.
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-2 text-small">
+                  {quoteComparison.differences.map((difference) => (
+                    <li
+                      key={`difference:${difference.key}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                    >
+                      <Badge tone="neutral">Difference</Badge>
+                      <span className="font-medium text-ink-900">
+                        {difference.label}
+                      </span>
+                      <span className="text-ink-600">
+                        PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
+                        · Quotation{" "}
+                        <span className="tnum">{difference.sourceValue || "(empty)"}</span>
+                      </span>
+                    </li>
+                  ))}
+                  {quoteComparison.missing.map((line) => (
+                    <li
+                      key={`missing:${line.LineLabel}`}
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                    >
+                      <Badge tone="internal">Missing</Badge>
+                      <span className="font-medium text-ink-900">
+                        Quotation line {line.LineLabel}
+                      </span>
+                      <span className="text-ink-600">{line.Description}</span>
+                    </li>
+                  ))}
+                  {quoteComparison.extraLineNumbers.map((lineNumber) => {
+                    const line = state.lines[lineNumber - 1];
+                    return (
+                      <li
+                        key={`extra:${lineNumber}`}
+                        className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
+                      >
+                        <Badge tone="internal">Extra</Badge>
+                        <span className="font-medium text-ink-900">
+                          Line {lineNumber}
+                        </span>
+                        <span className="text-ink-600">
+                          {line?.description || "(no description)"}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <p className="mt-3 text-caption text-ink-500">
+                These differences are recorded for reports; nothing here needs a
+                decision before Final Save.
+              </p>
+            </Card>
+          ) : null}
+    
+          {/* #580: the PO-owned details sit directly under the hero, which reads
+              the same state and updates as they change. The customer, quotation
+              identity, currency and tax basis are source snapshots, not controls
+              here. */}
+          <Card className="p-4" data-tutorial="po-header">
+            <SectionHeading
+              title="Purchase order details"
+              hint="Editable on this purchase order"
             />
-            <span
-              aria-hidden="true"
-              className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-paper-muted transition after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition after:content-[''] peer-checked:bg-accent-800 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-500/40"
-            />
-            <span className="grid gap-0.5">
-              <span className="flex flex-wrap items-center gap-2">
-                <span className="text-small font-medium text-ink-900">
-                  Generate a confirmation number
+            {state.sourceState === "live" ? (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2 text-[10px] text-ink-600">
+                <span className="font-semibold uppercase tracking-[0.1em] text-ink-500">
+                  Legend
                 </span>
-                <span className="rounded-full border border-internal-200 bg-internal-50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-internal-700">
-                  Optional
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-rule bg-white" />
+                  Your value
                 </span>
-              </span>
-              <span className="text-caption text-ink-500">
-                Issued at Final Save and cannot be edited afterwards. Saving a
-                draft does not use a number.
-              </span>
-            </span>
-          </label>
-        )}
-        <p className="mt-4 text-caption text-ink-500">
-          {state.sourceState === "never"
-            ? "Customer, quotation link and printed totals are filled when a quotation is linked. Currency and tax basis below are editable until then."
-            : state.sourceState === "former"
-              ? "The former quotation remains the reference for the printed totals and lines. Currency and tax basis below are editable until a new link."
-              : "The customer, quotation number and revision, currency and tax basis are snapshots of the issued quotation revision and cannot be edited here."}
-        </p>
-      </Card>
-
-      {!correcting && state.sourceState === "live" ? (
-        <Card className="p-4" data-tutorial="po-source-basis">
-          <SectionHeading
-            title="Source basis"
-            hint={`From quotation ${state.quoteNumber} · revision ${state.sourceRevision}`}
-          />
-          <div className="mt-3 grid gap-4 sm:grid-cols-3">
-            <LockedField
-              label="Currency"
-              value={`${activeCurrency.code} (${activeCurrency.symbol})`}
-            />
-            <LockedField
-              label="Tax zone"
-              value={
-                TAX_ZONE_OPTIONS.find((option) => option.value === state.taxZone)
-                  ?.label ?? state.taxZone
-              }
-            />
-            <LockedField
-              label="Tax type"
-              value={
-                TAX_TYPE_OPTIONS.find((option) => option.value === state.taxType)
-                  ?.label ?? state.taxType
-              }
-            />
-          </div>
-          <p className="mt-3 text-caption text-ink-500">
-            Currency and tax basis come from the linked quotation and are part of
-            its snapshot. They cannot be changed without a correction.
-          </p>
-        </Card>
-      ) : null}
-
-      {state.error !== null ? (
-        <StatusBanner tone="danger">{state.error}</StatusBanner>
-      ) : null}
-
-      {correcting ? (
-        <Card className="p-4">
-          <SectionHeading
-            title="Correction"
-            hint="A reason is required and kept with the replaced values"
-          />
-          <label className="mt-2 grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Reason for this correction
-            </span>
-            <textarea
-              aria-label="Correction reason"
-              className={`${fieldClass} min-h-20 resize-y`}
-              placeholder="What changed and why, for the people who will read this record later"
-              value={correctionReason}
-              onChange={(event) => onCorrectionReasonChange?.(event.target.value)}
-            />
-          </label>
-          <div className="mt-3 grid gap-1 text-caption text-ink-500">
-            <p>
-              <span className="font-medium text-ink-700">Customer PO number:</span>{" "}
-              <span className="tnum">{state.header.poNumber || "-"}</span>
-            </p>
-            <p>
-              <span className="font-medium text-ink-700">Confirmation number:</span>{" "}
-              <span className="tnum">{confirmationNumber || "Not assigned"}</span>
-            </p>
-            <p>
-              The customer, quotation link, currency, tax basis, UUID and
-              confirmation number are protected. They cannot be changed here;
-              repairing a quotation link is its own permission (#475).
-            </p>
-          </div>
-        </Card>
-      ) : null}
-
-      {/* A never- or formerly-linked draft is still before a link, so the
-          source basis stays editable until one commits. */}
-      {sourceLess && !correcting ? (
-        <Card className="p-4">
-          <SectionHeading
-            title="Source basis"
-            hint={
-              state.sourceState === "former"
-                ? "Editable until a new quotation is linked; the former source remains the reference and the server computes PPN"
-                : "Editable until a quotation is linked; the server computes PPN"
-            }
-          />
-          <div className="mt-3 grid gap-4 sm:grid-cols-3">
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Currency</span>
-              <Select
-                ariaLabel="Currency"
-                value={state.currency}
-                options={currencyOptions.map((option) => ({
-                  value: option.code,
-                  label: `${option.code} (${option.symbol})`,
-                }))}
-                onChange={(value) => {
-                  const next = currencyOptions.find(
-                    (option) => option.code === value
-                  );
-                  if (next === undefined || next.code === state.currency) return;
-                  dispatch({
-                    type: "currencyChanged",
-                    code: next.code,
-                    from: activeCurrency,
-                    to: next,
-                  });
-                }}
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Tax zone</span>
-              <Select
-                ariaLabel="Tax zone"
-                value={state.taxZone}
-                options={TAX_ZONE_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-                onChange={(value) =>
-                  dispatch({
-                    type: "sourceBasisChanged",
-                    patch: { taxZone: String(value) },
-                  })
-                }
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">Tax type</span>
-              <Select
-                ariaLabel="Tax type"
-                value={state.taxType}
-                options={TAX_TYPE_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-                onChange={(value) =>
-                  dispatch({
-                    type: "sourceBasisChanged",
-                    patch: { taxType: String(value) },
-                  })
-                }
-              />
-            </div>
-            {state.taxType === "Services" ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-blue-500 bg-blue-50" />
+                  Quotation value available
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="size-3 rounded-sm border border-success-400 bg-success-50" />
+                  Using quotation value
+                </span>
+              </div>
+            ) : null}
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <div className="grid gap-1.5">
                 <span className="text-small font-medium text-ink-700">
-                  Service category
+                  Business category
                 </span>
                 <Select
-                  ariaLabel="Service category"
-                  value={state.serviceCategory || "NonConstruction"}
-                  options={SERVICE_CATEGORY_OPTIONS.map((option) => ({
-                    value: option.value,
-                    label: option.label,
-                  }))}
+                  ariaLabel="Business category"
+                  value={state.header.businessCategory}
+                  options={PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS}
+                  invalid={headerErrors.businessCategory !== undefined}
+                  errorMessage={headerErrors.businessCategory}
                   onChange={(value) =>
                     dispatch({
-                      type: "sourceBasisChanged",
-                      patch: { serviceCategory: String(value) },
+                      type: "headerChanged",
+                      patch: {
+                        businessCategory: value as PurchaseOrderBusinessCategory,
+                      },
                     })
                   }
                 />
+                <p
+                  className={
+                    state.header.businessCategory === "" &&
+                    headerErrors.businessCategory === undefined
+                      ? "text-caption font-medium text-danger-700"
+                      : "text-caption text-ink-500"
+                  }
+                >
+                  {state.header.businessCategory === ""
+                    ? "Required before Final Save or a correction."
+                    : "Used in purchase order reports."}
+                </p>
               </div>
-            ) : null}
-          </div>
-          <p className="mt-3 text-caption text-ink-500">
-            Currency and tax basis are PO-owned until a quotation is linked.
-            Choosing a different currency never converts an amount; amounts are
-            entered in the selected currency. PPN is derived by the server from
-            this basis; linking a quotation keeps it while the quotation values
-            appear inline for comparison.
-          </p>
-        </Card>
-      ) : null}
-
-      <Card className="p-4">
-        <SectionHeading
-          title="Addresses and contacts"
-          hint="Commercial contact details for this order"
-        />
-        <div className="mt-3 grid gap-4 sm:grid-cols-2">
-          <TextAreaField
-            label="Billing address"
-            value={state.header.billingAddress}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { billingAddress: value } })
-            }
-          />
-          <TextAreaField
-            label="Delivery address"
-            value={state.header.deliveryAddress}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { deliveryAddress: value } })
-            }
-          />
-        </div>
-        <div className="mt-4 grid gap-4 border-t border-rule pt-4 sm:grid-cols-3">
-          <Field
-            label="Ship-to code"
-            value={state.header.shipToCode}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { shipToCode: value } })
-            }
-          />
-          <Field
-            label="Contact email"
-            type="email"
-            value={state.header.contactEmail}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { contactEmail: value } })
-            }
-          />
-          <Field
-            label="Contact phone"
-            value={state.header.contactPhone}
-            onChange={(value) =>
-              dispatch({ type: "headerChanged", patch: { contactPhone: value } })
-            }
-          />
-        </div>
-      </Card>
+              <Field
+                label="Customer PO number"
+                value={state.header.poNumber}
+                placeholder="Required before Final Save"
+                invalid={headerErrors.poNumber !== undefined}
+                errorMessage={headerErrors.poNumber}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { poNumber: value } })
+                }
+              />
+              <Field
+                label="PO date"
+                type="date"
+                value={state.header.poDate}
+                invalid={headerErrors.poDate !== undefined}
+                errorMessage={headerErrors.poDate}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { poDate: value } })
+                }
+              />
+              <Field
+                label="Received date"
+                type="date"
+                value={state.header.receivedDate}
+                invalid={headerErrors.receivedDate !== undefined}
+                errorMessage={headerErrors.receivedDate}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { receivedDate: value } })
+                }
+              />
+              <Field
+                label="Requested delivery date"
+                type="date"
+                value={state.header.requestedDeliveryDate}
+                invalid={headerErrors.requestedDeliveryDate !== undefined}
+                errorMessage={headerErrors.requestedDeliveryDate}
+                onChange={(value) =>
+                  dispatch({
+                    type: "headerChanged",
+                    patch: { requestedDeliveryDate: value },
+                  })
+                }
+              />
+              <div className="grid gap-1.5">
+                <InlineQuoteField
+                  dataTutorial="po-payment-terms"
+                  label="Payment terms"
+                  value={state.header.paymentTerms}
+                  placeholder="e.g. 50% advance, balance 30 days after delivery"
+                  forcedOpen={quoteBarForcedOpen}
+                  quoteBarTutorialAnchor="po-quote-bar"
+                  offerBothChoices={quoteBarForcedOpen}
+                  onQuoteResolved={resolveQuoteBar}
+                  quote={inlineQuote(
+                    "header:paymentTerms",
+                    state.header.paymentTerms,
+                    quoteSource?.paymentTerms,
+                    (next) =>
+                      dispatch({ type: "headerChanged", patch: { paymentTerms: next } })
+                  )}
+                  onChange={(value) => {
+                    changeInlineField("header:paymentTerms", value);
+                    dispatch({ type: "headerChanged", patch: { paymentTerms: value } });
+                  }}
+                  onFocus={() => onFocusField?.("header:paymentTerms")}
+                  onBlur={() => onCommitField?.("header:paymentTerms")}
+                />
+                {headerErrors.paymentTerms !== undefined ? (
+                  <p className="text-caption font-medium text-danger-600">
+                    {headerErrors.paymentTerms}
+                  </p>
+                ) : null}
+              </div>
+              <InlineQuoteSelect
+                label="Incoterms"
+                value={state.header.incoterms}
+                options={incotermOptions}
+                quote={inlineQuote(
+                  "header:incoterms",
+                  state.header.incoterms,
+                  quoteSource?.incoterms,
+                  (next) =>
+                    dispatch({ type: "headerChanged", patch: { incoterms: next } })
+                )}
+                onChange={(value) => {
+                  changeInlineField("header:incoterms", value);
+                  dispatch({ type: "headerChanged", patch: { incoterms: value } });
+                }}
+                onFocus={() => onFocusField?.("header:incoterms")}
+                onBlur={() => onCommitField?.("header:incoterms")}
+              />
+            </div>
+            {correcting ? null : (
+              <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-rule bg-white p-3 transition hover:border-rule-strong focus-within:ring-2 focus-within:ring-accent-500/30">
+                <input
+                  type="checkbox"
+                  aria-label="Generate a confirmation number when this purchase order is saved"
+                  className="peer sr-only"
+                  checked={state.header.confirmationRequested}
+                  onChange={(event) =>
+                    dispatch({
+                      type: "headerChanged",
+                      patch: { confirmationRequested: event.target.checked },
+                    })
+                  }
+                />
+                <span
+                  aria-hidden="true"
+                  className="relative mt-0.5 h-5 w-9 shrink-0 rounded-full bg-paper-muted transition after:absolute after:left-0.5 after:top-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition after:content-[''] peer-checked:bg-accent-800 peer-checked:after:translate-x-4 peer-focus-visible:ring-2 peer-focus-visible:ring-accent-500/40"
+                />
+                <span className="grid gap-0.5">
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-small font-medium text-ink-900">
+                      Generate a confirmation number
+                    </span>
+                    <span className="rounded-full border border-internal-200 bg-internal-50 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.1em] text-internal-700">
+                      Optional
+                    </span>
+                  </span>
+                  <span className="text-caption text-ink-500">
+                    Issued at Final Save and cannot be edited afterwards. Saving a
+                    draft does not use a number.
+                  </span>
+                </span>
+              </label>
+            )}
+            <p className="mt-4 text-caption text-ink-500">
+              {state.sourceState === "never"
+                ? "Customer, quotation link and printed totals are filled when a quotation is linked. Currency and tax basis below are editable until then."
+                : state.sourceState === "former"
+                  ? "The former quotation remains the reference for the printed totals and lines. Currency and tax basis below are editable until a new link."
+                  : "The customer, quotation number and revision, currency and tax basis are snapshots of the issued quotation revision and cannot be edited here."}
+            </p>
+          </Card>
+    
+          {!correcting && state.sourceState === "live" ? (
+            <Card className="p-4" data-tutorial="po-source-basis">
+              <SectionHeading
+                title="Source basis"
+                hint={`From quotation ${state.quoteNumber} · revision ${state.sourceRevision}`}
+              />
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <LockedField
+                  label="Currency"
+                  value={`${activeCurrency.code} (${activeCurrency.symbol})`}
+                />
+                <LockedField
+                  label="Tax zone"
+                  value={
+                    TAX_ZONE_OPTIONS.find((option) => option.value === state.taxZone)
+                      ?.label ?? state.taxZone
+                  }
+                />
+                <LockedField
+                  label="Tax type"
+                  value={
+                    TAX_TYPE_OPTIONS.find((option) => option.value === state.taxType)
+                      ?.label ?? state.taxType
+                  }
+                />
+              </div>
+              <p className="mt-3 text-caption text-ink-500">
+                Currency and tax basis come from the linked quotation and are part of
+                its snapshot. They cannot be changed without a correction.
+              </p>
+            </Card>
+          ) : null}
+    
+          {state.error !== null ? (
+            <StatusBanner tone="danger">{state.error}</StatusBanner>
+          ) : null}
+    
+          {correcting ? (
+            <Card className="p-4">
+              <SectionHeading
+                title="Correction"
+                hint="A reason is required and kept with the replaced values"
+              />
+              <label className="mt-2 grid gap-1.5">
+                <span className="text-small font-medium text-ink-700">
+                  Reason for this correction
+                </span>
+                <textarea
+                  aria-label="Correction reason"
+                  className={`${fieldClass} min-h-20 resize-y`}
+                  placeholder="What changed and why, for the people who will read this record later"
+                  value={correctionReason}
+                  onChange={(event) => onCorrectionReasonChange?.(event.target.value)}
+                />
+              </label>
+              <div className="mt-3 grid gap-1 text-caption text-ink-500">
+                <p>
+                  <span className="font-medium text-ink-700">Customer PO number:</span>{" "}
+                  <span className="tnum">{state.header.poNumber || "-"}</span>
+                </p>
+                <p>
+                  <span className="font-medium text-ink-700">Confirmation number:</span>{" "}
+                  <span className="tnum">{confirmationNumber || "Not assigned"}</span>
+                </p>
+                <p>
+                  The customer, quotation link, currency, tax basis, UUID and
+                  confirmation number are protected. They cannot be changed here;
+                  repairing a quotation link is its own permission (#475).
+                </p>
+              </div>
+            </Card>
+          ) : null}
+    
+          {/* A never- or formerly-linked draft is still before a link, so the
+              source basis stays editable until one commits. */}
+          {sourceLess && !correcting ? (
+            <Card className="p-4">
+              <SectionHeading
+                title="Source basis"
+                hint={
+                  state.sourceState === "former"
+                    ? "Editable until a new quotation is linked; the former source remains the reference and the server computes PPN"
+                    : "Editable until a quotation is linked; the server computes PPN"
+                }
+              />
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Currency</span>
+                  <Select
+                    ariaLabel="Currency"
+                    value={state.currency}
+                    options={currencyOptions.map((option) => ({
+                      value: option.code,
+                      label: `${option.code} (${option.symbol})`,
+                    }))}
+                    onChange={(value) => {
+                      const next = currencyOptions.find(
+                        (option) => option.code === value
+                      );
+                      if (next === undefined || next.code === state.currency) return;
+                      dispatch({
+                        type: "currencyChanged",
+                        code: next.code,
+                        from: activeCurrency,
+                        to: next,
+                      });
+                    }}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Tax zone</span>
+                  <Select
+                    ariaLabel="Tax zone"
+                    value={state.taxZone}
+                    options={TAX_ZONE_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: option.label,
+                    }))}
+                    onChange={(value) =>
+                      dispatch({
+                        type: "sourceBasisChanged",
+                        patch: { taxZone: String(value) },
+                      })
+                    }
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <span className="text-small font-medium text-ink-700">Tax type</span>
+                  <Select
+                    ariaLabel="Tax type"
+                    value={state.taxType}
+                    options={TAX_TYPE_OPTIONS.map((option) => ({
+                      value: option.value,
+                      label: option.label,
+                    }))}
+                    onChange={(value) =>
+                      dispatch({
+                        type: "sourceBasisChanged",
+                        patch: { taxType: String(value) },
+                      })
+                    }
+                  />
+                </div>
+                {state.taxType === "Services" ? (
+                  <div className="grid gap-1.5">
+                    <span className="text-small font-medium text-ink-700">
+                      Service category
+                    </span>
+                    <Select
+                      ariaLabel="Service category"
+                      value={state.serviceCategory || "NonConstruction"}
+                      options={SERVICE_CATEGORY_OPTIONS.map((option) => ({
+                        value: option.value,
+                        label: option.label,
+                      }))}
+                      onChange={(value) =>
+                        dispatch({
+                          type: "sourceBasisChanged",
+                          patch: { serviceCategory: String(value) },
+                        })
+                      }
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <p className="mt-3 text-caption text-ink-500">
+                Currency and tax basis are PO-owned until a quotation is linked.
+                Choosing a different currency never converts an amount; amounts are
+                entered in the selected currency. PPN is derived by the server from
+                this basis; linking a quotation keeps it while the quotation values
+                appear inline for comparison.
+              </p>
+            </Card>
+          ) : null}
+    
+          <Card className="p-4">
+            <SectionHeading
+              title="Addresses and contacts"
+              hint="Commercial contact details for this order"
+            />
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <TextAreaField
+                label="Billing address"
+                value={state.header.billingAddress}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { billingAddress: value } })
+                }
+              />
+              <TextAreaField
+                label="Delivery address"
+                value={state.header.deliveryAddress}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { deliveryAddress: value } })
+                }
+              />
+            </div>
+            <div className="mt-4 grid gap-4 border-t border-rule pt-4 sm:grid-cols-3">
+              <Field
+                label="Ship-to code"
+                value={state.header.shipToCode}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { shipToCode: value } })
+                }
+              />
+              <Field
+                label="Contact email"
+                type="email"
+                value={state.header.contactEmail}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { contactEmail: value } })
+                }
+              />
+              <Field
+                label="Contact phone"
+                value={state.header.contactPhone}
+                onChange={(value) =>
+                  dispatch({ type: "headerChanged", patch: { contactPhone: value } })
+                }
+              />
+            </div>
+          </Card>
+      </>
+    ),
+    [
+      state,
+      dispatch,
+      activeCurrency,
+      currencyOptions,
+      incotermOptions,
+      quoteSource,
+      quoteComparison,
+      headerErrors,
+      correcting,
+      confirmationNumber,
+      correctionReason,
+      onCorrectionReasonChange,
+      onCommitField,
+      onFocusField,
+      onLinkQuotation,
+      quoteBarForcedOpen,
+      tutorial,
+      tutorialReveal,
+      inlineUsedFields,
+      inlineOriginalFields,
+    ]
+  );
+  const tailSections = useMemo(
+    () => (
+      <>
+            {totalsInRail ? null : (
+              <>
+                {calculation.error !== null ? (
+                  <StatusBanner tone="danger">{calculation.error}</StatusBanner>
+                ) : null}
+                <PurchaseOrderTotals
+                  totals={calculation.totals}
+                  currency={activeCurrency}
+                  ppnBps={state.ppnBps}
+                  printedTotals={state.printedTotals}
+                  sourceRevision={state.sourceRevision}
+                  printedTotalsKnown={state.printedTotalsKnown}
+                />
+                {state.error !== null ? (
+                  <StatusBanner tone="danger">{state.error}</StatusBanner>
+                ) : null}
+              </>
+            )}
+      
+            {actionsInShell ? null : (
+            <>
+            <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
+              <span className="text-caption text-ink-500">
+                {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
+                {correcting
+                  ? "Saving keeps the replaced values and reason in the correction history."
+                  : sourceLess
+                    ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
+                    : "Final Save confirms the values shown here; the quotation values are already inline."}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {actionsInShell ? null : (
+                  <>
+                    <Button aria-label={correcting ? "Cancel correction" : "Cancel draft"} onClick={onCancel}>
+                      Cancel
+                    </Button>
+                    <Button
+                      aria-label={correcting ? "Save correction" : "Save draft"}
+                      disabled={state.saving || finalSaving}
+                      onClick={onSave}
+                    >
+                      {state.saving
+                        ? "Saving…"
+                        : correcting
+                          ? "Save correction"
+                          : "Save draft"}
+                    </Button>
+                    {correcting ? null : (
+                      <Button
+                        variant="primary"
+                        aria-label="Final Save"
+                        aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
+                        disabled={state.saving || finalSaving}
+                        title={
+                          gateUnresolvedCount > 0
+                            ? gateBlockedMessage ?? undefined
+                            : sourceLess
+                              ? "Link a quotation before Final Save."
+                              : undefined
+                        }
+                        onClick={() => {
+                          if (gateUnresolvedCount > 0) onBlockedActivate?.();
+                          else onFinalSave();
+                        }}
+                      >
+                        {finalSaving ? "Preparing…" : "Final Save"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+            </>
+            )}
+      </>
+    ),
+    [
+      totalsInRail,
+      calculation,
+      activeCurrency,
+      state,
+      actionsInShell,
+      finalSaveBlockers,
+      dirty,
+      correcting,
+      sourceLess,
+      finalSaving,
+      gateUnresolvedCount,
+      gateBlockedMessage,
+      onCancel,
+      onSave,
+      onBlockedActivate,
+      onFinalSave,
+    ]
+  );
+  const lineSectionHeader = useMemo(
+    () => (
+              <SectionHeading
+                title="Line items"
+                hint={`${groups.length} ${groups.length === 1 ? "line" : "lines"}${
+                  subItemCount > 0
+                    ? ` · ${subItemCount} sub-item${subItemCount === 1 ? "" : "s"}`
+                    : ""
+                }${
+                  ghostCount > 0
+                    ? ` · ${ghostCount} quotation item${ghostCount === 1 ? "" : "s"} available`
+                    : ""
+                }`}
+                action={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      aria-label="Add extra line"
+                      data-tutorial="po-add-line"
+                      onClick={stableEditorActions.onAddItem}
+                    >
+                      Add extra line
+                    </Button>
+                  </div>
+                }
+              />
+    ),
+    [groups.length, subItemCount, ghostCount, stableEditorActions]
+  );
+  return (
+    <div className="animate-step-in flex flex-col gap-6">
+      {chromeSections}
 
       <div data-tutorial="po-lines">
-        <SectionHeading
-          title="Line items"
-          hint={`${groups.length} ${groups.length === 1 ? "line" : "lines"}${
-            subItemCount > 0
-              ? ` · ${subItemCount} sub-item${subItemCount === 1 ? "" : "s"}`
-              : ""
-          }${
-            ghostCount > 0
-              ? ` · ${ghostCount} quotation item${ghostCount === 1 ? "" : "s"} available`
-              : ""
-          }`}
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                aria-label="Add extra line"
-                data-tutorial="po-add-line"
-                onClick={addLine}
-              >
-                Add extra line
-              </Button>
-            </div>
-          }
-        />
+        {lineSectionHeader}
         {autoMatchNotice !== null ? (
           <div
             role="status"
@@ -2586,36 +2956,36 @@ export function PurchaseOrderEditorView({
             mode="purchase-order"
             allowMergeSubItems={false}
             allowEmpty
-            aggregateKeyOf={aggregateKeyForItem}
-            renderAggregateHeader={aggregateHeaderFor}
-            renderItemMeta={renderItemMeta}
-            renderSubItemMeta={renderSubItemMeta}
+            aggregateKeyOf={stableEditorActions.aggregateKeyOf}
+            renderAggregateHeader={stableEditorActions.renderAggregateHeader}
+            renderItemMeta={stableEditorActions.renderItemMeta}
+            renderSubItemMeta={stableEditorActions.renderSubItemMeta}
             selectedItemKeys={selectedItemKeySet}
-            onItemSelect={handleItemSelect}
-            itemTone={itemToneFor}
-            fieldError={fieldErrorFor}
+            onItemSelect={stableEditorActions.onItemSelect}
+            itemTone={stableEditorActions.itemTone}
+            fieldError={stableEditorActions.fieldError}
             collapsedAggregateKeys={collapsedAggregateKeys}
-            onToggleAggregate={toggleCollapsedAggregate}
-            onLineFieldFocus={focusEditorLineField}
-            onLineFieldBlur={commitEditorLineField}
-            onLineSelectCommit={commitEditorSelect}
-            onAddItem={addLine}
-            onRemoveItem={removeEditorItem}
-            onChange={changeEditorItem}
-            onAddBullet={addBullet}
-            onRemoveBullet={removeBullet}
-            onBulletChange={changeBullet}
-            onEnableSubItems={enableSubItems}
-            onDisableSubItems={() => undefined}
-            onAddSubRow={addSubRow}
-            onRemoveSubRow={removeSubRow}
-            onPatchSubRow={patchSubRow}
-            onMoveSubRow={moveSubRow}
-            onPasteSubRows={() => undefined}
-            onAddSubBullet={addSubBullet}
-            onRemoveSubBullet={removeSubBullet}
-            onSubBulletChange={changeSubBullet}
-            onPasteItems={() => undefined}
+            onToggleAggregate={stableEditorActions.onToggleAggregate}
+            onLineFieldFocus={stableEditorActions.onLineFieldFocus}
+            onLineFieldBlur={stableEditorActions.onLineFieldBlur}
+            onLineSelectCommit={stableEditorActions.onLineSelectCommit}
+            onAddItem={stableEditorActions.onAddItem}
+            onRemoveItem={stableEditorActions.onRemoveItem}
+            onChange={stableEditorActions.onChange}
+            onAddBullet={stableEditorActions.onAddBullet}
+            onRemoveBullet={stableEditorActions.onRemoveBullet}
+            onBulletChange={stableEditorActions.onBulletChange}
+            onEnableSubItems={stableEditorActions.onEnableSubItems}
+            onDisableSubItems={noop}
+            onAddSubRow={stableEditorActions.onAddSubRow}
+            onRemoveSubRow={stableEditorActions.onRemoveSubRow}
+            onPatchSubRow={stableEditorActions.onPatchSubRow}
+            onMoveSubRow={stableEditorActions.onMoveSubRow}
+            onPasteSubRows={noop}
+            onAddSubBullet={stableEditorActions.onAddSubBullet}
+            onRemoveSubBullet={stableEditorActions.onRemoveSubBullet}
+            onSubBulletChange={stableEditorActions.onSubBulletChange}
+            onPasteItems={noop}
           />
         )}
 
@@ -2655,92 +3025,10 @@ export function PurchaseOrderEditorView({
           );
         })}
 
-        <PurchaseOrderGhostPanel
-          groups={ghostGroups}
-          currency={activeCurrency}
-          selectedRefs={selectedGhostRefSet}
-          onSelect={handleGhostSelect}
-          onAdd={addGhostRefs}
-          onHide={hideGhostRefs}
-          tutorial={tutorial}
-        />
+        {ghostPanel}
       </div>
 
-      {totalsInRail ? null : (
-        <>
-          {calculation.error !== null ? (
-            <StatusBanner tone="danger">{calculation.error}</StatusBanner>
-          ) : null}
-          <PurchaseOrderTotals
-            totals={calculation.totals}
-            currency={activeCurrency}
-            ppnBps={state.ppnBps}
-            printedTotals={state.printedTotals}
-            sourceRevision={state.sourceRevision}
-            printedTotalsKnown={state.printedTotalsKnown}
-          />
-          {state.error !== null ? (
-            <StatusBanner tone="danger">{state.error}</StatusBanner>
-          ) : null}
-        </>
-      )}
-
-      {actionsInShell ? null : (
-      <>
-      <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
-        <span className="text-caption text-ink-500">
-          {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
-          {correcting
-            ? "Saving keeps the replaced values and reason in the correction history."
-            : sourceLess
-              ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
-              : "Final Save confirms the values shown here; the quotation values are already inline."}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          {actionsInShell ? null : (
-            <>
-              <Button aria-label={correcting ? "Cancel correction" : "Cancel draft"} onClick={onCancel}>
-                Cancel
-              </Button>
-              <Button
-                aria-label={correcting ? "Save correction" : "Save draft"}
-                disabled={state.saving || finalSaving}
-                onClick={onSave}
-              >
-                {state.saving
-                  ? "Saving…"
-                  : correcting
-                    ? "Save correction"
-                    : "Save draft"}
-              </Button>
-              {correcting ? null : (
-                <Button
-                  variant="primary"
-                  aria-label="Final Save"
-                  aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
-                  disabled={state.saving || finalSaving}
-                  title={
-                    gateUnresolvedCount > 0
-                      ? gateBlockedMessage ?? undefined
-                      : sourceLess
-                        ? "Link a quotation before Final Save."
-                        : undefined
-                  }
-                  onClick={() => {
-                    if (gateUnresolvedCount > 0) onBlockedActivate?.();
-                    else onFinalSave();
-                  }}
-                >
-                  {finalSaving ? "Preparing…" : "Final Save"}
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-      </>
-      )}
+      {tailSections}
     </div>
   );
 }
@@ -2776,7 +3064,7 @@ function revealIntoView(target: HTMLElement): void {
 export function PurchaseOrderEditorPage({
   order,
   currency,
-  currencyOptions = [],
+  currencyOptions = EMPTY_CURRENCY_OPTIONS,
   uomOptions,
   incotermOptions,
   onLinkQuotation,
