@@ -5,6 +5,7 @@
 // FROZEN INTERFACE — implemented by ticket 718-ghost-panel; wired by
 // 718-editor-integration. Do not change the props without the lead.
 
+import { useEffect, useRef, useState } from "react";
 import { formatMoney, type CurrencyInfo } from "../format";
 import type { SelectionGesture } from "../lineSelection";
 import { lineGrossMinor } from "../poAggregate";
@@ -418,7 +419,160 @@ export interface PurchaseOrderSelectionBarProps {
   onClear: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const barControlClass =
+  "inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-not-allowed disabled:opacity-45";
+
 export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (props.count === 0 || props.matchedCount === 0) {
+      setConfirmOpen(false);
+    }
+  }, [props.count, props.matchedCount]);
+
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const dialog = dialogRef.current;
+    cancelRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirmOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || dialog === null) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const inside = dialog.contains(active);
+      if (event.shiftKey && (active === first || !inside)) {
+        event.preventDefault();
+        last.focus();
+        return;
+      }
+      if (!event.shiftKey && (active === last || !inside)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmOpen]);
+
   if (props.count === 0) return null;
-  return <div data-po-selection-bar="" />;
+  const ghostsOnly = props.ghostCount > 0 && props.ghostCount === props.count;
+  const confirmMessage = `Delete ${props.count} ${
+    props.count === 1 ? "line" : "lines"
+  }? ${props.matchedCount} ${
+    props.matchedCount === 1 ? "is" : "are"
+  } matched to quotation items — they return to the pipeline.`;
+
+  return (
+    <div
+      data-po-selection-bar=""
+      role="toolbar"
+      aria-label="Selection actions"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || confirmOpen) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onClear();
+      }}
+      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-ink-950 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+    >
+      <span className="text-small font-semibold">{`${props.count} selected`}</span>
+      <span aria-hidden="true" className="h-4 w-px bg-white/15" />
+      <span
+        className="inline-flex"
+        title={
+          props.canAggregate ? undefined : "Select two or more items"
+        }
+      >
+        <button
+          type="button"
+          disabled={!props.canAggregate}
+          title={props.canAggregate ? undefined : "Select two or more items"}
+          onClick={props.onAggregate}
+          className={`${barControlClass} bg-white text-ink-950 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/70`}
+        >
+          Aggregate
+        </button>
+      </span>
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            if (!ghostsOnly && props.matchedCount > 0) {
+              setConfirmOpen(true);
+              return;
+            }
+            props.onDelete();
+          }}
+          className={`${barControlClass} text-danger-200 hover:bg-white/10`}
+        >
+          {ghostsOnly ? "Hide" : "Delete"}
+        </button>
+        {confirmOpen ? (
+          <div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm delete"
+            tabIndex={-1}
+            className="absolute right-0 top-full z-30 mt-2 w-80 rounded-xl border border-rule bg-white p-3 text-ink-900 shadow-pop"
+          >
+            <p className="text-small text-ink-800">{confirmMessage}</p>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button
+                ref={cancelRef}
+                size="xs"
+                onClick={() => setConfirmOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="xs"
+                variant="danger"
+                onClick={() => {
+                  setConfirmOpen(false);
+                  props.onDelete();
+                }}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        aria-label="Clear selection"
+        onClick={props.onClear}
+        className={`${barControlClass} text-white/80 hover:bg-white/10`}
+      >
+        Clear
+        <kbd
+          aria-hidden="true"
+          className="ml-1 rounded border border-white/25 px-1 text-micro text-white/65"
+        >
+          Esc
+        </kbd>
+      </button>
+    </div>
+  );
 }

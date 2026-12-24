@@ -6,7 +6,9 @@ import type { CurrencyInfo } from "../format";
 import type { GhostGroup, SourceLeaf } from "../poSourceMatch";
 import {
   PurchaseOrderGhostPanel,
+  PurchaseOrderSelectionBar,
   type PurchaseOrderGhostPanelProps,
+  type PurchaseOrderSelectionBarProps,
 } from "./PurchaseOrderGhostPanel";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -492,5 +494,203 @@ describe("PurchaseOrderGhostPanel tutorial anchors", () => {
       groups: [plainGroup(1), splitGroup(2)],
     });
     expect(host.querySelector("[data-tutorial]")).toBeNull();
+  });
+});
+
+describe("PurchaseOrderSelectionBar", () => {
+  function renderBar(
+    overrides: Partial<PurchaseOrderSelectionBarProps> = {}
+  ): PurchaseOrderSelectionBarProps {
+    const props: PurchaseOrderSelectionBarProps = {
+      count: 1,
+      canAggregate: false,
+      matchedCount: 0,
+      ghostCount: 0,
+      onAggregate: vi.fn(),
+      onDelete: vi.fn(),
+      onClear: vi.fn(),
+      ...overrides,
+    };
+    act(() => root.render(<PurchaseOrderSelectionBar {...props} />));
+    return props;
+  }
+
+  function dialog(): HTMLElement | null {
+    return host.querySelector<HTMLElement>('[role="dialog"]');
+  }
+
+  function dialogButton(name: string): HTMLButtonElement {
+    const open = dialog();
+    if (open === null) throw new Error("no dialog");
+    return buttonByText(name, open);
+  }
+
+  it("renders nothing when the selection is empty", () => {
+    renderBar({ count: 0 });
+    expect(host.querySelector("[data-po-selection-bar]")).toBeNull();
+    expect(host.textContent).toBe("");
+  });
+
+  it("renders the sticky toolbar with count, aggregate, clear with Esc hint and delete", () => {
+    const props = renderBar({ count: 2, canAggregate: true });
+    const bar = host.querySelector<HTMLElement>("[data-po-selection-bar]");
+    if (bar === null) throw new Error("no selection bar");
+    expect(bar.getAttribute("role")).toBe("toolbar");
+    expect(bar.getAttribute("aria-label")).toBe("Selection actions");
+    expect(bar.className).toContain("sticky");
+    expect(bar.className).toContain("top-2");
+    expect(bar.className).toContain("z-20");
+    expect(bar.className).toContain("rounded-xl");
+    expect(bar.className).toContain("bg-ink-950");
+    expect(bar.className).toContain("text-white");
+    expect(bar.className).toContain("shadow-pop");
+    expect(bar.className).toContain("motion-safe:animate-status-in");
+    expect(bar.textContent).toContain("2 selected");
+
+    const clear = Array.from(bar.querySelectorAll("button")).find((button) =>
+      (button.textContent ?? "").includes("Clear")
+    );
+    if (clear === undefined) throw new Error("no Clear button");
+    expect(clear.textContent).toContain("Esc");
+    click(clear);
+    expect(props.onClear).toHaveBeenCalledTimes(1);
+
+    click(buttonByText("Aggregate"));
+    expect(props.onAggregate).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables Aggregate below two selected items with the tooltip", () => {
+    const props = renderBar({ count: 1, canAggregate: false });
+    const aggregate = buttonByText("Aggregate");
+    expect(aggregate.disabled).toBe(true);
+    expect(aggregate.getAttribute("title")).toBe("Select two or more items");
+    click(aggregate);
+    expect(props.onAggregate).not.toHaveBeenCalled();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    const two = renderBar({ count: 2, canAggregate: true });
+    const enabled = buttonByText("Aggregate");
+    expect(enabled.disabled).toBe(false);
+    expect(enabled.getAttribute("title")).not.toBe("Select two or more items");
+    click(enabled);
+    expect(two.onAggregate).toHaveBeenCalledTimes(1);
+  });
+
+  it("deletes directly when no selected line is matched to a quotation", () => {
+    const props = renderBar({
+      count: 2,
+      matchedCount: 0,
+      ghostCount: 0,
+      canAggregate: true,
+    });
+    const del = buttonByText("Delete");
+    expect(del).toBeDefined();
+    click(del);
+    expect(props.onDelete).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("labels a ghosts-only selection Hide and hides it without confirming", () => {
+    const props = renderBar({
+      count: 2,
+      matchedCount: 0,
+      ghostCount: 2,
+      canAggregate: true,
+    });
+    const hide = buttonByText("Hide");
+    expect(hide).toBeDefined();
+    expect(
+      Array.from(host.querySelectorAll("button")).some(
+        (button) => (button.textContent ?? "").trim() === "Delete"
+      )
+    ).toBe(false);
+    click(hide);
+    expect(props.onDelete).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("still uses Delete for a mixed ghost and extra-line selection", () => {
+    const props = renderBar({
+      count: 2,
+      matchedCount: 0,
+      ghostCount: 1,
+      canAggregate: true,
+    });
+    click(buttonByText("Delete"));
+    expect(props.onDelete).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("confirms before deleting matched lines and cancels without deleting", () => {
+    const props = renderBar({
+      count: 3,
+      matchedCount: 2,
+      ghostCount: 0,
+      canAggregate: true,
+    });
+    click(buttonByText("Delete"));
+    const open = dialog();
+    if (open === null) throw new Error("no confirm dialog");
+    expect(open.textContent).toContain(
+      "Delete 3 lines? 2 are matched to quotation items — they return to the pipeline."
+    );
+    expect(props.onDelete).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(dialogButton("Cancel"));
+
+    click(dialogButton("Cancel"));
+    expect(dialog()).toBeNull();
+    expect(props.onDelete).not.toHaveBeenCalled();
+    expect(props.onClear).not.toHaveBeenCalled();
+
+    click(buttonByText("Delete"));
+    const again = dialog();
+    if (again === null) throw new Error("no confirm dialog on second open");
+    click(dialogButton("Delete"));
+    expect(props.onDelete).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+  });
+
+  it("uses singular wording for one matched line", () => {
+    renderBar({ count: 1, matchedCount: 1, ghostCount: 0 });
+    click(buttonByText("Delete"));
+    const open = dialog();
+    if (open === null) throw new Error("no confirm dialog");
+    expect(open.textContent).toContain(
+      "Delete 1 line? 1 is matched to quotation items — they return to the pipeline."
+    );
+  });
+
+  it("cancels the confirm with Escape and clears the selection on Escape inside the bar", () => {
+    const props = renderBar({ count: 3, matchedCount: 2, ghostCount: 0 });
+    click(buttonByText("Delete"));
+    expect(dialog()).not.toBeNull();
+    keyDown(document, { key: "Escape" });
+    expect(dialog()).toBeNull();
+    expect(props.onDelete).not.toHaveBeenCalled();
+    expect(props.onClear).not.toHaveBeenCalled();
+
+    keyDown(buttonByText("Aggregate"), { key: "Escape" });
+    expect(props.onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("traps Tab focus inside the confirm dialog", () => {
+    renderBar({ count: 2, matchedCount: 1, ghostCount: 0, canAggregate: true });
+    click(buttonByText("Delete"));
+    const cancel = dialogButton("Cancel");
+    const confirm = dialogButton("Delete");
+    expect(document.activeElement).toBe(cancel);
+
+    confirm.focus();
+    keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+
+    cancel.focus();
+    keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+
+    buttonByText("Aggregate").focus();
+    keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
   });
 });
