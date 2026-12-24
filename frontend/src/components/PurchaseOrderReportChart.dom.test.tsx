@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CurrencyInfo } from "../format";
@@ -72,6 +72,7 @@ afterEach(() => {
   container.remove();
   document.body.innerHTML = "";
   window.matchMedia = originalMatchMedia;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -92,7 +93,8 @@ async function render(
   report: PurchaseOrderReportData,
   currency: CurrencyInfo | null = IDR,
   period: ReportPeriodMode | null = null,
-  onPeriodChange: (period: ReportPeriodMode | null) => void = () => undefined
+  onPeriodChange: (period: ReportPeriodMode | null) => void = () => undefined,
+  marginScopeLabel?: string
 ): Promise<void> {
   await act(async () => {
     root.render(
@@ -101,6 +103,7 @@ async function render(
         currency={currency}
         period={period}
         onPeriodChange={onPeriodChange}
+        marginScopeLabel={marginScopeLabel}
       />
     );
   });
@@ -129,12 +132,19 @@ function surface(): HTMLElement {
 
 function pointer(
   type: string,
-  options: { clientX: number; pointerType?: string }
+  options: {
+    clientX: number;
+    clientY?: number;
+    pointerType?: string;
+    relatedTarget?: EventTarget | null;
+  }
 ): Event {
   const event = new MouseEvent(type, {
     bubbles: true,
     cancelable: true,
     clientX: options.clientX,
+    clientY: options.clientY ?? 0,
+    relatedTarget: options.relatedTarget ?? null,
   });
   Object.defineProperty(event, "pointerType", {
     value: options.pointerType ?? "mouse",
@@ -142,11 +152,17 @@ function pointer(
   return event;
 }
 
-function moveTo(index: number, report: PurchaseOrderReportData): void {
+function moveTo(
+  index: number,
+  report: PurchaseOrderReportData,
+  clientY = 120
+): void {
   const model = buildReportChart(report, []);
   const layout = layoutReportChart(model, 960);
   act(() => {
-    surface().dispatchEvent(pointer("pointermove", { clientX: layout.centers[index] }));
+    surface().dispatchEvent(
+      pointer("pointermove", { clientX: layout.centers[index], clientY })
+    );
   });
 }
 
@@ -172,7 +188,7 @@ describe("Purchase order performance chart (issue #631)", () => {
     await render(report);
 
     expect(figure().textContent).toContain("Money");
-    expect(figure().textContent).toContain("Margin %");
+    expect(figure().textContent).toContain("Overall PO margin %");
     const moneyAxis = svg().querySelector('[data-chart-axis="money"]');
     const percentAxis = svg().querySelector('[data-chart-axis="percent"]');
     expect(moneyAxis).not.toBeNull();
@@ -260,7 +276,7 @@ describe("Purchase order performance chart (issue #631)", () => {
       "Uncosted",
       "Capital",
       "Margin",
-      "Margin %",
+      "PO margin %",
       "Coverage",
     ]) {
       expect(text).toContain(label);
@@ -667,5 +683,521 @@ describe("Purchase order performance chart (issue #631)", () => {
     // No capital means no defined margin percentage: the line is absent rather
     // than drawn on the zero baseline.
     expect(svg().querySelector("[data-chart-margin-line]")).toBeNull();
+  });
+});
+
+function domRect(width: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+function mockRects(
+  surfaceSize: { width: number; height: number },
+  tooltipSize: { width: number; height: number }
+): void {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.hasAttribute("data-chart-tooltip")) {
+        return domRect(tooltipSize.width, tooltipSize.height);
+      }
+      return domRect(surfaceSize.width, surfaceSize.height);
+    }
+  );
+}
+
+function transformOf(element: HTMLElement): { x: number; y: number } {
+  const match = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(
+    element.style.transform
+  );
+  if (match === null) {
+    throw new Error(`no translate3d transform: ${element.style.transform}`);
+  }
+  return { x: Number(match[1]), y: Number(match[2]) };
+}
+
+function installFrames(): {
+  request: ReturnType<typeof vi.fn>;
+  cancel: ReturnType<typeof vi.fn>;
+  flush: () => void;
+  pending: Map<number, FrameRequestCallback>;
+} {
+  let nextId = 1;
+  const pending = new Map<number, FrameRequestCallback>();
+  const request = vi.fn((callback: FrameRequestCallback) => {
+    const id = nextId;
+    nextId += 1;
+    pending.set(id, callback);
+    return id;
+  });
+  const cancel = vi.fn((id: number) => {
+    pending.delete(id);
+  });
+  vi.stubGlobal("requestAnimationFrame", request);
+  vi.stubGlobal("cancelAnimationFrame", cancel);
+  const flush = () => {
+    const callbacks = [...pending.values()];
+    pending.clear();
+    act(() => {
+      for (const callback of callbacks) callback(0);
+    });
+  };
+  return { request, cancel, flush, pending };
+}
+
+describe("margin vocabulary in the chart (rc3 A2)", () => {
+  it("names the all-categories legend, right axis, latest annotation and tooltip row", async () => {
+    const report = purchaseOrderReportFixture();
+    await render(report);
+    const legend = container.querySelector('[aria-label="Chart legend"]')?.textContent ?? "";
+    expect(legend).toContain("Overall PO margin % (per period)");
+    expect(figure().textContent).toContain("Overall PO margin % · right axis");
+    expect(legend).not.toContain("PO margin % —");
+    const latest = svg().querySelector("[data-chart-latest-margin]")?.textContent ?? "";
+    expect(latest).toMatch(/^PO margin % \d/);
+    moveTo(0, report);
+    const text = tooltip()?.textContent ?? "";
+    expect(text).toContain("PO margin %");
+    expect(text).not.toContain("Overall PO margin %");
+    expect(text).not.toContain("Margin %");
+  });
+
+  it("uses the filtered category legend label from marginScopeLabel and derives it when absent", async () => {
+    const report = purchaseOrderReportFixture();
+    report.filter.category = "FM";
+    await render(
+      report,
+      IDR,
+      null,
+      () => undefined,
+      "PO margin % — Facility Management"
+    );
+    const legend = container.querySelector('[aria-label="Chart legend"]')?.textContent ?? "";
+    expect(legend).toContain("PO margin % — Facility Management");
+    expect(legend).not.toContain("Overall PO margin % (per period)");
+    expect(figure().textContent).toContain("PO margin % · right axis");
+    expect(figure().textContent).not.toContain("Overall PO margin % · right axis");
+    moveTo(0, report);
+    expect(tooltip()?.textContent).toContain("PO margin %");
+
+    await act(async () => {
+      root.render(<PurchaseOrderReportChart report={report} currency={IDR} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const derived = container.querySelector('[aria-label="Chart legend"]')?.textContent ?? "";
+    expect(derived).toContain("PO margin % — Facility Management");
+    expect(derived).not.toContain("Overall PO margin % (per period)");
+  });
+});
+
+describe("tooltip card placement and interaction (rc3 A3)", () => {
+  it("follows pointer moves through a ref without re-rendering the component", async () => {
+    const report = purchaseOrderReportFixture();
+    let renders = 0;
+    await act(async () => {
+      root.render(
+        <Profiler
+          id="chart-profiler"
+          onRender={() => {
+            renders += 1;
+          }}
+        >
+          <PurchaseOrderReportChart report={report} currency={IDR} />
+        </Profiler>
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    mockRects({ width: 960, height: 300 }, { width: 200, height: 150 });
+    const frames = installFrames();
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const center = layout.centers[1];
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointermove", { clientX: center, clientY: 100 })
+      );
+    });
+    frames.flush();
+    expect(tooltip()).not.toBeNull();
+    renders = 0;
+    const transforms = new Set<string>();
+    for (let step = 0; step < 200; step += 1) {
+      const dx = ((step % 23) - 11) * 0.4;
+      const dy = (step % 17) * 0.5;
+      act(() => {
+        surface().dispatchEvent(
+          pointer("pointermove", {
+            clientX: center + dx,
+            clientY: 100 + dy,
+          })
+        );
+      });
+      frames.flush();
+      transforms.add(tooltip()!.style.transform);
+    }
+    expect(renders).toBe(0);
+    expect(tooltip()?.textContent).toContain("Feb 2026");
+    expect(transforms.size).toBeGreaterThan(1);
+  });
+
+  it("flips left and above near edges and clamps inside the chart", async () => {
+    mockRects({ width: 320, height: 300 }, { width: 200, height: 150 });
+    const frames = installFrames();
+    const report = purchaseOrderReportFixture();
+    await render(report);
+
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointermove", { clientX: 310, clientY: 290 })
+      );
+    });
+    frames.flush();
+    let pos = transformOf(tooltip()!);
+    expect(pos.x).toBe(96); // 310 - 14 - 200, flipped left
+    expect(pos.y).toBe(126); // 290 - 14 - 150, flipped above
+    expect(pos.x + 200).toBeLessThanOrEqual(320 - 8);
+    expect(pos.y + 150).toBeLessThanOrEqual(300 - 8);
+
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointermove", { clientX: 120, clientY: 150 })
+      );
+    });
+    frames.flush();
+    pos = transformOf(tooltip()!);
+    expect(pos.x).toBe(8); // flipped left would be -94, clamped
+    expect(pos.y).toBe(8); // flipped above would be -14, clamped
+  });
+
+  it("clamps the tooltip width to the measured chart width minus 16", async () => {
+    mockRects({ width: 240, height: 300 }, { width: 200, height: 150 });
+    const report = purchaseOrderReportFixture();
+    await render(report);
+    moveTo(0, report, 50);
+    const tip = tooltip()!;
+    expect(parseFloat(tip.style.maxWidth)).toBe(224);
+    expect(parseFloat(tip.style.maxWidth)).toBeLessThanOrEqual(280);
+  });
+
+  it("hides on leave and cancels a queued frame", async () => {
+    const report = purchaseOrderReportFixture();
+    const frames = installFrames();
+    await render(report);
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointermove", { clientX: layout.centers[0], clientY: 80 })
+      );
+    });
+    expect(frames.request).toHaveBeenCalledTimes(1);
+    expect(tooltip()).not.toBeNull();
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointerout", {
+          clientX: layout.centers[0],
+          relatedTarget: document.body,
+        })
+      );
+    });
+    expect(frames.cancel).toHaveBeenCalled();
+    expect(frames.pending.size).toBe(0);
+    expect(tooltip()).toBeNull();
+  });
+
+  it("cancels a queued frame when unmounted before it runs", async () => {
+    const report = purchaseOrderReportFixture();
+    const callbacks: FrameRequestCallback[] = [];
+    const cancel = vi.fn();
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn((callback: FrameRequestCallback) => {
+        callbacks.push(callback);
+        return 42;
+      })
+    );
+    vi.stubGlobal("cancelAnimationFrame", cancel);
+    await render(report);
+    moveTo(0, report);
+    expect(callbacks).toHaveLength(1);
+    await act(async () => {
+      root.render(null);
+    });
+    expect(cancel).toHaveBeenCalledWith(42);
+    expect(() => callbacks[0](0)).not.toThrow();
+  });
+
+  it("anchors the same card at the focused bucket for keyboard inspection", async () => {
+    mockRects({ width: 960, height: 300 }, { width: 200, height: 150 });
+    const report = purchaseOrderReportFixture();
+    await render(report);
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    act(() => {
+      svg().focus();
+    });
+    const tip = tooltip();
+    expect(tip).not.toBeNull();
+    const first = transformOf(tip!);
+    expect(first.x).toBe(Math.round(layout.centers[0] + 14));
+    expect(first.y).toBeGreaterThanOrEqual(8);
+    expect(first.y + 150).toBeLessThanOrEqual(300 - 8);
+    key(svg(), "ArrowRight");
+    const second = transformOf(tooltip()!);
+    expect(second.x).toBe(Math.round(layout.centers[1] + 14));
+    expect(tooltip()?.textContent).toContain("Feb 2026");
+    key(svg(), "Escape");
+    expect(tooltip()).toBeNull();
+  });
+
+  it("shows on touch at the bucket centre and hides on a tap elsewhere", async () => {
+    mockRects({ width: 960, height: 300 }, { width: 200, height: 150 });
+    const report = purchaseOrderReportFixture();
+    await render(report);
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointerdown", {
+          clientX: layout.centers[2],
+          clientY: 140,
+          pointerType: "touch",
+        })
+      );
+    });
+    expect(tooltip()?.textContent).toContain("Mar 2026");
+    const anchored = transformOf(tooltip()!);
+    expect(anchored.x).toBe(Math.round(layout.centers[2] + 14));
+    act(() => {
+      surface().dispatchEvent(
+        pointer("pointermove", {
+          clientX: layout.centers[2] + 5,
+          clientY: 140,
+          pointerType: "touch",
+        })
+      );
+    });
+    expect(tooltip()?.textContent).toContain("Mar 2026");
+    act(() => {
+      document.body.dispatchEvent(
+        pointer("pointerdown", {
+          clientX: 10,
+          clientY: 10,
+          pointerType: "touch",
+        })
+      );
+    });
+    expect(tooltip()).toBeNull();
+  });
+
+  it("draws an opaque dark card with ink labels and danger-negative values", async () => {
+    mockRects({ width: 960, height: 300 }, { width: 200, height: 150 });
+    const frames = installFrames();
+    const report = purchaseOrderReportFixture();
+    report.periods[0] = {
+      ...report.periods[0],
+      marginMinor: -5_000_000,
+      marginBps: -1000,
+    };
+    await render(report);
+    moveTo(0, report, 100);
+    frames.flush();
+    const tip = tooltip()!;
+    expect(tip.className).toContain("bg-ink-950");
+    expect(tip.className).toContain("text-ink-50");
+    expect(tip.className).toContain("rounded-lg");
+    expect(tip.className).toContain("shadow-pop");
+    expect(tip.className).not.toContain("bg-white/95");
+    expect(tip.className).not.toContain("backdrop-blur");
+    expect(tip.textContent).toContain("Actual");
+    const labels = Array.from(tip.querySelectorAll("dt"));
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.className).toContain("text-ink-300");
+    }
+    const marginLabel = labels.find((label) => label.textContent === "Margin");
+    if (marginLabel === undefined) throw new Error("no Margin row");
+    const marginValue = marginLabel.nextElementSibling;
+    expect(marginValue?.textContent).toContain("Rp-");
+    expect(marginValue?.className).toContain("text-danger-300");
+    expect(marginValue?.className).not.toContain("text-danger-700");
+  });
+
+  it("labels projected rows as estimates and the remainder rows as projected", async () => {
+    const monthReport = purchaseOrderReportMonthFixture();
+    await render(monthReport, IDR, "month");
+    act(() => {
+      svg().focus();
+    });
+    key(svg(), "End");
+    const projectedText = tooltip()?.textContent ?? "";
+    for (const label of [
+      "Projected",
+      "Estimate",
+      "Amount low",
+      "Amount base",
+      "Amount high",
+      "Capital",
+      "Projected margin",
+      "Projected margin %",
+      "Sample",
+      "Basis",
+    ]) {
+      expect(projectedText).toContain(label);
+    }
+    expect(projectedText).not.toContain("PO count");
+    expect(projectedText).not.toContain("Coverage");
+
+    const yearReport = purchaseOrderReportYearFixture();
+    await act(async () => {
+      root.render(
+        <PurchaseOrderReportChart
+          report={yearReport}
+          currency={IDR}
+          period="year"
+        />
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    act(() => {
+      svg().focus();
+    });
+    key(svg(), "End");
+    key(svg(), "ArrowLeft");
+    const actualText = tooltip()?.textContent ?? "";
+    for (const label of [
+      "In progress",
+      "PO count",
+      "Amount",
+      "Costed",
+      "Uncosted",
+      "Capital",
+      "Margin",
+      "PO margin %",
+      "Coverage",
+      "Remainder low (projected)",
+      "Remainder base (projected)",
+      "Remainder high (projected)",
+    ]) {
+      expect(actualText).toContain(label);
+    }
+    expect(actualText).toContain("Nov 2026");
+  });
+});
+
+describe("connected projection marks (rc3 A4)", () => {
+  it("draws a distinct dashed path below margin and category lines inside the clip with no filled band", async () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.categorySeries = [
+      {
+        businessCategory: "FM",
+        marginBps: report.periods.map(() => 500),
+      },
+    ];
+    await render(report, IDR, "month");
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const line = svg().querySelector<SVGPathElement>(
+      "[data-chart-projection-line]"
+    );
+    expect(line).not.toBeNull();
+    expect(line?.getAttribute("d")).toBe(layout.projectionPath);
+    expect(line?.getAttribute("fill")).toBe("none");
+    expect(line?.getAttribute("stroke-dasharray")).toBeTruthy();
+    expect(line?.getAttribute("stroke")).not.toBeNull();
+
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-category-toggle="FM"]'
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const projectionLine = svg().querySelector("[data-chart-projection-line]");
+    const marginLine = svg().querySelector("[data-chart-margin-line]");
+    const categoryLine = svg().querySelector('[data-category-line="FM"]');
+    expect(projectionLine).not.toBeNull();
+    expect(marginLine).not.toBeNull();
+    expect(categoryLine).not.toBeNull();
+    expect(projectionLine?.getAttribute("stroke")).not.toBe(
+      marginLine?.getAttribute("stroke")
+    );
+    expect(projectionLine?.closest("[clip-path]")).not.toBeNull();
+    expect(
+      projectionLine!.compareDocumentPosition(marginLine!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      projectionLine!.compareDocumentPosition(categoryLine!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    for (const path of Array.from(svg().querySelectorAll("path"))) {
+      expect(path.getAttribute("fill")).toBe("none");
+    }
+    expect(svg().querySelector("polygon")).toBeNull();
+    expect(svg().querySelector("[data-chart-band] path")).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Chart legend"]')?.textContent
+    ).toContain("Projected (base)");
+    expect(figure().textContent).toContain(
+      "Projected figures are estimates; the margin line shows actual periods only."
+    );
+    const desc = svg().querySelector("desc")?.textContent ?? "";
+    expect(desc).toContain("dashed base line");
+    expect(desc).toContain("actual periods only");
+  });
+
+  it("connects the year view from November actual plus remainder base to December base", async () => {
+    const report = purchaseOrderReportYearFixture();
+    await render(report, IDR, "year");
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const line = svg().querySelector("[data-chart-projection-line]");
+    expect(line?.getAttribute("d")).toBe(layout.projectionPath);
+    expect(layout.projectionPoints).toHaveLength(2);
+    expect(layout.projectionPoints[0].x).toBeCloseTo(layout.centers[10], 9);
+    expect(layout.projectionPoints[1].x).toBeCloseTo(layout.centers[11], 9);
+    expect(line?.getAttribute("d")).toContain(
+      `M ${layout.projectionPoints[0].x.toFixed(2)} ${layout.projectionPoints[0].y.toFixed(2)}`
+    );
+  });
+
+  it("omits the projection mark and legend on a historical range", async () => {
+    const report = purchaseOrderReportFixture();
+    await render(report);
+    expect(svg().querySelector("[data-chart-projection-line]")).toBeNull();
+    expect(
+      container.querySelector('[aria-label="Chart legend"]')?.textContent
+    ).not.toContain("Projected (base)");
+  });
+
+  it("does not animate the projection line under reduced motion", async () => {
+    useReducedMotion(true);
+    await render(purchaseOrderReportMonthFixture(), IDR, "month");
+    const line = svg().querySelector("[data-chart-projection-line]");
+    expect(line).not.toBeNull();
+    expect(line?.getAttribute("class") ?? "").not.toContain(
+      "report-chart-line-in"
+    );
+    expect(
+      svg().querySelector("[data-chart-marks]")?.getAttribute("data-chart-motion")
+    ).toBe("static");
   });
 });

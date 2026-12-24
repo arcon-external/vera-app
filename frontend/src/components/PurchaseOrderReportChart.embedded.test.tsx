@@ -263,7 +263,7 @@ describe("embedded Purchase order performance chart (issue #644)", () => {
     expect(tooltip?.textContent).toContain("Jan 2026");
     expect(tooltip?.textContent).toContain("PO count");
     expect(tooltip?.textContent).toContain("Amount");
-    expect(tooltip?.textContent).toContain("Margin %");
+    expect(tooltip?.textContent).toContain("PO margin %");
 
     act(() => {
       svg().focus();

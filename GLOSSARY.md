@@ -612,6 +612,10 @@ _Avoid_: Nett profit, gross profit, quotation margin
 PO margin divided by Capital, weighted across the period and expressed in basis points; it is null when Capital is zero.
 _Avoid_: Markup, profit rate, average of line percentages
 
+**Overall PO margin % (per period)**:
+The per-period PO margin % series drawn across the report's category scope: every category when the category filter is All categories, or the selected category when one category is filtered. It is neither the range-wide KPI nor an all-categories figure while a category filter is active.
+_Avoid_: Overall margin, chart margin, average margin
+
 **Coverage**:
 The costed amount divided by the non-extra PO amount: the PO amount minus extra expense, because extra expense is an intentional zero-margin pass-through. It shows how much of that sell value has a known cost, and it is null when the denominator is zero or below.
 _Avoid_: Confidence, completeness score

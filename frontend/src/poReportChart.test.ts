@@ -592,3 +592,259 @@ describe("report chart model (issue #631)", () => {
     expect(onLayout.columns[0].amount.y).toBe(offLayout.columns[0].amount.y);
   });
 });
+
+describe("connected projected base line (rc3 A4)", () => {
+  it("starts at the last actual day and continues through every projected base at group centres", () => {
+    const report = purchaseOrderReportMonthFixture();
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(19);
+    expect(model.projectedCount).toBe(11);
+    const layout = layoutReportChart(model, 960);
+    const points = layout.projectionPoints;
+
+    expect(points).toHaveLength(12);
+    const lastActual = model.actualCount - 1;
+    expect(points[0].index).toBe(lastActual);
+    expect(points[0].x).toBeCloseTo(layout.centers[lastActual], 9);
+    expect(points[0].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[lastActual].amountMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+
+    // The first projected x is the next day's group centre, never the amount
+    // bar centre inside that group.
+    expect(points[1].index).toBe(model.actualCount);
+    expect(points[1].x).toBeCloseTo(layout.centers[model.actualCount], 9);
+    expect(points[1].x).not.toBeCloseTo(
+      layout.columns[model.actualCount].amount.x +
+        layout.columns[model.actualCount].amount.width / 2,
+      2
+    );
+    expect(points[1].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[model.actualCount].projectedDetail!.amountBaseMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+
+    const path = layout.projectionPath;
+    expect(path).not.toBeNull();
+    expect(
+      path!.startsWith(
+        `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`
+      )
+    ).toBe(true);
+    expect(path!.match(/M/g)).toHaveLength(1);
+    expect(path!.match(/L/g)).toHaveLength(11);
+    for (let index = 0; index < model.projectedCount; index += 1) {
+      const point = points[index + 1];
+      expect(point.index).toBe(model.actualCount + index);
+      expect(point.x).toBeCloseTo(layout.centers[model.actualCount + index], 9);
+      expect(path).toContain(`${point.x.toFixed(2)} ${point.y.toFixed(2)}`);
+    }
+  });
+
+  it("anchors the year view at the current month actual plus remainder base, at the group centre", () => {
+    const report = purchaseOrderReportYearFixture();
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const novemberIndex = 10;
+    const november = model.buckets[novemberIndex];
+    expect(november.remainder).not.toBeNull();
+
+    const anchor = layout.projectionPoints[0];
+    expect(layout.projectionPoints).toHaveLength(2);
+    expect(anchor.index).toBe(novemberIndex);
+    expect(anchor.x).toBeCloseTo(layout.centers[novemberIndex], 9);
+    expect(anchor.y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        november.amountMinor + november.remainder!.base,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    expect(layout.projectionPoints[1].index).toBe(11);
+    expect(layout.projectionPoints[1].x).toBeCloseTo(layout.centers[11], 9);
+    expect(layout.projectionPoints[1].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        report.currentProjection.buckets[0].amountBaseMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    // The remainder whisker pins to the group centre too, never the amount bar.
+    expect(layout.remainderWhisker?.x).toBeCloseTo(layout.centers[novemberIndex], 9);
+  });
+
+  it("draws the year projection without a current-month remainder when currentMonth is absent", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.currentProjection.currentMonth = undefined;
+    const model = buildReportChart(report, []);
+    expect(model.projectedCount).toBe(1);
+    expect(model.hasRemainder).toBe(false);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.projectionPoints).toHaveLength(2);
+    expect(layout.projectionPoints[0].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[10].amountMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    expect(layout.projectionPoints[1].x).toBeCloseTo(layout.centers[11], 9);
+  });
+
+  it("handles no actual periods without inventing a divider or an anchor", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = [];
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(0);
+    expect(model.projectedCount).toBe(11);
+    expect(model.dividerIndex).toBeNull();
+    const layout = layoutReportChart(model, 960);
+
+    expect(layout.dividerX).toBeNull();
+    expect(layout.projectionPoints).toHaveLength(11);
+    expect(layout.projectionPoints[0].index).toBe(0);
+    expect(layout.projectionPoints[0].x).toBeCloseTo(layout.centers[0], 9);
+    const path = layout.projectionPath;
+    expect(path).not.toBeNull();
+    expect(path!.match(/M/g)).toHaveLength(1);
+    expect(path!.match(/L/g)).toHaveLength(10);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("leaves a lone projected point unconnected and finite", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = [];
+    report.currentProjection.buckets = report.currentProjection.buckets.slice(0, 1);
+    const model = buildReportChart(report, []);
+    expect(model.projectedCount).toBe(1);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.projectionPoints).toHaveLength(1);
+    expect(layout.projectionPath).toBeNull();
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps a December year-end with no projected buckets finite and unconnected", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.asOf = "2026-12-31";
+    const decemberMetrics = metrics(1, 10_000_000, 8_000_000, 2_000_000, 2500);
+    report.periods[11] = {
+      ...report.periods[11],
+      partial: false,
+      inProgress: true,
+      ...decemberMetrics,
+    };
+    report.currentProjection.buckets = [];
+    report.currentProjection.currentMonth = {
+      actual: decemberMetrics,
+      remainder: {
+        low: 0,
+        base: 0,
+        high: 0,
+        capital: 0,
+        margin: 0,
+        marginBps: null,
+        sampleSize: 0,
+        source: "elapsed_days",
+      },
+    };
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(12);
+    expect(model.projectedCount).toBe(0);
+    expect(model.hasRemainder).toBe(true);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.dividerX).toBeNull();
+    expect(layout.projectionPath).toBeNull();
+    expect(layout.projectionPoints).toHaveLength(1);
+    expect(layout.projectionPoints[0].index).toBe(11);
+    expect(layout.projectionPoints[0].x).toBeCloseTo(layout.centers[11], 9);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("draws the connected projection even when every margin percentage is null", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = report.periods.map((period) => ({
+      ...period,
+      marginBps: null,
+    }));
+    report.currentProjection.buckets = report.currentProjection.buckets.map(
+      (bucket) => ({ ...bucket, marginBps: null })
+    );
+    const model = buildReportChart(report, []);
+    expect(model.percentScale).toBeNull();
+    const layout = layoutReportChart(model, 960);
+    expect(layout.marginPath).toBeNull();
+    expect(layout.projectionPath).not.toBeNull();
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps zero and negative projected bases on the zero-inclusive money axis", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.currentProjection.buckets[0] = {
+      ...report.currentProjection.buckets[0],
+      amountBaseMinor: 0,
+    };
+    report.currentProjection.buckets[1] = {
+      ...report.currentProjection.buckets[1],
+      amountBaseMinor: -20_000_000,
+    };
+    const model = buildReportChart(report, []);
+    expect(model.moneyScale.min).toBeLessThanOrEqual(-20_000_000);
+    const layout = layoutReportChart(model, 960);
+    const zeroPoint = layout.projectionPoints[1];
+    const negativePoint = layout.projectionPoints[2];
+    expect(zeroPoint.y).toBeCloseTo(layout.zeroY, 6);
+    expect(negativePoint.y).toBeGreaterThan(layout.zeroY);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps the 120-bucket model and layout inside the 8ms budget", () => {
+    const report = monthReport(120);
+    const run = () => layoutReportChart(buildReportChart(report, []), 960);
+    for (let index = 0; index < 4; index += 1) run();
+    const samples: number[] = [];
+    for (let index = 0; index < 15; index += 1) {
+      const start = performance.now();
+      run();
+      samples.push(performance.now() - start);
+    }
+    samples.sort((left, right) => left - right);
+    const median = samples[Math.floor(samples.length / 2)];
+    expect(median).toBeLessThan(8);
+  });
+});
+
+function svgSafety(layout: ReturnType<typeof layoutReportChart>): boolean {
+  const values: number[] = [layout.width, layout.height, layout.zeroY];
+  for (const point of layout.projectionPoints) {
+    values.push(point.x, point.y);
+  }
+  for (const tick of [...layout.moneyTicks, ...layout.percentTicks]) {
+    values.push(tick.y);
+  }
+  for (const column of layout.columns) {
+    values.push(
+      column.amount.x,
+      column.amount.y,
+      column.capital.y,
+      column.margin.y
+    );
+  }
+  return values.every((value) => Number.isFinite(value));
+}

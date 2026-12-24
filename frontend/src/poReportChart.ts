@@ -203,6 +203,13 @@ export interface ReportChartLayout {
   marginPath: string | null;
   marginPoints: Array<{ index: number; x: number; y: number }>;
   categoryPaths: Array<{ code: string; path: string }>;
+  /**
+   * The connected projected base line: the last actual period (with the
+   * current month's remainder base stacked in Year view) followed by every
+   * projected bucket's base amount, all at group-centre x.
+   */
+  projectionPoints: Array<{ index: number; x: number; y: number }>;
+  projectionPath: string | null;
 }
 
 /**
@@ -1108,10 +1115,9 @@ export function layoutReportChart(
       ? null
       : (() => {
           const entry = model.buckets[remainderIndex];
-          const column = columns[remainderIndex];
           const remainder = entry.remainder!;
           return {
-            x: column.amount.x + column.amount.width / 2,
+            x: centers[remainderIndex],
             lowY: scaleY(
               model.moneyScale,
               entry.amountMinor + remainder.low,
@@ -1166,6 +1172,41 @@ export function layoutReportChart(
           })
           .filter((entry) => entry.path !== "");
 
+  // A4: the projected base is connected to the last actual period. Day view
+  // anchors on the last elapsed day; Year view anchors on the current month's
+  // actual plus its projected remainder, which is where its stacked bar ends.
+  // Every point sits at its group centre and the line runs through each
+  // projected bucket's base amount, starting at the next bucket.
+  const projectionPoints: Array<{ index: number; x: number; y: number }> = [];
+  if (model.actualCount > 0) {
+    const anchorIndex = model.actualCount - 1;
+    const anchorBucket = model.buckets[anchorIndex];
+    const anchorValue =
+      anchorBucket.remainder !== null
+        ? anchorBucket.amountMinor + anchorBucket.remainder.base
+        : anchorBucket.amountMinor;
+    projectionPoints.push({
+      index: anchorIndex,
+      x: centers[anchorIndex],
+      y: scaleY(model.moneyScale, anchorValue, plot.y, plot.height),
+    });
+  }
+  for (let offset = 0; offset < model.projectedCount; offset += 1) {
+    const index = model.actualCount + offset;
+    const bucket = model.buckets[index];
+    const baseValue =
+      bucket.projectedDetail !== null
+        ? bucket.projectedDetail.amountBaseMinor
+        : bucket.amountMinor;
+    projectionPoints.push({
+      index,
+      x: centers[index],
+      y: scaleY(model.moneyScale, baseValue, plot.y, plot.height),
+    });
+  }
+  const projectionPath =
+    projectionPoints.length >= 2 ? linePath(projectionPoints) : null;
+
   return {
     width: chartWidth,
     height: CHART_HEIGHT,
@@ -1188,5 +1229,7 @@ export function layoutReportChart(
     marginPath,
     marginPoints,
     categoryPaths,
+    projectionPoints,
+    projectionPath,
   };
 }

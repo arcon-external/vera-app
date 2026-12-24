@@ -61,7 +61,7 @@ import {
   reportPeriodLabel,
   type ReportPeriodMode,
 } from "../poReportPage";
-import { Badge, Card, SectionHeading } from "./ui";
+import { Card, SectionHeading } from "./ui";
 
 export interface PurchaseOrderReportChartProps {
   report: PurchaseOrderReportData;
@@ -78,6 +78,13 @@ export interface PurchaseOrderReportChartProps {
    * every existing standalone caller unchanged.
    */
   embedded?: boolean;
+  /**
+   * The per-period margin series label. The Reports page passes
+   * "Overall PO margin % (per period)" for All categories, or
+   * "PO margin % — <category>" when one category is filtered. The default
+   * keeps the all-categories wording.
+   */
+  marginScopeLabel?: string;
 }
 
 const SERIES = {
@@ -92,6 +99,7 @@ const SERIES = {
   accent: "#295453",
   band: "#eef7f6",
   bandEdge: "#7fbfbc",
+  projection: "#2f6fb0",
   paper: "#ffffff",
 } as const;
 
@@ -194,20 +202,30 @@ function basisLine(
   } observed · as of ${formatReportDate(basis.asOf)}`;
 }
 
+function categoryScopeName(report: PurchaseOrderReportData): string {
+  const code = report.filter.category;
+  const row = report.categories.find(
+    (entry) => entry.businessCategory === code
+  );
+  if (row !== undefined && row.label.trim() !== "") return row.label;
+  if (code === "UNASSIGNED") return "Unassigned";
+  return code;
+}
+
 function ChartTooltip({
   bucket,
   model,
   current,
   currency,
-  left,
-  width,
+  tooltipRef,
+  maxWidth,
 }: {
   bucket: ReportChartBucket;
   model: ReportChartModel;
   current: PurchaseOrderReportCurrentProjection;
   currency: CurrencyInfo;
-  left: number;
-  width: number;
+  tooltipRef: RefObject<HTMLDivElement | null>;
+  maxWidth: number;
 }) {
   const projected = bucket.projected;
   const remainder = bucket.remainder;
@@ -226,13 +244,19 @@ function ChartTooltip({
             label: "Amount high",
             value: money(currency, bucket.projectedDetail.amountHighMinor),
           },
-          { label: "Capital", value: money(currency, bucket.capitalMinor) },
           {
-            label: "Margin",
+            label: "Capital",
+            value: money(currency, bucket.capitalMinor),
+          },
+          {
+            label: "Projected margin",
             value: money(currency, bucket.marginMinor),
             negative: bucket.marginMinor < 0,
           },
-          { label: "Margin %", value: formatReportBps(bucket.marginBps) },
+          {
+            label: "Projected margin %",
+            value: formatReportBps(bucket.marginBps),
+          },
           {
             label: "Sample",
             value: formatReportCount(bucket.projectedDetail.sampleSize),
@@ -259,45 +283,80 @@ function ChartTooltip({
             value: money(currency, bucket.marginMinor),
             negative: bucket.marginMinor < 0,
           },
-          { label: "Margin %", value: formatReportBps(bucket.marginBps) },
+          { label: "PO margin %", value: formatReportBps(bucket.marginBps) },
           { label: "Coverage", value: formatReportBps(bucket.coverageBps) },
         ];
 
   if (remainder !== null && !projected) {
     rows.push(
-      { label: "Remainder low", value: money(currency, remainder.low) },
-      { label: "Remainder base", value: money(currency, remainder.base) },
-      { label: "Remainder high", value: money(currency, remainder.high) }
+      {
+        label: "Remainder low (projected)",
+        value: money(currency, remainder.low),
+      },
+      {
+        label: "Remainder base (projected)",
+        value: money(currency, remainder.base),
+      },
+      {
+        label: "Remainder high (projected)",
+        value: money(currency, remainder.high),
+      }
     );
   }
 
+  const status = projected
+    ? "Projected"
+    : bucket.inProgress
+      ? "In progress"
+      : bucket.partial
+        ? "Partial"
+        : "Actual";
+  const statusClass = projected
+    ? "bg-accent-700 text-accent-100"
+    : "bg-ink-800 text-ink-100";
+
   return (
     <div
+      ref={tooltipRef}
       data-chart-tooltip
       aria-hidden="true"
-      className="pointer-events-none absolute top-3 z-20 rounded-xl border border-rule bg-white/95 p-3 text-left shadow-pop backdrop-blur-sm"
-      style={{ left, width }}
+      className="pointer-events-none absolute left-0 top-0 z-20 w-max rounded-lg border border-ink-700 bg-ink-950 p-2.5 text-left text-[12px] leading-[17px] text-ink-50 shadow-pop motion-reduce:transition-none"
+      style={{
+        maxWidth,
+        transform: "translate3d(-9999px, -9999px, 0)",
+        willChange: "transform",
+      }}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-small font-semibold text-ink-950">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <p className="font-semibold text-ink-50">
           {reportPeriodLabel(bucket.periodStart, model.bucket)}
         </p>
-        {projected ? <Badge tone="accent">Projected</Badge> : null}
-        {remainder !== null ? (
-          <Badge tone="accent">Remainder projected</Badge>
+        <span
+          className={`rounded px-1.5 py-0.5 text-micro-xs font-semibold uppercase tracking-[0.06em] ${statusClass}`}
+        >
+          {status}
+        </span>
+        {projected ? (
+          <span className="rounded bg-ink-800 px-1.5 py-0.5 text-micro-xs font-semibold uppercase tracking-[0.06em] text-ink-100">
+            Estimate
+          </span>
         ) : null}
-        {bucket.inProgress ? <Badge tone="neutral">In progress</Badge> : null}
-        {bucket.partial && !bucket.inProgress ? (
-          <Badge tone="neutral">Partial</Badge>
+        {remainder !== null && !projected ? (
+          <span className="rounded bg-ink-800 px-1.5 py-0.5 text-micro-xs font-semibold uppercase tracking-[0.06em] text-ink-100">
+            Remainder projected
+          </span>
         ) : null}
       </div>
-      <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
+      <dl className="mt-1.5 grid gap-0.5">
         {rows.map((row) => (
-          <div key={row.label} className="contents">
-            <dt className="text-ink-500">{row.label}</dt>
+          <div
+            key={row.label}
+            className="flex items-baseline justify-between gap-3"
+          >
+            <dt className="text-ink-300">{row.label}</dt>
             <dd
               className={`tnum whitespace-nowrap text-right font-medium ${
-                row.negative ? "text-danger-700" : "text-ink-900"
+                row.negative ? "text-danger-300" : "text-ink-50"
               }`}
             >
               {row.value}
@@ -306,12 +365,12 @@ function ChartTooltip({
         ))}
       </dl>
       {projected ? (
-        <p className="mt-2 border-t border-rule pt-2 text-micro leading-relaxed text-ink-500">
+        <p className="mt-1.5 border-t border-ink-800 pt-1.5 text-[11px] leading-[15px] text-ink-300">
           Basis: {basisLine(current.basis, current.mode)}. Estimate from the
           current-period sample, never actual evidence.
         </p>
       ) : remainder !== null && current.mode !== "none" ? (
-        <p className="mt-2 border-t border-rule pt-2 text-micro leading-relaxed text-ink-500">
+        <p className="mt-1.5 border-t border-ink-800 pt-1.5 text-[11px] leading-[15px] text-ink-300">
           Basis: {basisLine(current.basis, current.mode)}. The remainder is an
           estimate, never actual evidence.
         </p>
@@ -362,9 +421,11 @@ function categorySwatch(category: ReportChartCategory) {
 
 function ChartLegend({
   model,
+  marginLabel,
   onToggle,
 }: {
   model: ReportChartModel;
+  marginLabel: string;
   onToggle: (code: string) => void;
 }) {
   const items = [
@@ -417,10 +478,26 @@ function ChartLegend({
             Low-high range
           </li>
         ) : null}
+        {model.projectedCount > 0 ? (
+          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+            <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+              <line
+                x1="0"
+                y1="4"
+                x2="18"
+                y2="4"
+                stroke={SERIES.projection}
+                strokeWidth="2"
+                strokeDasharray="4 3"
+              />
+            </svg>
+            Projected (base)
+          </li>
+        ) : null}
         {model.percentScale !== null ? (
           <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
             <span aria-hidden="true" className="inline-block h-0.5 w-5 shrink-0 bg-ink-950" />
-            Margin %
+            {marginLabel}
           </li>
         ) : null}
       </ul>
@@ -461,6 +538,7 @@ export function PurchaseOrderReportChart({
   period = null,
   onPeriodChange,
   embedded = false,
+  marginScopeLabel,
 }: PurchaseOrderReportChartProps) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -473,6 +551,12 @@ export function PurchaseOrderReportChart({
   const projectedCapitalId = `chart-projected-capital-${uid}`;
   const projectedMarginPosId = `chart-projected-margin-pos-${uid}`;
   const projectedMarginNegId = `chart-projected-margin-neg-${uid}`;
+  const overallScope = report.filter.category === "all";
+  const resolvedMarginScopeLabel =
+    marginScopeLabel ??
+    (overallScope
+      ? "Overall PO margin % (per period)"
+      : `PO margin % — ${categoryScopeName(report)}`);
 
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(false);
@@ -501,15 +585,132 @@ export function PurchaseOrderReportChart({
   );
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [pointerX, setPointerX] = useState<number | null>(null);
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [viewportScroll, setViewportScroll] = useState(0);
 
+  const activeIndexRef = useRef<number | null>(null);
+  const keyboardActiveRef = useRef(false);
+  const touchPinnedRef = useRef(false);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
+  const anchorRef = useRef<{ x: number; y: number } | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const tooltipRef = useRef<HTMLDivElement | null>(null);
+
+  const tooltipMaxWidth = Math.max(
+    1,
+    Math.min(280, Math.max(1, measuredWidth) - 16)
+  );
+  const geometryRef = useRef({
+    width: measuredWidth,
+    height: layout.height,
+    maxWidth: tooltipMaxWidth,
+  });
+  geometryRef.current = {
+    width: measuredWidth,
+    height: layout.height,
+    maxWidth: tooltipMaxWidth,
+  };
+
+  const activeBucket =
+    activeIndex === null ? null : model.buckets[activeIndex] ?? null;
+
+  const cancelFrame = () => {
+    if (frameRef.current === null) return;
+    if (typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(frameRef.current);
+    }
+    frameRef.current = null;
+  };
+
+  const applyTooltipPosition = () => {
+    const node = tooltipRef.current;
+    const anchor = anchorRef.current;
+    if (node === null || anchor === null) return;
+    const geometry = geometryRef.current;
+    const rect = node.getBoundingClientRect();
+    const tipWidth =
+      Number.isFinite(rect.width) && rect.width > 0
+        ? rect.width
+        : geometry.maxWidth;
+    const tipHeight =
+      Number.isFinite(rect.height) && rect.height > 0 ? rect.height : 0;
+    const gap = 14;
+    const edge = 8;
+    let left = anchor.x + gap;
+    if (left + tipWidth > geometry.width - edge) {
+      left = anchor.x - gap - tipWidth;
+    }
+    left = Math.max(
+      edge,
+      Math.min(left, Math.max(edge, geometry.width - tipWidth - edge))
+    );
+    let top = anchor.y + gap;
+    if (top + tipHeight > geometry.height - edge) {
+      top = anchor.y - gap - tipHeight;
+    }
+    top = Math.max(
+      edge,
+      Math.min(top, Math.max(edge, geometry.height - tipHeight - edge))
+    );
+    node.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+  };
+
+  const schedulePosition = () => {
+    if (frameRef.current !== null) return;
+    if (typeof requestAnimationFrame !== "function") {
+      applyTooltipPosition();
+      return;
+    }
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      applyTooltipPosition();
+    });
+  };
+
+  const selectIndex = (index: number | null) => {
+    if (activeIndexRef.current === index) return;
+    activeIndexRef.current = index;
+    setActiveIndex(index);
+  };
+
+  const setKeyboard = (next: boolean) => {
+    if (keyboardActiveRef.current === next) return;
+    keyboardActiveRef.current = next;
+    setKeyboardActive(next);
+  };
+
+  const anchorAtBucket = (index: number): { x: number; y: number } | null => {
+    const node = surfaceRef.current;
+    const center = layout.centers[index];
+    if (!Number.isFinite(center)) return null;
+    const scrollLeft = node === null ? 0 : node.scrollLeft;
+    return {
+      x: center - scrollLeft,
+      y: layout.plot.y + layout.plot.height / 2,
+    };
+  };
+
+  const clearSelection = () => {
+    cancelFrame();
+    pointerRef.current = null;
+    anchorRef.current = null;
+    touchPinnedRef.current = false;
+    selectIndex(null);
+    setKeyboard(false);
+  };
+
   useEffect(() => {
+    cancelFrame();
+    pointerRef.current = null;
+    anchorRef.current = null;
+    touchPinnedRef.current = false;
+    activeIndexRef.current = null;
+    keyboardActiveRef.current = false;
     setActiveIndex(null);
-    setPointerX(null);
     setKeyboardActive(false);
   }, [model.dataKey]);
+
+  useEffect(() => () => cancelFrame(), []);
 
   // A keyboard cursor that walks off the visible slice of a 120-bucket chart
   // must bring its bucket into view. This scroll is a layout operation, not an
@@ -538,12 +739,51 @@ export function PurchaseOrderReportChart({
   // point at the bucket under it, not at the index that used to be there.
   // Scrolling is handled by the surface; the resize case is this effect's job.
   useEffect(() => {
-    if (pointerX === null) return;
+    const pointer = pointerRef.current;
+    if (pointer === null) return;
     const node = surfaceRef.current;
     if (node === null) return;
-    const index = nearestBucket(layout, pointerX + node.scrollLeft);
-    setActiveIndex((current) => (current === index ? current : index));
-  }, [layout, pointerX, surfaceRef]);
+    selectIndex(nearestBucket(layout, pointer.x + node.scrollLeft));
+  }, [layout, surfaceRef]);
+
+  // Re-measure the card and re-anchor it whenever its content kind, the
+  // bucket, the width or the scroll position changes. Pointer moves inside one
+  // bucket never enter React state; they only update the transform via rAF.
+  useIsomorphicLayoutEffect(() => {
+    if (activeIndex === null) return;
+    if (
+      pointerRef.current === null ||
+      keyboardActiveRef.current ||
+      touchPinnedRef.current
+    ) {
+      const anchor = anchorAtBucket(activeIndex);
+      if (anchor !== null) anchorRef.current = anchor;
+    }
+    applyTooltipPosition();
+  }, [
+    activeBucket,
+    activeIndex,
+    keyboardActive,
+    layout,
+    measuredWidth,
+    viewportScroll,
+  ]);
+
+  // A touch tap leaves the card pinned until the user taps somewhere else.
+  useEffect(() => {
+    if (activeIndex === null) return;
+    const handleOutside = (event: Event) => {
+      if (!touchPinnedRef.current) return;
+      const node = surfaceRef.current;
+      const target = event.target;
+      if (node !== null && target instanceof Node && node.contains(target)) {
+        return;
+      }
+      clearSelection();
+    };
+    document.addEventListener("pointerdown", handleOutside);
+    return () => document.removeEventListener("pointerdown", handleOutside);
+  }, [activeIndex, surfaceRef]);
 
   const toggleCategory = (code: string) => {
     setVisibleCategories((current) =>
@@ -553,66 +793,78 @@ export function PurchaseOrderReportChart({
     );
   };
 
-  const activeBucket =
-    activeIndex === null ? null : model.buckets[activeIndex] ?? null;
-  const tooltipWidth = Math.max(
-    180,
-    Math.min(320, Math.max(1, measuredWidth) - 16)
-  );
-  const keyboardAnchor =
-    activeIndex !== null
-      ? layout.centers[activeIndex] - viewportScroll
-      : 0;
-  const anchorX = pointerX ?? keyboardAnchor;
-  const tooltipLeft = Math.min(
-    Math.max(anchorX - tooltipWidth / 2, 8),
-    Math.max(8, measuredWidth - tooltipWidth - 8)
-  );
-
-  const selectAt = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const node = event.currentTarget;
-    const rect = node.getBoundingClientRect();
-    const contentX = event.clientX - rect.left + node.scrollLeft;
-    const index = nearestBucket(layout, contentX);
-    setActiveIndex(index);
-    setPointerX(event.clientX - rect.left);
-    setKeyboardActive(false);
-  };
-
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     // A touch drag pans a long chart horizontally. Selecting while the finger
     // moves would fight the scroll, so a touch reads the value on touch-down
     // and leaves movement to the surface.
     if (event.pointerType === "touch") return;
-    selectAt(event);
+    const node = event.currentTarget;
+    const rect = node.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    pointerRef.current = { x, y };
+    anchorRef.current = { x, y };
+    touchPinnedRef.current = false;
+    setKeyboard(false);
+    const index = nearestBucket(layout, x + node.scrollLeft);
+    if (index === null) {
+      clearSelection();
+      return;
+    }
+    selectIndex(index);
+    schedulePosition();
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    selectAt(event);
+    const node = event.currentTarget;
+    const rect = node.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const index = nearestBucket(layout, x + node.scrollLeft);
+    if (index === null) return;
+    setKeyboard(false);
+    if (event.pointerType === "touch") {
+      touchPinnedRef.current = true;
+      pointerRef.current = null;
+      const anchor = anchorAtBucket(index);
+      if (anchor !== null) anchorRef.current = anchor;
+      selectIndex(index);
+      schedulePosition();
+      return;
+    }
+    touchPinnedRef.current = false;
+    pointerRef.current = { x, y };
+    anchorRef.current = { x, y };
+    selectIndex(index);
+    schedulePosition();
   };
 
   const handlePointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch") return;
-    setActiveIndex(null);
-    setPointerX(null);
-    setKeyboardActive(false);
+    clearSelection();
   };
 
   const moveCursor = (target: "first" | "last" | "next" | "previous") => {
     if (model.buckets.length === 0) return;
-    setKeyboardActive(true);
-    setPointerX(null);
-    setActiveIndex((current) => {
-      if (target === "first") return 0;
-      if (target === "last") return model.buckets.length - 1;
-      if (current === null) {
-        return target === "next" ? 0 : model.buckets.length - 1;
-      }
-      return target === "next"
-        ? Math.min(model.buckets.length - 1, current + 1)
-        : Math.max(0, current - 1);
-    });
+    setKeyboard(true);
+    pointerRef.current = null;
+    touchPinnedRef.current = false;
+    const current = activeIndexRef.current;
+    let next: number;
+    if (target === "first") {
+      next = 0;
+    } else if (target === "last") {
+      next = model.buckets.length - 1;
+    } else if (current === null) {
+      next = target === "next" ? 0 : model.buckets.length - 1;
+    } else {
+      next =
+        target === "next"
+          ? Math.min(model.buckets.length - 1, current + 1)
+          : Math.max(0, current - 1);
+    }
+    selectIndex(next);
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
@@ -634,9 +886,7 @@ export function PurchaseOrderReportChart({
         moveCursor("last");
         break;
       case "Escape":
-        setActiveIndex(null);
-        setPointerX(null);
-        setKeyboardActive(false);
+        clearSelection();
         break;
       default:
         break;
@@ -698,12 +948,17 @@ export function PurchaseOrderReportChart({
   }
   if (model.projectedCount > 0) {
     notes.push(
-      "Projected periods follow the dashed divider: hatched, outlined and estimated from the current-period sample. They are never included in actual totals; the margin % line and category lines cover actual periods only."
+      `Projected periods follow the dashed divider: hatched, outlined and estimated from the current-period sample. A dashed base line continues from the last actual period through each projected base amount. They are never included in actual totals; ${resolvedMarginScopeLabel} and category lines cover actual periods only.`
     );
   }
   if (model.hasRemainder) {
     notes.push(
       "The current month's translucent stack is its projected remainder. It sits on the actual month-to-date bar and is never included in actual totals."
+    );
+  }
+  if (model.projectedCount > 0 || model.hasRemainder) {
+    notes.push(
+      "Projected figures are estimates; the margin line shows actual periods only."
     );
   }
   if (model.hasUncosted) {
@@ -722,10 +977,10 @@ export function PurchaseOrderReportChart({
   if (model.categoryFootnote !== null) notes.push(model.categoryFootnote);
 
   const description =
-    "Grouped columns show amount, capital and margin on the left money axis; the line shows margin percentage on the right axis. " +
+    `Grouped columns show amount, capital and margin on the left money axis; the line shows ${resolvedMarginScopeLabel} on the right axis. ` +
     "The uncosted part of an amount is hatched inside that column. " +
     (model.projectedCount > 0
-      ? "Projected periods after the dashed divider are estimates and are never included in actual totals. "
+      ? "Projected periods after the dashed divider are estimates; a dashed base line continues from the last actual period's amount through each projected base amount, and they are never included in actual totals. The margin line shows actual periods only. "
       : "") +
     (model.hasRemainder
       ? "The current month's projected remainder is the translucent stack on its actual bar and is never included in actual totals. "
@@ -750,10 +1005,13 @@ export function PurchaseOrderReportChart({
           )}, high ${money(
             currency,
             activeBucket.projectedDetail.amountHighMinor
-          )}, capital ${money(currency, activeBucket.capitalMinor)}, margin ${money(
+          )}, capital ${money(
+            currency,
+            activeBucket.capitalMinor
+          )}, projected margin ${money(
             currency,
             activeBucket.marginMinor
-          )}, margin ${formatReportBps(
+          )}, ${resolvedMarginScopeLabel} ${formatReportBps(
             activeBucket.marginBps
           )}, sample ${formatReportCount(
             activeBucket.projectedDetail.sampleSize
@@ -765,10 +1023,13 @@ export function PurchaseOrderReportChart({
           } purchase orders, amount ${money(
             currency,
             activeBucket.amountMinor
-          )}, capital ${money(currency, activeBucket.capitalMinor)}, margin ${money(
+          )}, capital ${money(
+            currency,
+            activeBucket.capitalMinor
+          )}, margin ${money(
             currency,
             activeBucket.marginMinor
-          )}, margin ${formatReportBps(
+          )}, ${resolvedMarginScopeLabel} ${formatReportBps(
             activeBucket.marginBps
           )}, coverage ${formatReportBps(activeBucket.coverageBps)}.`;
   const announcement =
@@ -786,11 +1047,15 @@ export function PurchaseOrderReportChart({
   const latestBucket =
     lastMarginPoint === undefined ? null : model.buckets[lastMarginPoint.index];
   const latestLabel = latestBucket?.marginBps ?? null;
-  const latestLabelWidth =
-    latestLabel === null ? 0 : formatReportBps(latestLabel).length * 6.2;
+  const latestLabelText =
+    latestLabel === null ? "" : `PO margin % ${formatReportBps(latestLabel)}`;
+  const latestLabelWidth = latestLabelText.length * 6.2;
   const latestAnchorEnd =
     lastMarginPoint !== undefined &&
     lastMarginPoint.x + 6 + latestLabelWidth > layout.plot.x + layout.plot.width;
+  const rightAxisName = overallScope
+    ? "Overall PO margin %"
+    : "PO margin %";
 
   const content = (
     <>
@@ -817,16 +1082,25 @@ export function PurchaseOrderReportChart({
           }
         >
           <span className="block">{model.summary}</span>
+          <span className="block">
+            {resolvedMarginScopeLabel}
+            {model.percentScale === null
+              ? " is unavailable in this range."
+              : " is on the right axis; the margin line shows actual periods only."}
+          </span>
           {embedded ? null : (
             <span className="mt-1 block text-caption text-ink-500">
-              Money columns use the left axis; margin % uses the right. The hatch
-              inside an amount column is uncosted, outlined and hatched periods
-              are projected, and the dashed divider separates them from actuals.
+              Money columns use the left axis; {resolvedMarginScopeLabel} uses
+              the right. The hatch inside an amount column is uncosted, outlined
+              and hatched periods are projected, the dashed base line connects
+              the projected base from the last actual period, and the dashed
+              divider separates them from actuals.
             </span>
           )}
         </figcaption>
         <ChartLegend
           model={model}
+          marginLabel={resolvedMarginScopeLabel}
           onToggle={toggleCategory}
         />
         {embedded ? (
@@ -838,7 +1112,7 @@ export function PurchaseOrderReportChart({
             {currency.code}
           </span>
           <span>
-            <span className="font-medium text-ink-700">Margin %</span>
+            <span className="font-medium text-ink-700">{rightAxisName}</span>
             {model.percentScale === null ? " unavailable" : " · right axis"}
           </span>
         </div>
@@ -854,8 +1128,9 @@ export function PurchaseOrderReportChart({
             onScroll={(event) => {
               const next = event.currentTarget.scrollLeft;
               setViewportScroll((current) => (current === next ? current : next));
-              if (pointerX !== null) {
-                setActiveIndex(nearestBucket(layout, pointerX + next));
+              const pointer = pointerRef.current;
+              if (pointer !== null) {
+                selectIndex(nearestBucket(layout, pointer.x + next));
               }
             }}
           >
@@ -870,16 +1145,20 @@ export function PurchaseOrderReportChart({
               aria-describedby={descId}
               onKeyDown={handleKeyDown}
               onFocus={() => {
-                setKeyboardActive(true);
-                setPointerX(null);
-                setActiveIndex((current) =>
-                  current ?? (model.buckets.length > 0 ? 0 : null)
-                );
+                setKeyboard(true);
+                pointerRef.current = null;
+                touchPinnedRef.current = false;
+                const next =
+                  activeIndexRef.current ??
+                  (model.buckets.length > 0 ? 0 : null);
+                if (next !== null) {
+                  selectIndex(next);
+                  const anchor = anchorAtBucket(next);
+                  if (anchor !== null) anchorRef.current = anchor;
+                }
               }}
               onBlur={() => {
-                setKeyboardActive(false);
-                setActiveIndex(null);
-                setPointerX(null);
+                clearSelection();
               }}
               className="block max-w-none rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
             >
@@ -1284,6 +1563,22 @@ export function PurchaseOrderReportChart({
                     );
                   })}
 
+                  {layout.projectionPath !== null ? (
+                    <path
+                      data-chart-projection-line=""
+                      d={layout.projectionPath}
+                      fill="none"
+                      stroke={SERIES.projection}
+                      strokeWidth={1.8}
+                      strokeDasharray="5 4"
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className={
+                        animate ? "report-chart-line-in" : undefined
+                      }
+                    />
+                  ) : null}
+
                   {layout.categoryPaths.map((line) => {
                     const category = model.categories.find(
                       (entry) => entry.code === line.code
@@ -1357,7 +1652,7 @@ export function PurchaseOrderReportChart({
                           paintOrder="stroke"
                           className="tnum"
                         >
-                          {formatReportBps(latestLabel)}
+                          {latestLabelText}
                         </text>
                       ) : null}
                     </g>
@@ -1453,8 +1748,8 @@ export function PurchaseOrderReportChart({
               model={model}
               current={current}
               currency={currency}
-              left={tooltipLeft}
-              width={tooltipWidth}
+              tooltipRef={tooltipRef}
+              maxWidth={tooltipMaxWidth}
             />
           ) : null}
         </div>
@@ -1481,12 +1776,13 @@ export function PurchaseOrderReportChart({
             </summary>
             <div className="mt-2 grid gap-2">
               <p className="max-w-4xl text-caption leading-relaxed text-ink-500">
-                Money columns use the left axis; margin % uses the right when
-                available. The hatch inside an amount column is uncosted;
-                outlined and hatched periods after the dashed divider are
-                projected. A dot under the axis marks a partial or in-progress
-                period. The right axis is omitted when no margin percentage is
-                available in this range.
+                Money columns use the left axis; {resolvedMarginScopeLabel} uses
+                the right when available. The hatch inside an amount column is
+                uncosted; outlined and hatched periods after the dashed divider
+                are projected, and the dashed base line connects them from the
+                last actual period. A dot under the axis marks a partial or
+                in-progress period. The right axis is omitted when no margin
+                percentage is available in this range.
               </p>
               {notes.length > 0 ? (
                 <ul className="grid gap-1 text-caption leading-relaxed text-ink-500">
