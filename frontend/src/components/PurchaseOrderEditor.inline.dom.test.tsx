@@ -592,9 +592,16 @@ describe("inline quotation values", () => {
     act(() => button("Hide quotation item 2").click());
     await flush();
 
-    // Hiding is session-only: the ghost leaves this list, nothing is recorded
-    // in the reconciliation session, and the advisory comparison stays.
-    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
+    // Hiding is session-only: the ghost leaves this list (the header keeps
+    // Show 1 hidden), nothing is recorded in the reconciliation session, and
+    // the advisory comparison stays.
+    const panel = document.querySelector("[data-quotation-ghost-panel]");
+    expect(panel).not.toBeNull();
+    expect(
+      panel?.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
+      )
+    ).not.toBeNull();
     expect(transport.saves).toHaveLength(0);
     expect(document.body.textContent).toContain("Quotation line 2");
     if (shellActions === null) throw new Error("no shell actions after hide");

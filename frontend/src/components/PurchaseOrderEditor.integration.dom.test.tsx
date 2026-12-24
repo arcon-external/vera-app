@@ -379,6 +379,71 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
   });
 });
 
+describe("PO editor hidden ghost restore (rc3 C4)", () => {
+  it("restores hidden ghosts with Show N hidden, including after hiding all", () => {
+    renderView({
+      order: linkedOrder({
+        Items: [
+          dtoItem({ LineNumber: 1, Description: "Widget", QuotationItemNo: 1 }),
+        ],
+      }),
+      quoteLines: [
+        sourceLine({ QuotationItemNo: 1, Description: "Widget" }),
+        sourceLine({ QuotationItemNo: 2, Description: "Cable" }),
+        sourceLine({ QuotationItemNo: 3, Description: "Gland" }),
+      ],
+    });
+
+    expect(ghostRefs()).toEqual(["2", "3"]);
+    act(() => button("Hide quotation item 2").click());
+    act(() => button("Hide quotation item 3").click());
+    expect(ghostRefs()).toEqual([]);
+    const panel = document.querySelector("[data-quotation-ghost-panel]");
+    expect(panel).not.toBeNull();
+    const show = button("Show 2 hidden quotation items");
+    expect(show.textContent?.trim()).toBe("Show 2 hidden");
+    act(() => show.click());
+    expect(ghostRefs()).toEqual(["2", "3"]);
+    expect(
+      document.querySelector('button[aria-label="Show 2 hidden quotation items"]')
+    ).toBeNull();
+  });
+
+  it("does not count a hidden ref after a line claims it through the picker", () => {
+    renderView({
+      order: linkedOrder({
+        Items: [
+          dtoItem({ LineNumber: 1, Description: "Line", LineKind: "extra", QuotationItemNo: null, QuotationSubNo: null }),
+          dtoItem({ LineNumber: 2, Description: "Widget", QuotationItemNo: 1 }),
+        ],
+      }),
+      quoteLines: [
+        sourceLine({ QuotationItemNo: 1, Description: "Widget" }),
+        sourceLine({ QuotationItemNo: 2, Description: "Cable" }),
+        sourceLine({ QuotationItemNo: 3, Description: "Gland" }),
+      ],
+    });
+
+    act(() => button("Hide quotation item 3").click());
+    expect(
+      document.querySelector('button[aria-label="Show 1 hidden quotation items"]')
+    ).not.toBeNull();
+    expect(ghostRefs()).toEqual(["2"]);
+
+    act(() => button("Quotation match for Line 1").click());
+    const option = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('button[role="option"]')
+    ).find((entry) => (entry.textContent ?? "").includes("3 — Gland"));
+    if (option === undefined) throw new Error("no leaf 3 option");
+    act(() => option.click());
+
+    expect(
+      document.querySelector('button[aria-label="Show 1 hidden quotation items"]')
+    ).toBeNull();
+    expect(ghostRefs()).toEqual(["2"]);
+  });
+});
+
 describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
   it("auto-matches exact description and unit on link, keeps typed values, and Undo restores", () => {
     const orderRef: { current: PurchaseOrderEditorState } = {

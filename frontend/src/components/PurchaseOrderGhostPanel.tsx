@@ -336,13 +336,41 @@ export interface PurchaseOrderGhostPanelProps {
   /** Hides for this editing session only (nothing is recorded). */
   onHide: (refs: string[]) => void;
   tutorial?: boolean;
+  /** Hidden refs that are still unclaimed, offerable leaves. */
+  hiddenCount?: number;
+  /** Restores every hidden leaf for this editing session. */
+  onShowHidden?: () => void;
 }
 
 export function PurchaseOrderGhostPanel(props: PurchaseOrderGhostPanelProps) {
-  if (props.groups.length === 0) return null;
+  const hiddenCount = props.hiddenCount ?? 0;
+  if (props.groups.length === 0 && hiddenCount <= 0) return null;
   const allRefs = props.groups.flatMap((group) =>
     group.leaves.map((leaf) => leaf.ref)
   );
+  const showHidden =
+    hiddenCount > 0 ? (
+      <button
+        type="button"
+        aria-label={`Show ${hiddenCount} hidden quotation items`}
+        onClick={props.onShowHidden}
+        className="cursor-pointer rounded-md px-2 py-1 text-caption font-medium text-ink-500 underline-offset-2 transition-colors duration-150 hover:text-ink-800 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+      >
+        Show {hiddenCount} hidden
+      </button>
+    ) : null;
+  if (props.groups.length === 0) {
+    return (
+      <section data-quotation-ghost-panel="" className="mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-small font-semibold text-ink-900">
+            Quotation items not on this order · 0
+          </h2>
+          {showHidden}
+        </div>
+      </section>
+    );
+  }
   return (
     <section data-quotation-ghost-panel="" className="mt-4">
       <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
@@ -366,6 +394,7 @@ export function PurchaseOrderGhostPanel(props: PurchaseOrderGhostPanelProps) {
           >
             Hide all
           </Button>
+          {showHidden}
         </div>
       </div>
       <div className="grid gap-2">

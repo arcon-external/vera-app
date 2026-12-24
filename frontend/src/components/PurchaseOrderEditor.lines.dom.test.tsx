@@ -477,7 +477,14 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
     if (shellActions === null) throw new Error("no shell actions after hide");
     expect(shellActions.unresolvedCount).toBe(0);
-    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
+    expect(
+      document.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
+      )
+    ).not.toBeNull();
+    expect(
+      document.querySelector('button[aria-label="Add quotation item 1"]')
+    ).toBeNull();
   });
 
   it("a draft save submits the persisted id and the editor alias per line", async () => {

@@ -963,6 +963,24 @@ export function PurchaseOrderEditorView({
     state.lines.forEach((line, index) => map.set(line.key, index + 1));
     return map;
   }, [state.lines]);
+  const hiddenLeafCount = useMemo(() => {
+    if (hiddenRefs.size === 0) return 0;
+    const leafByRef = new Map(leaves.map((leaf) => [leaf.ref, leaf] as const));
+    let count = 0;
+    for (const ref of hiddenRefs) {
+      const leaf = leafByRef.get(ref);
+      if (leaf === undefined) continue;
+      if (claims.claimed.has(ref)) continue;
+      if (
+        leaf.remainingQuantityScaled !== null &&
+        leaf.remainingQuantityScaled <= 0
+      ) {
+        continue;
+      }
+      count += 1;
+    }
+    return count;
+  }, [hiddenRefs, leaves, claims.claimed]);
   const hasLinkedQuotation =
     state.sourceState === "live" && quoteLines !== null;
   const pickerRefsSignature = state.lines
@@ -2281,11 +2299,13 @@ export function PurchaseOrderEditorView({
     onSelect: (ref: string, gesture: SelectionGesture) => void;
     onAdd: (refs: string[]) => void;
     onHide: (refs: string[]) => void;
+    onShowHidden: () => void;
   } | null>(null);
   ghostActionsRef.current = {
     onSelect: handleGhostSelect,
     onAdd: addGhostRefs,
     onHide: hideGhostRefs,
+    onShowHidden: () => setHiddenRefs(new Set()),
   };
   const stableGhostActions = useMemo(
     () => ({
@@ -2302,6 +2322,12 @@ export function PurchaseOrderEditorView({
         (ghostActionsRef.current as NonNullable<typeof ghostActionsRef.current>).onHide(
           refs
         ),
+      onShowHidden: () =>
+        (
+          ghostActionsRef.current as NonNullable<
+            typeof ghostActionsRef.current
+          >
+        ).onShowHidden(),
     }),
     []
   );
@@ -2315,6 +2341,8 @@ export function PurchaseOrderEditorView({
         onAdd={stableGhostActions.onAdd}
         onHide={stableGhostActions.onHide}
         tutorial={tutorial}
+        hiddenCount={hiddenLeafCount}
+        onShowHidden={stableGhostActions.onShowHidden}
       />
     ),
     [
@@ -2323,6 +2351,7 @@ export function PurchaseOrderEditorView({
       selectedGhostRefSet,
       stableGhostActions,
       tutorial,
+      hiddenLeafCount,
     ]
   );
 

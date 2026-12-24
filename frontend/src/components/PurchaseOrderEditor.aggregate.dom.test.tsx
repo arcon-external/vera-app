@@ -997,7 +997,14 @@ describe("PO editor aggregate mode (#654)", () => {
     );
 
     act(() => textButton("Hide").click());
-    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
+    const panel = document.querySelector("[data-quotation-ghost-panel]");
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain("Quotation items not on this order · 0");
+    expect(
+      panel?.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
+      )
+    ).not.toBeNull();
     expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 

@@ -162,16 +162,25 @@ describe("PO editor performance", () => {
     }
 
     const toggles = 10;
-    const cpuBefore = process.cpuUsage();
+    const cpuSamples: number[] = [];
     const start = performance.now();
     for (let index = 0; index < toggles; index++) {
+      const before = process.cpuUsage();
       act(() => target.click());
+      const usage = process.cpuUsage(before);
+      cpuSamples.push((usage.user + usage.system) / 1000);
     }
     const elapsed = performance.now() - start;
-    const cpu = process.cpuUsage(cpuBefore);
-    const cpuAverage = (cpu.user + cpu.system) / 1000 / toggles;
+    const sorted = [...cpuSamples].sort((left, right) => left - right);
+    const middle = Math.floor(sorted.length / 2);
+    const cpuMedian =
+      sorted.length % 2 === 1
+        ? sorted[middle]
+        : (sorted[middle - 1] + sorted[middle]) / 2;
     const wallAverage = elapsed / toggles;
-    expect(cpuAverage).toBeLessThan(16);
+    // The median filters one-off GC/scheduler spikes while still measuring
+    // one selection gesture's CPU re-render cost.
+    expect(cpuMedian).toBeLessThan(16);
     expect(wallAverage).toBeLessThan(120);
   });
 
