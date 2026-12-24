@@ -812,14 +812,21 @@ describe("PO workspace header and line controls (#580)", () => {
     await renderEditor(fakeTransport(null));
 
     const hero = document.querySelector("section");
-    const linkRow = document.querySelector('[data-tutorial="po-link"]');
+    const linkCard = document.querySelector('[data-tutorial="po-link"]');
     const card = detailsCard();
-    // rc3 C2: the clear header link row sits directly under the hero and the
-    // editable details card follows it.
-    expect(hero?.nextElementSibling).toBe(linkRow);
-    expect(linkRow?.nextElementSibling).toBe(
-      document.querySelector('[aria-label="Comparison with the quotation"]')
+    // #723: the quotation link and its comparison moved into the rail card
+    // above Totals; the hero stays the first block of the main column and the
+    // comparison lives inside the card rather than beside the lines.
+    const rail = document.querySelector<HTMLElement>(
+      'aside[aria-label="Source, totals and customer PO document"]'
     );
+    expect(rail).not.toBeNull();
+    expect(rail?.firstElementChild).toBe(linkCard);
+    expect(document.querySelectorAll('[data-tutorial="po-link"]')).toHaveLength(1);
+    expect(
+      linkCard?.querySelector('section[aria-label="Comparison with the quotation"]')
+    ).not.toBeNull();
+    expect(hero?.closest("aside")).toBeNull();
     expect(card).not.toBeNull();
 
     for (const label of [

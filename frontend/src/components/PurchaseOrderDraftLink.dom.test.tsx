@@ -478,7 +478,19 @@ describe("draft source link (issue #497)", () => {
     expect(document.body.textContent).not.toContain(
       "Link this draft to a quotation"
     );
-    expect(document.body.textContent).toContain("Quotation line 1");
+    // The unclaimed quotation line stays available in the advisory comparison
+    // disclosure; it is never lost from the report evidence.
+    const comparison = document.querySelector(
+      'section[aria-label="Comparison with the quotation"]'
+    );
+    if (comparison === null) throw new Error("no comparison section");
+    expect(comparison.textContent).toContain("Quotation items not ordered");
+    const missingRow = Array.from(comparison.querySelectorAll("button")).find(
+      (row) => row.textContent?.includes("Quotation items not ordered")
+    );
+    if (missingRow === undefined) throw new Error("no missing-lines disclosure");
+    act(() => missingRow.click());
+    expect(comparison.textContent).toContain("1 Source line 1");
 
     expect(document.querySelector('[data-testid="linked"]')?.textContent).toBe(
       "1502260001:0"

@@ -24,6 +24,7 @@ import {
   comparePurchaseOrder,
   decisionsForCurrentValues,
   evaluateReview,
+  type POComparison,
   type PurchaseOrderReviewDTO,
   type PurchaseOrderSourceDTO,
   type PurchaseOrderSourceLineDTO,
@@ -111,6 +112,7 @@ import {
   type LineMatchState,
 } from "./PurchaseOrderLineMatch";
 import { PurchaseOrderDocumentPanel } from "./PurchaseOrderDocumentPanel";
+import { PurchaseOrderSourceCard } from "./PurchaseOrderSourceCard";
 import { PurchaseOrderConflictPrompt } from "./PurchaseOrderConflictPrompt";
 import { emitFeaturesTutorialAdvance } from "./FeaturesTutorial";
 import {
@@ -144,7 +146,6 @@ import {
   TAX_ZONE_OPTIONS,
 } from "../tax";
 import {
-  Badge,
   Button,
   Card,
   Field,
@@ -259,6 +260,35 @@ type AutoMatchLineSnapshot = {
 const EMPTY_CURRENCY_OPTIONS: CurrencyInfo[] = [];
 const EMPTY_HEADER_ERRORS: HeaderFieldErrors = {};
 const EMPTY_BLOCKERS: FinalSaveBlockerLink[] = [];
+
+/** The advisory comparison shared by the rail card and the standalone view. */
+function quoteComparisonFor(
+  state: PurchaseOrderEditorState,
+  quoteSource: ReconciliationSourceValues | null,
+  quoteLines: PurchaseOrderSourceLineDTO[] | null,
+  currency: CurrencyInfo
+): POComparison | null {
+  if (state.sourceState !== "live" || quoteLines === null || quoteSource === null) {
+    return null;
+  }
+  const source: PurchaseOrderSourceDTO = {
+    QuotationID: 0,
+    RevisionNumber: state.sourceRevision,
+    QuoteNumber: state.quoteNumber,
+    CustomerID: 0,
+    CustomerName: state.customerName,
+    Currency: state.currency,
+    PaymentTerms: quoteSource.paymentTerms,
+    Incoterms: quoteSource.incoterms,
+    DiscountPercent: 0,
+    Lines: quoteLines,
+    PrintedSubtotalMinor: 0,
+    PrintedDiscountMinor: 0,
+    PrintedPpnMinor: 0,
+    PrintedGrandTotalMinor: 0,
+  };
+  return comparePurchaseOrder(state, source, currency);
+}
 
 export interface PurchaseOrderEditorViewProps {
   state: PurchaseOrderEditorState;
@@ -1095,36 +1125,27 @@ export function PurchaseOrderEditorView({
     () => new Set()
   );
 
-  // rc3 C2/D4: the comparison panel beside the editor lists advisory
-  // differences for reports; it never gates Final Save and carries no
-  // resolve/choose actions. Only a live linked source is compared.
-  const quoteComparison = useMemo(() => {
-    if (state.sourceState !== "live" || quoteLines === null || quoteSource === null) {
-      return null;
-    }
-    const source: PurchaseOrderSourceDTO = {
-      QuotationID: 0,
-      RevisionNumber: state.sourceRevision,
-      QuoteNumber: state.quoteNumber,
-      CustomerID: 0,
-      CustomerName: state.customerName,
-      Currency: state.currency,
-      PaymentTerms: quoteSource.paymentTerms,
-      Incoterms: quoteSource.incoterms,
-      DiscountPercent: 0,
-      Lines: quoteLines,
-      PrintedSubtotalMinor: 0,
-      PrintedDiscountMinor: 0,
-      PrintedPpnMinor: 0,
-      PrintedGrandTotalMinor: 0,
-    };
-    return comparePurchaseOrder(state, source, activeCurrency);
-  }, [
-    state,
-    quoteLines,
-    quoteSource,
-    activeCurrency,
-  ]);
+  // rc3 C2/D4: the comparison panel lists advisory differences for reports;
+  // it never gates Final Save and carries no resolve/choose actions. On the
+  // page layout the rail card owns this comparison, so the view skips it.
+  const quoteComparison = useMemo(
+    () =>
+      sourcePanelInRail
+        ? null
+        : quoteComparisonFor(
+            state,
+            quoteSource ?? null,
+            quoteLines ?? null,
+            activeCurrency
+          ),
+    [
+      sourcePanelInRail,
+      state,
+      quoteSource,
+      quoteLines,
+      activeCurrency,
+    ]
+  );
 
   // rc3 C7: one selection state for display groups and ghost leaves. The
   // order is display items first, then ghost refs in panel order.
@@ -2429,130 +2450,6 @@ export function PurchaseOrderEditorView({
             </p>
           </section>
     
-          {/* rc3 C2: the one clear header link row. Unlinked drafts show "Quotation
-              · Not linked" with the Link quotation control; a live draft shows
-              the quotation number, revision and customer with a draft-only Change
-              action. A correction has its own repair path and no re-link here. */}
-          <section
-            data-tutorial="po-link"
-            aria-label="Quotation link"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rule bg-white px-4 py-3 shadow-card"
-          >
-            {state.sourceState === "live" ? (
-              <>
-                <p className="text-small text-ink-700">
-                  <span className="font-semibold text-ink-950">Quotation</span>{" "}
-                  <span className="tnum font-medium text-ink-900">{state.quoteNumber}</span>{" "}
-                  · Revision <span className="tnum">{state.sourceRevision}</span> ·{" "}
-                  {state.customerName}
-                </p>
-                {!correcting && onLinkQuotation !== undefined ? (
-                  <Button
-                    size="sm"
-                    aria-label="Change"
-                    data-tutorial="po-link-button"
-                    onClick={onLinkQuotation}
-                  >
-                    Change
-                  </Button>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <p className="text-small text-ink-700">
-                  <span className="font-semibold text-ink-950">Quotation</span> · Not linked
-                  {state.sourceState === "former" ? (
-                    <span className="text-caption text-ink-500">
-                      {" "}
-                      · The previous source was removed.
-                    </span>
-                  ) : null}
-                </p>
-                {!correcting ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="border-accent-300 text-accent-800 hover:border-accent-500 hover:bg-accent-50"
-                    aria-label="Link quotation"
-                    data-tutorial="po-link-button"
-                    onClick={onLinkQuotation}
-                    disabled={onLinkQuotation === undefined}
-                  >
-                    Link quotation
-                  </Button>
-                ) : null}
-              </>
-            )}
-          </section>
-    
-          {quoteComparison !== null ? (
-            <Card className="p-4" aria-label="Comparison with the quotation">
-              <SectionHeading
-                title="Differences from the quotation (for reports — nothing to resolve)"
-                hint="Advisory evidence for reports"
-              />
-              {quoteComparison.differences.length === 0 &&
-              quoteComparison.missing.length === 0 &&
-              quoteComparison.extraLineNumbers.length === 0 ? (
-                <p className="mt-2 text-small text-ink-500">
-                  Every compared value matches the quotation revision.
-                </p>
-              ) : (
-                <ul className="mt-2 grid gap-2 text-small">
-                  {quoteComparison.differences.map((difference) => (
-                    <li
-                      key={`difference:${difference.key}`}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                    >
-                      <Badge tone="neutral">Difference</Badge>
-                      <span className="font-medium text-ink-900">
-                        {difference.label}
-                      </span>
-                      <span className="text-ink-600">
-                        PO <span className="tnum">{difference.poValue || "(empty)"}</span>{" "}
-                        · Quotation{" "}
-                        <span className="tnum">{difference.sourceValue || "(empty)"}</span>
-                      </span>
-                    </li>
-                  ))}
-                  {quoteComparison.missing.map((line) => (
-                    <li
-                      key={`missing:${line.LineLabel}`}
-                      className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                    >
-                      <Badge tone="internal">Missing</Badge>
-                      <span className="font-medium text-ink-900">
-                        Quotation line {line.LineLabel}
-                      </span>
-                      <span className="text-ink-600">{line.Description}</span>
-                    </li>
-                  ))}
-                  {quoteComparison.extraLineNumbers.map((lineNumber) => {
-                    const line = state.lines[lineNumber - 1];
-                    return (
-                      <li
-                        key={`extra:${lineNumber}`}
-                        className="flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-paper-subtle/60 px-3 py-2"
-                      >
-                        <Badge tone="internal">Extra</Badge>
-                        <span className="font-medium text-ink-900">
-                          Line {lineNumber}
-                        </span>
-                        <span className="text-ink-600">
-                          {line?.description || "(no description)"}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <p className="mt-3 text-caption text-ink-500">
-                These differences are recorded for reports; nothing here needs a
-                decision before Final Save.
-              </p>
-            </Card>
-          ) : null}
-    
           {/* #580: the PO-owned details sit directly under the hero, which reads
               the same state and updates as they change. The customer, quotation
               identity, currency and tax basis are source snapshots, not controls
@@ -2979,7 +2876,6 @@ export function PurchaseOrderEditorView({
       currencyOptions,
       incotermOptions,
       quoteSource,
-      quoteComparison,
       headerErrors,
       correcting,
       confirmationNumber,
@@ -2987,12 +2883,35 @@ export function PurchaseOrderEditorView({
       onCorrectionReasonChange,
       onCommitField,
       onFocusField,
-      onLinkQuotation,
       quoteBarForcedOpen,
       tutorial,
       tutorialReveal,
       inlineUsedFields,
       inlineOriginalFields,
+    ]
+  );
+  // Static rail chrome outside selection-driven renders: a selection gesture
+  // inside the standalone view must not re-render the source card either.
+  const sourceCard = useMemo(
+    () =>
+      sourcePanelInRail ? null : (
+        <PurchaseOrderSourceCard
+          sourceState={state.sourceState}
+          quoteNumber={state.quoteNumber}
+          sourceRevision={state.sourceRevision}
+          customerName={state.customerName}
+          lines={state.lines}
+          quoteComparison={quoteComparison}
+          correcting={correcting}
+          onLinkQuotation={onLinkQuotation}
+        />
+      ),
+    [
+      sourcePanelInRail,
+      state,
+      quoteComparison,
+      correcting,
+      onLinkQuotation,
     ]
   );
   const tailSections = useMemo(
@@ -3125,6 +3044,7 @@ export function PurchaseOrderEditorView({
   );
   return (
     <div className="animate-step-in flex flex-col gap-6">
+      {sourceCard}
       {chromeSections}
 
       <div data-tutorial="po-lines">
@@ -3426,6 +3346,10 @@ export function PurchaseOrderEditorPage({
   const [compareSource, setCompareSource] = useState<ReconciliationSourceValues | null>(null);
   // Ticket 05: source lines for line matching; loaded with the scalars.
   const [compareLines, setCompareLines] = useState<PurchaseOrderSourceLineDTO[] | null>(null);
+  const railQuoteComparison = useMemo(
+    () => quoteComparisonFor(state, compareSource, compareLines, activeCurrency),
+    [state, compareSource, compareLines, activeCurrency]
+  );
   const [pendingFocus, setPendingFocus] = useState<string | null>(null);
   const addLine = () => {
     const at = state.lines.length + 1;
@@ -4761,8 +4685,19 @@ export function PurchaseOrderEditorPage({
         </div>
         <aside
           aria-label="Source, totals and customer PO document"
-          className="flex flex-col gap-4 lg:sticky lg:top-[88px] lg:max-h-[calc(100dvh-176px)] lg:self-start lg:overflow-y-auto"
+          className="contents lg:sticky lg:top-[88px] lg:flex lg:max-h-[calc(100dvh-176px)] lg:flex-col lg:gap-4 lg:self-start lg:overflow-y-auto"
         >
+          <PurchaseOrderSourceCard
+            className="order-first lg:order-none"
+            sourceState={state.sourceState}
+            quoteNumber={state.quoteNumber}
+            sourceRevision={state.sourceRevision}
+            customerName={state.customerName}
+            lines={state.lines}
+            quoteComparison={railQuoteComparison}
+            correcting={correcting}
+            onLinkQuotation={onLinkQuotation}
+          />
           {railCalculation.error !== null ? (
             <StatusBanner tone="danger">{railCalculation.error}</StatusBanner>
           ) : null}

@@ -10,8 +10,12 @@
 //   zero baseline, so a negative margin draws below zero;
 // - the uncosted part is a hatch inside the amount column, never an extra
 //   segment above it;
-// - margin % is a straight line on its own right-hand percentage axis, and a
-//   null is a gap, never 0%;
+// - issue #724: money bars live in the upper panel and margin % lives in its
+//   own lower panel on a left percentage axis aligned to the money axis;
+// - the margin percentage domain is built from complete actual periods only;
+//   partial/in-progress points are hollow with dashed connectors, and values
+//   outside the domain clamp to the edge with an outward arrow and true value;
+// - a null is a gap, never 0%;
 // - projected buckets are hatched, outlined, behind a labelled divider and in
 //   a low-high amount band (never a fake margin band); the margin % line and
 //   category lines stay on actual periods;
@@ -21,6 +25,7 @@
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
+  ReactNode,
   RefObject,
 } from "react";
 import {
@@ -85,6 +90,12 @@ export interface PurchaseOrderReportChartProps {
    * keeps the all-categories wording.
    */
   marginScopeLabel?: string;
+  /**
+   * Issue #724: category lines to draw on first render. The chart's own chips
+   * remain the toggles; snapshots and embedded previews can start with a
+   * visible set instead of every line hidden.
+   */
+  initialVisibleCategories?: readonly string[];
 }
 
 const SERIES = {
@@ -185,6 +196,16 @@ function nearestBucket(layout: ReportChartLayout, contentX: number): number | nu
   );
 }
 
+function clampArrowPath(
+  x: number,
+  y: number,
+  direction: "high" | "low"
+): string {
+  return direction === "high"
+    ? `M ${x.toFixed(2)} ${(y - 8).toFixed(2)} L ${(x - 4).toFixed(2)} ${(y - 1).toFixed(2)} L ${(x + 4).toFixed(2)} ${(y - 1).toFixed(2)} Z`
+    : `M ${x.toFixed(2)} ${(y + 8).toFixed(2)} L ${(x - 4).toFixed(2)} ${(y + 1).toFixed(2)} L ${(x + 4).toFixed(2)} ${(y + 1).toFixed(2)} Z`;
+}
+
 function basisLine(
   basis: PurchaseOrderReportCurrentProjectionBasis,
   mode: string
@@ -214,6 +235,7 @@ function categoryScopeName(report: PurchaseOrderReportData): string {
 
 function ChartTooltip({
   bucket,
+  bucketIndex,
   model,
   current,
   currency,
@@ -221,6 +243,7 @@ function ChartTooltip({
   maxWidth,
 }: {
   bucket: ReportChartBucket;
+  bucketIndex: number;
   model: ReportChartModel;
   current: PurchaseOrderReportCurrentProjection;
   currency: CurrencyInfo;
@@ -229,63 +252,119 @@ function ChartTooltip({
 }) {
   const projected = bucket.projected;
   const remainder = bucket.remainder;
-  const rows: Array<{ label: string; value: string; negative?: boolean }> =
-    projected && bucket.projectedDetail !== null
-      ? [
-          {
-            label: "Amount low",
-            value: money(currency, bucket.projectedDetail.amountLowMinor),
-          },
-          {
-            label: "Amount base",
-            value: money(currency, bucket.projectedDetail.amountBaseMinor),
-          },
-          {
-            label: "Amount high",
-            value: money(currency, bucket.projectedDetail.amountHighMinor),
-          },
-          {
-            label: "Capital",
-            value: money(currency, bucket.capitalMinor),
-          },
-          {
-            label: "Projected margin",
-            value: money(currency, bucket.marginMinor),
-            negative: bucket.marginMinor < 0,
-          },
-          {
-            label: "Projected margin %",
-            value: formatReportBps(bucket.marginBps),
-          },
-          {
-            label: "Sample",
-            value: formatReportCount(bucket.projectedDetail.sampleSize),
-          },
-          {
-            label: "Basis",
-            value: projectionSourceLabel(bucket.projectedDetail.source),
-          },
-        ]
-      : [
-          { label: "PO count", value: formatReportCount(bucket.poCount ?? 0) },
-          { label: "Amount", value: money(currency, bucket.amountMinor) },
-          {
-            label: "Costed",
-            value: money(currency, bucket.costedMinor ?? 0),
-          },
-          {
-            label: "Uncosted",
-            value: money(currency, bucket.uncostedMinor ?? 0),
-          },
-          { label: "Capital", value: money(currency, bucket.capitalMinor) },
-          {
-            label: "Margin",
-            value: money(currency, bucket.marginMinor),
-            negative: bucket.marginMinor < 0,
-          },
-          { label: "PO margin %", value: formatReportBps(bucket.marginBps) },
-          { label: "Coverage", value: formatReportBps(bucket.coverageBps) },
-        ];
+  type TooltipRow = {
+    label: string;
+    value: string;
+    negative?: boolean;
+    swatch?: ReactNode;
+    marginKey?: string;
+  };
+  let rows: TooltipRow[];
+  if (projected && bucket.projectedDetail !== null) {
+    rows = [
+      {
+        label: "Amount low",
+        value: money(currency, bucket.projectedDetail.amountLowMinor),
+      },
+      {
+        label: "Amount base",
+        value: money(currency, bucket.projectedDetail.amountBaseMinor),
+      },
+      {
+        label: "Amount high",
+        value: money(currency, bucket.projectedDetail.amountHighMinor),
+      },
+      {
+        label: "Capital",
+        value: money(currency, bucket.capitalMinor),
+      },
+      {
+        label: "Projected margin",
+        value: money(currency, bucket.marginMinor),
+        negative: bucket.marginMinor < 0,
+      },
+      {
+        label: "Projected margin %",
+        value: formatReportBps(bucket.marginBps),
+      },
+      {
+        label: "Sample",
+        value: formatReportCount(bucket.projectedDetail.sampleSize),
+      },
+      {
+        label: "Basis",
+        value: projectionSourceLabel(bucket.projectedDetail.source),
+      },
+    ];
+  } else {
+    const marginRows: Array<{
+      key: string;
+      label: string;
+      bps: number | null;
+      swatch: ReactNode;
+    }> = [
+      {
+        key: "overall",
+        label: "PO margin %",
+        bps: bucket.marginBps,
+        swatch: (
+          <span
+            data-tooltip-swatch
+            aria-hidden="true"
+            className="inline-block h-0.5 w-3.5 shrink-0 rounded-full bg-ink-100"
+          />
+        ),
+      },
+      ...model.categories
+        .filter((category) => category.visible)
+        .map((category) => {
+          const percent =
+            bucketIndex >= 0 && bucketIndex < category.values.length
+              ? category.values[bucketIndex]
+              : null;
+          return {
+            key: category.code,
+            label: `${category.code} margin %`,
+            bps: percent === null ? null : Math.round(percent * 100),
+            swatch: (
+              <span data-tooltip-swatch aria-hidden="true" className="shrink-0">
+                {categorySwatch(category)}
+              </span>
+            ),
+          };
+        }),
+    ].sort((left, right) => {
+      if (left.bps === null && right.bps === null) return 0;
+      if (left.bps === null) return 1;
+      if (right.bps === null) return -1;
+      return right.bps - left.bps;
+    });
+    rows = [
+      { label: "PO count", value: formatReportCount(bucket.poCount ?? 0) },
+      { label: "Amount", value: money(currency, bucket.amountMinor) },
+      {
+        label: "Costed",
+        value: money(currency, bucket.costedMinor ?? 0),
+      },
+      {
+        label: "Uncosted",
+        value: money(currency, bucket.uncostedMinor ?? 0),
+      },
+      { label: "Capital", value: money(currency, bucket.capitalMinor) },
+      {
+        label: "Margin",
+        value: money(currency, bucket.marginMinor),
+        negative: bucket.marginMinor < 0,
+      },
+      ...marginRows.map((row) => ({
+        label: row.label,
+        value: formatReportBps(row.bps),
+        swatch: row.swatch,
+        marginKey: row.key,
+      })),
+      { label: "Coverage", value: formatReportBps(bucket.coverageBps) },
+    ];
+  }
 
   if (remainder !== null && !projected) {
     rows.push(
@@ -350,10 +429,14 @@ function ChartTooltip({
       <dl className="mt-1.5 grid gap-0.5">
         {rows.map((row) => (
           <div
-            key={row.label}
+            key={row.marginKey ?? row.label}
+            data-tooltip-margin-row={row.marginKey}
             className="flex items-baseline justify-between gap-3"
           >
-            <dt className="text-ink-300">{row.label}</dt>
+            <dt className="flex items-center gap-1.5 text-ink-300">
+              {row.swatch}
+              {row.label}
+            </dt>
             <dd
               className={`tnum whitespace-nowrap text-right font-medium ${
                 row.negative ? "text-danger-300" : "text-ink-50"
@@ -423,111 +506,180 @@ function ChartLegend({
   model,
   marginLabel,
   onToggle,
+  highlightedCategory,
+  onHighlight,
 }: {
   model: ReportChartModel;
   marginLabel: string;
   onToggle: (code: string) => void;
+  highlightedCategory: string | null;
+  onHighlight: (code: string | null) => void;
 }) {
-  const items = [
+  const moneyItems = [
     { label: "Amount", color: SERIES.amount },
     { label: "Capital", color: SERIES.capital },
     { label: "Margin", color: SERIES.marginPositive },
   ];
   return (
-    <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span className="text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
-        Key
-      </span>
-      <ul aria-label="Chart legend" className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {items.map((item) => (
-          <li key={item.label} className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <LegendSwatch color={item.color} />
-            {item.label}
-          </li>
-        ))}
-        {model.hasNegativeMargin ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <LegendSwatch color={SERIES.marginNegative} />
-            Negative margin
-          </li>
-        ) : null}
-        {model.hasUncosted ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <LegendSwatch color={SERIES.amount} hatched />
-            Uncosted
-          </li>
-        ) : null}
-        {model.projectedCount > 0 || model.hasRemainder ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <LegendSwatch color={SERIES.accent} hatched outlined />
-            Projected
-          </li>
-        ) : null}
-        {model.projectedCount > 0 || model.hasRemainder ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <span
-              aria-hidden="true"
-              className="relative inline-block h-3 w-3.5 shrink-0"
-            >
-              <svg width="14" height="12" aria-hidden="true">
-                <line x1="7" y1="1" x2="7" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" strokeDasharray="3 2" />
-                <line x1="3" y1="1" x2="11" y2="1" stroke={SERIES.bandEdge} strokeWidth="1.2" />
-                <line x1="3" y1="11" x2="11" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" />
-              </svg>
-            </span>
-            Low-high range
-          </li>
-        ) : null}
-        {model.projectedCount > 0 ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <svg width="18" height="8" aria-hidden="true" className="shrink-0">
-              <line
-                x1="0"
-                y1="4"
-                x2="18"
-                y2="4"
-                stroke={SERIES.projection}
-                strokeWidth="2"
-                strokeDasharray="4 3"
-              />
-            </svg>
-            Projected (base)
-          </li>
-        ) : null}
-        {model.percentScale !== null ? (
-          <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
-            <span aria-hidden="true" className="inline-block h-0.5 w-5 shrink-0 bg-ink-950" />
-            {marginLabel}
-          </li>
-        ) : null}
-      </ul>
-      {model.categories.length > 0 ? (
+    <div
+      role="group"
+      aria-label="Chart legend"
+      className="mb-3 grid gap-2"
+    >
+      <div className="flex items-start gap-x-3 gap-y-2">
+        <span className="w-20 shrink-0 pt-1 text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
+          Money
+        </span>
         <ul
-          aria-label="Category margin lines"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+          aria-label="Money key"
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2"
         >
-          <li className="mr-1 text-caption text-ink-500">Category margin %</li>
-          {model.categories.map((category) => (
-            <li key={category.code}>
-              <button
-                type="button"
-                data-category-toggle={category.code}
-                aria-pressed={category.visible}
-                aria-label={`Show or hide the ${category.label} (${category.code}) category margin line`}
-                onClick={() => onToggle(category.code)}
-                className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors ${
-                  category.visible
-                    ? "border-accent-300 bg-accent-50 text-accent-800"
-                    : "border-rule bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900"
-                }`}
-              >
-                {categorySwatch(category)}
-                {category.label} ({category.code})
-              </button>
+          {moneyItems.map((item) => (
+            <li
+              key={item.label}
+              className="inline-flex items-center gap-1.5 text-caption text-ink-600"
+            >
+              <LegendSwatch color={item.color} />
+              {item.label}
             </li>
           ))}
+          {model.hasNegativeMargin ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <LegendSwatch color={SERIES.marginNegative} />
+              Negative margin
+            </li>
+          ) : null}
+          {model.hasUncosted ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <LegendSwatch color={SERIES.amount} hatched />
+              Uncosted
+            </li>
+          ) : null}
+          {model.projectedCount > 0 || model.hasRemainder ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <LegendSwatch color={SERIES.accent} hatched outlined />
+              Projected
+            </li>
+          ) : null}
+          {model.projectedCount > 0 || model.hasRemainder ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <span
+                aria-hidden="true"
+                className="relative inline-block h-3 w-3.5 shrink-0"
+              >
+                <svg width="14" height="12" aria-hidden="true">
+                  <line x1="7" y1="1" x2="7" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" strokeDasharray="3 2" />
+                  <line x1="3" y1="1" x2="11" y2="1" stroke={SERIES.bandEdge} strokeWidth="1.2" />
+                  <line x1="3" y1="11" x2="11" y2="11" stroke={SERIES.bandEdge} strokeWidth="1.2" />
+                </svg>
+              </span>
+              Low-high range
+            </li>
+          ) : null}
+          {model.projectedCount > 0 ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <svg width="18" height="8" aria-hidden="true" className="shrink-0">
+                <line
+                  x1="0"
+                  y1="4"
+                  x2="18"
+                  y2="4"
+                  stroke={SERIES.projection}
+                  strokeWidth="2"
+                  strokeDasharray="4 3"
+                />
+              </svg>
+              Projected (base)
+            </li>
+          ) : null}
         </ul>
-      ) : null}
+      </div>
+      <div className="flex items-start gap-x-3 gap-y-2">
+        <span className="w-20 shrink-0 pt-1 text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
+          Margin %
+        </span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+          <ul
+            aria-label="Margin percentage key"
+            className="flex flex-wrap items-center gap-x-4 gap-y-2"
+          >
+          {model.percentScale !== null ? (
+            <li className="inline-flex items-center gap-1.5 text-caption text-ink-600">
+              <span
+                aria-hidden="true"
+                className="inline-block h-0.5 w-5 shrink-0 rounded-full bg-ink-950"
+              />
+              {marginLabel}
+            </li>
+          ) : (
+            <li className="text-caption text-ink-500">
+              No margin % in this range
+            </li>
+          )}
+          {model.hasPartial ? (
+            <li
+              data-chart-partial-key=""
+              className="inline-flex items-center gap-1.5 text-caption text-ink-600"
+            >
+              <svg width="20" height="12" aria-hidden="true" className="shrink-0">
+                <line
+                  x1="0"
+                  y1="6"
+                  x2="20"
+                  y2="6"
+                  stroke={SERIES.marginLine}
+                  strokeWidth="1.5"
+                  strokeDasharray="4 3"
+                />
+                <circle
+                  cx="10"
+                  cy="6"
+                  r="3"
+                  fill={SERIES.paper}
+                  stroke={SERIES.marginLine}
+                  strokeWidth="1.5"
+                />
+              </svg>
+              current period, partial
+            </li>
+          ) : null}
+        </ul>
+        {model.categories.length > 0 ? (
+          <ul
+            aria-label="Category margin lines"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1.5"
+          >
+            {model.categories.map((category) => (
+              <li key={category.code}>
+                <button
+                  type="button"
+                  data-category-toggle={category.code}
+                  aria-pressed={category.visible}
+                  aria-label={`Show or hide the ${category.label} (${category.code}) category margin line`}
+                  onClick={() => onToggle(category.code)}
+                  onMouseEnter={() => onHighlight(category.code)}
+                  onMouseLeave={() => onHighlight(null)}
+                  onFocus={() => onHighlight(category.code)}
+                  onBlur={() => onHighlight(null)}
+                  className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors ${
+                    category.visible
+                      ? "border-accent-300 bg-accent-50 text-accent-800"
+                      : "border-rule bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900"
+                  } ${
+                    highlightedCategory === category.code
+                      ? "ring-2 ring-accent-400/60"
+                      : ""
+                  }`}
+                >
+                  {categorySwatch(category)}
+                  {category.label} ({category.code})
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -539,6 +691,7 @@ export function PurchaseOrderReportChart({
   onPeriodChange,
   embedded = false,
   marginScopeLabel,
+  initialVisibleCategories = [],
 }: PurchaseOrderReportChartProps) {
   const rawId = useId();
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -566,7 +719,12 @@ export function PurchaseOrderReportChart({
   const animate = mounted && !reducedMotion;
 
   const { width: measuredWidth, surfaceRef } = useMeasuredWidth();
-  const [visibleCategories, setVisibleCategories] = useState<string[]>([]);
+  const [visibleCategories, setVisibleCategories] = useState<string[]>(() => [
+    ...initialVisibleCategories,
+  ]);
+  const [highlightedCategory, setHighlightedCategory] = useState<string | null>(
+    null
+  );
   const visibleKey = useMemo(
     () => [...visibleCategories].sort().join(","),
     [visibleCategories]
@@ -583,6 +741,11 @@ export function PurchaseOrderReportChart({
     () => layoutReportChart(model, measuredWidth),
     [model, measuredWidth]
   );
+  const activeHighlight =
+    highlightedCategory !== null &&
+    visibleCategories.includes(highlightedCategory)
+      ? highlightedCategory
+      : null;
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [keyboardActive, setKeyboardActive] = useState(false);
@@ -967,17 +1130,19 @@ export function PurchaseOrderReportChart({
     );
   }
   if (model.hasPartial) {
-    notes.push("A dot under the axis marks a partial or in-progress period.");
+    notes.push(
+      "A dot under the axis marks a partial or in-progress period. In the margin panel a partial or in-progress point is hollow with a dashed connector; the scale covers complete actual periods only, and any value outside the domain clamps to the edge with an outward arrow and its true value."
+    );
   }
   if (model.percentScale === null) {
     notes.push(
-      "No margin percentage is available in this range, so the right axis is omitted."
+      "No margin percentage is available in this range, so the margin panel is omitted."
     );
   }
   if (model.categoryFootnote !== null) notes.push(model.categoryFootnote);
 
   const description =
-    `Grouped columns show amount, capital and margin on the left money axis; the line shows ${resolvedMarginScopeLabel} on the right axis. ` +
+    `Grouped columns show amount, capital and margin on the upper money panel's left axis; the lower margin panel plots ${resolvedMarginScopeLabel} on its own left percentage axis, scaled to complete actual periods with partial periods hollow and dashed and out-of-range values clamped to the edge with their true value. ` +
     "The uncosted part of an amount is hatched inside that column. " +
     (model.projectedCount > 0
       ? "Projected periods after the dashed divider are estimates; a dashed base line continues from the last actual period's amount through each projected base amount, and they are never included in actual totals. The margin line shows actual periods only. "
@@ -1043,20 +1208,6 @@ export function PurchaseOrderReportChart({
           activeBucket.remainder.base
         )}, high ${money(currency, activeBucket.remainder.high)}.`;
 
-  const lastMarginPoint = layout.marginPoints.at(-1);
-  const latestBucket =
-    lastMarginPoint === undefined ? null : model.buckets[lastMarginPoint.index];
-  const latestLabel = latestBucket?.marginBps ?? null;
-  const latestLabelText =
-    latestLabel === null ? "" : `PO margin % ${formatReportBps(latestLabel)}`;
-  const latestLabelWidth = latestLabelText.length * 6.2;
-  const latestAnchorEnd =
-    lastMarginPoint !== undefined &&
-    lastMarginPoint.x + 6 + latestLabelWidth > layout.plot.x + layout.plot.width;
-  const rightAxisName = overallScope
-    ? "Overall PO margin %"
-    : "PO margin %";
-
   const content = (
     <>
       {embedded ? null : (
@@ -1086,15 +1237,15 @@ export function PurchaseOrderReportChart({
             {resolvedMarginScopeLabel}
             {model.percentScale === null
               ? " is unavailable in this range."
-              : " is on the right axis; the margin line shows actual periods only."}
+              : " is on the lower margin panel's left axis; the margin line shows actual periods only."}
           </span>
           {embedded ? null : (
             <span className="mt-1 block text-caption text-ink-500">
-              Money columns use the left axis; {resolvedMarginScopeLabel} uses
-              the right. The hatch inside an amount column is uncosted, outlined
-              and hatched periods are projected, the dashed base line connects
-              the projected base from the last actual period, and the dashed
-              divider separates them from actuals.
+              Money columns use the upper left axis; {resolvedMarginScopeLabel}{" "}
+              uses the lower left axis on the same periods. The margin scale
+              covers complete actual periods only; partial periods are hollow
+              with dashed connectors, and values outside it clamp to the edge
+              with their true value.
             </span>
           )}
         </figcaption>
@@ -1102,20 +1253,12 @@ export function PurchaseOrderReportChart({
           model={model}
           marginLabel={resolvedMarginScopeLabel}
           onToggle={toggleCategory}
+          highlightedCategory={activeHighlight}
+          onHighlight={setHighlightedCategory}
         />
         {embedded ? (
           <PurchaseOrderReportProjectionStatus report={report} />
         ) : null}
-        <div className="mb-1 flex items-baseline justify-between gap-3 text-caption text-ink-600">
-          <span>
-            <span className="font-medium text-ink-700">Money</span> ·{" "}
-            {currency.code}
-          </span>
-          <span>
-            <span className="font-medium text-ink-700">{rightAxisName}</span>
-            {model.percentScale === null ? " unavailable" : " · right axis"}
-          </span>
-        </div>
         <div className="relative">
           <div
             ref={surfaceRef}
@@ -1263,6 +1406,29 @@ export function PurchaseOrderReportChart({
                 </pattern>
               </defs>
 
+              <g aria-hidden="true" data-chart-panel-labels>
+                <text
+                  data-chart-panel-label="money"
+                  x={layout.plot.x}
+                  y={layout.plot.y - 6}
+                  fontSize={10}
+                  fontWeight={600}
+                  fill={SERIES.axis}
+                >
+                  Money · {currency.code}
+                </text>
+                <text
+                  data-chart-panel-label="margin"
+                  x={layout.marginPlot.x}
+                  y={layout.marginPlot.y - 7}
+                  fontSize={10}
+                  fontWeight={600}
+                  fill={SERIES.axis}
+                >
+                  {resolvedMarginScopeLabel}
+                </text>
+              </g>
+
               <g aria-hidden="true" data-chart-axis="money">
                 {layout.moneyTicks.map((tick) => (
                   <g key={tick.value}>
@@ -1290,36 +1456,47 @@ export function PurchaseOrderReportChart({
               </g>
 
               <g aria-hidden="true" data-chart-axis="percent">
-                {layout.percentTicks.map((tick) => (
-                  <g key={tick.value}>
-                    <line
-                      x1={layout.plot.x + layout.plot.width}
-                      x2={layout.plot.x + layout.plot.width + 4}
-                      y1={tick.y}
-                      y2={tick.y}
-                      stroke={SERIES.grid}
-                      strokeWidth={0.8}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <text
-                      x={layout.plot.x + layout.plot.width + 8}
-                      y={tick.y + 3.5}
-                      fontSize={10.5}
-                      fill={SERIES.axis}
-                      className="tnum"
-                    >
-                      {formatPercentTick(tick.value)}
-                    </text>
-                  </g>
-                ))}
+                {layout.percentTicks.map((tick) => {
+                  const crossesZero =
+                    model.percentScale !== null &&
+                    model.percentScale.min < 0 &&
+                    model.percentScale.max > 0;
+                  const zeroBaseline = tick.value === 0 && crossesZero;
+                  return (
+                    <g key={tick.value}>
+                      <line
+                        x1={layout.marginPlot.x}
+                        x2={layout.marginPlot.x + layout.marginPlot.width}
+                        y1={tick.y}
+                        y2={tick.y}
+                        stroke={zeroBaseline ? SERIES.rule : SERIES.grid}
+                        strokeWidth={zeroBaseline ? 1.3 : 0.7}
+                        vectorEffect="non-scaling-stroke"
+                        data-chart-zero-baseline={
+                          zeroBaseline ? "" : undefined
+                        }
+                      />
+                      <text
+                        x={layout.marginPlot.x - 8}
+                        y={tick.y + 3.5}
+                        textAnchor="end"
+                        fontSize={10.5}
+                        fill={SERIES.axis}
+                        className="tnum"
+                      >
+                        {formatPercentTick(tick.value)}
+                      </text>
+                    </g>
+                  );
+                })}
               </g>
 
-              <g clipPath={`url(#${clipId})`}>
-                <g
-                  key={model.dataKey}
-                  data-chart-marks
-                  data-chart-motion={animate ? "run" : "static"}
-                >
+              <g
+                key={model.dataKey}
+                data-chart-marks
+                data-chart-motion={animate ? "run" : "static"}
+              >
+                <g clipPath={`url(#${clipId})`}>
                   {layout.bandWhiskers.map((whisker, index) => (
                     <g
                       key={`range-${index}`}
@@ -1578,37 +1755,41 @@ export function PurchaseOrderReportChart({
                       }
                     />
                   ) : null}
+                </g>
 
-                  {layout.categoryPaths.map((line) => {
-                    const category = model.categories.find(
-                      (entry) => entry.code === line.code
-                    );
-                    if (category === undefined) return null;
-                    return (
+                <g data-chart-margin-marks>
+                  <g
+                    data-chart-margin-series="overall"
+                    opacity={activeHighlight !== null ? "0.6" : "1"}
+                  >
+                    {layout.marginPath !== null ? (
                       <path
-                        key={line.code}
-                        data-category-line={line.code}
-                        d={line.path}
+                        d={layout.marginPath}
                         fill="none"
-                        stroke={category.color}
-                        strokeWidth={1.4}
-                        strokeDasharray={
-                          category.dash === "0" ? undefined : category.dash
-                        }
+                        stroke={SERIES.paper}
+                        strokeWidth={5}
                         strokeLinejoin="round"
                         strokeLinecap="round"
                       />
-                    );
-                  })}
-
-                  {layout.marginPath !== null ? (
-                    <g>
+                    ) : null}
+                    {layout.marginDashedPath !== null ? (
+                      <path
+                        d={layout.marginDashedPath}
+                        fill="none"
+                        stroke={SERIES.paper}
+                        strokeWidth={5}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        strokeDasharray="5 4"
+                      />
+                    ) : null}
+                    {layout.marginPath !== null ? (
                       <path
                         data-chart-margin-line
                         d={layout.marginPath}
                         fill="none"
                         stroke={SERIES.marginLine}
-                        strokeWidth={2.1}
+                        strokeWidth={2.5}
                         strokeLinejoin="round"
                         strokeLinecap="round"
                         pathLength={1}
@@ -1616,73 +1797,273 @@ export function PurchaseOrderReportChart({
                           animate ? "report-chart-line-in" : undefined
                         }
                       />
-                      {layout.marginPoints.map((point) => (
-                        <circle
-                          key={point.index}
-                          data-chart-margin-point
-                          cx={point.x}
-                          cy={point.y}
-                          r={2.3}
-                          fill={SERIES.paper}
-                          stroke={SERIES.marginLine}
-                          strokeWidth={1.4}
+                    ) : null}
+                    {layout.marginDashedPath !== null ? (
+                      <path
+                        data-chart-margin-dash=""
+                        d={layout.marginDashedPath}
+                        fill="none"
+                        stroke={SERIES.marginLine}
+                        strokeWidth={2.5}
+                        strokeDasharray="5 4"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    ) : null}
+                    {layout.marginPoints.map((point) => (
+                      <circle
+                        key={point.index}
+                        data-chart-margin-point
+                        data-bucket-index={point.index}
+                        cx={point.x}
+                        cy={point.y}
+                        r={3}
+                        fill={point.partial ? SERIES.paper : SERIES.marginLine}
+                        stroke={
+                          point.partial ? SERIES.marginLine : SERIES.paper
+                        }
+                        strokeWidth={1.5}
+                      />
+                    ))}
+                    {layout.marginPoints
+                      .filter((point) => point.clamped !== null)
+                      .map((point) => (
+                        <path
+                          key={`arrow-${point.index}`}
+                          data-chart-clamp-arrow="overall"
+                          data-clamp-direction={point.clamped!}
+                          d={clampArrowPath(point.x, point.y, point.clamped!)}
+                          fill={SERIES.marginLine}
+                          stroke={SERIES.paper}
+                          strokeWidth={1.2}
+                          strokeLinejoin="round"
                         />
                       ))}
-                      {lastMarginPoint !== undefined && latestLabel !== null ? (
+                  </g>
+
+                  {layout.categoryLines.map((line) => {
+                    const category = model.categories.find(
+                      (entry) => entry.code === line.code
+                    );
+                    if (category === undefined) return null;
+                    const opacity =
+                      activeHighlight === null || activeHighlight === line.code
+                        ? "1"
+                        : "0.25";
+                    const dash = line.dash === "0" ? undefined : line.dash;
+                    const partialDash =
+                      line.dash === "0" ? "5 4" : line.dash;
+                    return (
+                      <g
+                        key={line.code}
+                        data-category-series={line.code}
+                        opacity={opacity}
+                      >
+                        {line.path !== null ? (
+                          <path
+                            d={line.path}
+                            fill="none"
+                            stroke={SERIES.paper}
+                            strokeWidth={5}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                          />
+                        ) : null}
+                        {line.dashedPath !== null ? (
+                          <path
+                            d={line.dashedPath}
+                            fill="none"
+                            stroke={SERIES.paper}
+                            strokeWidth={5}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                            strokeDasharray={partialDash}
+                          />
+                        ) : null}
+                        {line.path !== null ? (
+                          <path
+                            data-category-line={line.code}
+                            data-category-path={line.code}
+                            d={line.path}
+                            fill="none"
+                            stroke={line.color}
+                            strokeWidth={2}
+                            strokeDasharray={dash}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                          />
+                        ) : null}
+                        {line.dashedPath !== null ? (
+                          <path
+                            {...(line.path === null
+                              ? { "data-category-line": line.code }
+                              : {})}
+                            data-category-dash={line.code}
+                            d={line.dashedPath}
+                            fill="none"
+                            stroke={line.color}
+                            strokeWidth={2}
+                            strokeDasharray={partialDash}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                          />
+                        ) : null}
+                        {line.points.map((point) => (
+                          <circle
+                            key={point.index}
+                            data-category-point={line.code}
+                            data-bucket-index={point.index}
+                            cx={point.x}
+                            cy={point.y}
+                            r={3}
+                            fill={point.partial ? SERIES.paper : line.color}
+                            stroke={point.partial ? line.color : SERIES.paper}
+                            strokeWidth={1.5}
+                          />
+                        ))}
+                        {line.points
+                          .filter((point) => point.clamped !== null)
+                          .map((point) => (
+                            <path
+                              key={`arrow-${point.index}`}
+                              data-chart-clamp-arrow={line.code}
+                              data-clamp-direction={point.clamped!}
+                              d={clampArrowPath(
+                                point.x,
+                                point.y,
+                                point.clamped!
+                              )}
+                              fill={line.color}
+                              stroke={SERIES.paper}
+                              strokeWidth={1.2}
+                              strokeLinejoin="round"
+                            />
+                          ))}
+                      </g>
+                    );
+                  })}
+
+                  {layout.clampedLabels.map((label) => {
+                    const color =
+                      label.code === null
+                        ? SERIES.marginLine
+                        : (model.categories.find(
+                            (entry) => entry.code === label.code
+                          )?.color ?? SERIES.axis);
+                    const opacity =
+                      activeHighlight === null
+                        ? "1"
+                        : label.kind === "overall"
+                          ? "0.6"
+                          : label.code === activeHighlight
+                            ? "1"
+                            : "0.25";
+                    return (
+                      <text
+                        key={`${label.key}-${label.index}`}
+                        data-chart-clamped-label={label.key}
+                        data-clamp-direction={label.direction}
+                        x={label.x}
+                        y={label.y}
+                        textAnchor={label.anchor}
+                        fontSize={10}
+                        fontWeight={600}
+                        fill={color}
+                        stroke={SERIES.paper}
+                        strokeWidth={3}
+                        paintOrder="stroke"
+                        className="tnum"
+                        opacity={opacity}
+                      >
+                        {label.text}
+                      </text>
+                    );
+                  })}
+
+                  {layout.labels.map((label) => {
+                    const color =
+                      label.code === null
+                        ? SERIES.marginLine
+                        : (model.categories.find(
+                            (entry) => entry.code === label.code
+                          )?.color ?? SERIES.axis);
+                    const opacity =
+                      activeHighlight === null
+                        ? "1"
+                        : label.kind === "overall"
+                          ? "0.6"
+                          : label.code === activeHighlight
+                            ? "1"
+                            : "0.25";
+                    const labelAttrs: Record<string, string | undefined> =
+                      label.kind === "overall"
+                        ? { "data-chart-latest-margin": "" }
+                        : { "data-category-label": label.code ?? undefined };
+                    return (
+                      <g
+                        key={`${label.kind}-${label.code ?? "overall"}-${label.index}`}
+                        opacity={opacity}
+                      >
+                        {label.leader !== null ? (
+                          <line
+                            data-chart-label-leader={label.code ?? "overall"}
+                            x1={label.leader.x1}
+                            y1={label.leader.y1}
+                            x2={label.leader.x2}
+                            y2={label.leader.y2}
+                            stroke={color}
+                            strokeWidth={0.8}
+                            strokeOpacity={0.75}
+                          />
+                        ) : null}
                         <text
-                          data-chart-latest-margin
-                          x={
-                            latestAnchorEnd
-                              ? lastMarginPoint.x - 6
-                              : lastMarginPoint.x + 6
-                          }
-                          y={Math.max(
-                            layout.plot.y + 10,
-                            Math.min(
-                              layout.plot.y + layout.plot.height - 6,
-                              lastMarginPoint.y - 6
-                            )
-                          )}
-                          textAnchor={latestAnchorEnd ? "end" : "start"}
+                          {...labelAttrs}
+                          x={label.x}
+                          y={label.y}
+                          textAnchor={label.anchor}
                           fontSize={10.5}
                           fontWeight={600}
-                          fill={SERIES.marginLine}
+                          fill={color}
                           stroke={SERIES.paper}
                           strokeWidth={3}
                           paintOrder="stroke"
                           className="tnum"
                         >
-                          {latestLabelText}
+                          {label.text}
                         </text>
-                      ) : null}
-                    </g>
-                  ) : null}
+                      </g>
+                    );
+                  })}
                 </g>
-
-                {activeIndex !== null && layout.centers[activeIndex] !== undefined ? (
-                  <g data-chart-hover aria-hidden="true">
-                    <rect
-                      data-chart-hover-band
-                      x={layout.centers[activeIndex] - layout.groupWidth / 2}
-                      y={layout.plot.y}
-                      width={layout.groupWidth}
-                      height={layout.plot.height}
-                      fill="#1c1b19"
-                      fillOpacity={0.05}
-                    />
-                    <line
-                      x1={layout.centers[activeIndex]}
-                      x2={layout.centers[activeIndex]}
-                      y1={layout.plot.y}
-                      y2={layout.plot.y + layout.plot.height}
-                      stroke="#1c1b19"
-                      strokeOpacity={0.22}
-                      strokeWidth={1}
-                      strokeDasharray="3 3"
-                    />
-                  </g>
-                ) : null}
               </g>
+
+              {activeIndex !== null && layout.centers[activeIndex] !== undefined ? (
+                <g data-chart-hover aria-hidden="true">
+                  <rect
+                    data-chart-hover-band
+                    x={layout.centers[activeIndex] - layout.groupWidth / 2}
+                    y={layout.plot.y}
+                    width={layout.groupWidth}
+                    height={
+                      layout.marginPlot.y +
+                      layout.marginPlot.height -
+                      layout.plot.y
+                    }
+                    fill="#1c1b19"
+                    fillOpacity={0.05}
+                  />
+                  <line
+                    x1={layout.centers[activeIndex]}
+                    x2={layout.centers[activeIndex]}
+                    y1={layout.plot.y}
+                    y2={layout.marginPlot.y + layout.marginPlot.height}
+                    stroke="#1c1b19"
+                    strokeOpacity={0.22}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                  />
+                </g>
+              ) : null}
 
               {layout.dividerX !== null ? (
                 <g aria-hidden="true">
@@ -1691,7 +2072,7 @@ export function PurchaseOrderReportChart({
                     x1={layout.dividerX}
                     x2={layout.dividerX}
                     y1={layout.plot.y}
-                    y2={layout.plot.y + layout.plot.height}
+                    y2={layout.marginPlot.y + layout.marginPlot.height}
                     stroke={SERIES.accent}
                     strokeOpacity={0.55}
                     strokeWidth={1.2}
@@ -1718,7 +2099,7 @@ export function PurchaseOrderReportChart({
                   <text
                     key={label.index}
                     x={label.x}
-                    y={layout.plot.y + layout.plot.height + 16}
+                    y={layout.marginPlot.y + layout.marginPlot.height + 16}
                     textAnchor={label.anchor}
                     fontSize={10.5}
                     fill={SERIES.axis}
@@ -1733,7 +2114,7 @@ export function PurchaseOrderReportChart({
                       key={`partial-${bucket.key}`}
                       data-chart-partial={bucket.key}
                       cx={layout.centers[index]}
-                      cy={layout.plot.y + layout.plot.height + 5}
+                      cy={layout.marginPlot.y + layout.marginPlot.height + 5}
                       r={2}
                       fill={SERIES.accent}
                     />
@@ -1742,9 +2123,10 @@ export function PurchaseOrderReportChart({
               </g>
             </svg>
           </div>
-          {activeBucket !== null ? (
+          {activeBucket !== null && activeIndex !== null ? (
             <ChartTooltip
               bucket={activeBucket}
+              bucketIndex={activeIndex}
               model={model}
               current={current}
               currency={currency}
@@ -1776,13 +2158,17 @@ export function PurchaseOrderReportChart({
             </summary>
             <div className="mt-2 grid gap-2">
               <p className="max-w-4xl text-caption leading-relaxed text-ink-500">
-                Money columns use the left axis; {resolvedMarginScopeLabel} uses
-                the right when available. The hatch inside an amount column is
+                Money columns use the left axis of the upper panel;{" "}
+                {resolvedMarginScopeLabel} uses the lower margin panel's own
+                left axis when available. The hatch inside an amount column is
                 uncosted; outlined and hatched periods after the dashed divider
                 are projected, and the dashed base line connects them from the
                 last actual period. A dot under the axis marks a partial or
-                in-progress period. The right axis is omitted when no margin
-                percentage is available in this range.
+                in-progress period; in the margin panel a partial point is
+                hollow with a dashed connector, the scale covers complete actual
+                periods only, and out-of-range values clamp to the edge with an
+                arrow and their true value. The margin panel is omitted when no
+                margin percentage is available in this range.
               </p>
               {notes.length > 0 ? (
                 <ul className="grid gap-1 text-caption leading-relaxed text-ink-500">

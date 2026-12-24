@@ -759,11 +759,16 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     });
 
     expect(document.querySelector('[data-line-match="duplicate"]')?.textContent).toContain(
-      "Quotation 1 is also on line 2"
+      "Quotation 1 · also on line 2"
     );
     expect(document.querySelector('[data-line-match="unknown"]')?.textContent).toContain(
-      "Unknown reference 99"
+      "Choose a match"
     );
+    expect(
+      document.querySelector<HTMLElement>(
+        '[data-line-match="unknown"] [title="Unknown reference 99"]'
+      )
+    ).not.toBeNull();
     const rows = document.querySelectorAll<HTMLElement>("[data-item-key]");
     expect(rows[0]?.getAttribute("data-tone")).toBe("error");
     expect(rows[1]?.getAttribute("data-tone")).toBe("error");
@@ -863,7 +868,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
 
     const wrapper = document.querySelector("[data-aggregate-key]");
     expect(wrapper).not.toBeNull();
-    expect(wrapper?.textContent).toContain("2 items in this aggregate");
+    expect(wrapper?.textContent).toContain("2 items");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Aggregate line 1 title"
     );
