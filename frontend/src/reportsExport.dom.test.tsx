@@ -161,6 +161,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
   return {
     ...actual,
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
+    ListDraftsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listDrafts(...args)) as unknown[];
+      return { Drafts: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     ListPurchaseOrders: (...args: unknown[]) => mocks.listPurchaseOrders(...args),
     GetPurchaseOrderReport: (...args: unknown[]) =>
@@ -170,6 +174,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     ExportPurchaseOrderReportXLSX: (...args: unknown[]) =>
       mocks.exportPurchaseOrderReportXlsx(...args),
     ListQuotations: (...args: unknown[]) => mocks.listQuotations(...args),
+    ListQuotationsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listQuotations(...args)) as unknown[];
+      return { Quotations: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     PreviewDeletion: (...args: unknown[]) => mocks.previewDeletion(...args),
     CreateDeletionChallenge: (...args: unknown[]) =>
       mocks.createDeletionChallenge(...args),

@@ -64,3 +64,12 @@ export function writeListPageSize(
     // A locked-down profile just forgets the choice on reload.
   }
 }
+
+/** The device store, or null where access throws (locked-down profiles). */
+export function browserListStorage(): SettingsStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}

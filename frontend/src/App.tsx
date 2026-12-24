@@ -3656,6 +3656,7 @@ function App() {
       {(visiblePage === "drafts" || preservedQuotationPage === "drafts") ? (
         <div hidden={visiblePage !== "drafts"}>
           <DraftsPage
+            userId={user?.ID ?? null}
             onOpenDraft={handleOpenDraft}
             onNewQuotation={handleNewQuotation}
           />
@@ -3679,6 +3680,7 @@ function App() {
               // through archive.go). The live entry covers the window before the
               // catalogue loads, never a row's steady state.
               <ArchivePage
+                userId={user?.ID ?? null}
                 currency={liveEntry}
                 isAdmin={user?.Role === "admin"}
                 onNewQuotation={handleNewQuotation}

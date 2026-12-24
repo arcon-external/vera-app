@@ -113,6 +113,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
   return {
     ...actual,
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
+    ListDraftsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listDrafts(...args)) as unknown[];
+      return { Drafts: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     GetDraft: (...args: unknown[]) => mocks.getDraft(...args),
     ClearDraftContext: vi.fn(async () => {}),

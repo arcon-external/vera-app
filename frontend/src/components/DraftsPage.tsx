@@ -1,42 +1,62 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { DeleteDraft, ListDrafts } from "@backend/backend/Quotation";
+import { useEffect, useRef, useState } from "react";
+import { DeleteDraft, ListDraftsPage } from "@backend/backend/Quotation";
 import type { DraftSummaryDTO } from "../drafts";
 import { relativeSavedAt } from "../drafts";
+import {
+  browserListStorage,
+  readListPageSize,
+  writeListPageSize,
+} from "../listPageSize";
 import { useToast } from "../toast";
+import { usePagedList } from "../usePagedList";
+import { ListSearchField } from "./ListSearchField";
+import { Pager } from "./Pager";
 import { Button, Card } from "./ui";
 
 interface DraftsPageProps {
   onOpenDraft: (id: number) => void;
   onNewQuotation: () => void;
+  /** The signed-in account, so rows per page is remembered per user. */
+  userId?: number | null;
 }
 
-export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
-  const [rows, setRows] = useState<DraftSummaryDTO[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+const DRAFT_NOUN = { one: "draft", other: "drafts" };
+
+export function DraftsPage({
+  onOpenDraft,
+  onNewQuotation,
+  userId = null,
+}: DraftsPageProps) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { pushToast } = useToast();
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setRows(((await ListDrafts()) as DraftSummaryDTO[]) ?? []);
-    } catch {
-      const message =
-        "We couldn't load your drafts. Check the connection and try again.";
-      setError(message);
-      pushToast("error", message);
-    } finally {
-      setLoading(false);
-    }
-  }, [pushToast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const list = usePagedList<DraftSummaryDTO>({
+    initialPageSize: readListPageSize(
+      browserListStorage(),
+      userId,
+      "quotation-drafts"
+    ),
+    onPageSizeChange: (size) =>
+      writeListPageSize(browserListStorage(), userId, "quotation-drafts", size),
+    onError: () =>
+      pushToast(
+        "error",
+        "We couldn't load your drafts. Check the connection and try again."
+      ),
+    fetchPage: async (query) => {
+      const result = await ListDraftsPage(query);
+      return {
+        rows: (result.Drafts ?? []) as DraftSummaryDTO[],
+        page: result.Page,
+        pageSize: result.PageSize,
+        total: result.Total,
+        totalPages: result.TotalPages,
+      };
+    },
+  });
+  const { rows, loading, loaded, error } = list;
+  const searching = list.committed !== "";
 
   useEffect(
     () => () => {
@@ -55,8 +75,8 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     try {
       await DeleteDraft(id);
-      setRows((current) => current.filter((row) => row.ID !== id));
       setConfirmingId(null);
+      list.removed((row) => row.ID === id);
       pushToast("success", "Draft deleted.");
     } catch {
       pushToast("error", "We couldn't delete this draft. Try again.");
@@ -89,7 +109,7 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <Button onClick={() => void load()} disabled={loading}>
+          <Button onClick={() => list.reload()} disabled={loading}>
             Refresh
           </Button>
           <Button variant="primary" onClick={onNewQuotation}>
@@ -99,7 +119,26 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
       </header>
 
       <Card className="overflow-hidden" data-tutorial="quotation-drafts-list">
-        {loading ? (
+        {loaded || searching || list.searchText !== "" ? (
+          <div className="border-b border-rule p-4">
+            <ListSearchField
+              label="Search drafts"
+              placeholder="Name, customer or subject"
+              value={list.searchText}
+              onChange={list.setSearchText}
+              onSubmit={list.commitNow}
+              onClear={list.clearSearch}
+            />
+            <p aria-live="polite" className="sr-only">
+              {loaded
+                ? searching
+                  ? `${list.total} ${list.total === 1 ? "draft matches" : "drafts match"} “${list.committed}”`
+                  : `${list.total} ${list.total === 1 ? "draft" : "drafts"}`
+                : ""}
+            </p>
+          </div>
+        ) : null}
+        {!loaded && loading ? (
           <div className="space-y-3 p-6" aria-label="Loading drafts">
             {[0, 1, 2].map((row) => (
               <div key={row} className="h-12 animate-pulse rounded-lg bg-paper-muted" />
@@ -107,8 +146,18 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
           </div>
         ) : error ? (
           <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="max-w-md text-body text-danger-700">{error}</p>
-            <Button onClick={() => void load()}>Try again</Button>
+            <p className="max-w-md text-body text-danger-700">
+              We couldn&apos;t load your drafts. Check the connection and try
+              again.
+            </p>
+            <Button onClick={() => list.reload()}>Try again</Button>
+          </div>
+        ) : rows.length === 0 && searching ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+            <p className="text-lead font-medium text-ink-900">
+              No drafts match “{list.committed}”.
+            </p>
+            <Button onClick={list.clearSearch}>Clear search</Button>
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
@@ -127,7 +176,12 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
             </Button>
           </div>
         ) : (
-          <div className="overflow-x-auto scroll-thin">
+          <div
+            aria-busy={loading || undefined}
+            className={`overflow-x-auto scroll-thin transition-opacity duration-150 ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
             <table className="w-full min-w-[720px] text-left text-body">
               <thead>
                 <tr className="border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
@@ -223,6 +277,19 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
           </div>
         )}
       </Card>
+
+      {list.total > 0 || rows.length > 0 ? (
+        <Pager
+          ariaLabel="Draft pages"
+          noun={DRAFT_NOUN}
+          page={list.page}
+          pageSize={list.pageSize}
+          total={list.total}
+          busy={loading}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       {rows.length > 0 ? (
         <p className="text-caption text-ink-500">
