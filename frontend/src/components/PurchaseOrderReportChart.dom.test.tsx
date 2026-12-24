@@ -769,7 +769,7 @@ describe("margin vocabulary in the chart (rc3 A2)", () => {
     expect(legend).toContain("Margin %");
     expect(
       svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
-    ).toBe("Overall PO margin % (per period)");
+    ).toBe("Margin % (per period)");
     expect(figure().textContent).not.toContain("right axis");
     expect(legend).not.toContain("PO margin % —");
     const latest = svg().querySelector("[data-chart-latest-margin]")?.textContent ?? "";
@@ -1252,7 +1252,7 @@ describe("dedicated margin panel (issue #724)", () => {
     ).toContain("Money");
     expect(
       svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
-    ).toContain("Overall PO margin %");
+    ).toContain("Margin % (per period)");
 
     const xAxisLabel = svg().querySelector('[data-chart-axis="x"] text');
     expect(Number(xAxisLabel?.getAttribute("y"))).toBeGreaterThan(
@@ -1375,8 +1375,7 @@ describe("readable line view (issue #724 review)", () => {
     return report;
   }
 
-  it("draws every category line by default and names each one in the gutter", async () => {
-    // No initialVisibleCategories: the component's own default.
+  async function renderDefault(): Promise<void> {
     await act(async () => {
       root.render(
         <PurchaseOrderReportChart
@@ -1386,18 +1385,22 @@ describe("readable line view (issue #724 review)", () => {
         />
       );
     });
+  }
+
+  it("starts with category lines hidden and the overall line shown (#734)", async () => {
+    await renderDefault();
     for (const code of ["FM", "FAB", "SUPPLY_GEN"]) {
       expect(
         container
           .querySelector(`[data-category-toggle="${code}"]`)
           ?.getAttribute("aria-pressed")
-      ).toBe("true");
-      expect(svg().querySelector(`[data-category-line="${code}"]`)).not.toBeNull();
+      ).toBe("false");
+      expect(svg().querySelector(`[data-category-line="${code}"]`)).toBeNull();
     }
-    const labels = Array.from(
-      svg().querySelectorAll("[data-category-label]")
-    ).map((node) => node.textContent);
-    expect(labels.sort()).toEqual(["FAB 22%", "FM 24%", "Supply 18%"]);
+    expect(
+      container.querySelector("[data-overall-toggle]")?.getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(svg().querySelector("[data-chart-margin-line]")).not.toBeNull();
 
     const toggle = container.querySelector<HTMLButtonElement>(
       '[data-category-toggle="FAB"]'
@@ -1405,9 +1408,38 @@ describe("readable line view (issue #724 review)", () => {
     await act(async () => {
       toggle?.click();
     });
-    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
-    expect(svg().querySelector('[data-category-line="FAB"]')).toBeNull();
-    expect(svg().querySelector('[data-category-label="FAB"]')).toBeNull();
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    expect(svg().querySelector('[data-category-line="FAB"]')).not.toBeNull();
+    const labels = Array.from(
+      svg().querySelectorAll("[data-category-label]")
+    ).map((node) => node.textContent);
+    expect(labels).toEqual(["FAB 22%"]);
+  });
+
+  it("hides the overall line and shows a quiet empty state when nothing is chosen (#734)", async () => {
+    await renderDefault();
+    const overall = container.querySelector<HTMLButtonElement>(
+      "[data-overall-toggle]"
+    );
+    await act(async () => {
+      overall?.click();
+    });
+    expect(overall?.getAttribute("aria-pressed")).toBe("false");
+    expect(svg().querySelector("[data-chart-margin-line]")).toBeNull();
+    expect(svg().querySelector("[data-chart-margin-empty]")?.textContent).toBe(
+      "Choose a line to show margin %"
+    );
+    expect(svg().querySelectorAll("[data-chart-axis=percent] line").length).toBe(0);
+
+    // Showing a category line removes the empty state and scales to it only.
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>('[data-category-toggle="FM"]')
+        ?.click();
+    });
+    expect(svg().querySelector("[data-chart-margin-empty]")).toBeNull();
+    expect(svg().querySelector('[data-category-line="FM"]')).not.toBeNull();
+    expect(svg().querySelector("[data-chart-margin-line]")).toBeNull();
   });
 
   it("fills the measured card width instead of a fixed drawing", async () => {

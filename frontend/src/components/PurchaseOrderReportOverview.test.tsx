@@ -805,8 +805,8 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     };
     await render({ report: loss });
 
-    expect(kpiValue("PO margin")).toBe("Rp-30.000.000");
-    expect(kpiValue("PO margin %")).toBe("-76.92%");
+    expect(kpiValue("PO margin")).toBe("−Rp30.000.000");
+    expect(kpiValue("PO margin %")).toBe("−76.92%");
     const marginCell = Array.from(
       overview().querySelectorAll('[aria-label="Report KPIs"] div')
     ).find((node) => node.querySelector("dt")?.textContent === "PO margin");
@@ -826,6 +826,48 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
 // Issue #656: Closed Loss is no longer a placeholder. A closed quotation's
 // unbought remainder is a realized deduction: it appears in the variance card
 // as a red figure and in the net, and it never enters Actual.
+describe("PurchaseOrderReportOverview cards (issue #732)", () => {
+  it("prints every card figure with a true minus and pins both summaries to the bottom", async () => {
+    const report = purchaseOrderReportYearFixture();
+    report.variance = {
+      ...report.variance!,
+      priceLossMinor: 10_915_000,
+      closedLossAmountMinor: 62_100_000,
+      netRealizedVarianceAmountMinor: -48_228_125,
+    };
+    await renderView({ report });
+    const variance = container.querySelector<HTMLElement>(
+      "[data-report-variance-card]"
+    )!;
+    const text = variance.textContent ?? "";
+    expect(text).toContain("−Rp48.228.125");
+    expect(text).toContain("−Rp62.100.000");
+    expect(text).toContain("−Rp10.915.000");
+    expect(text).not.toContain("Rp-");
+    const pipeline = container.querySelector<HTMLElement>(
+      "[data-report-pipeline-card]"
+    )!;
+    expect(pipeline.querySelector("[data-card-summary]")).not.toBeNull();
+    expect(variance.querySelector("[data-card-summary]")).not.toBeNull();
+    expect(
+      pipeline.querySelector("[data-card-summary]")?.className
+    ).toContain("mt-auto");
+    expect(
+      variance.querySelector("[data-card-summary]")?.className
+    ).toContain("mt-auto");
+    const bar = pipeline.querySelector('[role="progressbar"]');
+    expect(bar?.getAttribute("aria-valuenow")).toBe("60");
+    expect(pipeline.querySelector('button[aria-label="About fulfillment"]')).toBeNull();
+    expect(pipeline.textContent).toContain("of quoted quantity bought");
+    const kpi = pipeline.querySelector("[data-unsold-kpi]");
+    expect(kpi?.textContent).toContain("Unsold amount");
+    // margin % = unsoldMargin / unsoldAmount in basis points, from the fixture.
+    expect(kpi?.querySelector("[data-unsold-margin]")?.textContent).toMatch(
+      /^margin .+ · \d+\.\d{2}%$/
+    );
+  });
+});
+
 describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
   it("renders a live closed loss as a deduction outside Actual", async () => {
     const report = purchaseOrderReportYearFixture();
@@ -845,13 +887,14 @@ describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
     const closedLossRow = Array.from(
       variance?.querySelectorAll<HTMLElement>("dl > div") ?? []
     ).find((node) => node.querySelector("dt")?.textContent === "Closed loss");
-    expect(closedLossRow?.querySelector("dd")?.textContent).toContain(
-      "Rp20.000.000"
+    // A closed loss is a negative contribution: a true minus, like Price loss.
+    expect(closedLossRow?.querySelector("dd")?.textContent).toBe(
+      "−Rp20.000.000"
     );
     expect(closedLossRow?.querySelector("dd")?.className).toContain(
       "text-danger-700"
     );
-    expect(variance?.textContent).toContain("Rp-16.000.000");
+    expect(variance?.textContent).toContain("−Rp16.000.000");
 
     const actual = overview().querySelector<HTMLElement>(
       "[data-report-overview-actual]"
