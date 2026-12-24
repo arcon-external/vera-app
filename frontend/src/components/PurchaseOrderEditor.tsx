@@ -85,6 +85,7 @@ import {
   sourceLeaves,
   unknownRefs,
   type MatchCandidate,
+  type SourceLeaf,
 } from "../poSourceMatch";
 import {
   applySelection,
@@ -911,36 +912,10 @@ export function PurchaseOrderEditorView({
   const groups = useMemo(() => groupPurchaseOrderLines(state.lines), [state.lines]);
   const plainGroupCount = groups.filter((group) => group.groupKey === "").length;
   const subItemCount = state.lines.length - plainGroupCount;
-  const editorItemsCacheRef = useRef<{
-    groups: typeof groups;
-    currency: CurrencyInfo;
-    items: EditorItem[];
-  } | null>(null);
-  const editorItems = useMemo(() => {
-    const fresh = editorItemsFromGroups(groups, activeCurrency);
-    const previous = editorItemsCacheRef.current;
-    const items =
-      previous !== null && previous.currency === activeCurrency
-        ? fresh.map((item, index) => {
-            const beforeGroup = previous.groups[index];
-            const group = groups[index];
-            if (
-              previous.items[index] !== undefined &&
-              beforeGroup !== undefined &&
-              group !== undefined &&
-              beforeGroup.key === group.key &&
-              beforeGroup.parentDescription === group.parentDescription &&
-              beforeGroup.lines.length === group.lines.length &&
-              beforeGroup.lines.every((line, lineIndex) => line === group.lines[lineIndex])
-            ) {
-              return previous.items[index];
-            }
-            return item;
-          })
-        : fresh;
-    editorItemsCacheRef.current = { groups, currency: activeCurrency, items };
-    return items;
-  }, [groups, activeCurrency]);
+  const editorItems = useMemo(
+    () => editorItemsFromGroups(groups, activeCurrency),
+    [groups, activeCurrency]
+  );
   const groupByKey = useMemo(
     () => new Map(groups.map((group) => [group.key, group] as const)),
     [groups]
@@ -981,14 +956,55 @@ export function PurchaseOrderEditorView({
   }, [state.lines]);
   const hasLinkedQuotation =
     state.sourceState === "live" && quoteLines !== null;
+  const pickerRefsSignature = state.lines
+    .map((line) => `${line.key}:${lineRef(line) ?? ""}`)
+    .join("|");
+  const pickerOptionsCacheRef = useRef<{
+    leaves: SourceLeaf[];
+    signature: string;
+    map: Map<number, LineMatchOption[]>;
+  } | null>(null);
   const pickerOptionsByLineKey = useMemo(() => {
-    if (!hasLinkedQuotation || quoteLines === null) return null;
+    if (!hasLinkedQuotation || quoteLines === null) {
+      pickerOptionsCacheRef.current = null;
+      return null;
+    }
+    const cached = pickerOptionsCacheRef.current;
+    if (
+      cached !== null &&
+      cached.leaves === leaves &&
+      cached.signature === pickerRefsSignature
+    ) {
+      return cached.map;
+    }
     const byLine = new Map<number, LineMatchOption[]>();
     for (const line of state.lines) {
-      byLine.set(line.key, matchPickerOptions(leaves, state.lines, line.key));
+      const next = matchPickerOptions(leaves, state.lines, line.key);
+      const previous = cached?.map.get(line.key);
+      if (
+        cached !== null &&
+        cached.leaves === leaves &&
+        previous !== undefined &&
+        previous.length === next.length
+      ) {
+        // Update the existing option objects in place so rows that are not
+        // re-rendered still see current claimed-by line numbers when their
+        // picker opens (LineMatch reads the same array reference).
+        for (let index = 0; index < next.length; index++) {
+          Object.assign(previous[index], next[index]);
+        }
+        byLine.set(line.key, previous);
+      } else {
+        byLine.set(line.key, next);
+      }
     }
+    pickerOptionsCacheRef.current = {
+      leaves,
+      signature: pickerRefsSignature,
+      map: byLine,
+    };
     return byLine;
-  }, [hasLinkedQuotation, quoteLines, leaves, state.lines]);
+  }, [hasLinkedQuotation, quoteLines, leaves, state.lines, pickerRefsSignature]);
 
   // rc3 C5: suggestions/ambiguous results per clientKey; auto-matched lines
   // remember they can still be undone back to a manual extra.
@@ -1495,6 +1511,135 @@ export function PurchaseOrderEditorView({
       origin: line.matchOrigin === "auto" ? "auto" : "manual",
     };
   };
+
+  const rowItemCacheRef = useRef<{
+    currency: CurrencyInfo;
+    leaves: SourceLeaf[];
+    validationAttempted: boolean;
+    entries: Map<
+      number,
+      {
+        item: EditorItem;
+        parentDescription: string;
+        groupKey: string;
+        lines: PurchaseOrderLine[];
+        blurSig: string;
+        hintRefs: unknown[];
+        autoFlags: boolean[];
+        matchSig: string;
+        tone: string;
+      }
+    >;
+  } | null>(null);
+  const cachedEditorItems = useMemo(() => {
+    const previous = rowItemCacheRef.current;
+    const reusableGlobal =
+      previous !== null &&
+      previous.currency === activeCurrency &&
+      previous.leaves === leaves &&
+      previous.validationAttempted === validationAttempted;
+    const entries = new Map<
+      number,
+      {
+        item: EditorItem;
+        parentDescription: string;
+        groupKey: string;
+        lines: PurchaseOrderLine[];
+        blurSig: string;
+        hintRefs: unknown[];
+        autoFlags: boolean[];
+        matchSig: string;
+        tone: string;
+      }
+    >();
+    const items = editorItems.map((item, index) => {
+      const group = groups[index];
+      if (group === undefined) return item;
+      const blurSig = group.lines
+        .map(
+          (line) =>
+            `${line.key}:${blurredFields.has(`${line.key}:description`) ? 1 : 0}${
+              blurredFields.has(`${line.key}:quantity`) ? 1 : 0
+            }${blurredFields.has(`${line.key}:unitPrice`) ? 1 : 0}`
+        )
+        .join(",");
+      const hintRefs = group.lines.map(
+        (line) => matchHints[line.clientKey] as unknown
+      );
+      const autoFlags = group.lines.map((line) =>
+        autoMatchedKeys.has(line.clientKey)
+      );
+      const matchSig = group.lines
+        .map((line) => {
+          const state = lineMatchStateFor(line);
+          switch (state.kind) {
+            case "matched":
+              return `m:${state.ref}:${state.origin}`;
+            case "unknown":
+              return `u:${state.ref}`;
+            case "duplicate":
+              return `d:${state.ref}:${state.otherLines.join(",")}`;
+            case "extra":
+              return "e";
+            case "legacy":
+              return "l";
+          }
+        })
+        .join("|");
+      const tone = itemToneFor(item) ?? "";
+      const before = previous?.entries.get(group.key);
+      const canReuse =
+        reusableGlobal &&
+        before !== undefined &&
+        before.parentDescription === group.parentDescription &&
+        before.groupKey === group.groupKey &&
+        before.lines.length === group.lines.length &&
+        before.lines.every(
+          (line, lineIndex) => line === group.lines[lineIndex]
+        ) &&
+        before.blurSig === blurSig &&
+        before.matchSig === matchSig &&
+        before.tone === tone &&
+        before.hintRefs.length === hintRefs.length &&
+        before.hintRefs.every(
+          (hint, hintIndex) => hint === hintRefs[hintIndex]
+        ) &&
+        before.autoFlags.length === autoFlags.length &&
+        before.autoFlags.every(
+          (flag, flagIndex) => flag === autoFlags[flagIndex]
+        );
+      const chosen =
+        canReuse && before !== undefined ? before.item : { ...item };
+      entries.set(group.key, {
+        item: chosen,
+        parentDescription: group.parentDescription,
+        groupKey: group.groupKey,
+        lines: group.lines,
+        blurSig,
+        hintRefs,
+        autoFlags,
+        matchSig,
+        tone,
+      });
+      return chosen;
+    });
+    rowItemCacheRef.current = {
+      currency: activeCurrency,
+      leaves,
+      validationAttempted,
+      entries,
+    };
+    return items;
+  }, [
+    editorItems,
+    groups,
+    activeCurrency,
+    leaves,
+    validationAttempted,
+    blurredFields,
+    matchHints,
+    autoMatchedKeys,
+  ]);
 
   const clearMatchHint = (clientKey: string) => {
     setMatchHints((current) => {
@@ -2950,7 +3095,7 @@ export function PurchaseOrderEditorView({
           </p>
         ) : (
           <ItemEditor
-            items={editorItems}
+            items={cachedEditorItems}
             currency={activeCurrency}
             uomOptions={uomOptions}
             mode="purchase-order"
