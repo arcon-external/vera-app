@@ -45,9 +45,10 @@ of the sprint record below stands as verified.
 
 ### Entry paths
 
-- Home page: `frontend/src/components/DocumentHomePage.test.tsx` — four
-  destinations, Quotation and PO enabled, DO/Invoice truly disabled with
-  "Coming later". Snapshot `DocumentHome-360.png` / `DocumentHome-1280.png`.
+- Home page: `frontend/src/components/home/HomePage.dom.test.tsx`,
+  `frontend/src/home.test.ts` and `frontend/src/homeSource.test.ts` — the Desk
+  dashboard: month card, Next up ranking, and all four workspace destinations
+  (Quotation and PO enabled, DO/Invoice truly disabled with "Coming later").
 - Quotation detail: `frontend/src/components/QuotationDetailPage.test.tsx` — "Add
   Purchase Order from a Quotation" is an enabled action and Edit/identity are
   unchanged.
