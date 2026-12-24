@@ -576,6 +576,133 @@ func TestXLSXTextColumnAfterNumericGetsIndentAndExtraWidth(t *testing.T) {
 	}
 }
 
+// --- #715 round 2 finding 2: chart width fits the table and page ------------
+
+func drawingAnchorColumns(t *testing.T, parts map[string]string, sheet string) [][2]int {
+	t.Helper()
+	workbook := parts["xl/workbook.xml"]
+	sheetPattern := regexp.MustCompile(`<sheet[^>]*name="` + regexp.QuoteMeta(sheet) + `"[^>]*r:id="([^"]+)"`)
+	match := sheetPattern.FindStringSubmatch(workbook)
+	if match == nil {
+		sheetPattern = regexp.MustCompile(`<sheet[^>]*r:id="([^"]+)"[^>]*name="` + regexp.QuoteMeta(sheet) + `"`)
+		match = sheetPattern.FindStringSubmatch(workbook)
+	}
+	if match == nil {
+		t.Fatalf("workbook has no sheet %q", sheet)
+	}
+	rels := parts["xl/_rels/workbook.xml.rels"]
+	relPattern := regexp.MustCompile(`<Relationship[^>]*Id="` + regexp.QuoteMeta(match[1]) + `"[^>]*Target="([^"]+)"`)
+	rel := relPattern.FindStringSubmatch(rels)
+	if rel == nil {
+		relPattern = regexp.MustCompile(`<Relationship[^>]*Target="([^"]+)"[^>]*Id="` + regexp.QuoteMeta(match[1]) + `"`)
+		rel = relPattern.FindStringSubmatch(rels)
+	}
+	if rel == nil {
+		t.Fatalf("workbook rels have no target for %s", sheet)
+	}
+	sheetTarget := strings.TrimPrefix(rel[1], "/")
+	if !strings.HasPrefix(sheetTarget, "xl/") {
+		sheetTarget = "xl/" + sheetTarget
+	}
+	sheetXML := parts[sheetTarget]
+	drawingRel := regexp.MustCompile(`<drawing r:id="([^"]+)"`).FindStringSubmatch(sheetXML)
+	if drawingRel == nil {
+		return nil
+	}
+	sheetBase := sheetTarget[strings.LastIndex(sheetTarget, "/")+1:]
+	sheetRels := parts["xl/worksheets/_rels/"+sheetBase+".rels"]
+	targetPattern := regexp.MustCompile(`<Relationship[^>]*Id="` + regexp.QuoteMeta(drawingRel[1]) + `"[^>]*Target="([^"]+)"`)
+	target := targetPattern.FindStringSubmatch(sheetRels)
+	if target == nil {
+		targetPattern = regexp.MustCompile(`<Relationship[^>]*Target="([^"]+)"[^>]*Id="` + regexp.QuoteMeta(drawingRel[1]) + `"`)
+		target = targetPattern.FindStringSubmatch(sheetRels)
+	}
+	if target == nil {
+		t.Fatalf("%s has no drawing relationship for %s", sheet, drawingRel[1])
+	}
+	drawingPath := strings.TrimPrefix(target[1], "../")
+	if !strings.HasPrefix(drawingPath, "xl/") {
+		drawingPath = "xl/" + drawingPath
+	}
+	drawing := parts[drawingPath]
+	anchorPattern := regexp.MustCompile(`<xdr:from>.*?<xdr:col>(\d+)</xdr:col>.*?</xdr:from>.*?<xdr:to>.*?<xdr:col>(\d+)</xdr:col>`)
+	var anchors [][2]int
+	for _, anchor := range anchorPattern.FindAllStringSubmatch(drawing, -1) {
+		from, _ := strconv.Atoi(anchor[1])
+		to, _ := strconv.Atoi(anchor[2])
+		anchors = append(anchors, [2]int{from, to})
+	}
+	return anchors
+}
+
+func TestXLSXChartWidthsFitTheTableAndPrintSetup(t *testing.T) {
+	cases := []struct {
+		name        string
+		snapshot    poreport.Report
+		lastColumns map[string]int // zero-based last table column per charted sheet
+		charts      map[string]int
+	}{
+		{
+			name:     "current year",
+			snapshot: currentYearReport(),
+			// J for Periods/Categories/Forecast current-month table.
+			lastColumns: map[string]int{"Periods": 9, "Categories": 9, "Forecast": 9},
+			charts:      map[string]int{"Periods": 2, "Categories": 1, "Forecast": 1},
+		},
+		{
+			name:        "day forecast ends at G",
+			snapshot:    dayReport(),
+			lastColumns: map[string]int{"Periods": 9, "Categories": 9, "Forecast": 6},
+			charts:      map[string]int{"Periods": 2, "Categories": 1, "Forecast": 1},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			raw := renderXLSXSnapshot(t, test.snapshot)
+			parts := workbookParts(t, raw)
+			for sheet, wantCharts := range test.charts {
+				anchors := drawingAnchorColumns(t, parts, sheet)
+				if len(anchors) != wantCharts {
+					t.Fatalf("%s chart anchors = %v; want %d charts", sheet, anchors, wantCharts)
+				}
+				lastColumn := test.lastColumns[sheet]
+				for _, anchor := range anchors {
+					if anchor[0] != 0 {
+						t.Errorf("%s chart starts at column %d; want column A", sheet, anchor[0])
+					}
+					if anchor[1] > lastColumn+1 {
+						t.Errorf("%s chart ends at column %d; must not exceed table last column %d + 1",
+							sheet, anchor[1], lastColumn)
+					}
+				}
+			}
+			book := openWorkbook(t, raw)
+			for _, sheet := range []string{"Periods", "Categories", "Forecast"} {
+				layout, err := book.GetPageLayout(sheet)
+				if err != nil {
+					t.Fatalf("GetPageLayout(%s): %v", sheet, err)
+				}
+				if layout.Orientation == nil || *layout.Orientation != "landscape" {
+					t.Errorf("%s orientation = %v; want landscape", sheet, layout.Orientation)
+				}
+				if layout.FitToWidth == nil || *layout.FitToWidth != 1 {
+					t.Errorf("%s FitToWidth = %v; want 1", sheet, layout.FitToWidth)
+				}
+				if layout.FitToHeight == nil || *layout.FitToHeight != 0 {
+					t.Errorf("%s FitToHeight = %v; want 0", sheet, layout.FitToHeight)
+				}
+				props, err := book.GetSheetProps(sheet)
+				if err != nil {
+					t.Fatalf("GetSheetProps(%s): %v", sheet, err)
+				}
+				if props.FitToPage == nil || !*props.FitToPage {
+					t.Errorf("%s FitToPage is not enabled", sheet)
+				}
+			}
+		})
+	}
+}
+
 // --- B3: chart types, axes and labels --------------------------------------
 
 func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {

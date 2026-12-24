@@ -133,6 +133,16 @@ const (
 	xlsxIndentPadding  = 2
 )
 
+// Chart pixel sizing: each table column contributes 7px per fitted width unit
+// plus 5px, clamped to a readable band, so every chart sits within the table it
+// describes and never runs past the printed page's used columns.
+const (
+	xlsxChartMinWidth      = 480
+	xlsxChartMaxWidth      = 900
+	xlsxChartColumnFactor  = 7
+	xlsxChartColumnPadding = 5
+)
+
 func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
 	info, ok := currency.Lookup(snapshot.Filter.Currency)
 	if !ok {
@@ -430,6 +440,24 @@ func (b *reportWorkbook) fitColumns(sheet string) error {
 		}
 	}
 	return nil
+}
+
+// tableChartWidth converts the fitted widths of columns A..lastColumn into a
+// chart pixel width, clamped to [480, 900]. It is derived from the same fitted
+// widths the sheet uses, so the chart never extends past its table.
+func (b *reportWorkbook) tableChartWidth(sheet string, lastColumn int) uint {
+	pixels := 0.0
+	for column := 0; column <= lastColumn; column++ {
+		pixels += b.columnWidth(sheet, column)*xlsxChartColumnFactor + xlsxChartColumnPadding
+	}
+	width := int(pixels + 0.5)
+	if width < xlsxChartMinWidth {
+		width = xlsxChartMinWidth
+	}
+	if width > xlsxChartMaxWidth {
+		width = xlsxChartMaxWidth
+	}
+	return uint(width)
 }
 
 // moneyDisplay is the string the workbook's money format shows for a minor
@@ -1277,7 +1305,13 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 		// anchor + 16 + 13 rows (260px). The print area reaches one row past
 		// both so neither chart is clipped in print preview.
 		chartBottom = lastUsedRow + 32
-		if err := b.addPeriodCharts(sheet, firstDataRow, lastDataRow, lastUsedRow+2); err != nil {
+		// Apply fitted widths before anchoring charts: Excelize computes the
+		// drawing anchor from the column widths present at AddChart time.
+		if err := b.fitColumns(sheet); err != nil {
+			return err
+		}
+		chartWidth := b.tableChartWidth(sheet, 9)
+		if err := b.addPeriodCharts(sheet, firstDataRow, lastDataRow, lastUsedRow+2, chartWidth); err != nil {
 			return err
 		}
 	}
@@ -1307,7 +1341,7 @@ func xlsxVisiblePeriods(snapshot poreport.Report) []poreport.Period {
 // addPeriodCharts draws the two native charts below the period table: one
 // clustered column chart for the money and one line chart for PO margin %,
 // which is a percentage and cannot share the money axis.
-func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchorRow int) error {
+func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchorRow int, chartWidth uint) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
 	moneyY := b.scaledMoneyAxis()
 	money := &excelize.Chart{
@@ -1324,7 +1358,7 @@ func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchor
 		},
 		Title:        chartTitle("Amount, costed, capital and margin by period"),
 		Legend:       excelize.ChartLegend{Position: "bottom"},
-		Dimension:    excelize.ChartDimension{Width: 900, Height: 300},
+		Dimension:    excelize.ChartDimension{Width: chartWidth, Height: 300},
 		XAxis:        chartAxisWithTitle("Period"),
 		YAxis:        moneyY,
 		ShowBlanksAs: "gap",
@@ -1342,7 +1376,7 @@ func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchor
 		}},
 		Title:        chartTitle("PO margin % by period"),
 		Legend:       excelize.ChartLegend{Position: "bottom"},
-		Dimension:    excelize.ChartDimension{Width: 900, Height: 260},
+		Dimension:    excelize.ChartDimension{Width: chartWidth, Height: 260},
 		XAxis:        chartAxisWithTitle("Period"),
 		YAxis:        marginY,
 		ShowBlanksAs: "gap",
@@ -1534,9 +1568,13 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 	anchorRow := lastUsedRow + 2
 	chartBottom := anchorRow
 	if len(section.rows) > 0 {
+		if err := b.fitColumns(sheet); err != nil {
+			return err
+		}
 		valueAxis := chartAxisWithTitle("Amount (" + b.info.Code + ")")
 		valueAxis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false}
 		valueAxis.MajorGridLines = true
+		chartWidth := b.tableChartWidth(sheet, 9)
 		chart := &excelize.Chart{
 			Type: excelize.Col,
 			Series: []excelize.ChartSeries{{
@@ -1546,7 +1584,7 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 			}},
 			Title:     chartTitle("Amount by business category"),
 			Legend:    excelize.ChartLegend{Position: "bottom"},
-			Dimension: excelize.ChartDimension{Width: 900, Height: 300},
+			Dimension: excelize.ChartDimension{Width: chartWidth, Height: 300},
 			XAxis:     chartAxisWithTitle("Category"),
 			YAxis:     valueAxis,
 			PlotArea: excelize.ChartPlotArea{
@@ -1755,7 +1793,15 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 			return fmt.Errorf("add the forecast filter: %w", err)
 		}
 		anchorRow := row + 1
-		if err := b.addForecastChart(sheet, firstBucketRow, lastBucketRow, anchorRow); err != nil {
+		if err := b.fitColumns(sheet); err != nil {
+			return err
+		}
+		lastTableColumn := 6
+		if hasCurrentMonthBlock {
+			lastTableColumn = 9
+		}
+		chartWidth := b.tableChartWidth(sheet, lastTableColumn)
+		if err := b.addForecastChart(sheet, firstBucketRow, lastBucketRow, anchorRow, chartWidth); err != nil {
 			return err
 		}
 		return b.finishSheet(sheet, "7C3AED", "A8", 7, 8,
@@ -1856,7 +1902,7 @@ func (b *reportWorkbook) writeCurrentMonthTable(sheet string, startRow int, actu
 // not happened. The retired actual-versus-forecast combo also put a monthly
 // projection bucket on a day-bucketed report's monthly axis beside the daily
 // actual of the same date, so one row carried both.
-func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, anchorRow int) error {
+func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, anchorRow int, chartWidth uint) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
 	series := make([]excelize.ChartSeries, 0, 3)
 	for _, column := range []string{"B", "C", "D"} {
@@ -1872,7 +1918,7 @@ func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, ancho
 		Series:       series,
 		Title:        chartTitle("Forecast amount (low, base, high) by projected bucket"),
 		Legend:       excelize.ChartLegend{Position: "bottom"},
-		Dimension:    excelize.ChartDimension{Width: 900, Height: 300},
+		Dimension:    excelize.ChartDimension{Width: chartWidth, Height: 300},
 		XAxis:        chartAxisWithTitle("Projected bucket"),
 		YAxis:        valueAxis,
 		ShowBlanksAs: "gap",
