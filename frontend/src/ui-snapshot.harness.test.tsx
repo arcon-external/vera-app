@@ -42,7 +42,16 @@ import { CompanyTemplatePanel } from "./components/CompanyTemplatePanel";
 import { CompanyUnitsPanel } from "./components/CompanyUnitsPanel";
 import { LoginPage, LoginUpdateNotice, loginUpdateNotice } from "./components/LoginPage";
 import { SessionRenewBanner } from "./components/SessionRenewBanner";
-import { DocumentHomePage } from "./components/DocumentHomePage";
+import { HOME_IDR, HomePage, type HomePageProps } from "./components/home/HomePage";
+import {
+  HOME_DATA_ADMIN,
+  HOME_DATA_ADMIN_EMPTY,
+  HOME_DATA_EMPTY,
+  HOME_DATA_STAFF,
+  HOME_FIXTURE_AS_OF,
+  homePartial,
+} from "./components/home/homeFixtures";
+import type { HomeData } from "./useHomeData";
 import { ArchiveView } from "./components/ArchivePage";
 import { DraftsView } from "./components/DraftsPage";
 import type { PagedListState } from "./usePagedList";
@@ -231,6 +240,11 @@ interface SnapshotCase {
    * `<name>.html` uses the 1280 width.
    */
   chartViewports?: boolean;
+  /**
+   * Issue #741: the case renders its own AppShell, so the page skips the
+   * harness's copy of the main container (one header, one content width).
+   */
+  bare?: boolean;
 }
 
 // The page shell below is `max-w-[1560px] px-5 lg:px-8`, and the chart sits in
@@ -3071,6 +3085,57 @@ function SearchGallery() {
   );
 }
 
+const HOME_NAV: Omit<HomePageProps, "data" | "asOf" | "displayName" | "isAdmin" | "currency"> = {
+  onRetry: () => undefined,
+  onAction: () => undefined,
+  onNewQuotation: () => undefined,
+  onNewPurchaseOrder: () => undefined,
+  onOpenQuotation: () => undefined,
+  onOpenPurchaseOrders: () => undefined,
+  onOpenReports: () => undefined,
+  onOpenAdmin: () => undefined,
+  onViewDrafts: () => undefined,
+  onViewPODrafts: () => undefined,
+  onOpenArchive: () => undefined,
+  onOpenRecent: () => undefined,
+};
+const HOME_VARIANTS: [string, HomeData, boolean][] = [
+  ["Admin", HOME_DATA_ADMIN, true],
+  ["Staff", HOME_DATA_STAFF, false],
+  ["Empty", HOME_DATA_EMPTY, false],
+  ["AdminEmpty", HOME_DATA_ADMIN_EMPTY, true],
+  ["Partial", homePartial(HOME_DATA_ADMIN), true],
+  ["StaffPartial", homePartial(HOME_DATA_STAFF), false],
+];
+const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin]) => ({
+  name: `Home-${variant}`,
+  bare: true,
+  element: (
+    <ToastProvider>
+      <AppShell
+        page="home"
+        onNavigate={() => undefined}
+        companyName="PT Arcon Penta Persada"
+        user={{
+          ID: isAdmin ? 1 : 7,
+          Email: isAdmin ? "tristan@example.com" : "rina@example.com",
+          DisplayName: isAdmin ? "Tristan" : "Rina",
+          Role: isAdmin ? "admin" : "staff",
+        }}
+      >
+        <HomePage
+          {...HOME_NAV}
+          data={data}
+          asOf={HOME_FIXTURE_AS_OF}
+          displayName={isAdmin ? "Tristan" : "Rina"}
+          isAdmin={isAdmin}
+          currency={HOME_IDR}
+        />
+      </AppShell>
+    </ToastProvider>
+  ),
+}));
+
 const CASES: SnapshotCase[] = [
   { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
   { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
@@ -3301,40 +3366,11 @@ const CASES: SnapshotCase[] = [
     name: "LoginPage",
     element: <LoginPage onSignedIn={() => undefined} />,
   },
-  {
-    // The document home (issue #466, now the global workspace dashboard in
-    // #491/#630): six destinations for an admin. Quotation, Purchase Order,
-    // Reports and Admin are enabled; Delivery Order and Invoice render
-    // disabled with their Coming later badges. Reports and Admin both use the
-    // wide two-column pattern and stack at 360.
-    //
-    // What this case cannot show, stated so it is not assumed: the clicks
-    // behind the enabled buttons, keyboard order, and focus visibility
-    // stay hand-driven.
-    name: "DocumentHome",
-    element: (
-      <DocumentHomePage
-        isAdmin
-        onOpenQuotation={() => undefined}
-        onOpenPurchaseOrder={() => undefined}
-        onOpenReports={() => undefined}
-        onOpenAdmin={() => undefined}
-      />
-    ),
-  },
-  {
-    // Issue #630 Home for a staff member; #683 made Reports admin-only, so
-    // only the four document workspaces render. The screenshot proves the gate:
-    // neither Reports nor Admin is present.
-    name: "DocumentHomeStaff",
-    element: (
-      <DocumentHomePage
-        onOpenQuotation={() => undefined}
-        onOpenPurchaseOrder={() => undefined}
-        onOpenReports={() => undefined}
-      />
-    ),
-  },
+  // Issue #741: the home dashboard ("Desk") inside the real AppShell for an
+  // admin, a staff member, an empty organisation (staff and admin) and a
+  // loading + partial-failure page. Clicks, the chart's hover readout and
+  // keyboard order stay hand-driven; HomePage.dom.test.tsx drives the rows.
+  ...HOME_CASES,
   {
     // Issue #491: the shell on Home — Vera + Business Suite, no workspace tabs,
     // no back arrow.
@@ -6083,10 +6119,11 @@ function fontFace(): string {
 function buildPage(
   name: string,
   markup: string,
-  cropToHeading?: string
+  cropToHeading?: string,
+  bare = false
 ): string {
   const css = newestBuiltCss();
-  const shell = [
+  const shell = bare ? ['<div id="root">', markup, "</div>"].join("\n") : [
     '<div id="root">',
     '  <div class="flex min-h-full flex-col bg-paper">',
     '    <main class="flex-1">',
@@ -6179,7 +6216,8 @@ describe.skipIf(!ENABLED)("UI snapshot harness", () => {
       const page = buildPage(
         snapshotCase.name,
         markup,
-        snapshotCase.cropToHeading
+        snapshotCase.cropToHeading,
+        snapshotCase.bare
       );
 
       mkdirSync(OUT_DIR, { recursive: true });

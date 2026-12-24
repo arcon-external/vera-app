@@ -23,6 +23,7 @@ import {
   ReviewPurchaseOrderSource,
   CloseQuotation,
   ReopenQuotation,
+  GetQuotation,
 } from "@backend/backend/Quotation";
 import { backend } from "@backend/models";
 import {
@@ -85,7 +86,9 @@ import {
 } from "./tax";
 import { LoginPage } from "./components/LoginPage";
 import type { SignedInUser } from "./components/LoginPage";
-import { DocumentHomePage } from "./components/DocumentHomePage";
+import { HomeDashboard } from "./components/home/HomePage";
+import { createHomeSource } from "./homeSource";
+import type { NextUpAction } from "./home";
 import { PurchaseOrderReportsPage } from "./components/PurchaseOrderReportsPage";
 import { AdminDashboard, adminTabForPage } from "./components/AdminDashboard";
 import { POQuotationSelector } from "./components/POQuotationSelector";
@@ -2003,6 +2006,78 @@ function App() {
     [clearPreview, companyCurrency, pushToast]
   );
 
+  // Issue #741: the home dashboard. One source for the page's reads (staff
+  // never reach the admin report; see useHomeData), and one place where each
+  // Next up verb goes to the real screen.
+  const homeSource = useMemo(() => createHomeSource(), []);
+  // Final Save opens the PO's review once the editor has mounted that draft
+  // and published its shell actions. The request expires so a failed open
+  // can never trigger a review later, on an unrelated visit to the same PO.
+  const pendingHomeFinalSave = useRef<{ poId: number; at: number } | null>(null);
+  useEffect(() => {
+    const pending = pendingHomeFinalSave.current;
+    if (pending === null || poShellActions === null) return;
+    if (Date.now() - pending.at > 15_000) {
+      pendingHomeFinalSave.current = null;
+      return;
+    }
+    if (poWorkspace.draft?.ID !== pending.poId) return;
+    pendingHomeFinalSave.current = null;
+    // A draft with something left to fix stays in the editor, where the
+    // blockers are listed; the review opens only for a saveable draft.
+    if (poShellActions.mode === "draft" && poShellActions.unresolvedCount === 0) {
+      poShellActions.onFinalSave();
+    }
+  }, [poShellActions, poWorkspace.draft]);
+  const reissueQuotation = useCallback(
+    async (quotationID: number) => {
+      try {
+        const quotation = (await GetQuotation(quotationID)) as ArchivedQuotation;
+        await handleEditQuotation(quotation);
+      } catch (error: unknown) {
+        pushToast("error", errorMessage(error, "The quotation could not be opened."));
+      }
+    },
+    [handleEditQuotation, pushToast]
+  );
+  const runHomeAction = useCallback(
+    (action: NextUpAction) => {
+      switch (action.kind) {
+        case "fix-po":
+          poLeave.request("po", () => void openPurchaseOrder(action.poId));
+          return;
+        case "final-save":
+          poLeave.request("po", () => {
+            pendingHomeFinalSave.current = { poId: action.poId, at: Date.now() };
+            void openPurchaseOrder(action.poId);
+          });
+          return;
+        case "create-po":
+          void createPurchaseOrderFromQuotation(action.quotationId, action.revision);
+          return;
+        case "reissue":
+          poLeave.request("create", () => void reissueQuotation(action.quotationId));
+          return;
+        case "resume":
+          poLeave.request("create", () => void handleOpenDraft(action.draftId));
+          return;
+      }
+    },
+    [poLeave, openPurchaseOrder, createPurchaseOrderFromQuotation, reissueQuotation, handleOpenDraft]
+  );
+  // The header's New purchase order: the blank PO editor, with no draft and
+  // no pending link carried over from earlier work.
+  const startBlankPurchaseOrder = useCallback(() => {
+    poLeave.request("po", () => {
+      poLeave.setDirty(false);
+      poWorkspace.close();
+      setPendingLinkTarget(null);
+      setPOSelectorMode("entry");
+      setPOSelectorRepairID(null);
+      setPage("po");
+    });
+  }, [poLeave, poWorkspace]);
+
   // Any input edit invalidates the review: the user must re-Prepare.
   useEffect(() => {
     clearPreview();
@@ -3331,12 +3406,30 @@ function App() {
       }
     >
       {visiblePage === "home" ? (
-        <DocumentHomePage
+        <HomeDashboard
+          key={user?.ID ?? 0}
+          source={homeSource}
+          displayName={user?.DisplayName ?? ""}
           isAdmin={isAdmin}
+          currency={liveEntry}
+          onAction={runHomeAction}
+          onNewQuotation={() =>
+            poLeave.request("create", () => {
+              setPage("create");
+              requestNewQuotation();
+            })
+          }
+          onNewPurchaseOrder={startBlankPurchaseOrder}
           onOpenQuotation={() => poLeave.request("create")}
-          onOpenPurchaseOrder={() => poLeave.request("po")}
+          onOpenPurchaseOrders={() => poLeave.request("po")}
           onOpenReports={() => poLeave.request("reports")}
           onOpenAdmin={() => poLeave.request("admin-clients")}
+          onViewDrafts={() => poLeave.request("drafts")}
+          onViewPODrafts={() => poLeave.request("po-drafts")}
+          onOpenArchive={() => poLeave.request("archive")}
+          onOpenRecent={(id, revision) =>
+            poLeave.request("detail", () => handleOpenQuotation(id, revision))
+          }
         />
       ) : null}
 
