@@ -307,12 +307,13 @@ function NextUpRow({ item, onAction }: { item: NextUpItem; onAction: (action: Ne
         type="button"
         aria-label={item.ariaLabel}
         data-next-up={item.action.kind}
+        data-row-open=""
         onClick={() => onAction(item.action)}
-        className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-6 py-4 text-left transition-colors duration-150 hover:bg-paper-subtle focus-visible:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 @2xl:grid-cols-[auto_minmax(0,1fr)_11rem_6.5rem]"
+        className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-6 py-4 text-left transition-colors duration-150 hover:bg-paper-subtle focus-visible:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 @sm:grid-cols-[auto_minmax(0,1fr)_auto] @2xl:grid-cols-[auto_minmax(0,1fr)_11rem_6.5rem]"
       >
         <span
           aria-hidden="true"
-          className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+          className={`hidden h-9 w-9 items-center justify-center rounded-lg @sm:row-span-2 @sm:flex @2xl:row-span-1 ${
             item.kind === "po" ? "bg-paper-muted text-ink-700" : "bg-accent-50 text-accent-700"
           }`}
         >
@@ -330,10 +331,10 @@ function NextUpRow({ item, onAction }: { item: NextUpItem; onAction: (action: Ne
           </span>
           <span className="block truncate text-small text-ink-500">{item.meta}</span>
         </span>
-        <span className="col-start-2 row-start-2 min-w-0 @2xl:col-start-auto @2xl:row-start-auto">
+        <span className="col-start-1 row-start-2 min-w-0 @sm:col-start-2 @2xl:col-start-auto @2xl:row-start-auto">
           <Chip tone={item.chip.tone}>{item.chip.text}</Chip>
         </span>
-        <span className="col-start-3 row-span-2 row-start-1 inline-flex items-center justify-end gap-1 whitespace-nowrap text-small font-medium text-accent-700 group-hover:text-accent-800 @2xl:col-start-auto @2xl:row-span-1 @2xl:row-start-auto">
+        <span className="col-start-2 row-span-2 row-start-1 inline-flex @sm:col-start-3 items-center justify-end gap-1 whitespace-nowrap text-small font-medium text-accent-700 group-hover:text-accent-800 @2xl:col-start-auto @2xl:row-span-1 @2xl:row-start-auto">
           <span className="hidden @2xl:inline">{item.verb}</span>
           <ChevronIcon />
         </span>
@@ -510,7 +511,7 @@ function AdminMonthCard({
             currency={currency}
             monthShort={range.label.slice(0, 3)}
           />
-          <dl className="grid grid-cols-2 gap-4 border-t border-rule pt-4">
+          <dl className="grid grid-cols-2 items-end gap-4 border-t border-rule pt-4">
             <Figure
               label="Projected month end"
               tone={section.data.remainder ? "accent" : "ink"}
@@ -535,7 +536,7 @@ function DailyBars({ values, daysInMonth, label }: { values: number[]; daysInMon
         return (
           <span
             key={index}
-            className={`flex-1 rounded-sm ${future ? "bg-paper-muted" : value === 0 ? "bg-rule" : "bg-accent-500"}`}
+            className={`flex-1 rounded-sm ${future ? "bg-paper-muted" : value === 0 ? "bg-rule" : "bg-accent-300"}`}
             style={{ height: future || value === 0 ? "3px" : `${Math.max(14, (value / max) * 100)}%` }}
           />
         );
@@ -587,7 +588,7 @@ function StaffMonthCard({
                 daysInMonth={range.daysInMonth}
                 label={`Quotations issued per day in ${range.label}`}
               />
-              <dl className="grid grid-cols-2 gap-4 border-t border-rule pt-4">
+              <dl className="grid grid-cols-2 items-end gap-4 border-t border-rule pt-4">
                 <Figure label="POs received" value={summary.data.purchaseOrdersReceived} />
                 <Figure
                   label="Waiting for a PO"
@@ -638,11 +639,12 @@ function RecentQuotations({
               <button
                 type="button"
                 aria-label={`Open quotation ${row.quoteNumber}, ${row.customerName}`}
+                data-row-open=""
                 onClick={() => onOpen(row.id, row.revision)}
                 className="flex w-full min-w-0 items-center gap-4 px-6 py-3.5 text-left transition-colors duration-150 hover:bg-paper-subtle focus-visible:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-medium text-ink-900">{row.customerName}</span>
+                  <span className="line-clamp-2 text-body font-medium text-ink-900">{row.customerName}</span>
                   <span className="block truncate text-small text-ink-500">
                     <span className="tnum">{row.quoteNumber}</span>
                     {row.revision > 0 ? ` · Rev ${String(row.revision).padStart(2, "0")}` : ""} · {shortDate(row.createdAt)}
@@ -711,7 +713,7 @@ function WorkspaceDock({
       ? [
           { key: "reports", title: "Reports", meta: "PO performance", ariaLabel: "Open Reports", icon: <ReportsIcon />, onClick: nav.onOpenReports },
           ...(nav.onOpenAdmin
-            ? [{ key: "admin", title: "Admin", meta: "Clients, team, company", ariaLabel: "Open Admin Dashboard", icon: <AdminIcon />, onClick: nav.onOpenAdmin }]
+            ? [{ key: "admin", title: "Admin", meta: "Team and settings", ariaLabel: "Open Admin Dashboard", icon: <AdminIcon />, onClick: nav.onOpenAdmin }]
             : []),
         ]
       : []),

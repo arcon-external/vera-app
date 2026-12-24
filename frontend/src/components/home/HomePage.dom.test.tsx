@@ -98,7 +98,9 @@ function primeBindings() {
   });
 }
 
-function navigation(): HomeNavigation & Record<string, ReturnType<typeof vi.fn>> {
+type NavSpy = ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
+
+function navigation(): Record<keyof Required<HomeNavigation>, NavSpy> {
   return {
     onAction: vi.fn(),
     onNewQuotation: vi.fn(),

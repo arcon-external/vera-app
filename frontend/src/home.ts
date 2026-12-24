@@ -267,7 +267,8 @@ function poItem(po: HomePODraft): NextUpItem {
   const title = po.poNumber.trim() !== "" ? po.poNumber : "No PO number yet";
   const blocked = blockers.length > 0;
   const verb = blocked ? "Fix" : "Final Save";
-  const meta = ["PO draft", po.customerName, po.quoteNumber].filter((part) => part.trim() !== "").join(" · ");
+  // The quote number leads the customer so truncation eats a name, not the number.
+  const meta = ["PO draft", po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · ");
   return {
     key: `po-${po.id}`,
     rank: blocked ? 0 : 2,
