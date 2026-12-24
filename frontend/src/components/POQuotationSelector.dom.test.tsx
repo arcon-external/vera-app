@@ -284,6 +284,14 @@ function dialog(): HTMLElement {
   return element;
 }
 
+function searchInput(): HTMLInputElement {
+  const element = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search quotations"]'
+  );
+  if (element === null) throw new Error("no search field");
+  return element;
+}
+
 function button(label: string): HTMLButtonElement {
   const element = Array.from(document.querySelectorAll("button")).find(
     (candidate) =>
@@ -438,16 +446,39 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     );
   });
 
-  it("moves focus into the dialog when it opens", async () => {
+  it("moves focus to the search field when it opens (#733)", async () => {
     await renderHarness();
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("clears a typed search on the first Esc and closes on the second (#733)", async () => {
+    await renderHarness();
+    const input = searchInput();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )?.set;
+      setter?.call(input, "pump");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(input.value).toBe("pump");
+
+    await press("Escape");
+    expect(input.value).toBe("");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    await press("Escape");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("restores focus to the opener when the dialog closes", async () => {
     await renderHarness({ initialOpen: false });
     const opener = button("Open selector");
     await click(opener);
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
 
     await click(button("Cancel"));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -487,10 +518,10 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
 
   it("wraps Tab and Shift+Tab inside the dialog", async () => {
     await renderHarness({ loadPage: async () => page([QUOTATION, OTHER], 1, 2) });
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
 
-    // Forward from the container lands on the first stop (header Cancel).
-    await press("Tab");
+    // Back from the search field lands on the first stop (header Cancel).
+    await press("Tab", true);
     expect(document.activeElement).toBe(button("Cancel"));
 
     // Shift+Tab from the first stop wraps to the last (Next page).

@@ -26,7 +26,9 @@ import type {
   POSourceValidation,
 } from "../poSelector";
 import type { CurrencyInfo } from "../format";
-import { Button, fieldClass } from "./ui";
+import { Button } from "./ui";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
 
 // Issue #467, revised for rc3 C2: the shared two-step source selector. Step 1
 // chooses an issued quotation and step 2 its exact issued revision; the step 2
@@ -90,6 +92,8 @@ export interface POQuotationSelectorViewProps {
   onOpenDraft?: (activePO: POSourceActivePO) => void;
   /** The dialog element: the programmatic focus target on open. */
   dialogRef?: RefObject<HTMLDivElement | null>;
+  /** The step 1 search input, focused by the container when step 1 shows. */
+  searchRef?: RefObject<HTMLInputElement | null>;
   /** Escape and Tab containment, owned by the container. */
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   /** Issue #595: the tutorial selector's single practice quotation. */
@@ -188,38 +192,40 @@ function StepOne({
   onOpenDraft,
   mode = "entry",
   tutorial = false,
+  searchRef,
 }: Pick<
   POQuotationSelectorViewProps,
   "state" | "dispatch" | "onOpenDraft" | "mode" | "tutorial"
->) {
+> & { searchRef?: RefObject<HTMLInputElement | null> }) {
   const rows = visibleRows(state.rows, state.hideUsed);
   const isEntry = mode === "entry";
   return (
     <div className="grid gap-4">
-      <label className="grid gap-1.5">
-        <span className="text-small font-medium text-ink-700">Search quotations</span>
-        <input
-          type="search"
-          aria-label="Search quotations"
-          className={fieldClass}
+      {/* Pinned above the scrolling list: the field and the used-filter share
+          one row, and the row stays put while the quotations scroll. */}
+      <div className="sticky top-0 z-10 -mx-6 -mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule bg-white px-6 pb-3 pt-5">
+        <SearchField
+          size="picker"
+          label="Search quotations"
+          placeholder="Number, subject, customer, item"
           value={state.search}
-          placeholder="Number, subject, customer, or item"
-          onChange={(event) =>
-            dispatch({ type: "searchChanged", search: event.target.value })
-          }
+          onChange={(search) => dispatch({ type: "searchChanged", search })}
+          busy={state.rowsLoading && state.search.trim() !== ""}
+          inputRef={searchRef}
+          className="min-w-0 flex-1 basis-56 sm:max-w-[24rem]"
         />
-      </label>
-      <label className="inline-flex w-fit cursor-pointer items-center gap-2 text-small text-ink-700">
-        <input
-          type="checkbox"
-          className="h-4 w-4 cursor-pointer rounded border-rule accent-accent-700"
-          checked={state.hideUsed}
-          onChange={(event) =>
-            dispatch({ type: "hideUsedChanged", hideUsed: event.target.checked })
-          }
-        />
-        Hide quotations already used
-      </label>
+        <label className="inline-flex cursor-pointer items-center gap-2 text-small text-ink-700">
+          <input
+            type="checkbox"
+            className="h-4 w-4 cursor-pointer rounded border-rule accent-accent-700"
+            checked={state.hideUsed}
+            onChange={(event) =>
+              dispatch({ type: "hideUsedChanged", hideUsed: event.target.checked })
+            }
+          />
+          Hide quotations already used
+        </label>
+      </div>
 
       {state.rowsError !== null ? (
         <p role="alert" className="text-small text-danger-600">
@@ -229,12 +235,17 @@ function StepOne({
 
       {state.rowsLoading && rows.length === 0 ? (
         <p className="py-8 text-center text-small text-ink-500">Loading quotations…</p>
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && state.search.trim() === "" ? (
         <p className="py-8 text-center text-small text-ink-500">
-          {state.search.trim() === ""
-            ? "No issued quotations yet."
-            : "No issued quotation matches that search."}
+          No issued quotations yet.
         </p>
+      ) : rows.length === 0 ? (
+        <SearchEmptyState
+          density="compact"
+          noun="issued quotations"
+          query={state.search}
+          onClearSearch={() => dispatch({ type: "searchChanged", search: "" })}
+        />
       ) : (
         <ul className="flex flex-col gap-2">
           {rows.map((row) => {
@@ -498,6 +509,7 @@ export function POQuotationSelectorView({
   mode = "entry",
   onOpenDraft,
   dialogRef,
+  searchRef,
   onKeyDown,
   tutorial = false,
   revisionAvailability,
@@ -565,6 +577,7 @@ export function POQuotationSelectorView({
               onOpenDraft={repairing ? undefined : onOpenDraft}
               mode={mode}
               tutorial={tutorial}
+              searchRef={searchRef}
             />
           ) : (
             <>
@@ -704,6 +717,7 @@ export function POQuotationSelector({
   const [busy, setBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   // The search term behind the last request. Only a changed term is paused;
   // page and filter changes keep this value and query immediately.
   const lastSearch = useRef(state.search);
@@ -753,6 +767,13 @@ export function POQuotationSelector({
       if (opener !== null && document.contains(opener)) opener.focus();
     };
   }, [open]);
+
+  // The search field takes focus when step 1 shows. It is focused here, after
+  // the effect above has recorded the opener, rather than through autoFocus,
+  // which would run first and make the field the "opener".
+  useEffect(() => {
+    if (open && state.step === 1) searchRef.current?.focus();
+  }, [open, state.step]);
 
   // Focus has to survive every commit, not just the open transition. Choosing
   // a Quotation removes the row that held focus, and continuing removes the
@@ -984,6 +1005,7 @@ export function POQuotationSelector({
       mode={mode}
       onOpenDraft={onOpenDraft}
       dialogRef={dialogRef}
+      searchRef={searchRef}
       onKeyDown={handleDialogKeyDown}
       tutorial={tutorial}
       revisionAvailability={revisionAvailability}
