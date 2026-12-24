@@ -146,3 +146,6 @@ export function usePagedList<T>(options: UsePagedListOptions<T>) {
     error,
   };
 }
+
+/** What a list screen renders from; the snapshot harness builds one by hand. */
+export type PagedListState<T> = ReturnType<typeof usePagedList<T>>;

@@ -13,7 +13,7 @@ import {
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { useToast } from "../toast";
 import { Badge, Button, Card } from "./ui";
-import { usePagedList } from "../usePagedList";
+import { usePagedList, type PagedListState } from "../usePagedList";
 import { DeletionDialog } from "./DeletionDialog";
 import { ListSearchField } from "./ListSearchField";
 import { Pager } from "./Pager";
@@ -85,13 +85,6 @@ export function ArchivePage({
       };
     },
   });
-  const { rows, loading, loaded, error } = list;
-  const searching = list.committed !== "";
-  // #480: the delete action opens the shared permanent-deletion dialog, which
-  // asks for the scope, the typed number and (for a chain) the ten-letter
-  // challenge. The old two-click inline delete is gone: it could remove a
-  // quotation without a reason, a typed confirmation or a surviving-PO plan.
-  const [deletionTarget, setDeletionTarget] = useState<{ id: number; label: string } | null>(null);
   // The catalogue, fetched like App.tsx fetches it: row codes resolve to
   // entries here, so each row renders in its revision currency. Null until
   // loaded (or when the binding fails) -- rows then fall back to the live
@@ -111,6 +104,61 @@ export function ArchivePage({
       active = false;
     };
   }, []);
+  return (
+    <ArchiveView
+      {...{ onNewQuotation, onOpenQuotation, currency, isAdmin, onDeleted }}
+      list={list}
+      catalogue={catalogue}
+    />
+  );
+}
+
+interface ArchiveViewProps extends Omit<ArchivePageProps, "userId"> {
+  list: PagedListState<ArchivedQuotationSummary>;
+  catalogue: CurrencyInfo[] | null;
+}
+
+/** The rendered archive, a pure function of its list state. */
+export function ArchiveView({
+  onNewQuotation,
+  onOpenQuotation,
+  currency = IDR_ENTRY,
+  isAdmin = false,
+  onDeleted,
+  list,
+  catalogue,
+}: ArchiveViewProps) {
+  const { pushToast } = useToast();
+  const { rows, loading, loaded, error } = list;
+  const searching = list.committed !== "";
+  // #480: the delete action opens the shared permanent-deletion dialog, which
+  // asks for the scope, the typed number and (for a chain) the ten-letter
+  // challenge. The old two-click inline delete is gone: it could remove a
+  // quotation without a reason, a typed confirmation or a surviving-PO plan.
+  const [deletionTarget, setDeletionTarget] = useState<{ id: number; label: string } | null>(null);
+  const deleteButton = (row: ArchivedQuotationSummary) =>
+    isAdmin ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Delete quotation ${row.QuoteNumber}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          setDeletionTarget({
+            id: row.ID,
+            label: `quotation ${row.QuoteNumber}`,
+          });
+        }}
+        className="hover:!bg-danger-50 hover:!text-danger-600"
+      >
+        Delete
+      </Button>
+    ) : null;
+  const rowMoney = (row: ArchivedQuotationSummary) =>
+    decorateMoney(
+      resolveCurrencyEntry(catalogue, row.Currency, currency),
+      row.DisplayGrand
+    );
   const listRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   // The highlight belongs to one page of rows; a new page starts unhighlighted.
@@ -185,7 +233,7 @@ export function ArchivePage({
           <div className="border-b border-rule p-4">
             <ListSearchField
               label="Search quotations"
-              placeholder="Number, customer or subject"
+              placeholder="Number, customer, subject"
               value={list.searchText}
               onChange={list.setSearchText}
               onSubmit={list.commitNow}
@@ -246,7 +294,7 @@ export function ArchivePage({
             ref={listRef}
             onKeyDown={listKeyDown}
             aria-busy={loading || undefined}
-            className={`overflow-x-auto scroll-thin transition-opacity duration-150 ${
+            className={`hidden overflow-x-auto scroll-thin transition-opacity duration-150 lg:block ${
               loading ? "opacity-60" : ""
             }`}
           >
@@ -307,26 +355,10 @@ export function ArchivePage({
                       {row.Closed ? <Badge tone="danger">Closed</Badge> : null}
                     </td>
                     <td className="px-4 py-3 text-right align-middle text-body font-medium tnum text-ink-950">
-                      {decorateMoney(resolveCurrencyEntry(catalogue, row.Currency, currency), row.DisplayGrand)}
+                      {rowMoney(row)}
                     </td>
                     <td className="px-5 py-3 text-right align-middle">
-                      {isAdmin ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Delete quotation ${row.QuoteNumber}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDeletionTarget({
-                              id: row.ID,
-                              label: `quotation ${row.QuoteNumber}`,
-                            });
-                          }}
-                          className="hover:!bg-danger-50 hover:!text-danger-600"
-                        >
-                          Delete
-                        </Button>
-                      ) : null}
+                      {deleteButton(row)}
                     </td>
                   </tr>
                 ))}
@@ -334,6 +366,67 @@ export function ArchivePage({
             </table>
           </div>
         )}
+        {rows.length > 0 && !error ? (
+          <ul
+            aria-label="Quotations"
+            aria-busy={loading || undefined}
+            className={`flex flex-col gap-3 p-4 transition-opacity duration-150 lg:hidden ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
+            {rows.map((row) => (
+              <li key={row.ID}>
+                <article
+                  aria-label={`Quotation ${row.QuoteNumber}`}
+                  onClick={() => onOpenQuotation(row.ID, row.RevisionNumber)}
+                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="tnum text-body font-medium text-ink-900">
+                        {row.QuoteNumber}
+                      </span>
+                      <Badge tone="neutral">
+                        <span className="tnum">
+                          {String(row.RevisionNumber).padStart(2, "0")}
+                        </span>
+                      </Badge>
+                      {row.Closed ? <Badge tone="danger">Closed</Badge> : null}
+                    </div>
+                    <span className="tnum whitespace-nowrap text-body font-medium text-ink-950">
+                      {rowMoney(row)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-body text-ink-700">
+                    {row.CustomerName}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-small text-ink-500">
+                    {row.Subject}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="tnum shrink-0 whitespace-nowrap text-caption text-ink-400">
+                      {row.CreatedAt.slice(0, 10)}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {deleteButton(row)}
+                      <Button
+                        size="sm"
+                        aria-label={`Open quotation ${row.QuoteNumber}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenQuotation(row.ID, row.RevisionNumber);
+                        }}
+                        className="max-lg:min-h-11"
+                      >
+                        Open
+                      </Button>
+                    </span>
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </Card>
 
       {list.total > 0 || rows.length > 0 ? (

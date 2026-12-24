@@ -8,7 +8,7 @@ import {
   writeListPageSize,
 } from "../listPageSize";
 import { useToast } from "../toast";
-import { usePagedList } from "../usePagedList";
+import { usePagedList, type PagedListState } from "../usePagedList";
 import { ListSearchField } from "./ListSearchField";
 import { Pager } from "./Pager";
 import { Button, Card } from "./ui";
@@ -27,9 +27,6 @@ export function DraftsPage({
   onNewQuotation,
   userId = null,
 }: DraftsPageProps) {
-  const [confirmingId, setConfirmingId] = useState<number | null>(null);
-  const [openingId, setOpeningId] = useState<number | null>(null);
-  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { pushToast } = useToast();
   const list = usePagedList<DraftSummaryDTO>({
     initialPageSize: readListPageSize(
@@ -55,6 +52,25 @@ export function DraftsPage({
       };
     },
   });
+  return (
+    <DraftsView
+      list={list}
+      onOpenDraft={onOpenDraft}
+      onNewQuotation={onNewQuotation}
+    />
+  );
+}
+
+interface DraftsViewProps extends Omit<DraftsPageProps, "userId"> {
+  list: PagedListState<DraftSummaryDTO>;
+}
+
+/** The rendered drafts list, a pure function of its list state. */
+export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProps) {
+  const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [openingId, setOpeningId] = useState<number | null>(null);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { pushToast } = useToast();
   const { rows, loading, loaded, error } = list;
   const searching = list.committed !== "";
 
@@ -91,6 +107,47 @@ export function DraftsPage({
     setOpeningId(null);
   };
 
+  const rowActions = (row: DraftSummaryDTO) =>
+    confirmingId === row.ID ? (
+      <span className="inline-flex items-center gap-1.5">
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={(event) => {
+            event.stopPropagation();
+            void handleDelete(row.ID);
+          }}
+        >
+          Confirm
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={(event) => {
+            event.stopPropagation();
+            setConfirmingId(null);
+          }}
+        >
+          Cancel
+        </Button>
+      </span>
+    ) : openingId === row.ID ? (
+      <span className="text-caption text-ink-400">Opening…</span>
+    ) : (
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Delete draft ${row.DisplayName}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          requestDelete(row.ID);
+        }}
+        className="hover:!bg-danger-50 hover:!text-danger-600"
+      >
+        Delete
+      </Button>
+    );
+
   return (
     <section
       aria-labelledby="drafts-heading"
@@ -123,7 +180,7 @@ export function DraftsPage({
           <div className="border-b border-rule p-4">
             <ListSearchField
               label="Search drafts"
-              placeholder="Name, customer or subject"
+              placeholder="Name, customer, subject"
               value={list.searchText}
               onChange={list.setSearchText}
               onSubmit={list.commitNow}
@@ -178,7 +235,7 @@ export function DraftsPage({
         ) : (
           <div
             aria-busy={loading || undefined}
-            className={`overflow-x-auto scroll-thin transition-opacity duration-150 ${
+            className={`hidden overflow-x-auto scroll-thin transition-opacity duration-150 lg:block ${
               loading ? "opacity-60" : ""
             }`}
           >
@@ -187,7 +244,7 @@ export function DraftsPage({
                 <tr className="border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
                   <th className="px-5 py-3 font-medium">Draft</th>
                   <th className="px-4 py-3 font-medium">Customer</th>
-                  <th className="px-4 py-3 text-center font-medium">Lines</th>
+                  <th className="px-4 py-3 text-right font-medium">Lines</th>
                   <th className="px-4 py-3 font-medium">Saved</th>
                   <th className="px-5 py-3" />
                 </tr>
@@ -223,52 +280,14 @@ export function DraftsPage({
                     <td className="px-4 py-3 align-middle text-body text-ink-700">
                       {row.CustomerName || <span className="text-ink-400">-</span>}
                     </td>
-                    <td className="px-4 py-3 text-center align-middle text-body tnum text-ink-600">
+                    <td className="px-4 py-3 text-right align-middle text-body tnum text-ink-600">
                       {row.ItemCount}
                     </td>
-                    <td className="px-4 py-3 align-middle text-caption text-ink-500">
+                    <td className="px-4 py-3 align-middle text-body text-ink-500">
                       {relativeSavedAt(row.UpdatedAt)}
                     </td>
                     <td className="px-5 py-3 text-right align-middle">
-                      {confirmingId === row.ID ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleDelete(row.ID);
-                            }}
-                          >
-                            Confirm
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setConfirmingId(null);
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </span>
-                      ) : openingId === row.ID ? (
-                        <span className="text-caption text-ink-400">Opening…</span>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Delete draft ${row.DisplayName}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            requestDelete(row.ID);
-                          }}
-                          className="hover:!bg-danger-50 hover:!text-danger-600"
-                        >
-                          Delete
-                        </Button>
-                      )}
+                      {rowActions(row)}
                     </td>
                   </tr>
                 ))}
@@ -276,6 +295,47 @@ export function DraftsPage({
             </table>
           </div>
         )}
+        {rows.length > 0 && !error ? (
+          <ul
+            aria-label="Drafts"
+            aria-busy={loading || undefined}
+            className={`flex flex-col gap-3 p-4 transition-opacity duration-150 lg:hidden ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
+            {rows.map((row) => (
+              <li key={row.ID}>
+                <article
+                  aria-label={`Draft ${row.DisplayName}`}
+                  onClick={() => void handleOpen(row.ID)}
+                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                >
+                  <p className="line-clamp-2 text-body font-medium text-ink-900">
+                    {row.DisplayName}
+                  </p>
+                  {row.Subject && row.Label ? (
+                    <p className="mt-0.5 line-clamp-1 text-small text-ink-500">
+                      {row.Subject}
+                    </p>
+                  ) : null}
+                  <p className="mt-1.5 text-body text-ink-700">
+                    {row.CustomerName || <span className="text-ink-400">-</span>}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="text-caption text-ink-500">
+                      <span className="tnum">{row.ItemCount}</span>{" "}
+                      {row.ItemCount === 1 ? "line" : "lines"} ·{" "}
+                      {relativeSavedAt(row.UpdatedAt)}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {rowActions(row)}
+                    </span>
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </Card>
 
       {list.total > 0 || rows.length > 0 ? (

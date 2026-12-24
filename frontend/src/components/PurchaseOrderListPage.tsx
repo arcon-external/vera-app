@@ -124,7 +124,7 @@ const CATEGORY_OPTIONS = [
 
 function SourceMissingBadge() {
   return (
-    <span className="inline-flex items-center rounded-md border border-danger-200 bg-danger-50 px-2 py-0.5 text-micro font-medium uppercase text-danger-700">
+    <span className="inline-flex items-center whitespace-nowrap rounded-md border border-danger-200 bg-danger-50 px-2 py-0.5 text-micro font-medium uppercase text-danger-700">
       Source missing
     </span>
   );
@@ -376,7 +376,7 @@ export function PurchaseOrderListView({
               aria-label="Search purchase orders"
               className={fieldClass}
               value={state.filters.search}
-              placeholder="PO number, quotation number, or customer"
+              placeholder="PO, quote, customer"
               onChange={(event) =>
                 dispatch({
                   type: "filtersChanged",
@@ -662,10 +662,10 @@ export function PurchaseOrderListView({
               <table className="w-full table-fixed text-left text-body">
                 <caption className="sr-only">Purchase orders</caption>
                 <colgroup>
-                  <col className="w-[18%]" />
-                  <col className="w-[19%]" />
+                  <col className="w-[19%] xl:w-[16%]" />
+                  <col className="w-[18%] xl:w-[16%]" />
                   <col />
-                  <col className="w-[14%]" />
+                  <col className="w-[18%] max-xl:hidden" />
                   <col className="w-28" />
                   <col className="w-24" />
                   <col className="w-24" />
@@ -676,7 +676,7 @@ export function PurchaseOrderListView({
                     <th className="px-5 py-3 font-medium">Customer PO</th>
                     <th className="px-4 py-3 font-medium">Quotation</th>
                     <th className="px-4 py-3 font-medium">Customer</th>
-                    <th className="px-4 py-3 font-medium">Category</th>
+                    <th className="px-4 py-3 font-medium max-xl:hidden">Category</th>
                     <th className="px-4 py-3 text-right font-medium">
                       Received
                     </th>
@@ -730,8 +730,13 @@ export function PurchaseOrderListView({
                           >
                             {customerCellLabel(row)}
                           </span>
+                          <span className="block truncate text-caption text-ink-400 xl:hidden">
+                            {purchaseOrderBusinessCategoryLabel(
+                              row.BusinessCategory
+                            )}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-4 py-3 align-middle max-xl:hidden">
                           <span
                             title={purchaseOrderBusinessCategoryLabel(
                               row.BusinessCategory
