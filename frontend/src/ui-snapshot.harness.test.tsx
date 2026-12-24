@@ -222,6 +222,30 @@ interface SnapshotCase {
 // a Card with `p-5` and a 1px border on each side. This is the width the
 // chart's surface measures in the browser at a given viewport.
 const CHART_SNAPSHOT_VIEWPORTS = [360, 1280, 1600] as const;
+
+// #732: the Pipeline / Realized Variance pair with the reviewer's own figures,
+// so a net loss, a price loss and a closed loss all print with a true minus.
+function reportWithLossCards() {
+  const report = purchaseOrderReportFixture();
+  report.pipeline = {
+    ...report.pipeline,
+    unsoldAmountMinor: 634_246_800,
+    unsoldMarginMinor: 71_746_800,
+    fulfillmentBps: 7_491,
+  };
+  report.variance = {
+    ...report.variance!,
+    quantityExtraIncomeAmountMinor: 2_127_500,
+    quantityExtraIncomeMarginMinor: 277_500,
+    priceExtraIncomeMinor: 22_659_375,
+    priceLossMinor: 10_915_000,
+    closedLossAmountMinor: 62_100_000,
+    netRealizedVarianceAmountMinor: -48_228_125,
+    netRealizedVarianceMarginMinor: 3_921_875,
+  };
+  return report;
+}
+
 function chartSurfaceWidth(viewport: number): number {
   const shellPadding = viewport >= 1024 ? 64 : 40;
   return Math.min(viewport, 1560) - shellPadding - 2 * 20 - 2;
@@ -3032,7 +3056,7 @@ const CASES: SnapshotCase[] = [
           category: "all",
           currency: "IDR",
         }}
-        report={purchaseOrderReportFixture()}
+        report={reportWithLossCards()}
         loading={false}
         stale={false}
         error=""
