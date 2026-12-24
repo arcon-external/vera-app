@@ -3058,7 +3058,7 @@ const ItemRow = memo(function ItemRow({
                     aria-label={`Paste sub-item rows for line ${number}`}
                     placeholder="Or paste rows from Excel: description, qty, UoM, unit cost, margin %"
                     onPaste={(event) => onPasteSubRows(item.key, event)}
-                    className="block h-7 min-w-0 flex-1 basis-56 resize-none overflow-hidden whitespace-nowrap rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1 text-caption leading-[18px] text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400"
+                    className="block h-11 min-w-0 flex-1 basis-56 resize-none overflow-hidden whitespace-normal rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1 text-caption leading-[18px] @3xl:h-7 @3xl:whitespace-nowrap text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400"
                   />
                 )}
               </div>
