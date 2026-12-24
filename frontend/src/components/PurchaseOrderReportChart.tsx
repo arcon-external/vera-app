@@ -1578,7 +1578,9 @@ export function PurchaseOrderReportChart({
                   fontWeight={600}
                   fill={SERIES.title}
                 >
-                  {resolvedMarginScopeLabel}
+                  {resolvedMarginScopeLabel === "Overall PO margin % (per period)"
+                    ? "Margin % (per period)"
+                    : resolvedMarginScopeLabel}
                 </text>
               </g>
 

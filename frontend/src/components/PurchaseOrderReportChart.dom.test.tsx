@@ -769,7 +769,7 @@ describe("margin vocabulary in the chart (rc3 A2)", () => {
     expect(legend).toContain("Margin %");
     expect(
       svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
-    ).toBe("Overall PO margin % (per period)");
+    ).toBe("Margin % (per period)");
     expect(figure().textContent).not.toContain("right axis");
     expect(legend).not.toContain("PO margin % —");
     const latest = svg().querySelector("[data-chart-latest-margin]")?.textContent ?? "";
@@ -1252,7 +1252,7 @@ describe("dedicated margin panel (issue #724)", () => {
     ).toContain("Money");
     expect(
       svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
-    ).toContain("Overall PO margin %");
+    ).toContain("Margin % (per period)");
 
     const xAxisLabel = svg().querySelector('[data-chart-axis="x"] text');
     expect(Number(xAxisLabel?.getAttribute("y"))).toBeGreaterThan(
