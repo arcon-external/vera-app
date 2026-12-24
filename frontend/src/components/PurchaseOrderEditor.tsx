@@ -139,6 +139,7 @@ import {
   removeGroup,
   splitPlainLine,
 } from "../purchaseOrderLines";
+import { Dialog } from "./Dialog";
 import { Select } from "./Select";
 import {
   SERVICE_CATEGORY_OPTIONS,
@@ -509,13 +510,6 @@ export interface POEditorShellActions {
  * prop); keeping that explicit rather than reaching outside this component
  * makes the ownership of the page visible where the page is composed.
  */
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function focusableWithin(dialog: HTMLElement): HTMLElement[] {
-  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-}
-
 export function PurchaseOrderDiscardPrompt({
   onKeepEditing,
   onDiscard,
@@ -536,109 +530,33 @@ export function PurchaseOrderDiscardPrompt({
    */
   description?: string;
 }) {
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  // The effect owns the mounting decision; callbacks stay in refs so a parent
-  // re-render cannot re-run it and steal focus a second time.
-  const keepEditing = useRef(onKeepEditing);
-  const discard = useRef(onDiscard);
-  keepEditing.current = onKeepEditing;
-  discard.current = onDiscard;
-  const restoreTo = useRef<HTMLElement | null>(returnFocus ?? null);
-  useEffect(() => {
-    // A second navigation while the dialog stands (a tab click replacing the
-    // Cancel action) moves the restoration target to the newer control.
-    if (returnFocus !== null && returnFocus !== undefined) {
-      restoreTo.current = returnFocus;
-    }
-  }, [returnFocus]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (
-      restoreTo.current === null &&
-      typeof document !== "undefined" &&
-      document.activeElement instanceof HTMLElement
-    ) {
-      restoreTo.current = document.activeElement;
-    }
-    const initial = dialog === null ? null : focusableWithin(dialog)[0] ?? dialog;
-    initial?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // The dialog owns Escape; App's global shortcut listener must not
-        // treat the same key as a page action.
-        event.preventDefault();
-        event.stopPropagation();
-        keepEditing.current();
-        return;
-      }
-      if (event.key !== "Tab" || dialog === null) return;
-      const focusable = focusableWithin(dialog);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      const inside = dialog.contains(active);
-      if (event.shiftKey && (active === first || !inside)) {
-        event.preventDefault();
-        last.focus();
-        return;
-      }
-      if (!event.shiftKey && (active === last || !inside)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      const target = restoreTo.current;
-      if (target !== null && target.isConnected) {
-        target.focus();
-      }
-    };
-  }, []);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-5"
-      role="presentation"
-    >
-      <div className="w-full max-w-md">
-        <Card className="border-danger-200 p-4">
-          <div
-            ref={dialogRef}
-            role="alertdialog"
-            aria-modal="true"
-            aria-label="Discard unsaved changes?"
-            tabIndex={-1}
+    <Dialog
+      size="md"
+      title="Discard unsaved changes?"
+      ariaLabel="Discard unsaved changes?"
+      description={description}
+      returnFocus={returnFocus}
+      onCancel={onKeepEditing}
+      actions={
+        <>
+          <Button
+            aria-label="Keep editing"
+            data-autofocus
+            onClick={onKeepEditing}
           >
-            <p className="text-lead font-medium text-ink-900">
-              Discard unsaved changes?
-            </p>
-            <p className="mt-1 text-small text-ink-500">{description}</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button aria-label="Keep editing" onClick={onKeepEditing}>
-                Keep editing
-              </Button>
-              <Button
-                variant="danger"
-                aria-label="Discard changes"
-                onClick={onDiscard}
-              >
-                Discard changes
-              </Button>
-            </div>
-          </div>
-        </Card>
-      </div>
-    </div>
+            Keep editing
+          </Button>
+          <Button
+            variant="dangerSolid"
+            aria-label="Discard changes"
+            onClick={onDiscard}
+          >
+            Discard changes
+          </Button>
+        </>
+      }
+    />
   );
 }
 
