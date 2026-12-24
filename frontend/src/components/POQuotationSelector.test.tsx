@@ -304,6 +304,59 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     expect(draft).toContain("1 in draft");
   });
 
+  it("keeps the draft action and refusal message inside the row card as a footer", () => {
+    const html = render(stepOneState());
+    const draftCard = html
+      .split("<li")
+      .slice(1)
+      .find((chunk) =>
+        chunk.includes('aria-label="Quotation 1502260003, PT. Datalec Global Solution"')
+      );
+    expect(draftCard).toBeTruthy();
+    // The bordered card is the list item itself, so its footer — action or
+    // refusal — is inside the same self-contained unit, never between cards.
+    const cardTag = "<li" + draftCard!.slice(0, draftCard!.indexOf(">") + 1);
+    expect(cardTag).toContain("rounded-lg border");
+    const rowTag = buttonTagFor(
+      html,
+      "Quotation 1502260003, PT. Datalec Global Solution"
+    );
+    expect(rowTag).not.toContain("rounded-lg border");
+    expect(draftCard).toContain(
+      'aria-label="Open draft for Quotation 1502260003"'
+    );
+    expect(draftCard).toContain("border-t border-rule");
+
+    const blockedWithDraft = ALL_BOUGHT;
+    const withBoth = render(
+      stepOneState({
+        hideUsed: false,
+        rows: [
+          {
+            ...blockedWithDraft,
+            id: 16,
+            quoteNumber: "1502260005",
+            activePO: { id: 23, state: "draft" },
+            draftPoCount: 1,
+          },
+        ],
+      })
+    );
+    const bothCard = withBoth
+      .split("<li")
+      .slice(1)
+      .find((chunk) => chunk.includes('aria-label="Quotation 1502260005'));
+    expect(bothCard).toBeTruthy();
+    expect(bothCard).toContain("Every quoted item is bought.");
+    expect(bothCard).toContain(
+      'aria-label="Open draft for Quotation 1502260005"'
+    );
+    expect(bothCard).toContain("justify-between");
+    expect(bothCard!.indexOf("Every quoted item is bought.")).toBeLessThan(
+      bothCard!.indexOf('aria-label="Open draft for Quotation 1502260005"')
+    );
+  });
+
   it("offers Open draft for a draft while the row stays selectable for another PO", () => {
     const html = render(stepOneState());
     const draftRow = buttonTagFor(html, "Quotation 1502260003, PT. Datalec Global Solution");
