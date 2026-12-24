@@ -17,6 +17,20 @@ export function stripLineBreaks(value: string): string {
   return value.replace(/[\r\n]/g, "");
 }
 
+/**
+ * Sizes a description textarea to its text. Back to the natural one row
+ * first, then grow only when the text needs more; an empty field stays one
+ * row even when its placeholder would wrap. Self-contained on purpose: the UI
+ * snapshot harness injects this exact function into its static pages, so the
+ * screenshots run the real measurement against real browser layout.
+ */
+export function fitDescriptionHeight(el: HTMLTextAreaElement): void {
+  el.style.height = "";
+  if (el.value === "" || el.scrollHeight <= el.clientHeight) return;
+  const border = el.offsetHeight - el.clientHeight;
+  el.style.height = `${el.scrollHeight + border}px`;
+}
+
 export type DescriptionFieldProps = Omit<
   TextareaHTMLAttributes<HTMLTextAreaElement>,
   "value" | "defaultValue" | "onChange" | "rows"
@@ -56,14 +70,7 @@ export function DescriptionField({
   );
 
   const fit = useCallback(() => {
-    const el = own.current;
-    if (!el) return;
-    // Back to the natural one row first; grow only when the text needs more.
-    // An empty field stays one row even if its placeholder would wrap.
-    el.style.height = "";
-    if (el.value === "" || el.scrollHeight <= el.clientHeight) return;
-    const border = el.offsetHeight - el.clientHeight;
-    el.style.height = `${el.scrollHeight + border}px`;
+    if (own.current) fitDescriptionHeight(own.current);
   }, []);
 
   useLayoutEffect(fit, [value, fit]);
@@ -110,7 +117,7 @@ export function DescriptionField({
     <textarea
       {...rest}
       ref={setRefs}
-      className={`block resize-none overflow-hidden ${className ?? ""}`.trim()}
+      className={`block resize-none overflow-hidden placeholder:truncate ${className ?? ""}`.trim()}
       rows={1}
       value={value}
       onChange={handleChange}

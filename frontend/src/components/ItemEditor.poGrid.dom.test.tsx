@@ -174,6 +174,24 @@ describe("PO descriptions wrap (#739)", () => {
     }
   });
 
+  it("gives the description the full card width when the row stacks", () => {
+    // Below 48rem a wrapped description beside the number and ⋯ would be a
+    // narrow column many lines tall; like the quotation rows it takes the
+    // full width under them. DOM (and Tab) order stays number, field, menu.
+    mount({ items: [editorItem(), splitItem()] });
+    for (const label of ["Description for line 1", "Description for sub-item 1 of line 2"]) {
+      const cell = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
+        ?.parentElement as HTMLElement;
+      expect(cell.className).toContain("order-last");
+      expect(cell.className).toContain("basis-full");
+      expect(cell.className).toContain("@3xl:order-none");
+      expect(cell.parentElement?.className).toContain("flex-wrap");
+      const kids = Array.from(cell.parentElement?.children ?? []);
+      expect(kids.indexOf(cell)).toBe(1);
+      expect(kids[2]?.className).toContain("ml-auto");
+    }
+  });
+
   it("cancels a line break typed into a sub-item description", () => {
     mount({ items: [editorItem(), splitItem()] });
     const el = document.querySelector<HTMLElement>(

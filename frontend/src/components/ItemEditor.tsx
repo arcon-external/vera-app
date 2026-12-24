@@ -1911,7 +1911,10 @@ const PoLineRow = memo(function PoLineRow({
         />
       ) : null}
 
-      <div className="flex items-start gap-2 @3xl:contents">
+      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
+          description takes the full card width under them (as the quotation
+          rows do). Visual order only; DOM and Tab order are unchanged. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell
           number={String(index + 1)}
           selection={
@@ -1925,7 +1928,7 @@ const PoLineRow = memo(function PoLineRow({
               : undefined
           }
         />
-        <div className="min-w-0 flex-1 @3xl:col-start-2 @3xl:row-start-1">
+        <div className="order-last min-w-0 basis-full @3xl:order-none @3xl:col-start-2 @3xl:row-start-1">
           <DescriptionField
             data-grid-cell=""
             data-grid-row={index}
@@ -1945,7 +1948,7 @@ const PoLineRow = memo(function PoLineRow({
             }${hasSubItems ? " font-medium" : ""}`}
           />
         </div>
-        <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
           <RowMenu label={`line ${index + 1}`} items={menuItems} />
         </div>
       </div>
@@ -2358,9 +2361,12 @@ function PoSubRow({
       className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 @3xl:gap-y-1.5 @3xl:border-l-0 @3xl:pl-0 ${PO_LINE_GRID}`}
       data-po-sub-row=""
     >
-      <div className="flex items-start gap-2 @3xl:contents">
+      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
+          description takes the full card width under them (as the quotation
+          rows do). Visual order only; DOM and Tab order are unchanged. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell number={`${index + 1}.${subIndex + 1}`} />
-        <div className={`min-w-0 flex-1 @3xl:col-start-2 @3xl:row-start-1 ${indent}`}>
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:col-start-2 @3xl:row-start-1 ${indent}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
             placeholder="Sub-item description"
@@ -2376,7 +2382,7 @@ function PoSubRow({
             }
           />
         </div>
-        <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
           <RowMenu label={label} items={menuItems} />
         </div>
       </div>
