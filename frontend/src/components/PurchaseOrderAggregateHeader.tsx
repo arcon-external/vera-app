@@ -16,10 +16,11 @@ import { fieldClass } from "./ui";
  * no economics of its own (Story 42) and no quantity that allocates anything:
  * the display quantity and unit are the customer-facing "1 Lot" label.
  *
- * #722: the main row sits on the shared PO_LINE_GRID so the collapse chevron,
- * the Σ marker, the title block, the customer-display summary, the total and
- * the overflow menu line up with the line rows. Customer display and Ungroup
- * live in the overflow menu; below @3xl the header stacks as a compact card.
+ * #722: the main row sits on the shared PO_LINE_GRID so the collapse chevron
+ * (lead column), the title block (description column), the customer-display
+ * summary, the total and the overflow menu line up with the line rows below
+ * it. Customer display and Ungroup live in the overflow menu; below @3xl the
+ * header stacks into two lines.
  */
 export interface PurchaseOrderAggregateHeaderProps {
   group: PurchaseOrderAggregateGroupState;
@@ -79,8 +80,8 @@ export function PurchaseOrderAggregateHeader({
   // The shared field class, tightened horizontally for the grid's narrow
   // title column where the Aggregate chip, input and item count share col 3.
   const titleFieldClass = fieldClass
-    .replace("px-3", "px-1.5")
-    .replace("text-body", "text-small");
+    .replace("px-3", "px-2.5")
+    .replace("py-2", "h-9 py-0");
   const titleLength = codePointLength(group.title);
   const knownUnit = uomOptions.some((option) => option.value === group.orderedUoM);
   const unitOptions = knownUnit
@@ -97,6 +98,13 @@ export function PurchaseOrderAggregateHeader({
             ? "—"
             : formatMoney(currency, displayUnitPriceMinor)
         }`;
+
+  const itemCount = (
+    <>
+      <span className="tnum tabular-nums">{childCount}</span>{" "}
+      {childCount === 1 ? "item" : "items"}
+    </>
+  );
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -148,22 +156,22 @@ export function PurchaseOrderAggregateHeader({
     <div
       data-aggregate-header-card={group.key}
       data-invalid={invalid ? "true" : undefined}
-      className={`px-4 py-2.5 ${
+      className={`px-4 py-3 ${
         invalid
           ? "rounded-lg border border-danger-300 bg-danger-50/40"
-          : "border-b border-accent-200/70 bg-white/70"
+          : "border-b border-accent-100"
       }`}
     >
       <div
         data-aggregate-main-row=""
-        className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 ${PO_LINE_GRID}`}
+        className={`flex flex-wrap items-start gap-x-2 gap-y-2 ${PO_LINE_GRID}`}
       >
         <button
           type="button"
           aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}
           aria-expanded={!collapsed}
           onClick={onToggleCollapsed}
-          className="order-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @3xl:col-start-1 @3xl:row-start-1 @3xl:h-6 @3xl:w-6 @3xl:justify-self-center"
+          className="order-1 inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-500 transition-colors duration-150 hover:bg-accent-100 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @3xl:col-start-1 @3xl:row-start-1 @3xl:mt-1.5 @3xl:justify-self-start"
         >
           <svg
             width="12"
@@ -183,26 +191,21 @@ export function PurchaseOrderAggregateHeader({
           </svg>
         </button>
 
-        <span
-          aria-hidden="true"
-          data-aggregate-sigma=""
-          className="order-2 inline-flex shrink-0 items-center justify-center text-small font-semibold text-ink-300 @3xl:col-start-2 @3xl:row-start-1 @3xl:justify-self-center"
-        >
-          Σ
-        </span>
-
         <div
           data-aggregate-title-slot=""
-          className="order-4 flex min-w-0 basis-full flex-wrap items-center gap-x-1 gap-y-1 @3xl:col-start-3 @3xl:row-start-1"
+          className="order-2 flex min-w-0 flex-1 flex-wrap items-center gap-2 @3xl:col-start-2 @3xl:row-start-1 @3xl:flex-nowrap"
         >
-          <span className="inline-flex h-6 shrink-0 items-center rounded border border-accent-200 bg-accent-50 px-0.5 text-micro font-semibold uppercase tracking-normal text-accent-700">
+          <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-accent-200 bg-white px-2 text-caption font-medium text-accent-800">
+            <span aria-hidden="true" data-aggregate-sigma="" className="text-accent-600">
+              Σ
+            </span>
             Aggregate
           </span>
           <input
             id={`po-aggregate-title-${group.key}`}
             data-aggregate-title-input={group.key}
             aria-label={`Aggregate line ${index + 1} title`}
-            className={`${titleFieldClass} min-w-0 flex-1 @3xl:min-w-24`}
+            className={`${titleFieldClass} order-last min-w-0 basis-full @3xl:order-none @3xl:basis-auto @3xl:flex-1`}
             value={group.title}
             maxLength={MAX_AGGREGATE_TITLE_LENGTH}
             placeholder="Combined items"
@@ -210,25 +213,24 @@ export function PurchaseOrderAggregateHeader({
             onFocus={() => setTitleFocused(true)}
             onBlur={() => setTitleFocused(false)}
           />
-          <span className="shrink-0 whitespace-nowrap text-caption text-ink-500">
-            <span className="tnum tabular-nums">{childCount}</span>{" "}
-            {childCount === 1 ? "item" : "items"}
+          <span
+            className={`shrink-0 whitespace-nowrap text-caption text-ink-500${
+              titleFocused ? "" : " @3xl:hidden"
+            }`}
+          >
+            <span className="@3xl:hidden">{itemCount}</span>
+            {titleFocused ? (
+              <span className="tnum tabular-nums text-ink-400">
+                <span className="@3xl:hidden">{" · "}</span>
+                {titleLength}/{MAX_AGGREGATE_TITLE_LENGTH}
+              </span>
+            ) : null}
           </span>
-          {titleFocused ? (
-            <span className="shrink-0 text-caption tabular-nums text-ink-400">
-              {titleLength}/{MAX_AGGREGATE_TITLE_LENGTH}
-            </span>
-          ) : null}
-          {invalid ? (
-            <span className="shrink-0 basis-full whitespace-nowrap text-caption font-medium text-danger-600">
-              Ungroup to clear
-            </span>
-          ) : null}
         </div>
 
         <div
           ref={menuRef}
-          className="relative order-3 ml-auto inline-flex shrink-0 @3xl:col-start-8 @3xl:row-start-1 @3xl:ml-0 @3xl:justify-self-end"
+          className="relative order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end"
           onKeyDown={onMenuKeyDown}
         >
           <button
@@ -246,11 +248,13 @@ export function PurchaseOrderAggregateHeader({
                 else setMenuOpen(true);
               }
             }}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
-            <span aria-hidden="true" className="text-lead leading-none">
-              ⋯
-            </span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3" cy="8" r="1.4" />
+              <circle cx="8" cy="8" r="1.4" />
+              <circle cx="13" cy="8" r="1.4" />
+            </svg>
           </button>
           {menuOpen ? (
             <div
@@ -270,7 +274,7 @@ export function PurchaseOrderAggregateHeader({
                   setCustomerDisplayOpen((open) => !open);
                   menuTriggerRef.current?.focus();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-muted focus-visible:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
               >
                 Customer display…
               </button>
@@ -282,7 +286,7 @@ export function PurchaseOrderAggregateHeader({
                   setMenuOpen(false);
                   onUngroup();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-muted focus-visible:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
               >
                 Ungroup
               </button>
@@ -290,27 +294,44 @@ export function PurchaseOrderAggregateHeader({
           ) : null}
         </div>
 
-        <div className="order-5 flex basis-full flex-wrap items-center justify-between gap-x-3 gap-y-1 @3xl:contents">
-          <span
-            data-aggregate-display-summary={group.key}
-            className="min-w-0 whitespace-nowrap text-caption tabular-nums text-ink-500 @3xl:col-start-4 @3xl:col-end-7 @3xl:row-start-1 @3xl:text-right"
-          >
-            {displaySummary}
+        <div className="order-4 flex basis-full items-center justify-between gap-3 pl-8 @3xl:contents">
+          {/* At grid widths the item count moves out of the title column so
+              the title keeps its width; it reads with the display summary. */}
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-500 @3xl:col-start-3 @3xl:col-end-6 @3xl:row-start-1 @3xl:h-9 @3xl:justify-end @3xl:pr-2.5">
+            <span className="hidden shrink-0 whitespace-nowrap @3xl:inline">
+              {itemCount}
+            </span>
+            {displaySummary === "" ? null : (
+              <span aria-hidden="true" className="hidden text-ink-300 @3xl:inline">
+                ·
+              </span>
+            )}
+            <span
+              data-aggregate-display-summary={group.key}
+              className="min-w-0 truncate whitespace-nowrap tabular-nums"
+            >
+              {displaySummary}
+            </span>
           </span>
           <span
             data-aggregate-total={group.key}
-            className="tnum shrink-0 whitespace-nowrap text-right text-body font-semibold tabular-nums text-ink-950 @3xl:col-start-7 @3xl:row-start-1 @3xl:justify-self-end"
+            className="tnum shrink-0 whitespace-nowrap text-right text-body font-semibold tabular-nums text-ink-900 @3xl:col-start-6 @3xl:row-start-1 @3xl:leading-9"
           >
             {totalMinor === null ? "—" : formatMoney(currency, totalMinor)}
           </span>
         </div>
+        {invalid ? (
+          <span className="order-5 basis-full pl-8 text-caption font-medium text-danger-600 @3xl:col-start-2 @3xl:col-end-7 @3xl:row-start-2 @3xl:pl-0">
+            Ungroup to clear
+          </span>
+        ) : null}
       </div>
 
       <div
         id={displayRowId}
         data-customer-display=""
         hidden={!customerDisplayOpen}
-        className="mt-2 rounded-lg border border-accent-100 bg-accent-50/30 p-2.5"
+        className="mt-3 rounded-lg border border-accent-100 bg-white p-3 @3xl:ml-[56px] @3xl:mr-[44px]"
       >
         <div className="grid gap-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,8rem)_minmax(0,1fr)]">
           <label className="grid gap-1">

@@ -130,19 +130,20 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     expect(row.className).toContain("@3xl:grid");
 
     const collapse = button("Collapse Combined items");
+    // The chevron owns the lead column, where line rows show their number.
     expect(collapse.className).toContain("@3xl:col-start-1");
     expect(collapse.getAttribute("aria-expanded")).toBe("true");
 
+    // Σ now marks the Aggregate chip itself rather than a column of its own.
     const sigma = host.querySelector<HTMLElement>("[data-aggregate-sigma]");
-    expect(sigma?.textContent).toBe("Σ");
+    expect(sigma?.textContent?.trim()).toBe("Σ");
     expect(sigma?.getAttribute("aria-hidden")).toBe("true");
-    expect(sigma?.className).toContain("text-ink-300");
-    expect(sigma?.className).toContain("@3xl:col-start-2");
+    expect(sigma?.parentElement?.textContent).toContain("Aggregate");
 
     const title = box("Aggregate line 1 title");
     expect(title.value).toBe("Combined items");
     expect(title.closest("[data-aggregate-title-slot]")?.className).toContain(
-      "@3xl:col-start-3"
+      "@3xl:col-start-2"
     );
     expect(host.textContent).toContain("Aggregate");
 
@@ -150,22 +151,27 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
       '[data-aggregate-display-summary="0"]'
     );
     expect(summary?.textContent?.trim()).toBe("2 Lot × $140.00");
-    expect(summary?.className).toContain("@3xl:col-start-4");
-    expect(summary?.className).toContain("@3xl:col-end-7");
+    // UoM → Unit price, right-aligned to the unit price figures, with the
+    // item count beside it so the title keeps the description column.
+    const summaryCell = summary?.parentElement;
+    expect(summaryCell?.className).toContain("@3xl:col-start-3");
+    expect(summaryCell?.className).toContain("@3xl:col-end-6");
+    expect(summaryCell?.className).toContain("@3xl:justify-end");
+    expect(summaryCell?.textContent).toContain("2 items");
     expect(summary?.className).toContain("tabular-nums");
 
     const total = host.querySelector<HTMLElement>(
       '[data-aggregate-total="0"]'
     );
     expect(total?.textContent).toBe("$280.00");
-    expect(total?.className).toContain("@3xl:col-start-7");
+    expect(total?.className).toContain("@3xl:col-start-6");
     expect(total?.className).toContain("text-right");
     expect(total?.className).toContain("font-semibold");
     expect(total?.className).toContain("tabular-nums");
     expect(total?.className).toContain("whitespace-nowrap");
     expect(total?.className).toContain("tnum");
 
-    expect(menuTrigger().parentElement?.className).toContain("@3xl:col-start-8");
+    expect(menuTrigger().parentElement?.className).toContain("@3xl:col-start-7");
     expect(
       host.querySelector('[data-aggregate-header-card="0"]')
     ).not.toBeNull();
@@ -221,7 +227,8 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
 
     const trigger = menuTrigger();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(trigger.textContent).toContain("⋯");
+    // The same three-dot glyph as every line row's menu.
+    expect(trigger.querySelectorAll("svg circle")).toHaveLength(3);
 
     const secondRow = host.querySelector<HTMLElement>("[data-customer-display]");
     if (secondRow === null) throw new Error("no customer display row");
