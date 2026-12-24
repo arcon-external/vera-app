@@ -429,8 +429,13 @@ describe("inline quotation values", () => {
     await flush();
     await flush();
 
+    expect(
+      document.querySelector(
+        'section[aria-label="Comparison with the quotation"]'
+      )
+    ).not.toBeNull();
     expect(document.body.textContent).toContain(
-      "Differences from the quotation (for reports — nothing to resolve)"
+      "For reports only — nothing to resolve before Final Save."
     );
     expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
   });
@@ -598,8 +603,13 @@ describe("inline quotation values", () => {
     expect(document.body.textContent).toContain(
       "Quotation items not on this order · 1"
     );
-    expect(document.body.textContent).toContain(
-      "Differences from the quotation (for reports — nothing to resolve)"
+    const comparison = document.querySelector(
+      'section[aria-label="Comparison with the quotation"]'
+    );
+    expect(comparison).not.toBeNull();
+    expect(comparison?.textContent).toContain("Quotation items not ordered");
+    expect(comparison?.textContent).toContain(
+      "For reports only — nothing to resolve before Final Save."
     );
 
     act(() => button("Hide quotation item 2").click());
@@ -616,7 +626,23 @@ describe("inline quotation values", () => {
       )
     ).not.toBeNull();
     expect(transport.saves).toHaveLength(0);
-    expect(document.body.textContent).toContain("Quotation line 2");
+    // The advisory comparison keeps the missing line available in its
+    // disclosure: hiding a ghost never hides the report evidence.
+    const comparisonAfterHide = document.querySelector(
+      'section[aria-label="Comparison with the quotation"]'
+    );
+    if (comparisonAfterHide === null) {
+      throw new Error("no comparison after hiding a ghost");
+    }
+    expect(comparisonAfterHide.textContent).toContain(
+      "Quotation items not ordered"
+    );
+    const missingRow = Array.from(
+      comparisonAfterHide.querySelectorAll("button")
+    ).find((row) => row.textContent?.includes("Quotation items not ordered"));
+    if (missingRow === undefined) throw new Error("no missing-lines disclosure");
+    act(() => missingRow.click());
+    expect(comparisonAfterHide.textContent).toContain("2 Cable");
     if (shellActions === null) throw new Error("no shell actions after hide");
     expect(shellActions.unresolvedCount).toBe(0);
   });
