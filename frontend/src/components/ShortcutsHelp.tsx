@@ -10,7 +10,7 @@ import { Button } from "./ui";
 const GROUPS: { title: string; ids: ActionId[] }[] = [
   {
     title: "Editor",
-    ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack"],
+    ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack", "selectionDelete"],
   },
   {
     title: "Pages",

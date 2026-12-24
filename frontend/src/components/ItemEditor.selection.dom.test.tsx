@@ -90,6 +90,15 @@ function clickWith(target: Element, init: MouseEventInit = {}): void {
   });
 }
 
+/** Dispatches a mousedown and returns whether something cancelled it. */
+function mouseDown(target: Element, init: MouseEventInit = {}): boolean {
+  const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, ...init });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
 function row(key: number): HTMLElement {
   const found = host.querySelector<HTMLElement>(`[data-item-key="${key}"]`);
   if (found === null) throw new Error(`no row for item key ${key}`);
@@ -106,7 +115,7 @@ function field(label: string): HTMLInputElement | HTMLTextAreaElement {
 }
 
 describe("ItemEditor PO selection rail", () => {
-  it("renders a select checkbox on each PO row and does not render it in quotation mode", () => {
+  it("renders a select checkbox on each PO row, and on quotation rows only when selection is wired", () => {
     mount({ selectedItemKeys: new Set<number>(), onItemSelect: noop });
     expect(
       host.querySelector(
@@ -114,7 +123,13 @@ describe("ItemEditor PO selection rail", () => {
       )
     ).not.toBeNull();
 
+    // #740: quotation lines are selectable too, but only when the owner
+    // passes the selection props; without them the row carries no checkbox.
     mount({ mode: "quotation", selectedItemKeys: new Set<number>(), onItemSelect: noop });
+    expect(
+      host.querySelector('input[type="checkbox"][aria-label="Select line 1"]')
+    ).not.toBeNull();
+    mount({ mode: "quotation" });
     expect(
       host.querySelector('input[type="checkbox"][aria-label="Select line 1"]')
     ).toBeNull();
@@ -205,6 +220,48 @@ describe("ItemEditor PO selection rail", () => {
     mount({ selectedItemKeys: new Set<number>(), onItemSelect });
     clickWith(row(0));
     expect(onItemSelect).not.toHaveBeenCalled();
+  });
+
+  it("a modifier click selects even while text is highlighted; a plain click does not", () => {
+    const onItemSelect = vi.fn();
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      toString: () => "some selected text",
+    } as unknown as Selection);
+    mount({ selectedItemKeys: new Set<number>(), onItemSelect });
+    clickWith(row(0), { shiftKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(0, 0, { shift: true, toggle: false });
+    clickWith(row(0), { metaKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(0, 0, { shift: false, toggle: true });
+    onItemSelect.mockClear();
+    clickWith(row(0));
+    expect(onItemSelect).not.toHaveBeenCalled();
+  });
+
+  it("a modifier mousedown on the row body is cancelled so the browser does not highlight text", () => {
+    mount({ selectedItemKeys: new Set<number>(), onItemSelect: noop });
+    for (const init of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+      expect(mouseDown(row(0), init)).toBe(true);
+    }
+    // Plain press keeps the browser default (drag to copy text).
+    expect(mouseDown(row(0), {})).toBe(false);
+    // Typing fields keep theirs even with a modifier (select a word, extend).
+    expect(mouseDown(field("Description for line 1"), { shiftKey: true })).toBe(false);
+    expect(mouseDown(field("Quantity for line 1"), { metaKey: true })).toBe(false);
+    const uom = host.querySelector<HTMLSelectElement>('select[aria-label="Unit of measure for line 1"]');
+    if (uom === null) throw new Error("no UoM select");
+    expect(mouseDown(uom, { shiftKey: true })).toBe(false);
+    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="More actions for line 1"]');
+    if (menu === null) throw new Error("no menu trigger");
+    expect(mouseDown(menu, { shiftKey: true })).toBe(false);
+    // The checkbox is not a typing field: shift-click on it must not highlight either.
+    const box = host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select line 1"]');
+    if (box === null) throw new Error("no checkbox");
+    expect(mouseDown(box, { shiftKey: true })).toBe(true);
+  });
+
+  it("without selection wired, a modifier mousedown is left alone", () => {
+    mount({ mode: "quotation" });
+    expect(mouseDown(host.querySelector<HTMLElement>("[data-quote-line]")!, { shiftKey: true })).toBe(false);
   });
 
   it("Space toggles and Shift+Space extends from the focused checkbox", () => {
@@ -440,5 +497,67 @@ describe("ItemEditor aggregate tree", () => {
     ).toContain("bg-success-500");
 
     expect(row(3).getAttribute("data-tone")).toBeNull();
+  });
+});
+
+describe("ItemEditor quotation selection", () => {
+  const two = [editorItem({ key: 0 }), editorItem({ key: 1, no: 2 })];
+
+  function qrow(key: number): HTMLElement {
+    const found = host.querySelector<HTMLElement>(`[data-quote-line="${key}"]`);
+    if (found === null) throw new Error(`no quotation row ${key}`);
+    return found;
+  }
+
+  it("row click, shift click and cmd/ctrl click pass the gesture and index", () => {
+    const onItemSelect = vi.fn();
+    mount({ mode: "quotation", items: two, selectedItemKeys: new Set<number>(), onItemSelect });
+    clickWith(qrow(1));
+    expect(onItemSelect).toHaveBeenLastCalledWith(1, 1, { shift: false, toggle: false });
+    clickWith(qrow(1), { shiftKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(1, 1, { shift: true, toggle: false });
+    clickWith(qrow(0), { metaKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(0, 0, { shift: false, toggle: true });
+    clickWith(qrow(0), { ctrlKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(0, 0, { shift: false, toggle: true });
+  });
+
+  it("never selects when a field or the row menu was clicked", () => {
+    const onItemSelect = vi.fn();
+    mount({ mode: "quotation", items: two, selectedItemKeys: new Set<number>(), onItemSelect });
+    clickWith(field("Description for line 1"));
+    clickWith(field("Quantity for line 1"));
+    clickWith(host.querySelector('button[aria-label="More actions for line 1"]')!);
+    expect(onItemSelect).not.toHaveBeenCalled();
+  });
+
+  it("marks a selected row and shows the checkbox in the number's place", () => {
+    mount({ mode: "quotation", items: two, selectedItemKeys: new Set<number>([0]), onItemSelect: noop });
+    expect(qrow(0).getAttribute("data-selected")).toBe("true");
+    expect(qrow(0).className).toContain("bg-accent-50");
+    expect(qrow(0).querySelector("[data-selection-bar]")).not.toBeNull();
+    expect(qrow(1).getAttribute("data-selected")).toBeNull();
+    const box = host.querySelector<HTMLInputElement>('input[aria-label="Select line 1"]');
+    expect(box?.checked).toBe(true);
+  });
+
+  it("a split line is selectable from its own row and not from a sub-item row", () => {
+    const onItemSelect = vi.fn();
+    const split = editorItem({
+      key: 0,
+      subItems: [
+        { id: 1, no: 1, description: "A", qty: "1", uom: "Pc", unitCost: "100", marginEnabled: false, marginPercent: "0", discountEnabled: false, discountPercent: "0", bullets: [] },
+      ],
+    });
+    mount({ mode: "quotation", items: [split, editorItem({ key: 1, no: 2 })], selectedItemKeys: new Set<number>([0]), onItemSelect });
+    const line = qrow(0);
+    expect(line.getAttribute("data-selected")).toBe("true");
+    const head = line.firstElementChild as HTMLElement;
+    clickWith(head, { metaKey: true });
+    expect(onItemSelect).toHaveBeenLastCalledWith(0, 0, { shift: false, toggle: true });
+    onItemSelect.mockClear();
+    const sub = line.querySelector<HTMLElement>("[data-quote-sub-row]");
+    if (sub !== null) clickWith(sub, { metaKey: true });
+    expect(onItemSelect).not.toHaveBeenCalled();
   });
 });

@@ -5,7 +5,7 @@
 // FROZEN INTERFACE — implemented by ticket 718-ghost-panel; wired by
 // 718-editor-integration. Do not change the props without the lead.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { formatMoney, type CurrencyInfo } from "../format";
 import type { SelectionGesture } from "../lineSelection";
 import { lineGrossMinor } from "../poAggregate";
@@ -15,6 +15,7 @@ import {
   formatUnitPriceMinor,
 } from "../purchaseOrder";
 import { Button } from "./ui";
+import { deleteKeyLabel } from "../selectionKeys";
 
 function interactiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -446,6 +447,11 @@ export interface PurchaseOrderSelectionBarProps {
   onAggregate: () => void;
   onDelete: () => void;
   onClear: () => void;
+  /**
+   * #740: the editor's Delete key calls this ref, so the key opens the same
+   * confirm (or deletes) exactly as the Delete button does.
+   */
+  deleteRequestRef?: MutableRefObject<(() => void) | null>;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -503,8 +509,18 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [confirmOpen]);
 
-  if (props.count === 0) return null;
   const ghostsOnly = props.ghostCount > 0 && props.ghostCount === props.count;
+  const requestDelete = () => {
+    if (!ghostsOnly && props.matchedCount > 0) {
+      setConfirmOpen(true);
+      return;
+    }
+    props.onDelete();
+  };
+  if (props.deleteRequestRef !== undefined) {
+    props.deleteRequestRef.current = props.count === 0 ? null : requestDelete;
+  }
+  if (props.count === 0) return null;
   const confirmMessage = `Delete ${props.count} ${
     props.count === 1 ? "line" : "lines"
   }? ${props.matchedCount} ${
@@ -545,16 +561,16 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
       <div className="relative">
         <button
           type="button"
-          onClick={() => {
-            if (!ghostsOnly && props.matchedCount > 0) {
-              setConfirmOpen(true);
-              return;
-            }
-            props.onDelete();
-          }}
+          onClick={requestDelete}
           className={`${barControlClass} text-danger-200 hover:bg-white/10`}
         >
           {ghostsOnly ? "Hide" : "Delete"}
+          <kbd
+            aria-hidden="true"
+            className="ml-1 rounded border border-danger-200/30 px-1 text-micro text-danger-200/70"
+          >
+            {deleteKeyLabel()}
+          </kbd>
         </button>
         {confirmOpen ? (
           <div

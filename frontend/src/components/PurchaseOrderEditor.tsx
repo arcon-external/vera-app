@@ -155,6 +155,8 @@ import {
   TextAreaField,
   fieldClass,
 } from "./ui";
+import { LineDeleteNotice, useDeleteNotice } from "./LineSelectionBar";
+import { useSelectionKeys } from "../useSelectionKeys";
 import type {
   HeaderFieldKey,
   ReconciliationSourceValues,
@@ -1119,32 +1121,6 @@ export function PurchaseOrderEditorView({
     setSelection((current) => pruneSelection(current, selectionOrder));
   }, [selectionOrder]);
 
-  useEffect(() => {
-    if (selection.selected.size === 0) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName;
-        if (tag === "TEXTAREA") return;
-        if (tag === "INPUT") {
-          const type = (target as HTMLInputElement).type;
-          if (
-            !["checkbox", "radio", "button", "submit", "reset", "file", "range", "color"].includes(
-              type
-            )
-          ) {
-            return;
-          }
-        }
-        if (target.isContentEditable) return;
-      }
-      setSelection(clearSelection());
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [selection.selected.size]);
-
   const aggregateGroupByKey = useMemo(
     () => new Map(state.aggregateGroups.map((group) => [group.key, group] as const)),
     [state.aggregateGroups]
@@ -1245,8 +1221,22 @@ export function PurchaseOrderEditorView({
     setFocusAggregateKey(key);
   };
 
+  const deleteNoticeWatch = useMemo(
+    () => ({}),
+    // A fresh identity whenever the lines or the hidden ghosts change: the
+    // next edit dismisses the delete notice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.lines, hiddenRefs]
+  );
+  const deleteNotice = useDeleteNotice(deleteNoticeWatch);
+
   const deleteSelection = () => {
     if (selectedCount === 0) return;
+    const before = {
+      lines: state.lines,
+      groups: state.aggregateGroups,
+      hidden: hiddenRefs,
+    };
     let lines = [...state.lines];
     const removedKeys = new Set<number>();
     for (const itemKey of selectedItemKeySet) {
@@ -1271,7 +1261,46 @@ export function PurchaseOrderEditorView({
       });
     }
     setSelection(clearSelection());
+    const removedCount = removedKeys.size;
+    const hiddenCount = selectedGhostRefSet.size;
+    const parts: string[] = [];
+    if (removedCount > 0) {
+      parts.push(`${removedCount} ${removedCount === 1 ? "line" : "lines"} deleted`);
+    }
+    if (hiddenCount > 0) {
+      parts.push(
+        `${hiddenCount} quotation ${hiddenCount === 1 ? "item" : "items"} hidden`
+      );
+    }
+    if (parts.length === 0) return;
+    deleteNotice.show({
+      message: parts.join(" · "),
+      restore: () => {
+        dispatch({ type: "linesReplaced", lines: before.lines });
+        // aggregateAdded upserts by key, so re-adding every header restores
+        // the ones the delete pruned and leaves the others as they were.
+        for (const group of before.groups) {
+          dispatch({
+            type: "aggregateAdded",
+            group,
+            lineKeys: before.lines
+              .filter((line) => line.aggregateKey === group.key)
+              .map((line) => line.key),
+          });
+        }
+        setHiddenRefs(before.hidden);
+      },
+    });
   };
+
+  // #740: the key takes the bar's own path (confirm when matched lines are
+  // selected), so key and button behave identically.
+  const deleteRequestRef = useRef<(() => void) | null>(null);
+  useSelectionKeys({
+    active: selection.selected.size > 0,
+    onDelete: () => (deleteRequestRef.current ?? deleteSelection)(),
+    onClear: clearSelected,
+  });
 
   const aggregateHeaderFor = (key: string) => {
     const numeric = Number(key);
@@ -2983,6 +3012,11 @@ export function PurchaseOrderEditorView({
             </Button>
           </div>
         ) : null}
+        <LineDeleteNotice
+          notice={deleteNotice.notice}
+          onUndo={deleteNotice.undo}
+          onDismiss={deleteNotice.dismiss}
+        />
         <PurchaseOrderSelectionBar
           count={selectedCount}
           canAggregate={selectedCount >= 2}
@@ -2991,6 +3025,7 @@ export function PurchaseOrderEditorView({
           onAggregate={groupSelection}
           onDelete={deleteSelection}
           onClear={clearSelected}
+          deleteRequestRef={deleteRequestRef}
         />
         {/* #722: one container-query root for the line grid and any orphan
             aggregate header, so both use the same columns at the same width.

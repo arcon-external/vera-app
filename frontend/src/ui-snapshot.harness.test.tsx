@@ -30,6 +30,8 @@ import { QuotationHero } from "./components/QuotationHero";
 import { QuotationTutorialWorkspace } from "./featuresTutorial/QuotationTutorialWorkspace";
 import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { ItemEditor } from "./components/ItemEditor";
+import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
+import { PurchaseOrderSelectionBar } from "./components/PurchaseOrderGhostPanel";
 import { fitDescriptionHeight } from "./components/DescriptionField";
 import { SummaryRail } from "./components/SummaryRail";
 import { SectionHeading } from "./components/ui";
@@ -1541,7 +1543,17 @@ const QUOTE_WRAP_ITEMS: EditorItem[] = [
 
 /** App.tsx's quotation page frame (max-w-[1280px], editor beside the rail),
  *  with the real ItemEditor and SummaryRail. */
-function QuotationEditorPageFrame({ items = QUOTE_PAGE_ITEMS }: { items?: EditorItem[] }) {
+function QuotationEditorPageFrame({
+  items = QUOTE_PAGE_ITEMS,
+  selected,
+  undoNotice = false,
+}: {
+  items?: EditorItem[];
+  /** #740: keys shown selected, with the selection bar above the lines. */
+  selected?: number[];
+  /** #740: show the "N lines deleted · Undo" notice above the lines. */
+  undoNotice?: boolean;
+}) {
   return (
     <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -1551,9 +1563,26 @@ function QuotationEditorPageFrame({ items = QUOTE_PAGE_ITEMS }: { items?: Editor
               title="Line items"
               action={<span className="text-caption text-ink-500">Toggle margin per line</span>}
             />
+            {selected === undefined ? null : (
+              <LineSelectionBar
+                count={selected.length}
+                onDelete={() => undefined}
+                onClear={() => undefined}
+              />
+            )}
+            {undoNotice ? (
+              <LineDeleteNotice
+                notice={{ message: "2 lines deleted", restore: () => undefined }}
+                onUndo={() => undefined}
+                onDismiss={() => undefined}
+              />
+            ) : null}
             <ItemEditor
               items={items}
               uomOptions={QUOTE_PAGE_UOMS}
+              {...(selected === undefined
+                ? {}
+                : { selectedItemKeys: new Set(selected), onItemSelect: () => undefined })}
               boughtQuantities={new Map([["2:0", 10000]])}
               onAddItem={() => undefined}
               onRemoveItem={() => undefined}
@@ -5897,6 +5926,50 @@ const CASES: SnapshotCase[] = [
     // split, discounts, a below-cost row — beside the real Summary rail.
     name: "QuotationEditorPage",
     element: <QuotationEditorPageFrame />,
+  },
+  {
+    // #740: two quotation lines selected, with the selection bar.
+    name: "QuotationEditorSelection",
+    element: <QuotationEditorPageFrame selected={[1, 3]} />,
+  },
+  {
+    // #740: after a delete — the Undo notice above the lines.
+    name: "QuotationEditorUndo",
+    element: <QuotationEditorPageFrame undoNotice />,
+  },
+  {
+    // #740: the PO line grid with a selection, the PO bar and the shared Undo notice.
+    name: "PurchaseOrderSelectionUndo",
+    element: (
+      <div className="mx-auto flex w-full max-w-[1216px] flex-col gap-2">
+        <LineDeleteNotice
+          notice={{ message: "1 line deleted · 1 quotation item hidden", restore: () => undefined }}
+          onUndo={() => undefined}
+          onDismiss={() => undefined}
+        />
+        <PurchaseOrderSelectionBar
+          count={2}
+          canAggregate
+          matchedCount={0}
+          ghostCount={0}
+          onAggregate={() => undefined}
+          onDelete={() => undefined}
+          onClear={() => undefined}
+        />
+        <div className="@container">
+          <ItemEditor
+            {...SNAPSHOT_PO_LINE_NOOPS}
+            mode="purchase-order"
+            allowEmpty
+            items={SNAPSHOT_PO_STATE_ITEMS}
+            currency={PO_EDITOR_IDR}
+            uomOptions={PO_EDITOR_UOM_OPTIONS}
+            renderItemMeta={snapshotPoLineMeta}
+            selectedItemKeys={new Set([1, 3])}
+          />
+        </div>
+      </div>
+    ),
   },
   {
     // #739: long descriptions wrap and their rows grow; the empty line keeps

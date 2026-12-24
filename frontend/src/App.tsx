@@ -159,6 +159,8 @@ import { CheckSession, GetCompany, Logout, RenewSession, RestoreSession } from "
 import { ClearRecovery, LoadRecovery, SaveRecovery } from "@backend/backend/RecoveryAPI";
 import { GetCompanyUnits, GetCurrencyCatalogue } from "@backend/backend/AdminAPI";
 import { loadBindings, matchShortcut } from "./shortcuts";
+import { useQuotationLineSelection } from "./useQuotationLineSelection";
+import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { WhatsNewModal, useWhatsNew } from "./components/WhatsNew";
 import { errorMessage } from "./errors";
@@ -728,6 +730,7 @@ function App() {
   // "" until the served list arrives; the fill-empty effect below sets the
   // canonical unit on this first line once GetCompanyUnits() answers.
   const [items, setItems] = useState<EditorItem[]>([newItem(0, "", 1)]);
+  const lineSelection = useQuotationLineSelection(items, setItems);
   const [details, setDetails] = useState<DetailsState>(DEFAULT_DETAILS);
   // The subject a fresh draft was initialized with -- the saved default, or "".
   // Applying a default subject is not an edit, so the editor must not read as
@@ -3595,9 +3598,21 @@ function App() {
                       }
                     />
                   </div>
+                  <LineSelectionBar
+                    count={lineSelection.count}
+                    onDelete={lineSelection.deleteSelected}
+                    onClear={lineSelection.clear}
+                  />
+                  <LineDeleteNotice
+                    notice={lineSelection.notice}
+                    onUndo={lineSelection.undo}
+                    onDismiss={lineSelection.dismissNotice}
+                  />
                   <ItemEditor
                     items={items}
                     currency={liveEntry}
+                    selectedItemKeys={lineSelection.selectedKeys}
+                    onItemSelect={lineSelection.onItemSelect}
                     boughtQuantities={boughtQuantities}
                     uomOptions={storedUoMs ?? []}
                     uomPendingLabel={
