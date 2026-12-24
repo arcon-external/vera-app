@@ -5,7 +5,7 @@
 # the worktrees, the pinned Chrome, the agent Postgres volume or the API logs
 # with it. VERA_AGENT_HOME defaults to ~/dev/vera-agent.
 #
-#   scripts/agent-env.sh up            start postgres, the API and the wrappers
+#   scripts/agent-env.sh up            start postgres (dev + RAM test DB), the API and the wrappers
 #   scripts/agent-env.sh status        report every component (--json)
 #   scripts/agent-env.sh check         verify the stack, no side effects (--json)
 #   scripts/agent-env.sh down          stop only what this workspace started
@@ -22,9 +22,9 @@ usage() {
 usage: scripts/agent-env.sh <command> [--json]
 
 Commands:
-  up              Start the agent Postgres, the dev API and the Chrome/PDF
-                  wrappers, then write the state file.
-  down            Stop only the API and container this workspace started.
+  up              Start the agent Postgres, the RAM test Postgres, the dev API
+                  and the Chrome/PDF wrappers, then write the state file.
+  down            Stop only the API and containers this workspace started.
   status          Print every component and its health. Exit 0.
   check           Verify the stack without side effects. Exit 1 when unhealthy.
   reset --yes     Drop and recreate the agent schema, then restart the API.
@@ -35,14 +35,18 @@ Options:
   -h, --help      Print this help.
 
 Environment:
-  VERA_AGENT_HOME       Workspace directory (default ~/dev/vera-agent).
-  VERA_AGENT_PG_PORT    Host port for the agent Postgres (default 55432).
-  VERA_AGENT_API_PORT   Host port for the dev API (default 8081).
-  VERA_AGENT_PG_IMAGE   Postgres image (default postgres:18-alpine).
-  VERA_AGENT_CHROME_DIR Unpacked chrome-linux64 directory.
+  VERA_AGENT_HOME             Workspace directory (default ~/dev/vera-agent).
+  VERA_AGENT_PG_PORT          Host port for the agent Postgres (default 55432).
+  VERA_AGENT_TESTDB_PORT      Host port for the RAM test Postgres (default 55433).
+  VERA_AGENT_TESTDB_CONTAINER Test Postgres container (default vera-agent-testdb).
+  VERA_AGENT_TESTDB_SIZE      Test Postgres tmpfs size (default 4g).
+  VERA_AGENT_API_PORT         Host port for the dev API (default 8081).
+  VERA_AGENT_PG_IMAGE         Postgres image (default postgres:18-alpine).
+  VERA_AGENT_CHROME_DIR       Unpacked chrome-linux64 directory.
 
-The agent DSN is the one in docs/local-seed.md:
+The dev DSN is the one in docs/local-seed.md:
   postgres://vera:vera@127.0.0.1:55432/veratest?sslmode=disable
+The test DSN is written to $VERA_AGENT_HOME/env as VERA_POSTGRES_TEST_DSN.
 USAGE
 }
 
@@ -90,6 +94,9 @@ volume="${VERA_AGENT_VOLUME:-vera-agent-pg}"
 image="${VERA_AGENT_PG_IMAGE:-postgres:18-alpine}"
 pg_host="127.0.0.1"
 pg_port="${VERA_AGENT_PG_PORT:-55432}"
+testdb_container="${VERA_AGENT_TESTDB_CONTAINER:-vera-agent-testdb}"
+testdb_port="${VERA_AGENT_TESTDB_PORT:-55433}"
+testdb_size="${VERA_AGENT_TESTDB_SIZE:-4g}"
 pg_database="veratest"
 pg_user="vera"
 # The throwaway local credential documented in docs/local-seed.md. It is not a
@@ -112,6 +119,7 @@ pdf_wrapper="$home/bin/google-chrome"
 server_bin="$home/bin/veraserver"
 
 dsn="postgres://$pg_user:$pg_password@$pg_host:$pg_port/$pg_database?sslmode=disable"
+testdb_dsn="postgres://$pg_user:$pg_password@$pg_host:$testdb_port/$pg_database?sslmode=disable"
 api_url="http://$api_host:$api_port"
 
 if ! [[ "$schema" =~ ^[a-z_][a-z0-9_]*$ ]]; then
@@ -119,7 +127,7 @@ if ! [[ "$schema" =~ ^[a-z_][a-z0-9_]*$ ]]; then
   exit 2
 fi
 
-for port in "$pg_port" "$api_port"; do
+for port in "$pg_port" "$testdb_port" "$api_port"; do
   if ! [[ "$port" =~ ^[0-9]+$ ]] || [[ "$port" -lt 1 || "$port" -gt 65535 ]]; then
     printf 'agent-env: invalid port %q: use a number between 1 and 65535\n' "$port" >&2
     exit 2
@@ -143,12 +151,13 @@ pid_is_ours() {
 }
 
 container_exists() {
-  docker inspect --format '{{.State.Running}}' "$container" >/dev/null 2>&1
+  local name="${1:-$container}"
+  docker inspect --format '{{.State.Running}}' "$name" >/dev/null 2>&1
 }
 
 container_running() {
-  local value
-  value="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" || return 1
+  local name="${1:-$container}" value
+  value="$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" || return 1
   [[ "$value" == "true" ]]
 }
 
@@ -176,7 +185,9 @@ write_state() {
   local api_pid="${1:-}" started_at="${2:-}"
   AE_HOME="$home" AE_CONTAINER="$container" AE_VOLUME="$volume" AE_IMAGE="$image" \
     AE_DSN="$dsn" AE_SCHEMA="$schema" AE_API_PID="$api_pid" AE_API_URL="$api_url" \
-    AE_API_LOG="$log_file" AE_STARTED_AT="$started_at" python3 <<'PY'
+    AE_API_LOG="$log_file" AE_STARTED_AT="$started_at" \
+    AE_TESTDB_CONTAINER="$testdb_container" AE_TESTDB_PORT="$testdb_port" \
+    AE_TESTDB_SIZE="$testdb_size" AE_TESTDB_DSN="$testdb_dsn" python3 <<'PY'
 import json, os
 
 env = os.environ
@@ -188,6 +199,12 @@ state = {
     "image": env["AE_IMAGE"],
     "dsn": env["AE_DSN"],
     "schema": env["AE_SCHEMA"],
+    "testdb": {
+        "container": env["AE_TESTDB_CONTAINER"],
+        "port": int(env["AE_TESTDB_PORT"]),
+        "size": env["AE_TESTDB_SIZE"],
+        "dsn": env["AE_TESTDB_DSN"],
+    },
     "api_pid": int(env["AE_API_PID"]) if env["AE_API_PID"] else None,
     "api_url": env["AE_API_URL"],
     "api_log": env["AE_API_LOG"],
@@ -209,6 +226,7 @@ write_env_file() {
 VERA_API_URL=$api_url
 VERA_POSTGRES_DSN=$dsn
 VERA_POSTGRES_SCHEMA=$schema
+VERA_POSTGRES_TEST_DSN=$testdb_dsn
 EOF
   chmod 644 "$env_file"
 }
@@ -265,6 +283,15 @@ collect_status() {
     status_pg="up"
   fi
 
+  status_testdb="down"
+  if ! have docker; then
+    status_testdb="unknown"
+  elif ! docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+    status_testdb="unknown"
+  elif container_running "$testdb_container"; then
+    status_testdb="up"
+  fi
+
   status_api_pid="$(state_value api_pid 2>/dev/null || true)"
   status_api_pid_alive="false"
   if pid_alive "$status_api_pid"; then
@@ -293,10 +320,11 @@ collect_status() {
   # Wrappers are static assets, not a running component: a workspace with the
   # wrappers written but nothing running is down, not degraded.
   status_overall="down"
-  if [[ "$status_pg" == "up" && "$status_api" == "up" && "$status_wrappers" == "ready" ]]; then
+  if [[ "$status_pg" == "up" && "$status_testdb" == "up" && "$status_api" == "up" &&
+    "$status_wrappers" == "ready" ]]; then
     status_overall="up"
-  elif [[ "$status_pg" == "up" || "$status_api" == "up" || "$status_api" == "degraded" ||
-    "$status_api" == "foreign" ]]; then
+  elif [[ "$status_pg" == "up" || "$status_testdb" == "up" || "$status_api" == "up" ||
+    "$status_api" == "degraded" || "$status_api" == "foreign" ]]; then
     status_overall="degraded"
   fi
 }
@@ -305,7 +333,9 @@ print_status_json() {
   AE_HOME="$home" AE_OVERALL="$status_overall" AE_PG="$status_pg" \
     AE_CONTAINER="$container" AE_VOLUME="$volume" AE_IMAGE="$image" \
     AE_PG_HOST="$pg_host" AE_PG_PORT="$pg_port" AE_PG_DATABASE="$pg_database" \
-    AE_PG_USER="$pg_user" AE_API="$status_api" AE_API_URL="$api_url" \
+    AE_PG_USER="$pg_user" AE_TESTDB="$status_testdb" \
+    AE_TESTDB_CONTAINER="$testdb_container" AE_TESTDB_PORT="$testdb_port" \
+    AE_TESTDB_SIZE="$testdb_size" AE_API="$status_api" AE_API_URL="$api_url" \
     AE_API_PID="$status_api_pid" AE_API_PID_ALIVE="$status_api_pid_alive" \
     AE_API_LOG="$log_file" AE_CHROME="$status_chrome" AE_CHROME_DIR="$chrome_dir" \
     AE_WRAPPERS="$status_wrappers" AE_CHROME_WRAPPER="$chrome_wrapper" \
@@ -325,6 +355,15 @@ print(json.dumps({
         "port": int(env["AE_PG_PORT"]),
         "database": env["AE_PG_DATABASE"],
         "user": env["AE_PG_USER"],
+    },
+    "testdb": {
+        "state": env["AE_TESTDB"],
+        "container": env["AE_TESTDB_CONTAINER"],
+        "host": env["AE_PG_HOST"],
+        "port": int(env["AE_TESTDB_PORT"]),
+        "database": env["AE_PG_DATABASE"],
+        "user": env["AE_PG_USER"],
+        "size": env["AE_TESTDB_SIZE"],
     },
     "api": {
         "state": env["AE_API"],
@@ -354,6 +393,8 @@ print_status_human() {
   printf 'agent home  %s\n' "$home"
   printf 'postgres   %-9s %s (%s:%s/%s, user %s)\n' \
     "$status_pg" "$container" "$pg_host" "$pg_port" "$pg_database" "$pg_user"
+  printf 'testdb     %-9s %s (%s:%s/%s, tmpfs %s, user %s)\n' \
+    "$status_testdb" "$testdb_container" "$pg_host" "$testdb_port" "$pg_database" "$testdb_size" "$pg_user"
   printf 'api        %-9s %s%s\n' "$status_api" "$api_url" "$pid_text"
   printf 'chrome     %-9s %s\n' "$status_chrome" "$chrome_dir"
   printf 'wrappers   %-9s %s, %s\n' "$status_wrappers" "$chrome_wrapper" "$pdf_wrapper"
@@ -370,6 +411,19 @@ build_server() {
     err "go build ./cmd/veraserver failed"
     return 1
   fi
+}
+
+wait_for_postgres() {
+  local name="$1" attempt=0
+  while [[ "$attempt" -lt 60 ]]; do
+    if docker exec "$name" pg_isready -U "$pg_user" -d "$pg_database" >/dev/null 2>&1; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  err "postgres did not become ready within 60s (container $name)"
+  return 1
 }
 
 start_postgres() {
@@ -411,16 +465,47 @@ start_postgres() {
   recorded_pid="$(state_value api_pid 2>/dev/null || true)"
   write_state "$recorded_pid" "$(timestamp)"
 
-  local attempt=0
-  while [[ "$attempt" -lt 60 ]]; do
-    if docker exec "$container" pg_isready -U "$pg_user" -d "$pg_database" >/dev/null 2>&1; then
-      return 0
+  wait_for_postgres "$container"
+}
+
+start_testdb() {
+  if ! have docker; then
+    err "docker is required"
+    return 1
+  fi
+  if ! docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
+    err "the Docker daemon is not reachable"
+    return 1
+  fi
+
+  if container_exists "$testdb_container"; then
+    if ! container_running "$testdb_container"; then
+      if ! docker start "$testdb_container" >/dev/null; then
+        err "docker start failed for $testdb_container"
+        return 1
+      fi
     fi
-    attempt=$((attempt + 1))
-    sleep 1
-  done
-  err "postgres did not become ready within 60s (container $container)"
-  return 1
+  else
+    if ! docker run -d \
+      --name "$testdb_container" \
+      --label vera-agent=testdb \
+      -p "$pg_host:$testdb_port:5432" \
+      -e POSTGRES_USER="$pg_user" \
+      -e POSTGRES_PASSWORD="$pg_password" \
+      -e POSTGRES_DB="$pg_database" \
+      --tmpfs "/var/lib/postgresql:rw,size=$testdb_size" \
+      "$image" \
+      -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null; then
+      err "docker run failed for $testdb_container (is $pg_host:$testdb_port already in use?)"
+      return 1
+    fi
+  fi
+
+  local recorded_pid=""
+  recorded_pid="$(state_value api_pid 2>/dev/null || true)"
+  write_state "$recorded_pid" "$(timestamp)"
+
+  wait_for_postgres "$testdb_container"
 }
 
 stop_api_pid() {
@@ -509,6 +594,7 @@ cmd_up() {
   write_wrappers
 
   start_postgres || return 1
+  start_testdb || return 1
 
   local pid=""
   if ! pid="$(start_api)"; then
@@ -545,6 +631,10 @@ cmd_down() {
     if have docker; then
       if container_exists; then
         docker rm -f "$container" >/dev/null
+        stopped=1
+      fi
+      if container_exists "$testdb_container"; then
+        docker rm -f "$testdb_container" >/dev/null
         stopped=1
       fi
       rm -f "$state_file"
@@ -613,6 +703,21 @@ cmd_check() {
     add_check postgres-ready true "pg_isready accepted $pg_database"
   else
     add_check postgres-ready false "pg_isready did not accept $pg_database"
+    ok="false"
+  fi
+
+  if [[ "$status_testdb" == "up" ]]; then
+    add_check testdb true "$testdb_container is running"
+  else
+    add_check testdb false "$testdb_container is not running"
+    ok="false"
+  fi
+
+  if [[ "$status_testdb" == "up" ]] &&
+    docker exec "$testdb_container" pg_isready -U "$pg_user" -d "$pg_database" >/dev/null 2>&1; then
+    add_check testdb-ready true "pg_isready accepted $pg_database on $testdb_container"
+  else
+    add_check testdb-ready false "pg_isready did not accept $pg_database on $testdb_container"
     ok="false"
   fi
 
