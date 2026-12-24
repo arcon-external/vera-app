@@ -8,8 +8,9 @@
 //   tier 1: # · description (cols 2–8) · ⋯ menu
 //   tier 2:     UoM · Qty · Unit cost · Margin · Discount · Profit · Sells for
 //
-// Columns: lead · UoM · Qty · Unit cost · Margin · Discount · Profit ·
-// Sells for · menu. Unit cost and Profit absorb the slack.
+// Columns: lead 24 · UoM 68 · Qty 52 · Unit cost ≥112 · Margin 96 ·
+// Discount 96 · Profit ≥88 · Sells for 104 · menu 32. Unit cost and Profit
+// absorb the slack; Unit cost's floor fits "Rp12.500.000" with its prefix.
 //
 // The minimum width is 736px of row content (fixed columns + 8 gaps of 8px),
 // which is exactly a 48rem (@3xl) container less the row's 16px padding on
@@ -18,7 +19,7 @@
 
 /** Applied to every quotation row container (header, line, sub-item). */
 export const QUOTE_LINE_GRID =
-  "@3xl:grid @3xl:grid-cols-[24px_72px_56px_minmax(96px,1fr)_96px_96px_minmax(88px,0.8fr)_112px_32px] @3xl:items-start @3xl:gap-x-2";
+  "@3xl:grid @3xl:grid-cols-[24px_68px_52px_minmax(112px,1fr)_96px_96px_minmax(88px,0.8fr)_104px_32px] @3xl:items-start @3xl:gap-x-2";
 
 /** Column positions (1-based) for explicit placement. */
 export const QUOTE_LINE_COLUMN = {

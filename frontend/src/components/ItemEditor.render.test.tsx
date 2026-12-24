@@ -355,11 +355,10 @@ describe("ItemEditor bought counts (#648)", () => {
     expect(html).toContain("Bought 2.5");
   });
 
-  it("warns on the remove control before a bought line is removed", () => {
-    const html = render({ items: [ITEM], boughtQuantities: bought });
-    expect(html).toContain("Remove line 1 — Bought 2");
-    expect(html).toContain("keeps its number");
-  });
+  // #735: the quotation's Remove line moved into the row's ⋯ menu, which
+  // renders its items only when open, so the bought warning on it is pinned
+  // through the DOM in ItemEditor.quotationGrid.dom.test.tsx ("warns on the
+  // remove item before a bought line is removed").
 
   it("shows no badge for a new line, an unbought line or a missing answer", () => {
     const newLine = render({ items: [{ ...ITEM, no: 0 }], boughtQuantities: bought });
