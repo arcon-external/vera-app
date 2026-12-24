@@ -6,7 +6,13 @@ import type {
   Ref,
 } from "react";
 
-type ButtonVariant = "primary" | "dark" | "secondary" | "ghost" | "danger";
+type ButtonVariant =
+  | "primary"
+  | "dark"
+  | "secondary"
+  | "ghost"
+  | "danger"
+  | "dangerSolid";
 type ButtonSize = "xs" | "sm" | "md";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -34,6 +40,10 @@ const variants: Record<ButtonVariant, string> = {
     "text-ink-500 hover:bg-paper-muted hover:text-ink-900",
   danger:
     "border border-danger-200 bg-white text-danger-600 hover:bg-danger-50",
+  // The destructive primary of a confirmation dialog (#731): filled, so the
+  // irreversible choice is the one visually loud thing in the footer.
+  dangerSolid:
+    "bg-danger-600 text-white hover:bg-danger-700 disabled:bg-ink-200 disabled:text-ink-500",
 };
 
 const sizes: Record<ButtonSize, string> = {
