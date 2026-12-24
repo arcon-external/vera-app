@@ -3367,6 +3367,12 @@ function App() {
                 : purchaseOrderTab(preservedPOPage ?? "po")
             }
           pageSize={workspaceSettings.purchaseOrder.listPageSize}
+          onPageSizeChange={(listPageSize) =>
+            savePurchaseOrderSettings({
+              ...workspaceSettings.purchaseOrder,
+              listPageSize,
+            })
+          }
           blankDraft={blankPODraft}
           currencyOptions={currencyCatalogue ?? []}
           onLinkQuotation={() => {
@@ -3656,6 +3662,7 @@ function App() {
       {(visiblePage === "drafts" || preservedQuotationPage === "drafts") ? (
         <div hidden={visiblePage !== "drafts"}>
           <DraftsPage
+            userId={user?.ID ?? null}
             onOpenDraft={handleOpenDraft}
             onNewQuotation={handleNewQuotation}
           />
@@ -3679,6 +3686,7 @@ function App() {
               // through archive.go). The live entry covers the window before the
               // catalogue loads, never a row's steady state.
               <ArchivePage
+                userId={user?.ID ?? null}
                 currency={liveEntry}
                 isAdmin={user?.Role === "admin"}
                 onNewQuotation={handleNewQuotation}

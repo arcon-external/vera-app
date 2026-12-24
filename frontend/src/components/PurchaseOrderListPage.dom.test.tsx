@@ -184,6 +184,45 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     expect(listMock).toHaveBeenCalledTimes(1);
     expect(listMock.mock.calls[0][0].PageSize).toBe(25);
   });
+
+  it("changing rows per page asks for page 1 at the new size and reports it (#725)", async () => {
+    listMock.mockResolvedValue(
+      page({
+        PurchaseOrders: [
+          {
+            ID: 1, UUID: "u", State: "saved", PONumber: "PO-1", QuoteNumber: "1",
+            CustomerName: "PT. A", ReceivedDate: "2026-10-02", Currency: "IDR",
+            SourceMissing: false, BusinessCategory: "", SourceRevision: 0,
+          },
+        ],
+        Total: 80,
+        TotalPages: 6,
+      })
+    );
+    const onPageSizeChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <PurchaseOrderListPage
+          mode="archive"
+          onOpen={() => undefined}
+          onAdd={() => undefined}
+          onPageSizeChange={onPageSizeChange}
+        />
+      );
+    });
+    await flush();
+    expect(container.textContent).toContain("Showing 1–15 of 80 purchase orders");
+    listMock.mockClear();
+    click(button("Rows per page"));
+    const fifty = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]')
+    ).find((option) => option.textContent === "50");
+    if (fifty === undefined) throw new Error("no 50 option");
+    click(fifty);
+    await flush();
+    expect(onPageSizeChange).toHaveBeenCalledWith(50);
+    expect(listMock.mock.calls[0][0]).toMatchObject({ Page: 1, PageSize: 50 });
+  });
 });
 
 describe("PurchaseOrderListView dockets (ticket 03)", () => {

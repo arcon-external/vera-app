@@ -619,7 +619,7 @@ describe("PO back stack (ticket 02)", () => {
     });
     await flush();
     expect(input("Search purchase orders").value).toBe("ACME");
-    expect(document.body.textContent).toContain("page 2 of 2");
+    expect(document.body.textContent).toContain("Showing 16–30 of 30 purchase orders");
 
     await openMenuItem("Purchase Order settings");
     expect(document.getElementById("po-settings-heading")).not.toBeNull();
@@ -632,7 +632,7 @@ describe("PO back stack (ticket 02)", () => {
     // Same tab, same filters, same page: the list was kept alive, not rebuilt.
     expect(navTab("Drafts").getAttribute("aria-current")).toBe("page");
     expect(input("Search purchase orders").value).toBe("ACME");
-    expect(document.body.textContent).toContain("page 2 of 2");
+    expect(document.body.textContent).toContain("Showing 16–30 of 30 purchase orders");
   });
 
   it("the finalize review step survives a settings round-trip", async () => {

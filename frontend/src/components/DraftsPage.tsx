@@ -1,42 +1,78 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { DeleteDraft, ListDrafts } from "@backend/backend/Quotation";
+import { useEffect, useRef, useState } from "react";
+import { DeleteDraft, ListDraftsPage } from "@backend/backend/Quotation";
 import type { DraftSummaryDTO } from "../drafts";
 import { relativeSavedAt } from "../drafts";
+import {
+  browserListStorage,
+  readListPageSize,
+  writeListPageSize,
+} from "../listPageSize";
 import { useToast } from "../toast";
+import { usePagedList, type PagedListState } from "../usePagedList";
+import { ListSearchField } from "./ListSearchField";
+import { Pager } from "./Pager";
 import { Button, Card } from "./ui";
 
 interface DraftsPageProps {
   onOpenDraft: (id: number) => void;
   onNewQuotation: () => void;
+  /** The signed-in account, so rows per page is remembered per user. */
+  userId?: number | null;
 }
 
-export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
-  const [rows, setRows] = useState<DraftSummaryDTO[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+const DRAFT_NOUN = { one: "draft", other: "drafts" };
+
+export function DraftsPage({
+  onOpenDraft,
+  onNewQuotation,
+  userId = null,
+}: DraftsPageProps) {
+  const { pushToast } = useToast();
+  const list = usePagedList<DraftSummaryDTO>({
+    initialPageSize: readListPageSize(
+      browserListStorage(),
+      userId,
+      "quotation-drafts"
+    ),
+    onPageSizeChange: (size) =>
+      writeListPageSize(browserListStorage(), userId, "quotation-drafts", size),
+    onError: () =>
+      pushToast(
+        "error",
+        "We couldn't load your drafts. Check the connection and try again."
+      ),
+    fetchPage: async (query) => {
+      const result = await ListDraftsPage(query);
+      return {
+        rows: (result.Drafts ?? []) as DraftSummaryDTO[],
+        page: result.Page,
+        pageSize: result.PageSize,
+        total: result.Total,
+        totalPages: result.TotalPages,
+      };
+    },
+  });
+  return (
+    <DraftsView
+      list={list}
+      onOpenDraft={onOpenDraft}
+      onNewQuotation={onNewQuotation}
+    />
+  );
+}
+
+interface DraftsViewProps extends Omit<DraftsPageProps, "userId"> {
+  list: PagedListState<DraftSummaryDTO>;
+}
+
+/** The rendered drafts list, a pure function of its list state. */
+export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProps) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { pushToast } = useToast();
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      setRows(((await ListDrafts()) as DraftSummaryDTO[]) ?? []);
-    } catch {
-      const message =
-        "We couldn't load your drafts. Check the connection and try again.";
-      setError(message);
-      pushToast("error", message);
-    } finally {
-      setLoading(false);
-    }
-  }, [pushToast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { rows, loading, loaded, error } = list;
+  const searching = list.committed !== "";
 
   useEffect(
     () => () => {
@@ -55,8 +91,8 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     try {
       await DeleteDraft(id);
-      setRows((current) => current.filter((row) => row.ID !== id));
       setConfirmingId(null);
+      list.removed((row) => row.ID === id);
       pushToast("success", "Draft deleted.");
     } catch {
       pushToast("error", "We couldn't delete this draft. Try again.");
@@ -70,6 +106,47 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
     onOpenDraft(id);
     setOpeningId(null);
   };
+
+  const rowActions = (row: DraftSummaryDTO) =>
+    confirmingId === row.ID ? (
+      <span className="inline-flex items-center gap-1.5">
+        <Button
+          variant="danger"
+          size="sm"
+          onClick={(event) => {
+            event.stopPropagation();
+            void handleDelete(row.ID);
+          }}
+        >
+          Confirm
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={(event) => {
+            event.stopPropagation();
+            setConfirmingId(null);
+          }}
+        >
+          Cancel
+        </Button>
+      </span>
+    ) : openingId === row.ID ? (
+      <span className="text-caption text-ink-400">Opening…</span>
+    ) : (
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Delete draft ${row.DisplayName}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          requestDelete(row.ID);
+        }}
+        className="hover:!bg-danger-50 hover:!text-danger-600"
+      >
+        Delete
+      </Button>
+    );
 
   return (
     <section
@@ -89,7 +166,7 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <Button onClick={() => void load()} disabled={loading}>
+          <Button onClick={() => list.reload()} disabled={loading}>
             Refresh
           </Button>
           <Button variant="primary" onClick={onNewQuotation}>
@@ -99,7 +176,26 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
       </header>
 
       <Card className="overflow-hidden" data-tutorial="quotation-drafts-list">
-        {loading ? (
+        {loaded || searching || list.searchText !== "" ? (
+          <div className="border-b border-rule p-4">
+            <ListSearchField
+              label="Search drafts"
+              placeholder="Name, customer, subject"
+              value={list.searchText}
+              onChange={list.setSearchText}
+              onSubmit={list.commitNow}
+              onClear={list.clearSearch}
+            />
+            <p aria-live="polite" className="sr-only">
+              {loaded
+                ? searching
+                  ? `${list.total} ${list.total === 1 ? "draft matches" : "drafts match"} “${list.committed}”`
+                  : `${list.total} ${list.total === 1 ? "draft" : "drafts"}`
+                : ""}
+            </p>
+          </div>
+        ) : null}
+        {!loaded && loading ? (
           <div className="space-y-3 p-6" aria-label="Loading drafts">
             {[0, 1, 2].map((row) => (
               <div key={row} className="h-12 animate-pulse rounded-lg bg-paper-muted" />
@@ -107,8 +203,18 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
           </div>
         ) : error ? (
           <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="max-w-md text-body text-danger-700">{error}</p>
-            <Button onClick={() => void load()}>Try again</Button>
+            <p className="max-w-md text-body text-danger-700">
+              We couldn&apos;t load your drafts. Check the connection and try
+              again.
+            </p>
+            <Button onClick={() => list.reload()}>Try again</Button>
+          </div>
+        ) : rows.length === 0 && searching ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+            <p className="text-lead font-medium text-ink-900">
+              No drafts match “{list.committed}”.
+            </p>
+            <Button onClick={list.clearSearch}>Clear search</Button>
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
@@ -127,13 +233,18 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
             </Button>
           </div>
         ) : (
-          <div className="overflow-x-auto scroll-thin">
+          <div
+            aria-busy={loading || undefined}
+            className={`hidden overflow-x-auto scroll-thin transition-opacity duration-150 lg:block ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
             <table className="w-full min-w-[720px] text-left text-body">
               <thead>
                 <tr className="border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
                   <th className="px-5 py-3 font-medium">Draft</th>
                   <th className="px-4 py-3 font-medium">Customer</th>
-                  <th className="px-4 py-3 text-center font-medium">Lines</th>
+                  <th className="px-4 py-3 text-right font-medium">Lines</th>
                   <th className="px-4 py-3 font-medium">Saved</th>
                   <th className="px-5 py-3" />
                 </tr>
@@ -169,52 +280,14 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
                     <td className="px-4 py-3 align-middle text-body text-ink-700">
                       {row.CustomerName || <span className="text-ink-400">-</span>}
                     </td>
-                    <td className="px-4 py-3 text-center align-middle text-body tnum text-ink-600">
+                    <td className="px-4 py-3 text-right align-middle text-body tnum text-ink-600">
                       {row.ItemCount}
                     </td>
-                    <td className="px-4 py-3 align-middle text-caption text-ink-500">
+                    <td className="px-4 py-3 align-middle text-body text-ink-500">
                       {relativeSavedAt(row.UpdatedAt)}
                     </td>
                     <td className="px-5 py-3 text-right align-middle">
-                      {confirmingId === row.ID ? (
-                        <span className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void handleDelete(row.ID);
-                            }}
-                          >
-                            Confirm
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setConfirmingId(null);
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </span>
-                      ) : openingId === row.ID ? (
-                        <span className="text-caption text-ink-400">Opening…</span>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Delete draft ${row.DisplayName}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            requestDelete(row.ID);
-                          }}
-                          className="hover:!bg-danger-50 hover:!text-danger-600"
-                        >
-                          Delete
-                        </Button>
-                      )}
+                      {rowActions(row)}
                     </td>
                   </tr>
                 ))}
@@ -222,7 +295,61 @@ export function DraftsPage({ onOpenDraft, onNewQuotation }: DraftsPageProps) {
             </table>
           </div>
         )}
+        {rows.length > 0 && !error ? (
+          <ul
+            aria-label="Drafts"
+            aria-busy={loading || undefined}
+            className={`flex flex-col gap-3 p-4 transition-opacity duration-150 lg:hidden ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
+            {rows.map((row) => (
+              <li key={row.ID}>
+                <article
+                  aria-label={`Draft ${row.DisplayName}`}
+                  onClick={() => void handleOpen(row.ID)}
+                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                >
+                  <p className="line-clamp-2 text-body font-medium text-ink-900">
+                    {row.DisplayName}
+                  </p>
+                  {row.Subject && row.Label ? (
+                    <p className="mt-0.5 line-clamp-1 text-small text-ink-500">
+                      {row.Subject}
+                    </p>
+                  ) : null}
+                  <p className="mt-1.5 text-body text-ink-700">
+                    {row.CustomerName || <span className="text-ink-400">-</span>}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="text-caption text-ink-500">
+                      <span className="tnum">{row.ItemCount}</span>{" "}
+                      {row.ItemCount === 1 ? "line" : "lines"} ·{" "}
+                      {relativeSavedAt(row.UpdatedAt)}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {rowActions(row)}
+                    </span>
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </Card>
+
+      {list.total > 0 || rows.length > 0 ? (
+        <Pager
+          ariaLabel="Draft pages"
+          noun={DRAFT_NOUN}
+          page={list.page}
+          pageSize={list.pageSize}
+          total={list.total}
+          busy={loading}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       {rows.length > 0 ? (
         <p className="text-caption text-ink-500">

@@ -1,14 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ListQuotations } from "@backend/backend/Quotation";
+import { useEffect, useRef, useState } from "react";
+import { ListQuotationsPage } from "@backend/backend/Quotation";
 import { GetCurrencyCatalogue } from "@backend/backend/AdminAPI";
 import type { ArchivedQuotationSummary } from "../archive";
 import { resolveCurrencyEntry } from "../archive";
 import type { CurrencyInfo } from "../format";
 import { decorateMoney } from "../format";
+import {
+  browserListStorage,
+  readListPageSize,
+  writeListPageSize,
+} from "../listPageSize";
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { useToast } from "../toast";
 import { Badge, Button, Card } from "./ui";
+import { usePagedList, type PagedListState } from "../usePagedList";
 import { DeletionDialog } from "./DeletionDialog";
+import { ListSearchField } from "./ListSearchField";
+import { Pager } from "./Pager";
 
 // The IDR entry, transcribed field-for-field from
 // backend/currency/currency.go. This is the prop default only -- the live
@@ -38,7 +46,11 @@ interface ArchivePageProps {
    * deletion removes it entirely -- both change cost and margin.
    */
   onDeleted?: () => void;
+  /** The signed-in account, so rows per page is remembered per user. */
+  userId?: number | null;
 }
+
+const QUOTATION_NOUN = { one: "quotation", other: "quotations" };
 
 export function ArchivePage({
   onNewQuotation,
@@ -46,15 +58,33 @@ export function ArchivePage({
   currency = IDR_ENTRY,
   isAdmin = false,
   onDeleted,
+  userId = null,
 }: ArchivePageProps) {
-  const [rows, setRows] = useState<ArchivedQuotationSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  // #480: the delete action opens the shared permanent-deletion dialog, which
-  // asks for the scope, the typed number and (for a chain) the ten-letter
-  // challenge. The old two-click inline delete is gone: it could remove a
-  // quotation without a reason, a typed confirmation or a surviving-PO plan.
-  const [deletionTarget, setDeletionTarget] = useState<{ id: number; label: string } | null>(null);
+  const { pushToast } = useToast();
+  const list = usePagedList<ArchivedQuotationSummary>({
+    initialPageSize: readListPageSize(
+      browserListStorage(),
+      userId,
+      "quotation-archive"
+    ),
+    onPageSizeChange: (size) =>
+      writeListPageSize(browserListStorage(), userId, "quotation-archive", size),
+    onError: () =>
+      pushToast(
+        "error",
+        "We couldn't load the quotation archive. Check the database connection and try again."
+      ),
+    fetchPage: async (query) => {
+      const result = await ListQuotationsPage(query);
+      return {
+        rows: (result.Quotations ?? []) as ArchivedQuotationSummary[],
+        page: result.Page,
+        pageSize: result.PageSize,
+        total: result.Total,
+        totalPages: result.TotalPages,
+      };
+    },
+  });
   // The catalogue, fetched like App.tsx fetches it: row codes resolve to
   // entries here, so each row renders in its revision currency. Null until
   // loaded (or when the binding fails) -- rows then fall back to the live
@@ -74,29 +104,65 @@ export function ArchivePage({
       active = false;
     };
   }, []);
+  return (
+    <ArchiveView
+      {...{ onNewQuotation, onOpenQuotation, currency, isAdmin, onDeleted }}
+      list={list}
+      catalogue={catalogue}
+    />
+  );
+}
+
+interface ArchiveViewProps extends Omit<ArchivePageProps, "userId"> {
+  list: PagedListState<ArchivedQuotationSummary>;
+  catalogue: CurrencyInfo[] | null;
+}
+
+/** The rendered archive, a pure function of its list state. */
+export function ArchiveView({
+  onNewQuotation,
+  onOpenQuotation,
+  currency = IDR_ENTRY,
+  isAdmin = false,
+  onDeleted,
+  list,
+  catalogue,
+}: ArchiveViewProps) {
+  const { pushToast } = useToast();
+  const { rows, loading, loaded, error } = list;
+  const searching = list.committed !== "";
+  // #480: the delete action opens the shared permanent-deletion dialog, which
+  // asks for the scope, the typed number and (for a chain) the ten-letter
+  // challenge. The old two-click inline delete is gone: it could remove a
+  // quotation without a reason, a typed confirmation or a surviving-PO plan.
+  const [deletionTarget, setDeletionTarget] = useState<{ id: number; label: string } | null>(null);
+  const deleteButton = (row: ArchivedQuotationSummary) =>
+    isAdmin ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Delete quotation ${row.QuoteNumber}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          setDeletionTarget({
+            id: row.ID,
+            label: `quotation ${row.QuoteNumber}`,
+          });
+        }}
+        className="hover:!bg-danger-50 hover:!text-danger-600"
+      >
+        Delete
+      </Button>
+    ) : null;
+  const rowMoney = (row: ArchivedQuotationSummary) =>
+    decorateMoney(
+      resolveCurrencyEntry(catalogue, row.Currency, currency),
+      row.DisplayGrand
+    );
   const listRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const { pushToast } = useToast();
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const result = (await ListQuotations()) as ArchivedQuotationSummary[];
-      setRows(result);
-    } catch {
-      const message =
-        "We couldn't load the quotation archive. Check the database connection and try again.";
-      setError(message);
-      pushToast("error", message);
-    } finally {
-      setLoading(false);
-    }
-  }, [pushToast]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // The highlight belongs to one page of rows; a new page starts unhighlighted.
+  useEffect(() => setActiveIndex(-1), [list.page, list.pageSize, list.committed]);
 
   // List navigation: arrows move a highlight, Enter opens. Focused buttons
   // keep native behavior (Enter clicks), so the handler yields whenever
@@ -153,7 +219,7 @@ export function ArchivePage({
           </p>
         </div>
         <div className="flex items-center gap-2.5">
-          <Button onClick={() => void load()} disabled={loading}>
+          <Button onClick={() => list.reload()} disabled={loading}>
             Refresh
           </Button>
           <Button variant="primary" onClick={onNewQuotation}>
@@ -163,7 +229,26 @@ export function ArchivePage({
       </header>
 
       <Card className="overflow-hidden" data-tutorial="quotation-archive-list">
-        {loading ? (
+        {loaded || searching || list.searchText !== "" ? (
+          <div className="border-b border-rule p-4">
+            <ListSearchField
+              label="Search quotations"
+              placeholder="Number, customer, subject"
+              value={list.searchText}
+              onChange={list.setSearchText}
+              onSubmit={list.commitNow}
+              onClear={list.clearSearch}
+            />
+            <p aria-live="polite" className="sr-only">
+              {loaded
+                ? searching
+                  ? `${list.total} ${list.total === 1 ? "quotation matches" : "quotations match"} “${list.committed}”`
+                  : `${list.total} ${list.total === 1 ? "quotation" : "quotations"}`
+                : ""}
+            </p>
+          </div>
+        ) : null}
+        {!loaded && loading ? (
           <div className="space-y-3 p-6" aria-label="Loading quotations">
             {[0, 1, 2, 3].map((item) => (
               <div
@@ -174,8 +259,18 @@ export function ArchivePage({
           </div>
         ) : error ? (
           <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="max-w-md text-body text-danger-700">{error}</p>
-            <Button onClick={() => void load()}>Try again</Button>
+            <p className="max-w-md text-body text-danger-700">
+              We couldn&apos;t load the quotation archive. Check the database
+              connection and try again.
+            </p>
+            <Button onClick={() => list.reload()}>Try again</Button>
+          </div>
+        ) : rows.length === 0 && searching ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
+            <p className="text-lead font-medium text-ink-900">
+              No quotations match “{list.committed}”.
+            </p>
+            <Button onClick={list.clearSearch}>Clear search</Button>
           </div>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
@@ -195,7 +290,14 @@ export function ArchivePage({
             </Button>
           </div>
         ) : (
-          <div ref={listRef} onKeyDown={listKeyDown} className="overflow-x-auto scroll-thin">
+          <div
+            ref={listRef}
+            onKeyDown={listKeyDown}
+            aria-busy={loading || undefined}
+            className={`hidden overflow-x-auto scroll-thin transition-opacity duration-150 lg:block ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
             <table className="w-full min-w-[860px] text-left text-body">
               <thead>
                 <tr className="border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
@@ -253,26 +355,10 @@ export function ArchivePage({
                       {row.Closed ? <Badge tone="danger">Closed</Badge> : null}
                     </td>
                     <td className="px-4 py-3 text-right align-middle text-body font-medium tnum text-ink-950">
-                      {decorateMoney(resolveCurrencyEntry(catalogue, row.Currency, currency), row.DisplayGrand)}
+                      {rowMoney(row)}
                     </td>
                     <td className="px-5 py-3 text-right align-middle">
-                      {isAdmin ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Delete quotation ${row.QuoteNumber}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDeletionTarget({
-                              id: row.ID,
-                              label: `quotation ${row.QuoteNumber}`,
-                            });
-                          }}
-                          className="hover:!bg-danger-50 hover:!text-danger-600"
-                        >
-                          Delete
-                        </Button>
-                      ) : null}
+                      {deleteButton(row)}
                     </td>
                   </tr>
                 ))}
@@ -280,7 +366,81 @@ export function ArchivePage({
             </table>
           </div>
         )}
+        {rows.length > 0 && !error ? (
+          <ul
+            aria-label="Quotations"
+            aria-busy={loading || undefined}
+            className={`flex flex-col gap-3 p-4 transition-opacity duration-150 lg:hidden ${
+              loading ? "opacity-60" : ""
+            }`}
+          >
+            {rows.map((row) => (
+              <li key={row.ID}>
+                <article
+                  aria-label={`Quotation ${row.QuoteNumber}`}
+                  onClick={() => onOpenQuotation(row.ID, row.RevisionNumber)}
+                  className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="tnum text-body font-medium text-ink-900">
+                        {row.QuoteNumber}
+                      </span>
+                      <Badge tone="neutral">
+                        <span className="tnum">
+                          {String(row.RevisionNumber).padStart(2, "0")}
+                        </span>
+                      </Badge>
+                      {row.Closed ? <Badge tone="danger">Closed</Badge> : null}
+                    </div>
+                    <span className="tnum whitespace-nowrap text-body font-medium text-ink-950">
+                      {rowMoney(row)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-body text-ink-700">
+                    {row.CustomerName}
+                  </p>
+                  <p className="mt-0.5 line-clamp-2 text-small text-ink-500">
+                    {row.Subject}
+                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <span className="tnum shrink-0 whitespace-nowrap text-caption text-ink-400">
+                      {row.CreatedAt.slice(0, 10)}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {deleteButton(row)}
+                      <Button
+                        size="sm"
+                        aria-label={`Open quotation ${row.QuoteNumber}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenQuotation(row.ID, row.RevisionNumber);
+                        }}
+                        className="max-lg:min-h-11"
+                      >
+                        Open
+                      </Button>
+                    </span>
+                  </div>
+                </article>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </Card>
+
+      {list.total > 0 || rows.length > 0 ? (
+        <Pager
+          ariaLabel="Archive pages"
+          noun={QUOTATION_NOUN}
+          page={list.page}
+          pageSize={list.pageSize}
+          total={list.total}
+          busy={loading}
+          onPageChange={list.setPage}
+          onPageSizeChange={list.setPageSize}
+        />
+      ) : null}
 
       {rows.length > 0 ? (
         <p className="text-caption text-ink-500">
@@ -297,10 +457,9 @@ export function ArchivePage({
           targetLabel={deletionTarget.label}
           onClose={() => setDeletionTarget(null)}
           onDeleted={() => {
-            setRows((current) =>
-              current.filter((row) => row.ID !== deletionTarget.id)
-            );
+            const deletedId = deletionTarget.id;
             setDeletionTarget(null);
+            list.removed((row) => row.ID === deletedId);
             pushToast("success", "Quotation deleted.");
             // The dialog calls this only after the server confirmed the
             // deletion; a cancel or a failure never reaches here.
