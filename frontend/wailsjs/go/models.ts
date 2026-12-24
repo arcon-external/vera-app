@@ -4086,6 +4086,7 @@ export namespace poreport {
 	    quotationId: number;
 	    quoteNumber: string;
 	    customerName: string;
+	    subject: string;
 	    currency: string;
 	    latestRevision: number;
 	    issuedAt: string;
@@ -4103,6 +4104,7 @@ export namespace poreport {
 	        this.quotationId = source["quotationId"];
 	        this.quoteNumber = source["quoteNumber"];
 	        this.customerName = source["customerName"];
+	        this.subject = source["subject"];
 	        this.currency = source["currency"];
 	        this.latestRevision = source["latestRevision"];
 	        this.issuedAt = source["issuedAt"];

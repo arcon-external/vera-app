@@ -26,12 +26,15 @@ const PurchaseOrderFulfillmentPageSizeParam = "page_size"
 type PurchaseOrderFulfillmentPage = poreport.FulfillmentPage
 
 // PurchaseOrderFulfillmentQuery is the validated filter: one currency, one of
-// the four derived statuses or all, a quote-number/customer search term, and
-// one page. There is no date-range filter.
+// the four derived statuses or all, one tokenized search term matched across
+// the quotation number, customer snapshot, latest revision subject, leaf item
+// descriptions and saved PO numbers, and one page. There is no date-range
+// filter.
 type PurchaseOrderFulfillmentQuery = poreport.FulfillmentQuery
 
 // PurchaseOrderFulfillmentQuotation is one quotation row: its status, dates,
-// priced leaves and separately listed extra expenses.
+// latest revision subject, priced leaves and separately listed extra
+// expenses.
 type PurchaseOrderFulfillmentQuotation = poreport.FulfillmentQuotation
 
 // PurchaseOrderFulfillmentItem is one priced leaf's quoted/bought position, its
