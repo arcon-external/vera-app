@@ -15,8 +15,12 @@ import { useToast } from "../toast";
 import { Badge, Button, Card } from "./ui";
 import { usePagedList, type PagedListState } from "../usePagedList";
 import { DeletionDialog } from "./DeletionDialog";
-import { ListSearchField } from "./ListSearchField";
 import { Pager } from "./Pager";
+import { HighlightMatches } from "./search/match";
+import { ListToolbar } from "./search/ListToolbar";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 
 // The IDR entry, transcribed field-for-field from
 // backend/currency/currency.go. This is the prop default only -- the live
@@ -160,6 +164,17 @@ export function ArchiveView({
       row.DisplayGrand
     );
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
+  const typed = list.searchText.trim();
+  // A server search is in flight: typed text not yet answered, or answered
+  // text whose page is still loading.
+  const searchBusy = loading && (searching || typed !== "");
+  const status = loaded
+    ? searching
+      ? `${list.total} ${list.total === 1 ? "quotation matches" : "quotations match"} “${list.committed}”`
+      : `${list.total} ${list.total === 1 ? "quotation" : "quotations"}`
+    : "";
   const [activeIndex, setActiveIndex] = useState(-1);
   // The highlight belongs to one page of rows; a new page starts unhighlighted.
   useEffect(() => setActiveIndex(-1), [list.page, list.pageSize, list.committed]);
@@ -213,41 +228,36 @@ export function ArchiveView({
             Archive
           </h1>
           <p className="mt-1 max-w-2xl text-body text-ink-500">
-            One row per quotation showing its latest revision, newest first.
-            Open one to inspect its internal economics, review the customer
-            copy, step back through earlier revisions, or create the next one.
+            Every quotation at its latest revision, newest first.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Button onClick={() => list.reload()} disabled={loading}>
-            Refresh
-          </Button>
-          <Button variant="primary" onClick={onNewQuotation}>
-            New quotation
-          </Button>
-        </div>
+        <Button variant="primary" onClick={onNewQuotation}>
+          New quotation
+        </Button>
       </header>
 
       <Card className="overflow-hidden" data-tutorial="quotation-archive-list">
-        {loaded || searching || list.searchText !== "" ? (
-          <div className="border-b border-rule p-4">
-            <ListSearchField
+        <ListToolbar
+          search={
+            <SearchField
               label="Search quotations"
               placeholder="Number, customer, subject"
               value={list.searchText}
               onChange={list.setSearchText}
               onSubmit={list.commitNow}
               onClear={list.clearSearch}
+              busy={searchBusy}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
             />
-            <p aria-live="polite" className="sr-only">
-              {loaded
-                ? searching
-                  ? `${list.total} ${list.total === 1 ? "quotation matches" : "quotations match"} “${list.committed}”`
-                  : `${list.total} ${list.total === 1 ? "quotation" : "quotations"}`
-                : ""}
-            </p>
-          </div>
-        ) : null}
+          }
+          actions={
+            <Button onClick={() => list.reload()} disabled={loading} className="h-10 min-h-10 py-0">
+              Refresh
+            </Button>
+          }
+          status={status}
+        />
         {!loaded && loading ? (
           <div className="space-y-3 p-6" aria-label="Loading quotations">
             {[0, 1, 2, 3].map((item) => (
@@ -266,12 +276,11 @@ export function ArchiveView({
             <Button onClick={() => list.reload()}>Try again</Button>
           </div>
         ) : rows.length === 0 && searching ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="text-lead font-medium text-ink-900">
-              No quotations match “{list.committed}”.
-            </p>
-            <Button onClick={list.clearSearch}>Clear search</Button>
-          </div>
+          <SearchEmptyState
+            noun="quotations"
+            query={list.committed}
+            onClearSearch={list.clearSearch}
+          />
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
             <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-rule bg-paper-subtle text-ink-400">
@@ -332,18 +341,20 @@ export function ArchiveView({
                         }}
                         className="rounded text-body font-medium text-ink-900 underline-offset-4 transition-colors duration-150 hover:text-accent-700 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                       >
-                        <span className="tnum">{row.QuoteNumber}</span>
+                        <span className="tnum">
+                          <HighlightMatches text={row.QuoteNumber} query={list.committed} />
+                        </span>
                       </button>
                       <p className="tnum mt-0.5 text-caption text-ink-400">
                         {row.CreatedAt.slice(0, 10)}
                       </p>
                     </td>
                     <td className="px-4 py-3 align-middle text-body text-ink-700">
-                      {row.CustomerName}
+                      <HighlightMatches text={row.CustomerName} query={list.committed} />
                     </td>
                     <td className="max-w-[320px] px-4 py-3 align-middle text-body text-ink-600">
                       <span className="[display:-webkit-box] overflow-hidden [-webkit-box-orient:vertical] [-webkit-line-clamp:2]">
-                        {row.Subject}
+                        <HighlightMatches text={row.Subject} query={list.committed} />
                       </span>
                     </td>
                     <td className="px-4 py-3 align-middle text-center">
@@ -384,7 +395,7 @@ export function ArchiveView({
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="tnum text-body font-medium text-ink-900">
-                        {row.QuoteNumber}
+                        <HighlightMatches text={row.QuoteNumber} query={list.committed} />
                       </span>
                       <Badge tone="neutral">
                         <span className="tnum">
@@ -398,10 +409,10 @@ export function ArchiveView({
                     </span>
                   </div>
                   <p className="mt-1.5 text-body text-ink-700">
-                    {row.CustomerName}
+                    <HighlightMatches text={row.CustomerName} query={list.committed} />
                   </p>
                   <p className="mt-0.5 line-clamp-2 text-small text-ink-500">
-                    {row.Subject}
+                    <HighlightMatches text={row.Subject} query={list.committed} />
                   </p>
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <span className="tnum shrink-0 whitespace-nowrap text-caption text-ink-400">
