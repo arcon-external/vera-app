@@ -1,0 +1,397 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EditorItem, EditorSubItem } from "./ItemEditor";
+import { ItemEditor } from "./ItemEditor";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
+  .IS_REACT_ACT_ENVIRONMENT = true;
+
+const UOMS = [
+  { value: "Lot", label: "Lot" },
+  { value: "Set", label: "Set" },
+  { value: "Pc", label: "Pc" },
+];
+
+const noop = () => {};
+
+function editorItem(overrides: Partial<EditorItem> = {}): EditorItem {
+  return {
+    key: 0,
+    no: 1,
+    description: "Widget",
+    bullets: [],
+    qty: "1",
+    uom: "Pc",
+    unitPrice: "1000",
+    marginEnabled: false,
+    marginPercent: "0",
+    discountEnabled: false,
+    discountPercent: "0",
+    subItems: [],
+    showSubPrices: false,
+    ...overrides,
+  };
+}
+
+function editorSub(overrides: Partial<EditorSubItem> = {}): EditorSubItem {
+  return {
+    id: 11,
+    no: 1,
+    description: "Pump",
+    qty: "2",
+    uom: "Set",
+    unitCost: "4600000",
+    marginEnabled: false,
+    marginPercent: "0",
+    discountEnabled: false,
+    discountPercent: "0",
+    bullets: [],
+    ...overrides,
+  };
+}
+
+function splitItem(): EditorItem {
+  return editorItem({
+    key: 1,
+    no: 2,
+    description: "Split supply package",
+    qty: "1",
+    uom: "Lot",
+    unitPrice: "",
+    subItems: [
+      editorSub({ id: 11, no: 1, description: "Pumps" }),
+      editorSub({
+        id: 12,
+        no: 2,
+        description: "Controls",
+        bullets: ["Panel", "Wiring"],
+      }),
+    ],
+  });
+}
+
+type ItemProps = Partial<Parameters<typeof ItemEditor>[0]>;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+function mount(props: ItemProps = {}): void {
+  act(() =>
+    root.render(
+      <ItemEditor
+        items={[editorItem()]}
+        uomOptions={UOMS}
+        onAddItem={noop}
+        onRemoveItem={noop}
+        onChange={noop}
+        onAddBullet={noop}
+        onRemoveBullet={noop}
+        onBulletChange={noop}
+        onEnableSubItems={noop}
+        onDisableSubItems={noop}
+        onAddSubRow={noop}
+        onRemoveSubRow={noop}
+        onPatchSubRow={noop}
+        onMoveSubRow={noop}
+        onPasteSubRows={noop}
+        onAddSubBullet={noop}
+        onRemoveSubBullet={noop}
+        onSubBulletChange={noop}
+        onPasteItems={noop}
+        mode="purchase-order"
+        {...props}
+      />
+    )
+  );
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="${label}"]`
+  );
+  if (found === null) throw new Error(`no button labelled ${label}`);
+  return found;
+}
+
+function menuItemText(text: string): HTMLButtonElement {
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error("no open row menu");
+  const found = Array.from(
+    menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+  ).find((candidate) => candidate.textContent?.trim() === text);
+  if (found === undefined) throw new Error(`no menu item saying ${text}`);
+  return found;
+}
+
+function openRowMenu(rowLabel: string): HTMLElement {
+  const trigger = button(`More actions for ${rowLabel}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no menu for ${rowLabel}`);
+  return menu;
+}
+
+function keyDown(target: Element, key: string): void {
+  act(() => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+    );
+  });
+}
+
+describe("PO line grid header", () => {
+  it("renders one plain aria-hidden header row in PO mode with the column names", () => {
+    mount();
+    const headers = host.querySelectorAll<HTMLElement>("[data-po-line-header]");
+    expect(headers).toHaveLength(1);
+    const header = headers[0];
+    expect(header.getAttribute("aria-hidden")).toBe("true");
+    expect(header.getAttribute("role")).toBeNull();
+    expect(header.className).toContain("@3xl:grid");
+    expect(header.textContent).toContain("#");
+    expect(header.textContent).toContain("Description");
+    expect(header.textContent).toContain("UoM");
+    expect(header.textContent).toContain("Qty");
+    expect(header.textContent).toContain("Unit price");
+    expect(header.textContent).toContain("Total");
+  });
+
+  it("is absent in quotation mode, and the row grid template is applied to PO rows", () => {
+    mount({ mode: "quotation" });
+    expect(host.querySelector("[data-po-line-header]")).toBeNull();
+    expect(host.querySelector('button[aria-label="More actions for line 1"]')).toBeNull();
+
+    mount({
+      items: [editorItem({ key: 0 })],
+      aggregateKeyOf: (item) => (item.key === 0 ? "" : "x"),
+      renderAggregateHeader: () => null,
+    });
+    const row = host.querySelector<HTMLElement>('[data-item-key="0"]');
+    expect(row?.className).toContain("@3xl:grid");
+    expect(row?.className).toContain("@3xl:grid-cols-[20px_32px_minmax(0,1fr)_84px_72px_132px_128px_32px]");
+  });
+});
+
+describe("PO line row menu", () => {
+  it("opens from a click and exposes Description lines, Split and Remove with the old callback names", () => {
+    const onEnableSubItems = vi.fn();
+    const onRemoveItem = vi.fn();
+    mount({ onEnableSubItems, onRemoveItem });
+    const trigger = button("More actions for line 1");
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    const menu = openRowMenu("line 1");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
+    expect(menuItemText("Description lines")).toBeTruthy();
+    expect(button("Remove line 1")).toBeTruthy();
+
+    act(() => menuItemText("Split into sub-items").click());
+    expect(onEnableSubItems).toHaveBeenCalledWith(0);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+
+    openRowMenu("line 1");
+    act(() => button("Remove line 1").click());
+    expect(onRemoveItem).toHaveBeenCalledWith(0);
+  });
+
+  it("keeps the split line's Remove split line accessible name in the row menu", () => {
+    mount({ items: [splitItem()] });
+    openRowMenu("line 1");
+    expect(button("Remove split line 1")).toBeTruthy();
+    expect(
+      document.querySelector('button[aria-label="Remove line 1"]')
+    ).toBeNull();
+  });
+
+  it("toggles the description lines panel from the Description lines menu item", () => {
+    const onAddBullet = vi.fn();
+    mount({
+      items: [editorItem({ bullets: ["Existing detail"] })],
+      onAddBullet,
+    });
+    expect(host.querySelector("textarea")).not.toBeNull();
+    openRowMenu("line 1");
+    act(() => menuItemText("Description lines").click());
+    expect(host.querySelector("textarea")).toBeNull();
+    openRowMenu("line 1");
+    act(() => menuItemText("Description lines").click());
+    expect(host.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("opens on Enter, moves with arrow keys, and Escape closes and refocuses the trigger", () => {
+    mount();
+    const trigger = button("More actions for line 1");
+    trigger.focus();
+    keyDown(trigger, "Enter");
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    const first = document.activeElement as HTMLElement;
+    expect(first.getAttribute("role")).toBe("menuitem");
+    expect(first.textContent?.trim()).toBe("Description lines");
+
+    keyDown(first, "ArrowDown");
+    expect((document.activeElement as HTMLElement).textContent?.trim()).toBe(
+      "Split into sub-items"
+    );
+    keyDown(document.activeElement as Element, "ArrowUp");
+    expect((document.activeElement as HTMLElement).textContent?.trim()).toBe(
+      "Description lines"
+    );
+    keyDown(document.activeElement as Element, "Escape");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    keyDown(trigger, " ");
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
+  it("closes on an outside pointer press", () => {
+    mount();
+    openRowMenu("line 1");
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true })
+      );
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+});
+
+describe("PO split line and sub-item grid rows", () => {
+  it("renders sub-item rows with their own menu, shared inputs and detail lines", () => {
+    const onMoveSubRow = vi.fn();
+    const onRemoveSubRow = vi.fn();
+    mount({
+      items: [splitItem()],
+      onMoveSubRow,
+      onRemoveSubRow,
+    });
+    expect(button("More actions for line 1")).toBeTruthy();
+    expect(button("More actions for sub-item 1 of line 1")).toBeTruthy();
+    expect(button("More actions for sub-item 2 of line 1")).toBeTruthy();
+    expect(
+      host.querySelector('input[aria-label="Description for sub-item 1 of line 1"]')
+    ).not.toBeNull();
+    expect(
+      host.querySelector('input[aria-label="Description for sub-item 2 of line 1"]')
+    ).not.toBeNull();
+    expect(
+      host.querySelector('textarea[aria-label="Sub-sub-item 1 for sub-item 2 of line 1"]')
+    ).not.toBeNull();
+    // The old sub-item panel banner is replaced by the tree itself.
+    expect(host.textContent).not.toContain("Sub-items: priced individually");
+
+    openRowMenu("sub-item 2 of line 1");
+    expect(button("Move sub-item 2 of line 1 up").disabled).toBe(false);
+    expect(button("Move sub-item 2 of line 1 down").disabled).toBe(true);
+    act(() => button("Move sub-item 2 of line 1 up").click());
+    expect(onMoveSubRow).toHaveBeenCalledWith(1, 12, -1);
+
+    openRowMenu("sub-item 1 of line 1");
+    act(() => button("Remove sub-item 1 of line 1").click());
+    expect(onRemoveSubRow).toHaveBeenCalledWith(1, 11);
+  });
+
+  it("Add detail line adds a bullet and focuses the new detail input", () => {
+    function Harness() {
+      const [items, setItems] = useState<EditorItem[]>([splitItem()]);
+      const addBullet = (key: number, subId: number) =>
+        setItems((current) =>
+          current.map((item) =>
+            item.key === key
+              ? {
+                  ...item,
+                  subItems: item.subItems.map((sub) =>
+                    sub.id === subId
+                      ? { ...sub, bullets: [...sub.bullets, ""] }
+                      : sub
+                  ),
+                }
+              : item
+          )
+        );
+      return (
+        <ItemEditor
+          items={items}
+          uomOptions={UOMS}
+          onAddItem={noop}
+          onRemoveItem={noop}
+          onChange={noop}
+          onAddBullet={noop}
+          onRemoveBullet={noop}
+          onBulletChange={noop}
+          onEnableSubItems={noop}
+          onDisableSubItems={noop}
+          onAddSubRow={noop}
+          onRemoveSubRow={noop}
+          onPatchSubRow={noop}
+          onMoveSubRow={noop}
+          onPasteSubRows={noop}
+          onAddSubBullet={addBullet}
+          onRemoveSubBullet={noop}
+          onSubBulletChange={noop}
+          onPasteItems={noop}
+          mode="purchase-order"
+        />
+      );
+    }
+    act(() => root.render(<Harness />));
+    openRowMenu("sub-item 2 of line 1");
+    act(() => menuItemText("Add detail line").click());
+    expect(
+      document.activeElement?.getAttribute("aria-label")
+    ).toBe("Sub-sub-item 3 for sub-item 2 of line 1");
+  });
+
+  it("shows the PO paste row only while the sub-item list is focused within", () => {
+    mount({ items: [splitItem()] });
+    expect(
+      host.querySelector('textarea[aria-label="Paste sub-item rows for line 1"]')
+    ).toBeNull();
+    const subInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Description for sub-item 1 of line 1"]'
+    );
+    if (subInput === null) throw new Error("no sub-item description");
+    act(() => subInput.focus());
+    const paste = host.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Paste sub-item rows for line 1"]'
+    );
+    expect(paste).not.toBeNull();
+    expect(paste?.placeholder).toBe(
+      "Or paste rows from Excel: description, qty, UoM, unit price"
+    );
+    act(() => subInput.blur());
+    expect(
+      host.querySelector('textarea[aria-label="Paste sub-item rows for line 1"]')
+    ).toBeNull();
+  });
+
+  it("renders the visible narrow captions in the row markup and hides them at the grid breakpoint", () => {
+    mount({ items: [editorItem()] });
+    const row = host.querySelector<HTMLElement>('[data-item-key="0"]');
+    expect(row?.textContent).toContain("UoM");
+    expect(row?.textContent).toContain("Qty");
+    expect(row?.textContent).toContain("Unit price");
+    expect(row?.textContent).toContain("Total");
+    const caption = Array.from(row?.querySelectorAll("span") ?? []).find(
+      (node) => node.textContent === "Unit price"
+    );
+    expect(caption?.className).toContain("@3xl:sr-only");
+  });
+});
