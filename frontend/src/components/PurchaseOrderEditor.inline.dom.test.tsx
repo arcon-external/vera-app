@@ -312,6 +312,17 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 
+function openRowMenu(label: string): HTMLElement {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="More actions for ${label}"]`
+  );
+  if (trigger === null) throw new Error(`no row menu for ${label}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no open row menu for ${label}`);
+  return menu;
+}
+
 function textButton(label: string): HTMLButtonElement {
   const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
     (entry) => entry.textContent?.trim() === label
@@ -473,6 +484,7 @@ describe("inline quotation values", () => {
     // Identity is the reference: a changed quantity never re-opens a ghost.
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
 
+    openRowMenu("line 1");
     act(() => button("Remove line 1").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
@@ -489,6 +501,7 @@ describe("inline quotation values", () => {
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
     expect(input("Description for line 1").value).toBe("Widget");
 
+    openRowMenu("line 1");
     act(() => button("Remove line 1").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);

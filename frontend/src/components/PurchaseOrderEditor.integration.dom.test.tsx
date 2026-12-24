@@ -245,6 +245,17 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 
+function openRowMenu(label: string): HTMLElement {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="More actions for ${label}"]`
+  );
+  if (trigger === null) throw new Error(`no row menu for ${label}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no open row menu for ${label}`);
+  return menu;
+}
+
 function checkbox(label: string): HTMLInputElement {
   const found = document.querySelector<HTMLInputElement>(
     `input[type="checkbox"][aria-label="${label}"]`
@@ -321,6 +332,7 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
     expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
     expect(input("Unit price for sub-item 1 of line 1").value).toBe("Rp9.000");
 
+    openRowMenu("line 1");
     act(() => button("Remove split line 1").click());
     expect(ghostRefs()).toEqual(["3"]);
     expect(document.body.textContent).toContain(
@@ -620,6 +632,7 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
     expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
     expect(orderRef.current.lines[1].quotationItemNo).toBe(2);
+    openRowMenu("line 1");
     act(() => button("Remove line 1").click());
     expect(orderRef.current.lines).toHaveLength(1);
     expect(orderRef.current.lines[0].description).toBe("Cable gland");

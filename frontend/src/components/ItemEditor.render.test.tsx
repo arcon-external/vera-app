@@ -225,8 +225,10 @@ describe("ItemEditor purchase-order mode (#573)", () => {
   it("hides margin and discount but keeps sub-items and sub-sub lines", () => {
     const html = render({ items: [split], mode: "purchase-order", currency: USD });
     expect(html).not.toContain(">Margin<");
-    expect(html).toContain("Sub-items: priced individually; the line totals their sum");
-    expect(html).toContain("Add sub-sub-item");
+    // #722: the banner is replaced by the aligned tree and the row menu.
+    expect(html).not.toContain("Sub-items: priced individually; the line totals their sum");
+    expect(html).toContain("Add sub-item");
+    expect(html).toContain('aria-label="More actions for sub-item 1 of line 1"');
     expect(html).toContain("IP54 enclosure");
     expect(html).toContain("Two technicians");
     // #653: the PO has no discount column or input at either depth, and the

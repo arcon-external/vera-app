@@ -563,6 +563,17 @@ describe("PO editor aggregate mode (#654)", () => {
     return found;
   }
 
+  function openRowMenu(label: string): HTMLElement {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      `button[aria-label="More actions for ${label}"]`
+    );
+    if (trigger === null) throw new Error(`no row menu for ${label}`);
+    act(() => trigger.click());
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (menu === null) throw new Error(`no open row menu for ${label}`);
+    return menu;
+  }
+
   function lineInput(label: string): HTMLInputElement {
     const found = Array.from(
       document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
@@ -909,18 +920,19 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(lineInput("Description for sub-item 1 of line 2").value).toBe(
       "Mounting and cable termination"
     );
-    expect(
-      document.querySelector('[aria-label="Remove split line 2"]')
-    ).not.toBeNull();
+    openRowMenu("line 2");
+    expect(button("Remove split line 2")).toBeTruthy();
   });
 
   it("prunes the header when its last child is removed", () => {
     render(MIXED_DEPTH_ORDER);
 
+    openRowMenu("line 1");
     act(() => button("Remove line 1").click());
     expect(headerTotal("0")).toBe("$80.00");
     expect(document.body.textContent).toContain("1 item in this aggregate");
 
+    openRowMenu("line 1");
     const removeSplit = Array.from(
       document.querySelectorAll<HTMLButtonElement>("button")
     ).find((candidate) =>

@@ -282,6 +282,32 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 
+function openRowMenu(label: string): HTMLElement {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="More actions for ${label}"]`
+  );
+  if (trigger === null) throw new Error(`no row menu for ${label}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no open row menu for ${label}`);
+  return menu;
+}
+
+function menuItemText(text: string): HTMLButtonElement {
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error("no open row menu");
+  const found = Array.from(
+    menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+  ).find((candidate) => candidate.textContent?.trim() === text);
+  if (found === undefined) throw new Error(`no menu item saying ${text}`);
+  return found;
+}
+
+function splitLine(rowLabel: string): void {
+  openRowMenu(rowLabel);
+  act(() => menuItemText("Split into sub-items").click());
+}
+
 function typeInto(element: HTMLInputElement, value: string): void {
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -455,7 +481,8 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     button("Add extra line").click();
     await flush();
     typeInto(input("Description for line 2"), "Extra line");
-    button("Remove line 1").click();
+    openRowMenu("line 1");
+    act(() => button("Remove line 1").click());
     await flush();
 
     // The removed row is gone; the extra line moved up into its place.
@@ -719,7 +746,8 @@ describe("line identity and match control (U1)", () => {
     expect(document.body.textContent).toContain("Extra line 2 added.");
     expect(document.body.textContent).toContain("Extra line");
 
-    button("Remove line 1").click();
+    openRowMenu("line 1");
+    act(() => button("Remove line 1").click());
     await flush();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Description for line 1");
     expect(document.body.textContent).toContain("Line 1 removed.");
@@ -737,23 +765,23 @@ describe("split lines in the PO editor (#573)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
     expect(document.body.textContent).toContain("2 sub-items");
-    expect(document.body.textContent).toContain("Sub-items: priced individually");
+    expect(document.body.textContent).not.toContain("Sub-items: priced individually");
     expect(input("Description for line 1").value).toBe("Widget");
     expect(input("Description for sub-item 1 of line 1").value).toBe("Widget");
     expect(input("Description for sub-item 2 of line 1").value).toBe("");
 
-    const addSubSub = Array.from(document.querySelectorAll("button")).filter(
-      (candidate) => candidate.textContent?.includes("Add sub-sub-item")
-    );
-    expect(addSubSub).toHaveLength(2);
+    expect(
+      document.querySelector('button[aria-label="More actions for sub-item 1 of line 1"]')
+    ).not.toBeNull();
+    expect(
+      document.querySelector('button[aria-label="More actions for sub-item 2 of line 1"]')
+    ).not.toBeNull();
+    openRowMenu("sub-item 1 of line 1");
+    expect(menuItemText("Add detail line")).toBeTruthy();
     expect(document.body.textContent).toContain("1 line · 2 sub-items");
   });
 });
@@ -866,6 +894,7 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
+    openRowMenu("line 1");
     const remove = button("Remove line 1");
     // A visible, enabled control: the last line is no longer protected.
     expect(remove.disabled).toBe(false);
@@ -925,22 +954,12 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
+    openRowMenu("line 1");
     const remove = button("Remove split line 1");
     expect(remove.disabled).toBe(false);
-    // The sub-item controls stay distinct and visible.
-    expect(
-      document.querySelector('button[aria-label="Remove sub-item 1 of line 1"]')
-    ).not.toBeNull();
-    expect(
-      document.querySelector('button[aria-label="Remove sub-item 2 of line 1"]')
-    ).not.toBeNull();
 
     act(() => remove.click());
     await flush();
@@ -960,17 +979,15 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
-    act(() => button("Remove sub-item 2 of line 1").click());
-    await flush();
-    expect(document.body.textContent).toContain("1 sub-item");
-
+    // The sub-item controls stay distinct in their own row menus.
+    openRowMenu("sub-item 1 of line 1");
+    expect(button("Remove sub-item 1 of line 1")).toBeTruthy();
+    act(() => button("Remove sub-item 1 of line 1").click());
+    openRowMenu("sub-item 1 of line 1");
+    expect(button("Remove sub-item 1 of line 1")).toBeTruthy();
     act(() => button("Remove sub-item 1 of line 1").click());
     await flush();
     expect(document.body.textContent).toContain(
@@ -1036,7 +1053,7 @@ describe("line kind in the editor (#655)", () => {
     await flush();
 
     // The row is an extra by name and has no quotation reference.
-    const rows = Array.from(document.querySelectorAll("div.animate-item-in"));
+    const rows = Array.from(document.querySelectorAll("[data-item-key]"));
     expect(rows[1]?.textContent).toContain("Extra expense");
     expect(rows[1]?.textContent).not.toContain("Quotation 1");
 

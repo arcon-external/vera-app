@@ -182,10 +182,15 @@ describe("ItemEditor PO selection rail", () => {
     );
     if (uom === null) throw new Error("no UoM select");
     clickWith(uom);
+    const menuTrigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="More actions for line 1"]'
+    );
+    if (menuTrigger === null) throw new Error("no row menu trigger");
+    clickWith(menuTrigger);
     const remove = host.querySelector<HTMLButtonElement>(
       'button[aria-label="Remove line 1"]'
     );
-    if (remove === null) throw new Error("no remove button");
+    if (remove === null) throw new Error("no remove menu item");
     clickWith(remove);
     expect(onItemSelect).not.toHaveBeenCalled();
     expect(onRemoveItem).toHaveBeenCalledTimes(1);
@@ -247,7 +252,7 @@ describe("ItemEditor PO selection rail", () => {
     });
     const selected = row(0);
     expect(selected.getAttribute("data-selected")).toBe("true");
-    expect(selected.className).toContain("bg-accent-50/60");
+    expect(selected.className).toContain("bg-accent-50");
     const bar = selected.querySelector("[data-selection-bar]");
     expect(bar).not.toBeNull();
     expect(bar?.className).toContain("w-[3px]");
@@ -297,7 +302,7 @@ describe("ItemEditor aggregate tree", () => {
     });
   }
 
-  it("renders one bordered container with role=group, labelled by the header, children indented under a left rule, and an In aggregate caption", () => {
+  it("renders one bordered container with role=group, labelled by the header, children indented under a left rule, and a data-in-aggregate marker", () => {
     mountAggregate();
     const wrapper = host.querySelector<HTMLElement>('[data-aggregate-key="7"]');
     if (wrapper === null) throw new Error("no aggregate container");
@@ -322,11 +327,11 @@ describe("ItemEditor aggregate tree", () => {
     ).map((input) => input.value);
     expect(containedDescriptions).toEqual(["First", "Second"]);
 
-    const captions = Array.from(
+    const markers = Array.from(
       children?.querySelectorAll<HTMLElement>("[data-in-aggregate]") ?? []
     );
-    expect(captions).toHaveLength(2);
-    expect(captions[0]?.textContent).toBe("In aggregate");
+    expect(markers).toHaveLength(2);
+    expect(markers[0]?.getAttribute("data-in-aggregate")).toBe("");
 
     const loose = row(2);
     expect(loose.querySelector("[data-in-aggregate]")).toBeNull();

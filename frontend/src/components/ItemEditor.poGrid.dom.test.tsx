@@ -191,7 +191,7 @@ describe("PO line row menu", () => {
   it("opens from a click and exposes Description lines, Split and Remove with the old callback names", () => {
     const onEnableSubItems = vi.fn();
     const onRemoveItem = vi.fn();
-    mount({ onEnableSubItems, onRemoveItem });
+    mount({ onEnableSubItems, onRemoveItem, allowEmpty: true });
     const trigger = button("More actions for line 1");
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
@@ -271,6 +271,18 @@ describe("PO line row menu", () => {
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
+
+  it("keeps the bought warning on the Remove menu item in PO mode", () => {
+    mount({
+      items: [editorItem()],
+      boughtQuantities: new Map([["1:0", 20000]]),
+      allowEmpty: true,
+    });
+    openRowMenu("line 1");
+    const remove = button("Remove line 1");
+    expect(remove.title).toContain("Remove line 1 — Bought 2");
+    expect(remove.title).toContain("keeps its number");
+  });
 });
 
 describe("PO split line and sub-item grid rows", () => {
@@ -294,6 +306,16 @@ describe("PO split line and sub-item grid rows", () => {
     expect(
       host.querySelector('textarea[aria-label="Sub-sub-item 1 for sub-item 2 of line 1"]')
     ).not.toBeNull();
+    const subRows = Array.from(
+      host.querySelectorAll<HTMLElement>("[data-po-sub-row]")
+    );
+    expect(subRows).toHaveLength(2);
+    for (const subRow of subRows) {
+      expect(subRow.className).toContain("@3xl:grid");
+      expect(subRow.className).toContain(
+        "@3xl:grid-cols-[20px_32px_minmax(0,1fr)_84px_72px_132px_128px_32px]"
+      );
+    }
     // The old sub-item panel banner is replaced by the tree itself.
     expect(host.textContent).not.toContain("Sub-items: priced individually");
 

@@ -238,8 +238,8 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain('data-variance-badge="unsold"');
     expect(html).toContain("2.5 remaining (Unsold)");
     expect(html).toContain('data-variance-badge="priceLoss"');
-    // The line's own figures are visible beside its inputs.
-    expect(html).toContain("Sells for");
+    // The line's own figures are visible in the aligned grid's Total column.
+    expect(html).toContain(">Total<");
   });
 
   it("replaces the totals with a pending state while an input cannot be parsed", () => {
