@@ -2801,7 +2801,7 @@ function SearchGallery() {
     </FiltersPopover>
   );
   const chips = [
-    { key: "received", label: "Received 1 Sep 2026–30 Sep 2026", onRemove: noop },
+    { key: "received", label: "Received 1–30 Sep 2026", onRemove: noop },
     { key: "category", label: "Category: Goods Supply & General", onRemove: noop },
     { key: "customer", label: "Customer: PT. H-Tech Oilfield Equipment, NOV XL Systems", onRemove: noop },
   ];
