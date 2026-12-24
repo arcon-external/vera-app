@@ -2176,6 +2176,187 @@ const SNAPSHOT_AGGREGATE_HEADER_ELEMENT = (
   </div>
 );
 
+// #722: the PO line states the editor fixtures do not reach -- a long
+// description, a variance chip, a bought count, a row whose quantity and price
+// fail validation, a selected row and the 3-digit row numbers of a long PO.
+// The wrapper is the editor column of the real page (max 1216px at 1280), so
+// the grid renders at its real width; 360 shows the stacked cards.
+function snapshotPoLine(
+  key: number,
+  overrides: Partial<EditorItem> = {}
+): EditorItem {
+  return {
+    key,
+    no: key + 1,
+    description: "Supply of panel enclosure",
+    bullets: [],
+    qty: "1",
+    uom: "Unit",
+    unitPrice: "1250000",
+    marginEnabled: false,
+    marginPercent: "0",
+    discountEnabled: false,
+    discountPercent: "0",
+    subItems: [],
+    showSubPrices: false,
+    ...overrides,
+  };
+}
+
+const SNAPSHOT_PO_LINE_NOOPS = {
+  onAddItem: () => undefined,
+  onRemoveItem: () => undefined,
+  onChange: () => undefined,
+  onAddBullet: () => undefined,
+  onRemoveBullet: () => undefined,
+  onBulletChange: () => undefined,
+  onEnableSubItems: () => undefined,
+  onDisableSubItems: () => undefined,
+  onAddSubRow: () => undefined,
+  onRemoveSubRow: () => undefined,
+  onPatchSubRow: () => undefined,
+  onMoveSubRow: () => undefined,
+  onPasteSubRows: () => undefined,
+  onAddSubBullet: () => undefined,
+  onRemoveSubBullet: () => undefined,
+  onSubBulletChange: () => undefined,
+  onPasteItems: () => undefined,
+  onItemSelect: () => undefined,
+};
+
+const SNAPSHOT_PO_STATE_ITEMS: EditorItem[] = [
+  snapshotPoLine(0, {
+    description:
+      "Supply, delivery and installation of 20kV medium-voltage switchgear panels including busbar trunking, protection relays and commissioning",
+    qty: "3",
+    uom: "Lot",
+    unitPrice: "312500000",
+  }),
+  snapshotPoLine(1, { qty: "0", unitPrice: "", description: "Cable tray 300mm" }),
+  snapshotPoLine(2, {
+    description: "Earthing and lightning protection",
+    uom: "Lot",
+    unitPrice: "48750000",
+    bullets: ["Copper tape 25×3mm", "Test pits with inspection covers"],
+  }),
+  snapshotPoLine(3, { description: "Site supervision", uom: "Lot", qty: "1", unitPrice: "15000000" }),
+];
+
+function snapshotPoLineMeta(item: EditorItem, index: number): ReactNode {
+  if (item.key === 0) {
+    return (
+      <PurchaseOrderLineMatch
+        lineLabel={`Line ${index + 1}`}
+        state={{ kind: "matched", ref: "1", origin: "manual" }}
+        options={SNAPSHOT_LINE_MATCH_OPTIONS}
+        variance={["Price −Rp12.500.000 below quotation (Loss)"]}
+        onChoose={() => undefined}
+      />
+    );
+  }
+  if (item.key === 1) {
+    return (
+      <PurchaseOrderLineMatch
+        lineLabel={`Line ${index + 1}`}
+        state={{ kind: "extra" }}
+        options={SNAPSHOT_LINE_MATCH_OPTIONS}
+        onChoose={() => undefined}
+      />
+    );
+  }
+  return (
+    <PurchaseOrderLineMatch
+      lineLabel={`Line ${index + 1}`}
+      state={{ kind: "matched", ref: String(index + 1), origin: "auto" }}
+      options={SNAPSHOT_LINE_MATCH_OPTIONS}
+      onChoose={() => undefined}
+    />
+  );
+}
+
+const SNAPSHOT_PO_LINE_STATES_ELEMENT = (
+  <div className="mx-auto w-full max-w-[1216px]">
+    <ItemEditor
+      {...SNAPSHOT_PO_LINE_NOOPS}
+      mode="purchase-order"
+      allowEmpty
+      items={SNAPSHOT_PO_STATE_ITEMS}
+      currency={PO_EDITOR_IDR}
+      uomOptions={PO_EDITOR_UOM_OPTIONS}
+      renderItemMeta={snapshotPoLineMeta}
+      boughtQuantities={new Map([["3:0", 10000]])}
+      selectedItemKeys={new Set([3])}
+      itemTone={(item) =>
+        item.key === 1 ? "error" : item.key === 0 ? "warning" : "matched"
+      }
+      fieldError={(item, _sub, field) =>
+        item.key !== 1
+          ? null
+          : field === "quantity"
+            ? "Enter a quantity greater than 0."
+            : field === "unitPrice"
+              ? "Enter a unit price."
+              : null
+      }
+    />
+  </div>
+);
+
+const SNAPSHOT_PO_LONG_ELEMENT = (
+  <div className="mx-auto w-full max-w-[1216px]">
+    <ItemEditor
+      {...SNAPSHOT_PO_LINE_NOOPS}
+      mode="purchase-order"
+      allowEmpty
+      items={Array.from({ length: 101 }, (_, index) =>
+        snapshotPoLine(index, {
+          description: `Bolt set M${12 + (index % 8)} galvanised`,
+          qty: String(4 + (index % 5)),
+          unitPrice: String(185000 + index * 1500),
+        })
+      ).map((item, index) =>
+        index === 100
+          ? {
+              ...item,
+              description: "Spare parts package",
+              unitPrice: "",
+              subItems: [
+                {
+                  id: 9001,
+                  no: 1,
+                  description: "Gasket kit",
+                  qty: "12",
+                  uom: "Lot",
+                  unitCost: "425000",
+                  marginEnabled: false,
+                  marginPercent: "0",
+                  discountEnabled: false,
+                  discountPercent: "0",
+                  bullets: [],
+                },
+                {
+                  id: 9002,
+                  no: 2,
+                  description: "Seal rings",
+                  qty: "40",
+                  uom: "Unit",
+                  unitCost: "37500",
+                  marginEnabled: false,
+                  marginPercent: "0",
+                  discountEnabled: false,
+                  discountPercent: "0",
+                  bullets: [],
+                },
+              ],
+            }
+          : item
+      )}
+      currency={PO_EDITOR_IDR}
+      uomOptions={PO_EDITOR_UOM_OPTIONS}
+    />
+  </div>
+);
+
 const SNAPSHOT_LINE_MATCH_OPTIONS: LineMatchOption[] = [
   {
     ref: "1",
@@ -3982,6 +4163,19 @@ const CASES: SnapshotCase[] = [
     // suggestion, ambiguous and just-auto-matched chips.
     name: "PurchaseOrderLineMatch",
     element: <LineMatchChipSnapshot />,
+  },
+  {
+    // #722: PO line states inside the real editor-column width -- long
+    // description, variance and bought chips, an invalid row (errors under
+    // the inputs), a selected row and a line with detail lines.
+    name: "PurchaseOrderLineStates",
+    element: SNAPSHOT_PO_LINE_STATES_ELEMENT,
+  },
+  {
+    // #722: a 101-line PO, so the lead column is proven with 3-digit row and
+    // sub-item numbers ("101", "101.2"). The screenshot is read at its foot.
+    name: "PurchaseOrderLinesLong",
+    element: SNAPSHOT_PO_LONG_ELEMENT,
   },
   {
     // Inline quotation values: a differing Payment terms field is blue until
