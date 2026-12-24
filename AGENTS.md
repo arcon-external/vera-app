@@ -325,6 +325,10 @@ Postgres 18: run `postgres:18-alpine` locally, same as `.github/workflows/pr.yml
 client from `postgresql@18`). A newer dump/restore client against an older
 server fails (`unrecognized configuration parameter "transaction_timeout"`).
 
+`scripts/agent-env.sh up` starts the RAM-backed test Postgres and writes its
+`VERA_POSTGRES_TEST_DSN` to the workspace env file; its container, port and
+data lifetime are in `docs/agents/local-dev.md`.
+
 ## 8. Code Style Guidelines
 
 ### General
