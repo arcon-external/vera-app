@@ -47,6 +47,163 @@ const sizes: Record<ButtonSize, string> = {
 export const fieldClass =
   "w-full rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20";
 
+/** Swaps the neutral border/focus tokens on a shared field class for the
+ *  danger ones (rc3 C8). The default string is untouched, so valid markup
+ *  keeps its exact classes. */
+export function withInvalidFieldClass(classes: string): string {
+  return classes
+    .replace("hover:border-ink-300", "hover:border-danger-400")
+    .replace("border-rule", "border-danger-400")
+    .replace("focus:border-accent-400", "focus:border-danger-400")
+    .replace("focus:ring-accent-500/20", "focus:ring-danger-400/30");
+}
+
+/** Deterministic id for a field's error message. A caller can supply its own
+ *  errorId when a label is not unique enough. */
+export function fieldErrorId(
+  prefix: string,
+  label: string,
+  errorId?: string
+): string {
+  if (errorId !== undefined && errorId !== "") return errorId;
+  const slug = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${prefix}-${slug || "field"}`;
+}
+
+/** The small warning line under an invalid shared control. */
+export function FieldError({
+  id,
+  message,
+}: {
+  id: string;
+  message: string;
+}): JSX.Element {
+  return (
+    <span
+      id={id}
+      className="flex items-start gap-1 text-caption text-danger-600"
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        aria-hidden="true"
+        className="mt-0.5 shrink-0"
+      >
+        <path d="M8 2.2 14.2 13.2H1.8L8 2.2Z" strokeLinejoin="round" />
+        <path d="M8 6.2v3.4M8 11.5v.1" strokeLinecap="round" />
+      </svg>
+      <span>{message}</span>
+    </span>
+  );
+}
+
+export interface FieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  type?: "text" | "date" | "email" | "number";
+  placeholder?: string;
+  onBlur?: () => void;
+  onFocus?: () => void;
+  invalid?: boolean;
+  errorMessage?: string;
+  errorId?: string;
+}
+
+export function Field({
+  label,
+  value,
+  onChange,
+  type = "text",
+  placeholder,
+  onBlur,
+  onFocus,
+  invalid = false,
+  errorMessage,
+  errorId,
+}: FieldProps) {
+  const error = invalid ? errorMessage : undefined;
+  const showError = error !== undefined && error !== "";
+  const describedBy = showError
+    ? fieldErrorId("field-error", label, errorId)
+    : undefined;
+  return (
+    <label
+      className="grid gap-1.5"
+      data-invalid-field={invalid ? label : undefined}
+    >
+      <span className="text-small font-medium text-ink-700">{label}</span>
+      <input
+        type={type}
+        aria-label={label}
+        className={invalid ? withInvalidFieldClass(fieldClass) : fieldClass}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={onBlur}
+        onFocus={onFocus}
+        aria-invalid={invalid ? "true" : undefined}
+        aria-describedby={describedBy}
+      />
+      {showError && describedBy ? (
+        <FieldError id={describedBy} message={error} />
+      ) : null}
+    </label>
+  );
+}
+
+export interface TextAreaFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  invalid?: boolean;
+  errorMessage?: string;
+  errorId?: string;
+}
+
+export function TextAreaField({
+  label,
+  value,
+  onChange,
+  invalid = false,
+  errorMessage,
+  errorId,
+}: TextAreaFieldProps) {
+  const error = invalid ? errorMessage : undefined;
+  const showError = error !== undefined && error !== "";
+  const describedBy = showError
+    ? fieldErrorId("field-error", label, errorId)
+    : undefined;
+  return (
+    <label
+      className="grid gap-1.5"
+      data-invalid-field={invalid ? label : undefined}
+    >
+      <span className="text-small font-medium text-ink-700">{label}</span>
+      <textarea
+        aria-label={label}
+        className={`${
+          invalid ? withInvalidFieldClass(fieldClass) : fieldClass
+        } min-h-20 resize-y`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-invalid={invalid ? "true" : undefined}
+        aria-describedby={describedBy}
+      />
+      {showError && describedBy ? (
+        <FieldError id={describedBy} message={error} />
+      ) : null}
+    </label>
+  );
+}
+
 // The default is `type="button"`, not the HTML default. A bare <button> is a
 // submit button, so inside a form the common case -- a button that just does
 // something -- submits by accident: the logo picker never opened with a
