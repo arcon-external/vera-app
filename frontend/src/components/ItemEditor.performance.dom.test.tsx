@@ -1,9 +1,59 @@
 // @vitest-environment jsdom
 import { act, useCallback, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorItem } from "./ItemEditor";
 import { ItemEditor } from "./ItemEditor";
+
+// #728: count how many memoized line rows actually rendered in a commit,
+// instead of timing a render. A React DevTools commit hook lets the test observe
+// React's own PerformedWork flag on row fibers without a hook in shipped code.
+interface FiberLike {
+  elementType: unknown;
+  flags: number;
+  child: FiberLike | null;
+  sibling: FiberLike | null;
+}
+
+const rowRenders = vi.hoisted(() => {
+  const state = { count: 0, active: false };
+  const isRowMemo = (fiber: FiberLike): boolean => {
+    const memo = fiber.elementType as {
+      $$typeof?: unknown;
+      type?: unknown;
+    } | null;
+    if (typeof memo !== "object" || memo === null) return false;
+    if (memo.$$typeof !== Symbol.for("react.memo")) return false;
+    const inner = memo.type as { name?: unknown } | null | undefined;
+    return typeof inner?.name === "string" && inner.name.endsWith("Row");
+  };
+  // React's PerformedWork flag is bit 0: a component that rendered this commit
+  // carries it; a memoized row that bailed out does not.
+  const walk = (fiber: FiberLike | null): void => {
+    if (fiber === null) return;
+    if (isRowMemo(fiber) && (fiber.flags & 1) !== 0) state.count += 1;
+    walk(fiber.child);
+    walk(fiber.sibling);
+  };
+  const hook = {
+    supportsFiber: true,
+    renderers: new Map<number, unknown>(),
+    inject: () => 1,
+    onCommitFiberRoot: (
+      _rendererID: number,
+      root: { current: unknown }
+    ): void => {
+      if (!state.active) return;
+      walk(root.current as FiberLike);
+    },
+    onPostCommitFiberRoot: () => undefined,
+    onCommitFiberUnmount: () => undefined,
+  };
+  (
+    globalThis as unknown as { __REACT_DEVTOOLS_GLOBAL_HOOK__?: unknown }
+  ).__REACT_DEVTOOLS_GLOBAL_HOOK__ = hook;
+  return state;
+});
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -99,7 +149,7 @@ afterEach(() => {
 });
 
 describe("ItemEditor selection performance", () => {
-  it("toggling one selection among 200 rows re-renders in under 16ms", () => {
+  it("toggling one selection among 200 rows re-renders only the toggled row", () => {
     act(() => root.render(<Harness />));
     const checkbox = (rowNumber: number): HTMLInputElement => {
       const found = host.querySelector<HTMLInputElement>(
@@ -118,18 +168,29 @@ describe("ItemEditor selection performance", () => {
     act(() => target.click());
 
     const toggles = 6;
-    const cpuBefore = process.cpuUsage();
+    rowRenders.count = 0;
+    rowRenders.active = true;
     const start = performance.now();
-    for (let index = 0; index < toggles; index++) {
-      act(() => target.click());
+    try {
+      for (let index = 0; index < toggles; index++) {
+        act(() => target.click());
+      }
+    } finally {
+      rowRenders.active = false;
     }
     const elapsed = performance.now() - start;
-    const cpu = process.cpuUsage(cpuBefore);
-    // CPU time measures the render work itself; wall time also includes any
-    // time this test is descheduled while sibling test workers run.
-    const cpuAverage = (cpu.user + cpu.system) / 1000 / toggles;
     const wallAverage = elapsed / toggles;
-    expect(cpuAverage).toBeLessThan(16);
-    expect(wallAverage).toBeLessThan(120);
+    const rowRendersPerToggle = rowRenders.count / toggles;
+    // One selection toggle changes one row's `selected` prop. Every other row
+    // must stay memoized: a broken memo re-renders all 200 rows per toggle.
+    // The lower bound keeps a broken counter from passing silently.
+    expect(
+      rowRendersPerToggle,
+      "the counter found no row renders — the fiber detection needs updating"
+    ).toBeGreaterThanOrEqual(1);
+    expect(rowRendersPerToggle).toBeLessThanOrEqual(2);
+    // Wall time is only a generous hang sanity check, never a CPU budget: the
+    // shared CI runner is 2-3x slower and previously failed the 16ms CPU gate.
+    expect(wallAverage).toBeLessThan(500);
   });
 });
