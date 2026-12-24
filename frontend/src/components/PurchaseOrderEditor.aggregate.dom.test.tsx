@@ -582,8 +582,12 @@ describe("PO editor aggregate mode (#654)", () => {
     });
   }
 
-  function toggleMode(): void {
-    act(() => checkbox("Aggregate mode").click());
+  function textButton(label: string): HTMLButtonElement {
+    const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (entry) => entry.textContent?.trim() === label
+    );
+    if (found === undefined) throw new Error(`no button saying ${label}`);
+    return found;
   }
 
   function headerTotal(key: string): string | null {
@@ -647,8 +651,9 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(lineInput("Description for line 2").value).toBe("Freight and handling");
 
     // Story 42: the group and its extra child carry no cost, margin, variance
-    // or supplier economics, and no "Extra Expense" classification label.
-    expect(document.body.textContent).not.toMatch(/extra expense/i);
+    // or supplier economics; the extra line's match control names it an extra
+    // expense (rc3 C8) without adding internal economics.
+    expect(document.body.textContent).toContain("Extra expense");
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(document.body.textContent).not.toMatch(/variance/i);
     expect(document.body.textContent).not.toMatch(/supplier/i);
@@ -680,19 +685,14 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    toggleMode();
-    const groupButton = button("Group selected items into an aggregate line");
-    expect(groupButton.disabled).toBe(true);
+    // No Aggregate mode control: selecting a row shows the contextual bar.
+    expect(document.querySelector('input[aria-label="Aggregate mode"]')).toBeNull();
+    act(() => checkbox("Select line 1").click());
+    expect(textButton("Aggregate").disabled).toBe(true);
+    act(() => checkbox("Select quotation item 2").click());
+    expect(textButton("Aggregate").disabled).toBe(false);
 
-    act(() => checkbox("Select line 1 for an aggregate line").click());
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      false
-    );
-
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => textButton("Aggregate").click());
 
     const wrappers = document.querySelectorAll("[data-aggregate-key]");
     expect(wrappers).toHaveLength(1);
@@ -719,12 +719,11 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(lineInput("Description for line 1").value).toBe("Spare parts");
     expect(lineInput("Description for line 2").value).toBe("Steel plate");
     // The title is focused for immediate renaming, the selection clears, and
-    // aggregate mode stays on for the next group.
+    // the contextual bar goes away.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Aggregate line 1 title"
     );
-    expect(checkbox("Aggregate mode").checked).toBe(true);
-    expect(checkbox("Select line 1 for an aggregate line").checked).toBe(false);
+    expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 
   it("keeps a split package whole when a ghost is grouped", () => {
@@ -733,11 +732,9 @@ describe("PO editor aggregate mode (#654)", () => {
       sourceRow({ QuotationItemNo: 2, QuotationSubNo: 2, LineLabel: "2.2", Description: "Part B", QuantityScaled: 20000, UnitPriceMinor: 3000, ParentDescription: "" }),
     ]);
 
-    toggleMode();
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => checkbox("Select quotation item 2.1").click());
+    act(() => checkbox("Select quotation item 2.2").click());
+    act(() => textButton("Aggregate").click());
 
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
     if (wrapper === null) throw new Error("no aggregate wrapper");
@@ -881,10 +878,9 @@ describe("PO editor aggregate mode (#654)", () => {
       })
     );
 
-    toggleMode();
-    act(() => checkbox("Select line 1 for an aggregate line").click());
-    act(() => checkbox("Select line 2 for an aggregate line").click());
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => checkbox("Select line 1").click());
+    act(() => checkbox("Select line 2").click());
+    act(() => textButton("Aggregate").click());
 
     const keys = Array.from(
       document.querySelectorAll("[data-aggregate-key]")
@@ -942,7 +938,7 @@ describe("PO editor aggregate mode (#654)", () => {
     );
   });
 
-  it("keeps an aggregate when a reopened ghost replaces its display group", () => {
+  it("keeps an aggregate when its matched leaf has a different quantity (reference claim)", () => {
     render(
       aggregateOrder({
         Items: [
@@ -950,6 +946,8 @@ describe("PO editor aggregate mode (#654)", () => {
             ID: 1,
             AggregateGroupID: 1,
             Description: "Steel plate",
+            QuotationItemNo: 1,
+            QuotationSubNo: null,
             QuantityScaled: 20000,
             UnitPriceMinor: 10000,
           }),
@@ -980,38 +978,27 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    // The line no longer matches the quotation (quantity 2 vs 3), so the ghost
-    // reopens under it; accepting the quotation replaces the display group.
+    // The line claims quotation 1 by reference; a quantity difference never
+    // re-opens a ghost, and the aggregate presentation stays intact.
     expect(headerTotal("0")).toBe("$200.00");
-    act(() => button("Use quotation 1").click());
-
+    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
     if (wrapper === null) throw new Error("aggregate membership was lost");
-    expect(lineInput("Quantity for line 1").value).toBe("3");
-    expect(headerTotal("0")).toBe("$300.00");
+    expect(lineInput("Quantity for line 1").value).toBe("2");
     expect(document.querySelector("[data-aggregate-header-card]")).not.toBeNull();
   });
 
-  it("drops a ghost from the selection when it is ignored", () => {
+  it("hides a selected ghost and clears the selection", () => {
     render(aggregateOrder({ Items: [] }), [sourceRow()]);
 
-    toggleMode();
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      false
+    act(() => checkbox("Select quotation item 2").click());
+    expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
+      "Hide"
     );
 
-    act(() => button("Ignore quotation 2").click());
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      true
-    );
-    expect(
-      document.querySelector(
-        'input[aria-label="Select quotation item 2 for an aggregate line"]'
-      )
-    ).toBeNull();
+    act(() => textButton("Hide").click());
+    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
+    expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 
   it("still shows a saved aggregate with no children so it can be ungrouped", () => {
@@ -1035,6 +1022,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
     const header = document.querySelector("[data-aggregate-header-card]");
     expect(header).not.toBeNull();
+    expect(header?.getAttribute("data-invalid")).toBe("true");
     expect(document.body.textContent).toContain(
       "This saved aggregate has no lines left. Ungroup it to clear it."
     );
