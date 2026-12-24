@@ -231,7 +231,7 @@ function renderView(props: HarnessProps): void {
 
 function input(label: string): HTMLInputElement {
   const found = Array.from(
-    document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
+    document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)
   ).find((entry) => entry.closest("[data-quotation-ghost]") === null);
   if (found === undefined) throw new Error(`no input labelled ${label}`);
   return found;
@@ -275,7 +275,7 @@ function textButton(label: string): HTMLButtonElement {
 function typeInto(element: HTMLInputElement, value: string): void {
   act(() => {
     const setter = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
+      Object.getPrototypeOf(element),
       "value"
     )?.set;
     setter?.call(element, value);
@@ -383,7 +383,7 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
 
     const descriptions = Array.from(
       document.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for"]'
+        '[aria-label^="Description for"]'
       )
     ).map((node) => node.value);
     expect(descriptions).toEqual(["Plain line", "Split package", "Part A", "Part B"]);

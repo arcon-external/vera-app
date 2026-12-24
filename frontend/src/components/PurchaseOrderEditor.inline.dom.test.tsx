@@ -299,7 +299,7 @@ async function flush(): Promise<void> {
 }
 
 function input(label: string): HTMLInputElement {
-  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
   if (found === null) throw new Error(`no input labelled ${label}`);
   return found;
 }
@@ -476,7 +476,7 @@ describe("inline quotation values", () => {
     const quantity = input("Quantity for line 1");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(quantity),
         "value"
       )?.set;
       setter?.call(quantity, "3");
@@ -818,7 +818,7 @@ describe("inline final save", () => {
     const quantity = input("Quantity for line 1");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(quantity),
         "value"
       )?.set;
       setter?.call(quantity, "3");

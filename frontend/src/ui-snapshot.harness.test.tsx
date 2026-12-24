@@ -30,6 +30,7 @@ import { QuotationHero } from "./components/QuotationHero";
 import { QuotationTutorialWorkspace } from "./featuresTutorial/QuotationTutorialWorkspace";
 import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { ItemEditor } from "./components/ItemEditor";
+import { fitDescriptionHeight } from "./components/DescriptionField";
 import { SummaryRail } from "./components/SummaryRail";
 import { SectionHeading } from "./components/ui";
 import { CompanyGeneralPanel } from "./components/CompanyGeneralPanel";
@@ -495,6 +496,36 @@ const PO_EDITOR_INITIAL = initialPurchaseOrderEditorState(
   PO_EDITOR_ORDER,
   PO_EDITOR_USD
 );
+// #739: the same order with 200-character descriptions on the plain line,
+// the split parent and its first sub-item, plus an empty extra line.
+const PO_WRAP_DESCRIPTION =
+  "Supply, delivery and installation of LV distribution panels with ACB incomers, metering, " +
+  "busbar trunking, cable glands and labelling, factory tested and commissioned on site with reports";
+const PO_WRAP_ORDER: PurchaseOrderDTO = {
+  ...PO_EDITOR_ORDER,
+  Items: [
+    ...PO_EDITOR_ORDER.Items.map((item, index) => ({
+      ...item,
+      Description: index <= 1 ? PO_WRAP_DESCRIPTION : item.Description,
+      ...(item.ParentDescription !== undefined ? { ParentDescription: PO_WRAP_DESCRIPTION } : {}),
+    })),
+    {
+      ...PO_EDITOR_ORDER.Items[0],
+      QuotationItemNo: null,
+      QuotationSubNo: null,
+      LineNumber: PO_EDITOR_ORDER.Items.length + 1,
+      Description: "",
+      QuantityScaled: 10000,
+      UnitPriceMinor: 0,
+      DiscountEnabled: false,
+      DiscountPercent: 0,
+      GrossMinor: 0,
+      DiscountMinor: 0,
+      NetMinor: 0,
+    },
+  ],
+};
+const PO_WRAP_STATE = initialPurchaseOrderEditorState(PO_WRAP_ORDER, PO_EDITOR_USD);
 // #654: one aggregate line over the plain line and the split package. The
 // header's derived total is the sum of all three child rows and its derived
 // unit price divides that by the display quantity of 2; the children keep their
@@ -1489,9 +1520,28 @@ const QUOTE_PAGE_UOMS = [
   { value: "m2", label: "m²" },
 ];
 
+// #739: a 200-character description on a plain line, a split parent and one
+// of its sub-items, plus an empty row, so the screenshots show wrapping rows
+// growing and an empty row keeping today's single-row height.
+const WRAP_DESCRIPTION_200 =
+  "Supply, delivery and installation of cable tray 300 mm hot-dip galvanised with covers, brackets, " +
+  "splice plates and earthing bonding at every joint, tested and handed over with as-built drawings";
+const QUOTE_WRAP_ITEMS: EditorItem[] = [
+  quoteLine(0, WRAP_DESCRIPTION_200, "24", "m", "185000", 20),
+  quoteLine(1, "Commissioning test and report", "1", "Lot", "4500000", 30),
+  {
+    ...quoteLine(2, WRAP_DESCRIPTION_200, "1", "Lot", "", null),
+    subItems: [
+      quoteSub(1, WRAP_DESCRIPTION_200, "1", "Pc", "18750000", 18),
+      quoteSub(2, "Copper busbar set, tinned", "1", "Lot", "6400000", 20),
+    ],
+  },
+  quoteLine(3, "", "1", "Lot", "", null),
+];
+
 /** App.tsx's quotation page frame (max-w-[1280px], editor beside the rail),
  *  with the real ItemEditor and SummaryRail. */
-function QuotationEditorPageFrame() {
+function QuotationEditorPageFrame({ items = QUOTE_PAGE_ITEMS }: { items?: EditorItem[] }) {
   return (
     <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
@@ -1502,7 +1552,7 @@ function QuotationEditorPageFrame() {
               action={<span className="text-caption text-ink-500">Toggle margin per line</span>}
             />
             <ItemEditor
-              items={QUOTE_PAGE_ITEMS}
+              items={items}
               uomOptions={QUOTE_PAGE_UOMS}
               boughtQuantities={new Map([["2:0", 10000]])}
               onAddItem={() => undefined}
@@ -1527,7 +1577,7 @@ function QuotationEditorPageFrame() {
         </div>
         <div className="xl:sticky xl:top-[80px] xl:self-start">
           <SummaryRail
-            items={QUOTE_PAGE_ITEMS}
+            items={items}
             discountPercent={0}
             taxZone="NonFTZ"
             taxType="Goods"
@@ -5849,6 +5899,31 @@ const CASES: SnapshotCase[] = [
     element: <QuotationEditorPageFrame />,
   },
   {
+    // #739: long descriptions wrap and their rows grow; the empty line keeps
+    // today's single-row height. The page runs the real fitDescriptionHeight
+    // (injected below), so the heights are measured by the browser.
+    name: "QuotationEditorWrap",
+    element: <QuotationEditorPageFrame items={QUOTE_WRAP_ITEMS} />,
+  },
+  {
+    // #739: the PO editor with the same treatment, in its real page.
+    name: "PurchaseOrderEditorWrap",
+    cropToHeading: "Line items",
+    element: (
+      <PurchaseOrderEditorView
+        state={PO_WRAP_STATE}
+        dispatch={() => undefined}
+        currency={PO_EDITOR_USD}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        incotermOptions={INCOTERM_OPTIONS}
+        onSave={() => undefined}
+        onCancel={() => undefined}
+        onFinalSave={() => undefined}
+        finalSaving={false}
+      />
+    ),
+  },
+  {
     // #735: the same page inside the app shell, as staff see it.
     name: "AppShellQuotationEditor",
     element: (
@@ -5989,6 +6064,18 @@ function buildPage(
           "});",
           "</script>",
         ]),
+    "<!-- #739: description fields size themselves in a client effect. This is",
+    "     the component's own fitDescriptionHeight, serialised, so the static",
+    "     page measures with the real function against real layout. -->",
+    "<script>",
+    `const fitDescriptionHeight = ${fitDescriptionHeight.toString()};`,
+    "const fitDescriptions = () => document",
+    "  .querySelectorAll('textarea[aria-label^=\"Description for\"]')",
+    "  .forEach((node) => fitDescriptionHeight(node));",
+    'window.addEventListener("load", fitDescriptions);',
+    'window.addEventListener("resize", fitDescriptions);',
+    "document.fonts.ready.then(fitDescriptions);",
+    "</script>",
     "<!-- The scroll-linked ghost reveal is a client effect; the static",
     "     snapshot shows its settled layout so the ghost row can be reviewed. -->",
     "<script>",

@@ -363,7 +363,7 @@ function subjectInput(): HTMLInputElement | null {
 
 function lineDescription(): HTMLInputElement | null {
   return document.querySelector<HTMLInputElement>(
-    'input[aria-label="Description for line 1"]'
+    '[aria-label="Description for line 1"]'
   );
 }
 

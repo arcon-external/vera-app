@@ -309,6 +309,70 @@ describe("quotation line grid (#735)", () => {
   });
 });
 
+describe("quotation descriptions wrap (#739)", () => {
+  const long = "Supply and install ".repeat(11).trim();
+
+  it("renders the line, split-parent and sub-item descriptions as wrapping fields with no tooltip", () => {
+    mount({
+      items: [
+        line({ description: long }),
+        line({ key: 1, no: 2, unitPrice: "", description: long, subItems: [sub({ description: long })] }),
+      ],
+    });
+    for (const label of [
+      "Description for line 1",
+      "Description for line 2",
+      "Description for sub-item 1 of line 2",
+    ]) {
+      const el = labelled(label);
+      expect(el.tagName).toBe("TEXTAREA");
+      expect(el.getAttribute("rows")).toBe("1");
+      expect((el as HTMLTextAreaElement).value).toBe(long);
+      expect(el.hasAttribute("title")).toBe(false);
+    }
+  });
+
+  it("never lets Enter or Shift+Enter insert a line break, even on the last row", () => {
+    mount({ items: [line(), line({ key: 1, no: 2 })] });
+    const last = labelled("Description for line 2");
+    for (const inputType of ["insertLineBreak", "insertParagraph"]) {
+      const event = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true });
+      act(() => {
+        last.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+    }
+  });
+
+  it("hands the editor a value with any typed or pasted line break removed", () => {
+    const onChange = vi.fn();
+    mount({ onChange });
+    const el = labelled<HTMLTextAreaElement>("Description for line 1");
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(el, "Cable\ntray");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith(0, "description", "Cabletray");
+  });
+
+  it("selects the description text when the grid walks onto it", () => {
+    mount({ items: [line(), line({ key: 1, no: 2 })] });
+    const qty = labelled("Quantity for line 1");
+    act(() => labelled<HTMLTextAreaElement>("Description for line 1").focus());
+    act(() => {
+      labelled("Description for line 1").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    });
+    const next = labelled<HTMLTextAreaElement>("Description for line 2");
+    expect(document.activeElement).toBe(next);
+    expect(next.selectionStart).toBe(0);
+    expect(next.selectionEnd).toBe(next.value.length);
+    expect(qty).toBeTruthy();
+  });
+});
+
 describe("quotation split line on the grid (#735)", () => {
   const split = () =>
     line({
