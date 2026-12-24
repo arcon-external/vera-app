@@ -292,7 +292,7 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 	}{
 		{"Periods", []string{"B", "C", "D", "E", "F", "G", "H", "I"}, 1},
 		{"Categories", []string{"C", "D", "E", "F", "G", "H", "I", "J"}, 1},
-		{"Forecast", []string{"B", "C", "D", "E", "F", "G"}, 8},
+		{"Forecast", []string{"B", "C", "D", "E", "F", "G", "H", "I", "J"}, 8},
 	}
 	check := func(t *testing.T, name string, snapshot poreport.Report) {
 		t.Helper()
@@ -697,6 +697,40 @@ func TestXLSXUnknownMarginCell(t *testing.T) {
 
 // --- B4: forecast from CurrentProjection ------------------------------------
 
+func cellAlignment(t *testing.T, workbook *excelize.File, sheet, cell string) *excelize.Alignment {
+	t.Helper()
+	styleID, err := workbook.GetCellStyle(sheet, cell)
+	if err != nil {
+		t.Fatalf("GetCellStyle(%s!%s): %v", sheet, cell, err)
+	}
+	style, err := workbook.GetStyle(styleID)
+	if err != nil {
+		t.Fatalf("GetStyle(%s!%s): %v", sheet, cell, err)
+	}
+	if style.Alignment == nil {
+		return &excelize.Alignment{}
+	}
+	return style.Alignment
+}
+
+func TestXLSXForecastMetadataRowsCentreLabelsAndValues(t *testing.T) {
+	book := openWorkbook(t, renderXLSXSnapshot(t, currentYearReport()))
+	for _, label := range []string{"Mode", "Status", "Method", "Basis"} {
+		row := rowNumberWithLabel(t, book, "Forecast", label)
+		labelAlignment := cellAlignment(t, book, "Forecast", fmt.Sprintf("A%d", row))
+		if labelAlignment.Vertical != "center" || labelAlignment.Horizontal != "left" {
+			t.Errorf("Forecast %s label alignment = %+v; want left/centre", label, labelAlignment)
+		}
+		valueAlignment := cellAlignment(t, book, "Forecast", fmt.Sprintf("B%d", row))
+		if valueAlignment.Vertical != "center" {
+			t.Errorf("Forecast %s value vertical alignment = %q; want centre", label, valueAlignment.Vertical)
+		}
+		if !valueAlignment.WrapText || valueAlignment.Horizontal != "left" {
+			t.Errorf("Forecast %s value alignment = %+v; want wrapped left-aligned", label, valueAlignment)
+		}
+	}
+}
+
 func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testing.T) {
 	snapshot := currentYearReport()
 	// Give the retired monthly series a value that must never reach the sheet.
@@ -745,24 +779,100 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 	assertNumber(t, "forecast margin", numberAt(t, book, "Forecast", december, 5), 30_000_000)
 	assertNumber(t, "forecast margin %", numberAt(t, book, "Forecast", december, 6), 0.4286)
 
-	// The current-month actual/remainder block is labelled and never in the
-	// chart data range.
-	if got := cellAt(rowWithLabel(t, book, "Forecast", "Month to date"), 1); !strings.Contains(got, "Amount") {
-		t.Errorf("month-to-date row = %q", got)
-	}
-	if got := cellAt(rowWithLabel(t, book, "Forecast", "Current month remainder"), 1); !strings.Contains(got, "base") {
-		t.Errorf("current-month remainder row = %q", got)
+	// No prose rows duplicate the table or embed money in a string.
+	if row := findRowWithLabel(t, book, "Forecast", "Per future month"); row != nil {
+		t.Errorf("Forecast kept the prose Per future month row: %v", row)
 	}
 	rows, err := book.GetRows("Forecast")
 	if err != nil {
 		t.Fatalf("read Forecast: %v", err)
 	}
-	for _, row := range rows {
-		for _, cell := range row {
+	for index, row := range rows {
+		for column, cell := range row {
 			if strings.Contains(cell, "999,000,000") || strings.Contains(cell, "2031-01-01") {
 				t.Errorf("Forecast printed the retired Projection.Monthly series: %q", cell)
 			}
+			if strings.Contains(cell, "Rp") && strings.Contains(cell, "·") {
+				t.Errorf("Forecast row %d column %d writes money inside prose: %q", index+1, column+1, cell)
+			}
 		}
+	}
+
+	// The current-month block is a real numeric table, not a prose row.
+	if findRowWithLabel(t, book, "Forecast", "Current month (not charted; not part of any total)") == nil {
+		t.Error("Forecast current-month block lost its section label")
+	}
+	monthToDateRow := rowNumberWithLabel(t, book, "Forecast", "Month to date")
+	currentHeaderRow := monthToDateRow - 1
+	currentHeaders := []string{
+		"Current month", "PO count", "Amount", "Amount low", "Amount base", "Amount high",
+		"Costed", "Capital", "Margin", "PO margin %",
+	}
+	for column, want := range currentHeaders {
+		headerCell := fmt.Sprintf("%s%d", columnLetter(column), currentHeaderRow)
+		if got := cellAt(rowWithLabel(t, book, "Forecast", "Current month"), column); got != want {
+			t.Errorf("current-month header column %d = %q, want %q", column, got, want)
+		}
+		wantAlign := "right"
+		if column == 0 {
+			wantAlign = "left"
+		}
+		if got := cellHorizontalAlignment(t, book, "Forecast", headerCell); got != wantAlign {
+			t.Errorf("current-month header %s alignment = %q; want %q", headerCell, got, wantAlign)
+		}
+	}
+	remainderRow := rowNumberWithLabel(t, book, "Forecast", "Current month remainder")
+	actual := snapshot.CurrentProjection.CurrentMonth.Actual
+	remainder := snapshot.CurrentProjection.CurrentMonth.Remainder
+	assertNumber(t, "month-to-date PO count", numberAt(t, book, "Forecast", monthToDateRow, 1), float64(actual.PoCount))
+	assertNumber(t, "month-to-date amount", numberAt(t, book, "Forecast", monthToDateRow, 2), float64(actual.AmountMinor))
+	for _, blankColumn := range []int{3, 4, 5} {
+		if got := rawCell(t, book, "Forecast", monthToDateRow, blankColumn); got != "" {
+			t.Errorf("month-to-date low/base/high column %d = %q; want blank", blankColumn+1, got)
+		}
+	}
+	assertNumber(t, "month-to-date costed", numberAt(t, book, "Forecast", monthToDateRow, 6), float64(actual.CostedMinor))
+	assertNumber(t, "month-to-date capital", numberAt(t, book, "Forecast", monthToDateRow, 7), float64(actual.CapitalMinor))
+	assertNumber(t, "month-to-date margin", numberAt(t, book, "Forecast", monthToDateRow, 8), float64(actual.MarginMinor))
+	assertNumber(t, "month-to-date margin %", numberAt(t, book, "Forecast", monthToDateRow, 9), float64(*actual.MarginBps)/10000)
+
+	if got := rawCell(t, book, "Forecast", remainderRow, 1); got != "" {
+		t.Errorf("current-month remainder PO count = %q; want blank", got)
+	}
+	if got := rawCell(t, book, "Forecast", remainderRow, 2); got != "" {
+		t.Errorf("current-month remainder amount = %q; want blank in the actual Amount column", got)
+	}
+	assertNumber(t, "remainder low", numberAt(t, book, "Forecast", remainderRow, 3), float64(remainder.LowMinor))
+	assertNumber(t, "remainder base", numberAt(t, book, "Forecast", remainderRow, 4), float64(remainder.BaseMinor))
+	assertNumber(t, "remainder high", numberAt(t, book, "Forecast", remainderRow, 5), float64(remainder.HighMinor))
+	if got := rawCell(t, book, "Forecast", remainderRow, 6); got != "" {
+		t.Errorf("current-month remainder costed = %q; want blank", got)
+	}
+	assertNumber(t, "remainder capital", numberAt(t, book, "Forecast", remainderRow, 7), float64(remainder.CapitalMinor))
+	assertNumber(t, "remainder margin", numberAt(t, book, "Forecast", remainderRow, 8), float64(remainder.MarginMinor))
+	assertNumber(t, "remainder margin %", numberAt(t, book, "Forecast", remainderRow, 9), float64(*remainder.MarginBps)/10000)
+
+	// Same number formats as the bucket table: money cells use the money
+	// format, J the percent format, B the count format.
+	moneyFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("B%d", december))
+	percentFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("G%d", december))
+	countFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("B%d", monthToDateRow))
+	for _, column := range []int{2, 3, 4, 5, 6, 7, 8} {
+		for _, row := range []int{monthToDateRow, remainderRow} {
+			cell := fmt.Sprintf("%s%d", columnLetter(column), row)
+			if got := cellNumberFormat(t, book, "Forecast", cell); got != moneyFormat {
+				t.Errorf("current-month %s format = %q; want money format %q", cell, got, moneyFormat)
+			}
+		}
+	}
+	for _, row := range []int{monthToDateRow, remainderRow} {
+		cell := fmt.Sprintf("J%d", row)
+		if got := cellNumberFormat(t, book, "Forecast", cell); got != percentFormat {
+			t.Errorf("current-month %s format = %q; want percent format %q", cell, got, percentFormat)
+		}
+	}
+	if countFormat != `#,##0;(#,##0);"-"` {
+		t.Errorf("current-month PO count format = %q; want count format", countFormat)
 	}
 
 	parts := workbookParts(t, raw)
@@ -779,12 +889,21 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 			t.Errorf("forecast chart does not plot the %s bucket column", column)
 		}
 	}
-	// Only the bucket row (9) is plotted: not the current-month block below.
+	// Only the bucket row (9) is plotted: not the current-month table below.
 	if !strings.Contains(content, "Forecast!$B$9:$B$9") || !strings.Contains(content, "Forecast!$C$9:$C$9") {
 		t.Errorf("forecast chart does not plot only CurrentProjection.Buckets")
 	}
-	if strings.Contains(content, "Forecast!$B$1") || strings.Contains(content, "Periods!") {
-		t.Errorf("forecast chart plots actual or current-month rows")
+	refPattern := regexp.MustCompile(`Forecast!\$[A-Z]+\$(\d+)`)
+	for _, match := range refPattern.FindAllStringSubmatch(content, -1) {
+		rowNumber, _ := strconv.Atoi(match[1])
+		// Row 8 is the header cell a series is named from; the only plotted
+		// data row is the bucket row.
+		if rowNumber != 8 && rowNumber != december {
+			t.Errorf("forecast chart references Forecast row %d, not only the bucket row %d", rowNumber, december)
+		}
+	}
+	if strings.Contains(content, "Periods!") {
+		t.Errorf("forecast chart plots actual rows from the Periods sheet")
 	}
 }
 
@@ -798,8 +917,8 @@ func TestXLSXForecastDayModeAndUnavailableModes(t *testing.T) {
 		if got := cellAt(rowWithLabel(t, book, "Forecast", "Status"), 1); got != "Available" {
 			t.Errorf("day forecast status = %q; want Available", got)
 		}
-		if got := cellAt(rowWithLabel(t, book, "Forecast", "Per remaining day"), 1); !strings.Contains(got, "low") {
-			t.Errorf("per-remaining-day summary = %q", got)
+		if row := findRowWithLabel(t, book, "Forecast", "Per remaining day"); row != nil {
+			t.Errorf("day forecast kept the prose Per remaining day row: %v", row)
 		}
 		dates := datedRows(t, book, "Forecast")
 		if len(dates) != 11 || dates[0] != "2026-11-20" || dates[10] != "2026-11-30" {
@@ -861,9 +980,8 @@ func TestXLSXForecastDayModeAndUnavailableModes(t *testing.T) {
 		if sheetSays(rows, "Unavailable") {
 			t.Errorf("zero-bucket forecast is labelled Unavailable")
 		}
-		if got := cellAt(rowWithLabel(t, book, "Forecast", "Month to date"), 1); !strings.Contains(got, "Amount") {
-			t.Errorf("zero-bucket month forecast lost its current-month block: %q", got)
-		}
+		monthRow := rowNumberWithLabel(t, book, "Forecast", "Month to date")
+		assertNumber(t, "zero-bucket month-to-date amount", numberAt(t, book, "Forecast", monthRow, 2), 100_000_000)
 		if charts := chartContentForSheet(t, workbookParts(t, raw), "Forecast"); len(charts) != 0 {
 			t.Errorf("zero-bucket forecast drew a chart")
 		}

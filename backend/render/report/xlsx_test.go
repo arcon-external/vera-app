@@ -723,9 +723,9 @@ func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 				t.Fatalf("read Forecast rows: %v", err)
 			}
 			for index, row := range rows {
-				for column := 9; column < len(row); column++ {
+				for column := 10; column < len(row); column++ {
 					if strings.TrimSpace(row[column]) != "" {
-						t.Errorf("Forecast row %d has a value in column %d (%q); the chart data block is gone",
+						t.Errorf("Forecast row %d has a value in column %d (%q); the current-month table ends at J",
 							index+1, column+1, row[column])
 					}
 				}

@@ -88,6 +88,7 @@ type workbookStyles struct {
 	strong       int
 	text         int
 	textAlt      int
+	meta         int
 	wrapped      int
 	wrapAlt      int
 	money        int
@@ -271,6 +272,9 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 		return styles, err
 	}
 	if styles.textAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, left); err != nil {
+		return styles, err
+	}
+	if styles.meta, err = style(base(false, 10, "111827"), "", nil, rowBorder, wrapLeft); err != nil {
 		return styles, err
 	}
 	if styles.wrapped, err = style(base(false, 10, "111827"), "", nil, rowBorder, wrapTopLeft); err != nil {
@@ -805,7 +809,7 @@ func (b *reportWorkbook) metaRow(sheet string, row int, label, value, endColumn 
 	if value == "" {
 		value = "-"
 	}
-	if err := b.set(sheet, fmt.Sprintf("B%d", row), value, b.styles.wrapped); err != nil {
+	if err := b.set(sheet, fmt.Sprintf("B%d", row), value, b.styles.meta); err != nil {
 		return err
 	}
 	if err := b.mergeRow(sheet, row, "B", endColumn); err != nil {
@@ -1499,21 +1503,6 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 		fmt.Sprintf("%s!$A$1:$J$%d", sheet, chartBottom))
 }
 
-// setPercentCellStyled writes a ratio as a fraction with the workbook's percent
-// format. A nil ratio is unknown, not zero percent, and is written as a dash.
-func (b *reportWorkbook) setPercentCellStyled(sheet, cell string, bps *int64, textStyle, percentStyle int) error {
-	if bps == nil {
-		return b.set(sheet, cell, "-", textStyle)
-	}
-	return b.set(sheet, cell, float64(*bps)/10000, percentStyle)
-}
-
-// setPercentCell preserves the historical helper signature for callers that
-// use the default text/percent styles.
-func (b *reportWorkbook) setPercentCell(sheet, cell string, bps *int64) error {
-	return b.setPercentCellStyled(sheet, cell, bps, b.styles.text, b.styles.percent)
-}
-
 // columnLetter numbers columns from zero: 0 is A. The workbook never addresses a
 // column past N, so the single-letter form is the whole vocabulary.
 func columnLetter(index int) string {
@@ -1551,49 +1540,57 @@ func forecastBucketLabel(periodStart, mode string) string {
 
 func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 	const sheet = xlsxForecastSheet
-	subtitle := "Current-period projection only. Projections are estimates from elapsed days or complete months; they are not actual evidence and are never added to any actual table or total."
-	if err := b.titleBand(sheet, "Forecast", subtitle, "G", subtitleHeight(subtitle)); err != nil {
-		return err
-	}
 	current := snapshot.CurrentProjection
 	absent := currentProjectionAbsent(current)
+	hasCurrentMonthBlock := !absent &&
+		current.Status == poreport.ProjectionStatusAvailable &&
+		current.Mode == poreport.ProjectionModeMonth &&
+		current.CurrentMonth != nil
+	tableEnd := "G"
+	if hasCurrentMonthBlock {
+		tableEnd = "J"
+	}
+	subtitle := "Current-period projection only. Projections are estimates from elapsed days or complete months; they are not actual evidence and are never added to any actual table or total."
+	if err := b.titleBand(sheet, "Forecast", subtitle, tableEnd, subtitleHeight(subtitle)); err != nil {
+		return err
+	}
 
 	if absent {
-		if err := b.metaRow(sheet, 4, "Mode", "Not recorded in this snapshot", "G", 20); err != nil {
+		if err := b.metaRow(sheet, 4, "Mode", "Not recorded in this snapshot", tableEnd, 20); err != nil {
 			return err
 		}
-		if err := b.metaRow(sheet, 5, "Status", "Unavailable", "G", 20); err != nil {
+		if err := b.metaRow(sheet, 5, "Status", "Unavailable", tableEnd, 20); err != nil {
 			return err
 		}
 		if err := b.metaRow(sheet, 6, "Reason",
-			"No current-period projection is available in this snapshot.", "G", 30); err != nil {
+			"No current-period projection is available in this snapshot.", tableEnd, 30); err != nil {
 			return err
 		}
 		return b.finishSheet(sheet, "7C3AED", "A8", 7, 7,
-			fmt.Sprintf("%s!$A$1:$G$6", sheet))
+			fmt.Sprintf("%s!$A$1:$%s$6", sheet, tableEnd))
 	}
 
 	modeText := strings.TrimPrefix(projectionModeText(current), "Mode: ")
-	if err := b.metaRow(sheet, 4, "Mode", modeText, "G", 20); err != nil {
+	if err := b.metaRow(sheet, 4, "Mode", modeText, tableEnd, 20); err != nil {
 		return err
 	}
-	if err := b.metaRow(sheet, 5, "Status", projectionStatusLabel(current.Status), "G", 20); err != nil {
+	if err := b.metaRow(sheet, 5, "Status", projectionStatusLabel(current.Status), tableEnd, 20); err != nil {
 		return err
 	}
-	if err := b.metaRow(sheet, 6, "Method", current.Method, "G", 36); err != nil {
+	if err := b.metaRow(sheet, 6, "Method", current.Method, tableEnd, 36); err != nil {
 		return err
 	}
-	if err := b.metaRow(sheet, 7, "Basis", currentProjectionBasisText(current), "G", 30); err != nil {
+	if err := b.metaRow(sheet, 7, "Basis", currentProjectionBasisText(current), tableEnd, 30); err != nil {
 		return err
 	}
 
 	if current.Status != poreport.ProjectionStatusAvailable {
 		reason := projectionReasonLabel(current.Reason)
-		if err := b.metaRow(sheet, 8, "Reason", reason, "G", noteRowHeight(reason)); err != nil {
+		if err := b.metaRow(sheet, 8, "Reason", reason, tableEnd, noteRowHeight(reason)); err != nil {
 			return err
 		}
 		return b.finishSheet(sheet, "7C3AED", "A8", 7, 7,
-			fmt.Sprintf("%s!$A$1:$G$8", sheet))
+			fmt.Sprintf("%s!$A$1:$%s$8", sheet, tableEnd))
 	}
 
 	headerRow := 8
@@ -1652,55 +1649,33 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 			return fmt.Errorf("size the empty forecast row: %w", err)
 		}
 		row++
-	} else {
-		label := "Per projected bucket"
-		elsewhere := "Each projected bucket carries its own low, base and high in the table and chart."
-		switch current.Mode {
-		case poreport.ProjectionModeDay:
-			label = "Per remaining day"
-			elsewhere = "Each remaining day carries its own low, base and high on the chart."
-		case poreport.ProjectionModeMonth:
-			label = "Per future month"
-			elsewhere = "Each future month carries its own low, base and high on the chart."
-		}
-		summary := elsewhere
-		if sameProjectedFigures(current.Buckets) {
-			summary = (&reportRenderer{snapshot: snapshot}).projectedFigures(current.Buckets[0])
-		}
-		if err := b.metaRow(sheet, row, label, summary, "G", 30); err != nil {
-			return err
-		}
-		row++
 	}
 
-	// The current-month actual/remainder block is clearly labelled, never
-	// charted and never added into the bucket table or any total.
-	if current.Mode == poreport.ProjectionModeMonth && current.CurrentMonth != nil {
+	// The current-month actual/remainder block is a proper numeric table:
+	// clearly labelled, never charted and never added into any total.
+	if hasCurrentMonthBlock {
 		row++
-		if err := b.sectionRow(sheet, row, "Current month (not charted; not part of any total)", "G"); err != nil {
+		if err := b.sectionRow(sheet, row, "Current month (not charted; not part of any total)", tableEnd); err != nil {
 			return err
 		}
 		row++
-		tally := &reportRenderer{snapshot: snapshot}
-		actual := current.CurrentMonth.Actual
-		actualText := fmt.Sprintf("POs %s · Amount %s · Costed %s · Capital %s · Margin %s · PO margin %s",
-			formatCount(actual.PoCount),
-			tally.money(actual.AmountMinor), tally.money(actual.CostedMinor),
-			tally.money(actual.CapitalMinor), tally.signedMoney(actual.MarginMinor),
-			formatPct(actual.MarginBps))
-		if err := b.metaRow(sheet, row, "Month to date", actualText, "G", 30); err != nil {
+		currentHeaders := []string{
+			"Current month", "PO count", "Amount", "Amount low", "Amount base", "Amount high",
+			"Costed", "Capital", "Margin", "PO margin %",
+		}
+		if err := b.writeHeaderRow(sheet, row, currentHeaders, []bool{
+			false, true, true, true, true, true, true, true, true, true,
+		}); err != nil {
 			return err
 		}
-		row++
-		remainder := current.CurrentMonth.Remainder
-		remainderText := fmt.Sprintf("low %s · base %s · high %s · capital %s · margin %s · PO margin %s",
-			tally.money(remainder.LowMinor), tally.money(remainder.BaseMinor),
-			tally.money(remainder.HighMinor), tally.money(remainder.CapitalMinor),
-			tally.signedMoney(remainder.MarginMinor), formatPct(remainder.MarginBps))
-		if err := b.metaRow(sheet, row, "Current month remainder", remainderText, "G", 30); err != nil {
-			return err
+		if err := b.file.SetRowHeight(sheet, row, 22); err != nil {
+			return fmt.Errorf("size the forecast current-month header row: %w", err)
 		}
 		row++
+		if err := b.writeCurrentMonthTable(sheet, row, current.CurrentMonth.Actual, current.CurrentMonth.Remainder); err != nil {
+			return err
+		}
+		row += 2
 	}
 
 	if len(current.Buckets) > 0 {
@@ -1713,10 +1688,93 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 			return err
 		}
 		return b.finishSheet(sheet, "7C3AED", "A8", 7, 8,
-			fmt.Sprintf("%s!$A$1:$G$%d", sheet, anchorRow+17))
+			fmt.Sprintf("%s!$A$1:$%s$%d", sheet, tableEnd, anchorRow+17))
 	}
 	return b.finishSheet(sheet, "7C3AED", "A8", 7, 8,
-		fmt.Sprintf("%s!$A$1:$G$%d", sheet, row-1))
+		fmt.Sprintf("%s!$A$1:$%s$%d", sheet, tableEnd, row-1))
+}
+
+// writeCurrentMonthTable writes the two numeric current-month rows below the
+// bucket table: Month to date (PO count, Amount, Costed, Capital, Margin,
+// PO margin %) and Current month remainder (Amount low/base/high, Capital,
+// Margin, PO margin %). Every number is a numeric cell with the workbook's
+// formats, never money interpolated into prose.
+func (b *reportWorkbook) writeCurrentMonthTable(sheet string, startRow int, actual poreport.Metrics, remainder poreport.CurrentProjectionRemainder) error {
+	writeMoney := func(row, column int, has bool, minor int64, style int) error {
+		cell := fmt.Sprintf("%s%d", columnLetter(column), row)
+		if !has {
+			return b.set(sheet, cell, nil, style)
+		}
+		return b.setTracked(sheet, column, cell, b.major(minor), style, b.moneyDisplay(minor))
+	}
+	for index := 0; index < 2; index++ {
+		row := startRow + index
+		textStyle := b.alternating(b.styles.text, b.styles.textAlt, index)
+		moneyStyle := b.alternating(b.styles.money, b.styles.moneyAlt, index)
+		percentStyle := b.alternating(b.styles.percent, b.styles.percentAlt, index)
+		countStyle := b.alternating(b.styles.count, b.styles.countAlt, index)
+		if index == 0 {
+			if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), "Month to date", textStyle, "Month to date"); err != nil {
+				return err
+			}
+			if err := b.setTracked(sheet, 1, fmt.Sprintf("B%d", row), actual.PoCount, countStyle,
+				countDisplay(actual.PoCount)); err != nil {
+				return err
+			}
+			if err := writeMoney(row, 2, true, actual.AmountMinor, moneyStyle); err != nil {
+				return err
+			}
+			for column := 3; column <= 5; column++ {
+				if err := writeMoney(row, column, false, 0, moneyStyle); err != nil {
+					return err
+				}
+			}
+			if err := writeMoney(row, 6, true, actual.CostedMinor, moneyStyle); err != nil {
+				return err
+			}
+			if err := writeMoney(row, 7, true, actual.CapitalMinor, moneyStyle); err != nil {
+				return err
+			}
+			if err := writeMoney(row, 8, true, actual.MarginMinor, moneyStyle); err != nil {
+				return err
+			}
+			if err := b.setTrackedPercent(sheet, 9, fmt.Sprintf("J%d", row), actual.MarginBps, textStyle, percentStyle); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), "Current month remainder", textStyle, "Current month remainder"); err != nil {
+			return err
+		}
+		if err := b.set(sheet, fmt.Sprintf("B%d", row), nil, countStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 2, false, 0, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 3, true, remainder.LowMinor, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 4, true, remainder.BaseMinor, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 5, true, remainder.HighMinor, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 6, false, 0, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 7, true, remainder.CapitalMinor, moneyStyle); err != nil {
+			return err
+		}
+		if err := writeMoney(row, 8, true, remainder.MarginMinor, moneyStyle); err != nil {
+			return err
+		}
+		if err := b.setTrackedPercent(sheet, 9, fmt.Sprintf("J%d", row), remainder.MarginBps, textStyle, percentStyle); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addForecastChart places the projection-only chart below the bucket table.
