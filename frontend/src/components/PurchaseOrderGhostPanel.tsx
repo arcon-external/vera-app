@@ -538,7 +538,7 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         event.stopPropagation();
         props.onClear();
       }}
-      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-ink-950 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="text-small font-semibold">{`${props.count} selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
@@ -553,7 +553,7 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
           disabled={!props.canAggregate}
           title={props.canAggregate ? undefined : "Select two or more items"}
           onClick={props.onAggregate}
-          className={`${barControlClass} bg-white text-ink-950 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/70`}
+          className={`${barControlClass} bg-white text-accent-800 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/80`}
         >
           Aggregate
         </button>
@@ -562,12 +562,12 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         <button
           type="button"
           onClick={requestDelete}
-          className={`${barControlClass} text-danger-200 hover:bg-white/10`}
+          className={`${barControlClass} text-danger-100 hover:bg-white/10`}
         >
           {ghostsOnly ? "Hide" : "Delete"}
           <kbd
             aria-hidden="true"
-            className="ml-1 rounded border border-danger-200/30 px-1 text-micro text-danger-200/70"
+            className="ml-1 rounded border border-white/30 px-1 text-micro text-danger-100/85"
           >
             {deleteKeyLabel()}
           </kbd>
@@ -608,12 +608,12 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         type="button"
         aria-label="Clear selection"
         onClick={props.onClear}
-        className={`${barControlClass} text-white/80 hover:bg-white/10`}
+        className={`${barControlClass} text-white/90 hover:bg-white/10`}
       >
         Clear
         <kbd
           aria-hidden="true"
-          className="ml-1 rounded border border-white/25 px-1 text-micro text-white/65"
+          className="ml-1 rounded border border-white/30 px-1 text-micro text-white/80"
         >
           Esc
         </kbd>
