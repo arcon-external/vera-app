@@ -705,10 +705,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       'input[aria-label="Search quotations"]'
     );
     if (search === null) throw new Error("no search input");
-    expect(search.placeholder).toBe(
-      "Search quote, customer, subject, item or PO number"
-    );
-    expect(search.className).toContain("w-full");
+    expect(search.placeholder).toBe("Quote, customer, item, PO");
 
     await chooseSelect("Fulfillment status", "Closed");
     expect(load.mock.calls[1][0]).toMatchObject({
@@ -729,27 +726,24 @@ describe("PurchaseOrderFulfillmentCard", () => {
     });
   });
 
-  it("pages 10 at a time with honest counts and a pager at top and bottom", async () => {
+  it("pages 10 at a time with honest counts and one shared pager below the rows", async () => {
     const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
       echoedPage(query, { total: 134 })
     );
     await render({ load });
 
     expect(load.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 10 });
-    const pagers = Array.from(
-      card().querySelectorAll<HTMLElement>("[data-fulfillment-pager]")
-    );
-    expect(pagers.map((pager) => pager.dataset.fulfillmentPager)).toEqual([
-      "top",
-      "bottom",
-    ]);
-    for (const pager of pagers) {
-      expect(pager.textContent).toContain("Showing 1–10 of 134");
-    }
+    const pagers = Array.from(card().querySelectorAll<HTMLElement>("[data-pager]"));
+    expect(pagers).toHaveLength(1);
+    expect(pagers[0].textContent).toContain("Showing 1–10 of 134 quotations");
+    // Rows per page lives in the pager, never in the toolbar.
+    expect(
+      card().querySelector("[data-fulfillment-toolbar]")?.textContent ?? ""
+    ).not.toContain("Rows per page");
     expect(text()).toContain("…");
 
     const next = card().querySelector<HTMLButtonElement>(
-      '[data-fulfillment-pager="top"] button[aria-label="Next fulfillment page"]'
+      '[data-pager] button[aria-label="Next page"]'
     );
     if (next === null) throw new Error("no top next control");
     await act(async () => {
@@ -760,7 +754,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("Showing 11–20 of 134");
 
     const page14 = card().querySelector<HTMLButtonElement>(
-      '[data-fulfillment-pager="bottom"] button[aria-label="Page 14"]'
+      '[data-pager] button[aria-label="Page 14"]'
     );
     if (page14 === null) throw new Error("no page 14 control");
     await act(async () => {
@@ -771,7 +765,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("Showing 131–134 of 134");
 
     const previous = card().querySelector<HTMLButtonElement>(
-      '[data-fulfillment-pager="bottom"] button[aria-label="Previous fulfillment page"]'
+      '[data-pager] button[aria-label="Previous page"]'
     );
     if (previous === null) throw new Error("no bottom previous control");
     await act(async () => {
@@ -984,10 +978,10 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(load.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 10 });
 
     const trigger = card().querySelector<HTMLButtonElement>(
-      'button[aria-label="Fulfillment page size"]'
+      'button[aria-label="Rows per page"]'
     );
     if (trigger === null) throw new Error("no page size control");
-    expect(trigger.textContent).toContain("10 per page");
+    expect(trigger.textContent).toContain("10");
     await act(async () => {
       trigger.click();
     });
@@ -995,13 +989,13 @@ describe("PurchaseOrderFulfillmentCard", () => {
       Array.from(document.querySelectorAll('[role="option"]')).map((option) =>
         option.textContent?.trim()
       )
-    ).toEqual(["10 per page", "25 per page", "50 per page"]);
+    ).toEqual(["10", "25", "50"]);
     await act(async () => {
       trigger.click();
     });
 
     const next = card().querySelector<HTMLButtonElement>(
-      '[data-fulfillment-pager="top"] button[aria-label="Next fulfillment page"]'
+      '[data-pager] button[aria-label="Next page"]'
     );
     if (next === null) throw new Error("no next control");
     await act(async () => {
@@ -1010,7 +1004,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     await flush();
     expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 10 });
 
-    await chooseSelect("Fulfillment page size", "25 per page");
+    await chooseSelect("Rows per page", "25");
     expect(load.mock.calls[2][0]).toMatchObject({ page: 1, pageSize: 25 });
   });
 
@@ -1112,7 +1106,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       setInputValue(search, "infineon");
     });
     let clear = card().querySelector<HTMLButtonElement>(
-      'button[aria-label="Clear search field"]'
+      'button[aria-label="Clear search"]'
     );
     if (clear === null) throw new Error("no clear search button");
     await act(async () => {
@@ -1134,7 +1128,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(load.mock.calls[1][0]).toMatchObject({ search: "infineon", page: 1 });
 
     clear = card().querySelector<HTMLButtonElement>(
-      'button[aria-label="Clear search field"]'
+      'button[aria-label="Clear search"]'
     );
     if (clear === null) throw new Error("no clear search button after search");
     await act(async () => {
@@ -1170,8 +1164,8 @@ describe("PurchaseOrderFulfillmentCard", () => {
       '[data-fulfillment-empty="search"]'
     );
     if (empty === null) throw new Error("no search empty state");
-    expect(empty.textContent).toContain('No quotations match "infineon"');
-    expect(text()).not.toContain("No quotations in this status");
+    expect(empty.textContent).toContain("No quotations match “infineon”.");
+    expect(text()).not.toContain("match these filters");
     const clear = Array.from(empty.querySelectorAll("button")).find(
       (candidate) => candidate.textContent?.trim() === "Clear search"
     );
@@ -1202,9 +1196,42 @@ describe("PurchaseOrderFulfillmentCard", () => {
       '[data-fulfillment-empty="status"]'
     );
     if (empty === null) throw new Error("no status empty state");
-    expect(empty.textContent).toContain("No quotations in this status");
-    expect(text()).not.toContain("No quotations match");
+    expect(empty.textContent).toContain("No quotations match these filters.");
+    expect(text()).not.toContain("No quotations match “");
     expect(text()).not.toContain("past the last page");
+  });
+
+  it("Clear filters resets the status and keeps the search text (#733)", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      query.status === "closed"
+        ? echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
+        : echoedPage(query)
+    );
+    await render({ load });
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+    await act(async () => {
+      setInputValue(search, "infineon");
+    });
+    await pressKey(search, "Enter");
+    await flush();
+    await chooseSelect("Fulfillment status", "Closed");
+    const clear = Array.from(
+      card().querySelectorAll<HTMLButtonElement>("[data-search-empty] button")
+    ).find((button) => button.textContent?.trim() === "Clear filters");
+    if (clear === undefined) throw new Error("no Clear filters action");
+    await act(async () => {
+      clear.click();
+    });
+    await flush();
+    expect(load.mock.calls[load.mock.calls.length - 1][0]).toMatchObject({
+      status: "all",
+      search: "infineon",
+      page: 1,
+    });
+    expect(search.value).toBe("infineon");
   });
 
   it("distinguishes a page past the last page and offers the clamped page", async () => {
@@ -1449,7 +1476,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     await render({ load });
     expect(text()).toContain("1502260007");
     const next = card().querySelector<HTMLButtonElement>(
-      '[data-fulfillment-pager="top"] button[aria-label="Next fulfillment page"]'
+      '[data-pager] button[aria-label="Next page"]'
     );
     if (next === null) throw new Error("no next control");
     await act(async () => {
@@ -1502,12 +1529,12 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 25 });
     const sizeTrigger = card().querySelector<HTMLButtonElement>(
-      'button[aria-label="Fulfillment page size"]'
+      'button[aria-label="Rows per page"]'
     );
-    expect(sizeTrigger?.textContent).toContain("25 per page");
+    expect(sizeTrigger?.textContent).toContain("25");
     expect(
       card().querySelector(
-        '[data-fulfillment-pager="top"] button[aria-current="page"]'
+        '[data-pager] button[aria-current="page"]'
       )?.textContent
     ).toBe("2");
   });

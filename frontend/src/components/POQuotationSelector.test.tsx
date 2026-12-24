@@ -283,6 +283,20 @@ describe("POQuotationSelectorView layout (issue #730)", () => {
 });
 
 describe("POQuotationSelectorView step 1 (issue #467)", () => {
+  it("uses the shared picker search, and the shared no-match state on a miss (#733)", () => {
+    const html = render(stepOneState());
+    expect(html).toContain('data-search-size="picker"');
+    expect(html).toContain('placeholder="Number, subject, customer, item"');
+    expect(html).toContain("Hide quotations already used");
+    const miss = render(stepOneState({ rows: [], search: "zzz" }));
+    expect(miss).toContain("data-search-empty");
+    expect(miss).toContain("No issued quotations match “zzz”.");
+    expect(miss).toContain(">Clear search<");
+    const none = render(stepOneState({ rows: [], search: "" }));
+    expect(none).toContain("No issued quotations yet.");
+    expect(none).not.toContain("data-search-empty");
+  });
+
   it("renders a dialog with search, page position and both rows", () => {
     const html = render(stepOneState());
     expect(html).toContain('role="dialog"');

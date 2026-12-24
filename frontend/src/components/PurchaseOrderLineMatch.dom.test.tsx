@@ -354,6 +354,65 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     expect(optionsText()).not.toContain("1 — Item 1 cable");
   });
 
+  it("matches whitespace tokens in any field, so \"3 cable\" finds ref 3 (#733)", () => {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "extra" },
+      options: MANY_OPTIONS,
+      onChoose: vi.fn(),
+    });
+    act(() => buttonByLabel("Quotation match for Line 3").click());
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter quotation matches for Line 3"]'
+    );
+    if (input === null) throw new Error("no search input");
+    expect(input.placeholder).toBe("Reference or description");
+    typeInto(input, "3 cable");
+    const texts = optionsText();
+    expect(texts).toContain("3 — Item 3 cable");
+    expect(texts).not.toContain("4 — Item 4 panel");
+    expect(host.querySelector("mark[data-search-match]")).not.toBeNull();
+  });
+
+  it("shows a compact no-match line, not buttons, for a miss (#733)", () => {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "extra" },
+      options: MANY_OPTIONS,
+      onChoose: vi.fn(),
+    });
+    act(() => buttonByLabel("Quotation match for Line 3").click());
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter quotation matches for Line 3"]'
+    );
+    if (input === null) throw new Error("no search input");
+    typeInto(input, "zzz");
+    expect(host.textContent).toContain("No matches for “zzz”.");
+    expect(host.querySelector("[data-search-empty]")).toBeNull();
+  });
+
+  it("Esc clears a typed filter first, and closes the menu when the field is empty (#733)", () => {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "extra" },
+      options: MANY_OPTIONS,
+      onChoose: vi.fn(),
+    });
+    act(() => buttonByLabel("Quotation match for Line 3").click());
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter quotation matches for Line 3"]'
+    );
+    if (input === null) throw new Error("no search input");
+    typeInto(input, "panel");
+    dispatchKey(input, "Escape");
+    expect(input.value).toBe("");
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(optionsText().length).toBeGreaterThan(5);
+
+    dispatchKey(input, "Escape");
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+  });
+
   it("does not show a search input at 8 options or fewer", () => {
     render({
       lineLabel: "Line 3",

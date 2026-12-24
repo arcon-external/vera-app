@@ -1,8 +1,8 @@
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -20,10 +20,8 @@ import {
   fulfillmentLeafSummary,
   fulfillmentMoneySummary,
   fulfillmentPageBounds,
-  fulfillmentPageNumbers,
   fulfillmentPageOutOfRange,
   fulfillmentQueryKey,
-  fulfillmentRangeLabel,
   fulfillmentStatusLabel,
   fulfillmentStatusTone,
   groupFulfillmentItems,
@@ -34,8 +32,13 @@ import {
   type PurchaseOrderFulfillmentQuery,
   type PurchaseOrderFulfillmentQuotation,
 } from "../poFulfillment";
-import { Badge, Button, Card, StatusBanner, fieldClass } from "./ui";
+import { Badge, Button, Card, StatusBanner } from "./ui";
+import { Pager } from "./Pager";
 import { Select } from "./Select";
+import { ListToolbar } from "./search/ListToolbar";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 import { QuotationCloseDialog } from "./QuotationCloseDialog";
 
 /**
@@ -122,113 +125,6 @@ function HighlightText({
         )
       )}
     </>
-  );
-}
-
-function PaginationRow({
-  position,
-  total,
-  pageSize,
-  displayPage,
-  pagerPage,
-  totalPages,
-  loading,
-  busy,
-  onPage,
-  onPrevious,
-  onNext,
-}: {
-  position: "top" | "bottom";
-  total: number;
-  pageSize: number;
-  displayPage: number;
-  pagerPage: number;
-  totalPages: number;
-  loading: boolean;
-  busy: boolean;
-  onPage: (page: number) => void;
-  onPrevious: () => void;
-  onNext: () => void;
-}) {
-  const tokens = fulfillmentPageNumbers(pagerPage, totalPages);
-  return (
-    <div
-      data-fulfillment-pager={position}
-      className="flex flex-wrap items-center justify-between gap-2"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="tnum tabular-nums text-caption text-ink-500" data-fulfillment-count="">
-          {fulfillmentRangeLabel(total, pageSize, displayPage)}
-        </p>
-        {busy && position === "top" ? (
-          <span
-            role="status"
-            data-fulfillment-busy=""
-            className="inline-flex items-center gap-1.5 text-caption text-ink-500"
-          >
-            <span
-              aria-hidden="true"
-              className="inline-block size-3 animate-spin rounded-full border-2 border-rule-strong border-t-accent-500 motion-reduce:animate-none"
-            />
-            Updating…
-          </span>
-        ) : null}
-      </div>
-      <nav
-        aria-label={
-          position === "top"
-            ? "Fulfillment pagination"
-            : "Fulfillment pagination bottom"
-        }
-        className="flex flex-wrap items-center gap-1"
-      >
-        <Button
-          size="xs"
-          variant="secondary"
-          aria-label="Previous fulfillment page"
-          disabled={pagerPage <= 1 || loading}
-          onClick={onPrevious}
-        >
-          Prev
-        </Button>
-        {tokens.map((token, index) =>
-          token === "ellipsis" ? (
-            <span
-              key={`ellipsis-${index}`}
-              aria-hidden="true"
-              className="px-1 text-caption text-ink-400"
-            >
-              …
-            </span>
-          ) : (
-            <button
-              key={token}
-              type="button"
-              aria-label={`Page ${token}`}
-              aria-current={token === pagerPage ? "page" : undefined}
-              disabled={loading}
-              onClick={() => onPage(token)}
-              className={`inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-small font-medium transition-colors duration-150 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:cursor-not-allowed disabled:opacity-45 ${
-                token === pagerPage
-                  ? "bg-accent-700 text-white"
-                  : "border border-rule-strong bg-white text-ink-700 hover:border-ink-300 hover:text-ink-900"
-              }`}
-            >
-              {token}
-            </button>
-          )
-        )}
-        <Button
-          size="xs"
-          variant="secondary"
-          aria-label="Next fulfillment page"
-          disabled={pagerPage >= totalPages || loading}
-          onClick={onNext}
-        >
-          Next
-        </Button>
-      </nav>
-    </div>
   );
 }
 
@@ -1196,7 +1092,8 @@ export function PurchaseOrderFulfillmentCardView({
   expandedQuotationIds = EMPTY_EXPANDED_IDS,
   onToggleQuotation,
 }: PurchaseOrderFulfillmentCardViewProps) {
-  const searchInputId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
   const displayCurrency = page?.filter.currency ?? currency;
   const entry =
     catalogue?.find((item) => item.code === displayCurrency) ?? null;
@@ -1281,101 +1178,55 @@ export function PurchaseOrderFulfillmentCardView({
       </header>
 
       <div
-        className="mt-4 flex flex-wrap items-end gap-x-2 gap-y-3"
         data-fulfillment-toolbar=""
+        className="-mx-5 mt-4 border-t border-rule [&>[data-list-toolbar]]:px-5"
       >
-        <label className="grid w-full gap-1.5 sm:w-44">
-          <span className="text-small font-medium text-ink-700">Status</span>
-          <Select
-            ariaLabel="Fulfillment status"
-            options={FULFILLMENT_STATUS_OPTIONS}
-            value={status}
-            onChange={(value) => onStatusChange(String(value))}
-          />
-        </label>
-        <form
-          className="grid min-w-0 flex-1 basis-64 gap-1.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onSearchSubmit();
-          }}
-        >
-          <label
-            className="text-small font-medium text-ink-700"
-            htmlFor={searchInputId}
-          >
-            Search
-          </label>
-          <div className="relative">
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-400"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-            </span>
-            <input
-              id={searchInputId}
-              aria-label="Search quotations"
-              className={`${fieldClass} pl-9 pr-9`}
-              maxLength={200}
-              placeholder="Search quote, customer, subject, item or PO number"
-              type="search"
+        <ListToolbar
+          search={
+            <SearchField
+              label="Search quotations"
+              placeholder="Quote, customer, item, PO"
               value={searchDraft}
-              onChange={(event) => onSearchDraftChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  onSearchSubmit();
-                }
-              }}
+              onChange={onSearchDraftChange}
+              onSubmit={onSearchSubmit}
+              onClear={clearSearch}
+              busy={loading && (appliedSearch !== "" || searchDraft.trim() !== "")}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
             />
-            {searchDraft === "" ? null : (
-              <button
-                type="button"
-                aria-label="Clear search field"
-                className="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center rounded-r-md text-ink-400 transition-colors hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-                onClick={clearSearch}
+          }
+          filters={
+            <Select
+              ariaLabel="Fulfillment status"
+              className="h-10 sm:w-44"
+              options={FULFILLMENT_STATUS_OPTIONS}
+              value={status}
+              onChange={(value) => onStatusChange(String(value))}
+            />
+          }
+          actions={
+            busy ? (
+              <span
+                role="status"
+                data-fulfillment-busy=""
+                className="inline-flex items-center gap-1.5 text-caption text-ink-500"
               >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                <span
                   aria-hidden="true"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
-            )}
-          </div>
-        </form>
-        <label className="grid w-full gap-1.5 sm:w-36">
-          <span className="text-small font-medium text-ink-700">
-            Rows per page
-          </span>
-          <Select
-            ariaLabel="Fulfillment page size"
-            options={FULFILLMENT_PAGE_SIZE_OPTIONS}
-            value={pageSize}
-            onChange={(value) => onPageSizeChange?.(Number(value))}
-          />
-        </label>
+                  className="inline-block size-3 animate-spin rounded-full border-2 border-rule-strong border-t-accent-500 motion-reduce:animate-none"
+                />
+                Updating…
+              </span>
+            ) : null
+          }
+          status={
+            page === null || loading
+              ? ""
+              : appliedSearch !== ""
+                ? `${page.total} ${page.total === 1 ? "quotation matches" : "quotations match"} “${appliedSearch}”`
+                : `${page.total} ${page.total === 1 ? "quotation" : "quotations"}`
+          }
+        />
       </div>
 
       {actionError === "" ? null : (
@@ -1402,23 +1253,8 @@ export function PurchaseOrderFulfillmentCardView({
         ) : null
       ) : (
         <>
-          <div className="mt-4">
-            <PaginationRow
-              position="top"
-              total={page.total}
-              pageSize={pageSize}
-              displayPage={displayPage}
-              pagerPage={pagerPage}
-              totalPages={totalPages}
-              loading={loading}
-              busy={busy}
-              onPage={goToPage}
-              onPrevious={previousPage}
-              onNext={nextPage}
-            />
-          </div>
           <div
-            className="mt-3 @container"
+            className="mt-4 @container"
             data-fulfillment-rows=""
             aria-busy={busy ? "true" : "false"}
           >
@@ -1441,40 +1277,25 @@ export function PurchaseOrderFulfillmentCardView({
               </div>
             ) : page.quotations.length === 0 ? (
               appliedSearch !== "" ? (
-                <div
-                  data-fulfillment-empty="search"
-                  className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
-                >
-                  <p className="text-small font-medium text-ink-700">
-                    No quotations match &quot;{appliedSearch}&quot;
-                  </p>
-                  <p className="mt-1 text-small text-ink-500">
-                    No date filter applies: every saved purchase-order buy for
-                    the selected currency is considered, across revisions.
-                  </p>
-                  <Button
-                    aria-label="Clear search"
-                    className="mt-3"
-                    onClick={clearSearch}
-                  >
-                    Clear search
-                  </Button>
+                <div data-fulfillment-empty="search">
+                  <SearchEmptyState
+                    noun="quotations"
+                    query={appliedSearch}
+                    onClearSearch={clearSearch}
+                    filtersActive={appliedStatus !== "all"}
+                    onClearFilters={onClearFilters}
+                    density="compact"
+                  />
                 </div>
               ) : appliedStatus !== "all" ? (
-                <div
-                  data-fulfillment-empty="status"
-                  className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
-                >
-                  <p className="text-small font-medium text-ink-700">
-                    No quotations in this status
-                  </p>
-                  <p className="mt-1 text-small text-ink-500">
-                    No date filter applies: every saved purchase-order buy for
-                    the selected currency is considered, across revisions.
-                  </p>
-                  <Button className="mt-3" onClick={onClearFilters}>
-                    Show all statuses
-                  </Button>
+                <div data-fulfillment-empty="status">
+                  <SearchEmptyState
+                    noun="quotations"
+                    query=""
+                    filtersActive
+                    onClearFilters={onClearFilters}
+                    density="compact"
+                  />
                 </div>
               ) : (
                 <div
@@ -1536,19 +1357,17 @@ export function PurchaseOrderFulfillmentCardView({
               </>
             )}
           </div>
-          <div className="mt-3">
-            <PaginationRow
-              position="bottom"
-              total={page.total}
+          <div className="mt-4">
+            <Pager
+              ariaLabel="Fulfillment pages"
+              noun={{ one: "quotation", other: "quotations" }}
+              page={pagerPage}
               pageSize={pageSize}
-              displayPage={displayPage}
-              pagerPage={pagerPage}
-              totalPages={totalPages}
-              loading={loading}
-              busy={false}
-              onPage={goToPage}
-              onPrevious={previousPage}
-              onNext={nextPage}
+              total={page.total}
+              pageSizeOptions={FULFILLMENT_PAGE_SIZE_OPTIONS.map((option) => option.value)}
+              busy={loading}
+              onPageChange={goToPage}
+              onPageSizeChange={(size) => onPageSizeChange?.(size)}
             />
           </div>
           <p className="mt-3 text-caption text-ink-500">
@@ -1723,8 +1542,6 @@ export function PurchaseOrderFulfillmentCard({
 
   const clearFilters = useCallback(() => {
     setStatus("all");
-    setSearch("");
-    setSearchDraft("");
     setPageNumber(1);
   }, []);
 

@@ -320,6 +320,16 @@ function assertExactValuesTarget(
   return target;
 }
 
+// The month picker's own year arrows: the Fulfillment pager below also has
+// "Previous page" / "Next page" buttons, so look inside the picker only.
+function pickerArrow(label: "Previous page" | "Next page"): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>(
+    `[data-report-picker] button[aria-label="${label}"]`
+  );
+  if (found === null) throw new Error(`no picker ${label} button`);
+  return found;
+}
+
 describe("Reports filters (issue #630)", () => {
   it("fetches the initial current-year filter once", async () => {
     await renderPage();
@@ -2531,13 +2541,13 @@ describe("month comparison (issue #642)", () => {
 
   async function previousPage(times = 1): Promise<void> {
     for (let index = 0; index < times; index += 1) {
-      await clickPicker(button("Previous page"));
+      await clickPicker(pickerArrow("Previous page"));
     }
   }
 
   async function nextPage(times = 1): Promise<void> {
     for (let index = 0; index < times; index += 1) {
-      await clickPicker(button("Next page"));
+      await clickPicker(pickerArrow("Next page"));
     }
   }
 
@@ -4430,7 +4440,7 @@ describe("report freshness lifecycle (issue #645)", () => {
   ): Promise<void> {
     await clickNode(monthTrigger());
     for (let index = 0; index < previousPages; index += 1) {
-      await clickNode(button("Previous page"));
+      await clickNode(pickerArrow("Previous page"));
     }
     await clickNode(pickerNode(`[data-picker-key="${month}"]`));
     await clickNode(pickerNode("[data-picker-close]"));
