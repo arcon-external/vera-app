@@ -211,7 +211,7 @@ function SectionCard({
   className?: string;
 }) {
   return (
-    <Card className={`@container flex min-w-0 flex-col ${className}`}>
+    <Card className={`@container flex min-w-0 flex-col overflow-hidden ${className}`}>
       <div className="flex min-h-14 items-center gap-3 border-b border-rule px-6 py-3">
         <h2 className="text-lead font-medium text-ink-900">{title}</h2>
         {action ? <div className="ml-auto flex items-center gap-1">{action}</div> : null}
@@ -460,11 +460,22 @@ function MonthError({ message, onRetry }: { message: string; onRetry: () => void
   );
 }
 
-function Figure({ label, value, align = "left", tone = "ink" }: { label: string; value: ReactNode; align?: "left" | "right"; tone?: "ink" | "accent" }) {
+function Figure({
+  label,
+  value,
+  align = "left",
+  tone = "ink",
+}: {
+  label: string;
+  value: ReactNode;
+  align?: "left" | "right";
+  tone?: "ink" | "accent" | "muted";
+}) {
+  const color = tone === "accent" ? "text-accent-700" : tone === "muted" ? "text-ink-500" : "text-ink-900";
   return (
     <div className={`min-w-0 ${align === "right" ? "text-right" : ""}`}>
       <dt className="text-caption text-ink-500">{label}</dt>
-      <dd className={`tnum mt-1 whitespace-nowrap text-body font-medium ${tone === "accent" ? "text-accent-700" : "text-ink-900"}`}>{value}</dd>
+      <dd className={`tnum mt-1 whitespace-nowrap text-body font-medium ${color}`}>{value}</dd>
     </div>
   );
 }
@@ -504,17 +515,21 @@ function AdminMonthCard({
                 : `${section.data.poCount} saved · margin ${formatReportBps(section.data.marginBps)}`}
             </p>
           </div>
-          <HomeMonthChart
-            daily={section.data.daily}
-            daysInMonth={section.data.daysInMonth}
-            remainder={section.data.remainder}
-            currency={currency}
-            monthShort={range.label.slice(0, 3)}
-          />
+          {/* An empty month with no forecast has nothing to plot: the line
+              under the figure already says so. */}
+          {section.data.amount === 0 && section.data.remainder === null ? null : (
+            <HomeMonthChart
+              daily={section.data.daily}
+              daysInMonth={section.data.daysInMonth}
+              remainder={section.data.remainder}
+              currency={currency}
+              monthShort={range.label.slice(0, 3)}
+            />
+          )}
           <dl className="grid grid-cols-2 items-end gap-4 border-t border-rule pt-4">
             <Figure
               label="Projected month end"
-              tone={section.data.remainder ? "accent" : "ink"}
+              tone={section.data.remainder ? "accent" : "muted"}
               value={section.data.remainder ? short(section.data.amount + section.data.remainder.base) : "Not enough history"}
             />
             <Figure label="Unsold on open quotations" align="right" value={short(section.data.unsold)} />
@@ -583,11 +598,13 @@ function StaffMonthCard({
                       } quotation${issued === 1 ? "" : "s"}`}
                 </p>
               </div>
-              <DailyBars
-                values={summary.data.quotationsPerDay}
-                daysInMonth={range.daysInMonth}
-                label={`Quotations issued per day in ${range.label}`}
-              />
+              {issued === 0 ? null : (
+                <DailyBars
+                  values={summary.data.quotationsPerDay}
+                  daysInMonth={range.daysInMonth}
+                  label={`Quotations issued per day in ${range.label}`}
+                />
+              )}
               <dl className="grid grid-cols-2 items-end gap-4 border-t border-rule pt-4">
                 <Figure label="POs received" value={summary.data.purchaseOrdersReceived} />
                 <Figure
@@ -696,7 +713,7 @@ function WorkspaceDock({
     {
       key: "quotation",
       title: "Quotation",
-      meta: draftCount ? `${plural(draftCount, "draft")}` : "Editor, drafts, archive",
+      meta: draftCount ? plural(draftCount, "draft") : "Editor and archive",
       ariaLabel: "Open Quotation",
       icon: <QuotationIcon />,
       onClick: nav.onOpenQuotation,
@@ -704,7 +721,7 @@ function WorkspaceDock({
     {
       key: "po",
       title: "Purchase Order",
-      meta: poDraftCount ? `${plural(poDraftCount, "draft")}` : "Editor, drafts, archive",
+      meta: poDraftCount ? plural(poDraftCount, "draft") : "Editor and archive",
       ariaLabel: "Open Purchase Orders",
       icon: <PurchaseOrderIcon />,
       onClick: nav.onOpenPurchaseOrders,
