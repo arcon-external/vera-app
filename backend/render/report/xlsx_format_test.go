@@ -626,6 +626,46 @@ func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
 	}
 }
 
+func TestXLSXChartAxisTickFontsAreReadableDarkGrey(t *testing.T) {
+	raw := renderXLSXSnapshot(t, currentYearReport())
+	parts := workbookParts(t, raw)
+	charts := chartParts(parts)
+	if len(charts) != 4 {
+		t.Fatalf("charts = %d (%v); want four", len(charts), charts)
+	}
+	section := func(content, start, end string) string {
+		begin := strings.Index(content, start)
+		if begin < 0 {
+			return ""
+		}
+		rest := content[begin:]
+		finish := strings.Index(rest, end)
+		if finish < 0 {
+			return ""
+		}
+		return rest[:finish+len(end)]
+	}
+	for _, name := range charts {
+		content := parts[name]
+		for _, axis := range []struct{ open, close string }{
+			{"<catAx>", "</catAx>"},
+			{"<valAx>", "</valAx>"},
+		} {
+			block := section(content, axis.open, axis.close)
+			if block == "" {
+				t.Errorf("chart %s has no %s axis block", name, axis.open)
+				continue
+			}
+			if !strings.Contains(block, `val="4B5563"`) {
+				t.Errorf("chart %s %s tick labels are not dark grey #4B5563", name, axis.open)
+			}
+			if !strings.Contains(block, `sz="1000"`) {
+				t.Errorf("chart %s %s tick labels are not 10pt", name, axis.open)
+			}
+		}
+	}
+}
+
 func TestXLSXUnknownMarginCell(t *testing.T) {
 	raw := renderXLSXSnapshot(t, sampleReport())
 	book := openWorkbook(t, raw)

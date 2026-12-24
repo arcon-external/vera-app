@@ -1242,6 +1242,9 @@ func xlsxVisiblePeriods(snapshot poreport.Report) []poreport.Period {
 // which is a percentage and cannot share the money axis.
 func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchorRow int) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
+	moneyY := chartAxisWithTitle("Amount (" + b.info.Code + " millions)")
+	moneyY.NumFmt = excelize.ChartNumFmt{CustomNumFmt: "#,##0,,\"M\"", SourceLinked: false}
+	moneyY.MajorGridLines = true
 	money := &excelize.Chart{
 		Type: excelize.Col,
 		Series: []excelize.ChartSeries{
@@ -1254,17 +1257,16 @@ func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchor
 			{Name: fmt.Sprintf("%s!$F$4", sheet), Categories: categories,
 				Values: fmt.Sprintf("%s!$F$%d:$F$%d", sheet, firstRow, lastRow)},
 		},
-		Title:     chartTitle("Amount, costed, capital and margin by period"),
-		Legend:    excelize.ChartLegend{Position: "bottom"},
-		Dimension: excelize.ChartDimension{Width: 900, Height: 300},
-		XAxis:     excelize.ChartAxis{Title: chartTitle("Period")},
-		YAxis: excelize.ChartAxis{
-			Title:          chartTitle("Amount (" + b.info.Code + " millions)"),
-			NumFmt:         excelize.ChartNumFmt{CustomNumFmt: "#,##0,,\"M\"", SourceLinked: false},
-			MajorGridLines: true,
-		},
+		Title:        chartTitle("Amount, costed, capital and margin by period"),
+		Legend:       excelize.ChartLegend{Position: "bottom"},
+		Dimension:    excelize.ChartDimension{Width: 900, Height: 300},
+		XAxis:        chartAxisWithTitle("Period"),
+		YAxis:        moneyY,
 		ShowBlanksAs: "gap",
 	}
+	marginY := chartAxisWithTitle("PO margin %")
+	marginY.NumFmt = excelize.ChartNumFmt{CustomNumFmt: "0.00%", SourceLinked: false}
+	marginY.MajorGridLines = true
 	margin := &excelize.Chart{
 		Type: excelize.Line,
 		Series: []excelize.ChartSeries{{
@@ -1273,15 +1275,11 @@ func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchor
 			Values:     fmt.Sprintf("%s!$L$%d:$L$%d", sheet, firstRow, lastRow),
 			Marker:     excelize.ChartMarker{Symbol: "circle", Size: 5},
 		}},
-		Title:     chartTitle("PO margin % by period"),
-		Legend:    excelize.ChartLegend{Position: "bottom"},
-		Dimension: excelize.ChartDimension{Width: 900, Height: 260},
-		XAxis:     excelize.ChartAxis{Title: chartTitle("Period")},
-		YAxis: excelize.ChartAxis{
-			Title:          chartTitle("PO margin %"),
-			NumFmt:         excelize.ChartNumFmt{CustomNumFmt: "0.00%", SourceLinked: false},
-			MajorGridLines: true,
-		},
+		Title:        chartTitle("PO margin % by period"),
+		Legend:       excelize.ChartLegend{Position: "bottom"},
+		Dimension:    excelize.ChartDimension{Width: 900, Height: 260},
+		XAxis:        chartAxisWithTitle("Period"),
+		YAxis:        marginY,
 		ShowBlanksAs: "gap",
 	}
 	if err := b.file.AddChart(sheet, fmt.Sprintf("A%d", anchorRow), money); err != nil {
@@ -1471,6 +1469,9 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 	anchorRow := lastUsedRow + 2
 	chartBottom := anchorRow
 	if len(section.rows) > 0 {
+		valueAxis := chartAxisWithTitle("Amount (" + b.info.Code + ")")
+		valueAxis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false}
+		valueAxis.MajorGridLines = true
 		chart := &excelize.Chart{
 			Type: excelize.Col,
 			Series: []excelize.ChartSeries{{
@@ -1481,12 +1482,8 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 			Title:     chartTitle("Amount by business category"),
 			Legend:    excelize.ChartLegend{Position: "bottom"},
 			Dimension: excelize.ChartDimension{Width: 900, Height: 300},
-			XAxis:     excelize.ChartAxis{Title: chartTitle("Category")},
-			YAxis: excelize.ChartAxis{
-				Title:          chartTitle("Amount (" + b.info.Code + ")"),
-				NumFmt:         excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false},
-				MajorGridLines: true,
-			},
+			XAxis:     chartAxisWithTitle("Category"),
+			YAxis:     valueAxis,
 			PlotArea: excelize.ChartPlotArea{
 				ShowVal: true,
 				NumFmt:  excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false},
@@ -1528,6 +1525,15 @@ func columnLetter(index int) string {
 
 func chartTitle(text string) excelize.ChartTitle {
 	return excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: text}}}
+}
+
+// chartAxisWithTitle is every chart axis's starting point: a readable 10pt
+// dark-grey tick-label font (#4B5563) and the axis title kept.
+func chartAxisWithTitle(title string) excelize.ChartAxis {
+	return excelize.ChartAxis{
+		Title: chartTitle(title),
+		Font:  excelize.Font{Family: "Arial", Size: 10, Color: "4B5563"},
+	}
 }
 
 // forecastBucketLabel renders a projected bucket's period start as the human
@@ -1731,18 +1737,17 @@ func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, ancho
 			Values:     fmt.Sprintf("%s!$%s$%d:$%s$%d", sheet, column, firstRow, column, lastRow),
 		})
 	}
+	valueAxis := chartAxisWithTitle("Amount (" + b.info.Code + ")")
+	valueAxis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false}
+	valueAxis.MajorGridLines = true
 	chart := &excelize.Chart{
-		Type:      excelize.Col,
-		Series:    series,
-		Title:     chartTitle("Forecast amount (low, base, high) by projected bucket"),
-		Legend:    excelize.ChartLegend{Position: "bottom"},
-		Dimension: excelize.ChartDimension{Width: 900, Height: 300},
-		XAxis:     excelize.ChartAxis{Title: chartTitle("Projected bucket")},
-		YAxis: excelize.ChartAxis{
-			Title:          chartTitle("Amount (" + b.info.Code + ")"),
-			NumFmt:         excelize.ChartNumFmt{CustomNumFmt: b.moneyFmt, SourceLinked: false},
-			MajorGridLines: true,
-		},
+		Type:         excelize.Col,
+		Series:       series,
+		Title:        chartTitle("Forecast amount (low, base, high) by projected bucket"),
+		Legend:       excelize.ChartLegend{Position: "bottom"},
+		Dimension:    excelize.ChartDimension{Width: 900, Height: 300},
+		XAxis:        chartAxisWithTitle("Projected bucket"),
+		YAxis:        valueAxis,
 		ShowBlanksAs: "gap",
 	}
 	if err := b.file.AddChart(sheet, fmt.Sprintf("A%d", anchorRow), chart); err != nil {
