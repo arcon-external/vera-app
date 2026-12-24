@@ -94,7 +94,8 @@ async function render(
   currency: CurrencyInfo | null = IDR,
   period: ReportPeriodMode | null = null,
   onPeriodChange: (period: ReportPeriodMode | null) => void = () => undefined,
-  marginScopeLabel?: string
+  marginScopeLabel?: string,
+  initialVisibleCategories?: readonly string[]
 ): Promise<void> {
   await act(async () => {
     root.render(
@@ -104,6 +105,7 @@ async function render(
         period={period}
         onPeriodChange={onPeriodChange}
         marginScopeLabel={marginScopeLabel}
+        initialVisibleCategories={initialVisibleCategories}
       />
     );
   });
@@ -242,7 +244,7 @@ describe("Purchase order performance chart (issue #631)", () => {
     expect(svg().querySelector("[data-chart-latest-margin]")).not.toBeNull();
   });
 
-  it("places the latest margin label beside its real point, not at the clipped top", async () => {
+  it("places the latest margin label at its real point, not at the clipped top", async () => {
     const report = purchaseOrderReportFixture();
     await render(report);
     const points = svg().querySelectorAll("[data-chart-margin-point]");
@@ -254,10 +256,10 @@ describe("Purchase order performance chart (issue #631)", () => {
     const cy = Number(lastPoint.getAttribute("cy"));
     const y = Number(label.getAttribute("y"));
     expect(Number.isFinite(cy)).toBe(true);
-    // 10.77% sits inside a 0-30% plot; a basis-point/percent mix put it at
-    // cy=-8148 and clamped the label to the top edge.
+    // 10.77% sits inside a 0-30% lower panel; a basis-point/percent mix put
+    // it at cy=-8148 and clamped the label to the top edge.
     expect(cy).toBeGreaterThan(0);
-    expect(Math.abs(y - (cy - 6))).toBeLessThan(1);
+    expect(Math.abs(y - (cy + 3.5))).toBeLessThan(1);
   });
 
   it("shows one overlay and one tooltip with every actual metric on hover", async () => {
@@ -754,12 +756,17 @@ function installFrames(): {
 }
 
 describe("margin vocabulary in the chart (rc3 A2)", () => {
-  it("names the all-categories legend, right axis, latest annotation and tooltip row", async () => {
+  it("names the all-categories legend, margin panel axis, latest annotation and tooltip row", async () => {
     const report = purchaseOrderReportFixture();
     await render(report);
     const legend = container.querySelector('[aria-label="Chart legend"]')?.textContent ?? "";
     expect(legend).toContain("Overall PO margin % (per period)");
-    expect(figure().textContent).toContain("Overall PO margin % · right axis");
+    expect(legend).toContain("Money");
+    expect(legend).toContain("Margin %");
+    expect(
+      svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
+    ).toBe("Overall PO margin % (per period)");
+    expect(figure().textContent).not.toContain("right axis");
     expect(legend).not.toContain("PO margin % —");
     const latest = svg().querySelector("[data-chart-latest-margin]")?.textContent ?? "";
     expect(latest).toMatch(/^PO margin % \d/);
@@ -783,8 +790,10 @@ describe("margin vocabulary in the chart (rc3 A2)", () => {
     const legend = container.querySelector('[aria-label="Chart legend"]')?.textContent ?? "";
     expect(legend).toContain("PO margin % — Facility Management");
     expect(legend).not.toContain("Overall PO margin % (per period)");
-    expect(figure().textContent).toContain("PO margin % · right axis");
-    expect(figure().textContent).not.toContain("Overall PO margin % · right axis");
+    expect(
+      svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
+    ).toBe("PO margin % — Facility Management");
+    expect(figure().textContent).not.toContain("right axis");
     moveTo(0, report);
     expect(tooltip()?.textContent).toContain("PO margin %");
 
@@ -853,32 +862,33 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
   });
 
   it("flips left and above near edges and clamps inside the chart", async () => {
-    mockRects({ width: 320, height: 300 }, { width: 200, height: 150 });
+    mockRects({ width: 320, height: 516 }, { width: 200, height: 150 });
     const frames = installFrames();
     const report = purchaseOrderReportFixture();
     await render(report);
 
     act(() => {
       surface().dispatchEvent(
-        pointer("pointermove", { clientX: 310, clientY: 290 })
+        pointer("pointermove", { clientX: 310, clientY: 500 })
       );
     });
     frames.flush();
     let pos = transformOf(tooltip()!);
     expect(pos.x).toBe(96); // 310 - 14 - 200, flipped left
-    expect(pos.y).toBe(126); // 290 - 14 - 150, flipped above
+    expect(pos.y).toBe(336); // 500 - 14 - 150, flipped above
     expect(pos.x + 200).toBeLessThanOrEqual(320 - 8);
-    expect(pos.y + 150).toBeLessThanOrEqual(300 - 8);
+    expect(pos.y + 150).toBeLessThanOrEqual(516 - 8);
 
     act(() => {
       surface().dispatchEvent(
-        pointer("pointermove", { clientX: 120, clientY: 150 })
+        pointer("pointermove", { clientX: 120, clientY: 540 })
       );
     });
     frames.flush();
     pos = transformOf(tooltip()!);
     expect(pos.x).toBe(8); // flipped left would be -94, clamped
-    expect(pos.y).toBe(8); // flipped above would be -14, clamped
+    expect(pos.y).toBe(358); // flipped above would be 376, clamped to 516
+    expect(pos.y + 150).toBeLessThanOrEqual(516 - 8);
   });
 
   it("clamps the tooltip width to the measured chart width minus 16", async () => {
@@ -940,7 +950,7 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
   });
 
   it("anchors the same card at the focused bucket for keyboard inspection", async () => {
-    mockRects({ width: 960, height: 300 }, { width: 200, height: 150 });
+    mockRects({ width: 960, height: 516 }, { width: 200, height: 150 });
     const report = purchaseOrderReportFixture();
     await render(report);
     const model = buildReportChart(report, []);
@@ -953,7 +963,7 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
     const first = transformOf(tip!);
     expect(first.x).toBe(Math.round(layout.centers[0] + 14));
     expect(first.y).toBeGreaterThanOrEqual(8);
-    expect(first.y + 150).toBeLessThanOrEqual(300 - 8);
+    expect(first.y + 150).toBeLessThanOrEqual(516 - 8);
     key(svg(), "ArrowRight");
     const second = transformOf(tooltip()!);
     expect(second.x).toBe(Math.round(layout.centers[1] + 14));
@@ -1199,5 +1209,148 @@ describe("connected projection marks (rc3 A4)", () => {
     expect(
       svg().querySelector("[data-chart-marks]")?.getAttribute("data-chart-motion")
     ).toBe("static");
+  });
+});
+
+describe("dedicated margin panel (issue #724)", () => {
+  it("draws the margin panel with its own left percentage axis and a zero baseline", async () => {
+    const report = sharedMonthly();
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    await render(report);
+
+    const percentAxis = svg().querySelector('[data-chart-axis="percent"]');
+    expect(percentAxis).not.toBeNull();
+    const labels = Array.from(percentAxis!.querySelectorAll("text"));
+    expect(labels.length).toBeGreaterThan(1);
+    for (const label of labels) {
+      expect(Number(label.getAttribute("x"))).toBeLessThan(layout.plot.x);
+      expect(label.getAttribute("text-anchor")).toBe("end");
+    }
+    const lines = Array.from(percentAxis!.querySelectorAll("line"));
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(Number(line.getAttribute("x1"))).toBe(layout.marginPlot.x);
+      expect(Number(line.getAttribute("x2"))).toBe(
+        layout.marginPlot.x + layout.marginPlot.width
+      );
+      expect(Number(line.getAttribute("y1"))).toBeGreaterThanOrEqual(
+        layout.marginPlot.y - 0.01
+      );
+    }
+    expect(
+      percentAxis!.querySelector("[data-chart-zero-baseline]")
+    ).not.toBeNull();
+    expect(
+      svg().querySelector('[data-chart-panel-label="money"]')?.textContent
+    ).toContain("Money");
+    expect(
+      svg().querySelector('[data-chart-panel-label="margin"]')?.textContent
+    ).toContain("Overall PO margin %");
+
+    const xAxisLabel = svg().querySelector('[data-chart-axis="x"] text');
+    expect(Number(xAxisLabel?.getAttribute("y"))).toBeGreaterThan(
+      layout.marginPlot.y + layout.marginPlot.height
+    );
+  });
+
+  it("highlights one visible category line from its chip and dims the others and the overall line", async () => {
+    const report = sharedMonthly();
+    report.categorySeries = [
+      {
+        businessCategory: "FM",
+        marginBps: report.periods.map(() => 2_500),
+      },
+      {
+        businessCategory: "FAB",
+        marginBps: report.periods.map(() => 1_500),
+      },
+    ];
+    await render(report, IDR, null, () => undefined, undefined, [
+      "FM",
+      "FAB",
+    ]);
+    const overall = () =>
+      svg().querySelector('[data-chart-margin-series="overall"]');
+    const fm = () => svg().querySelector('[data-category-series="FM"]');
+    const fab = () => svg().querySelector('[data-category-series="FAB"]');
+    expect(fm()?.getAttribute("opacity")).toBe("1");
+    expect(fab()?.getAttribute("opacity")).toBe("1");
+    expect(overall()?.getAttribute("opacity")).toBe("1");
+
+    const chip = container.querySelector<HTMLButtonElement>(
+      '[data-category-toggle="FM"]'
+    );
+    expect(chip).not.toBeNull();
+    act(() => chip?.focus());
+    expect(fm()?.getAttribute("opacity")).toBe("1");
+    expect(fab()?.getAttribute("opacity")).toBe("0.25");
+    expect(overall()?.getAttribute("opacity")).toBe("0.6");
+    act(() => chip?.blur());
+    expect(fab()?.getAttribute("opacity")).toBe("1");
+    expect(overall()?.getAttribute("opacity")).toBe("1");
+
+    act(() => {
+      chip?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(fab()?.getAttribute("opacity")).toBe("0.25");
+    act(() => {
+      chip?.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        })
+      );
+    });
+    expect(fab()?.getAttribute("opacity")).toBe("1");
+    expect(overall()?.getAttribute("opacity")).toBe("1");
+  });
+
+  it("lists the overall and visible category margin percentages sorted high to low with true clamped values", async () => {
+    const report = purchaseOrderReportYearFixture();
+    report.currentProjection.currentMonth!.actual.marginBps = 20_000;
+    report.categorySeries = [
+      {
+        businessCategory: "FM",
+        marginBps: report.periods.map(() => 3_000),
+      },
+      {
+        businessCategory: "FAB",
+        marginBps: report.periods.map(() => 4_000),
+      },
+    ];
+    await render(report, IDR, "year", () => undefined, undefined, [
+      "FM",
+      "FAB",
+    ]);
+    moveTo(10, report, 120);
+    const tip = tooltip();
+    expect(tip).not.toBeNull();
+    const rows = Array.from(
+      tip!.querySelectorAll("[data-tooltip-margin-row]")
+    );
+    expect(rows.map((row) => row.getAttribute("data-tooltip-margin-row"))).toEqual(
+      ["overall", "FAB", "FM"]
+    );
+    for (const row of rows) {
+      expect(row.querySelector("[data-tooltip-swatch]")).not.toBeNull();
+    }
+    expect(tip!.textContent).toContain("PO margin %");
+    expect(tip!.textContent).toContain("200.00%");
+    expect(tip!.textContent).toContain("40.00%");
+    expect(tip!.textContent).toContain("30.00%");
+
+    // The 200% partial month clamps at the top edge with an arrow; its label
+    // shows the true value rather than the domain maximum.
+    expect(
+      svg().querySelector('[data-chart-clamp-arrow="overall"]')
+    ).not.toBeNull();
+    const latest = svg().querySelector("[data-chart-latest-margin]");
+    expect(latest?.textContent).toContain("200%");
+    const hollow = svg().querySelector<SVGCircleElement>(
+      '[data-chart-margin-point][data-bucket-index="10"]'
+    );
+    expect(hollow?.getAttribute("fill")).toBe("#ffffff");
+    expect(svg().querySelector("[data-chart-margin-dash]")).not.toBeNull();
   });
 });
