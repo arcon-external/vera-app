@@ -3,6 +3,7 @@ package poreport
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // Issue #657: the PO Fulfillment drill-down.
@@ -58,6 +59,14 @@ const (
 	// archive's ceiling so two paginated reads cannot disagree about what is a
 	// reasonable page.
 	FulfillmentMaxPageSize = 100
+	// FulfillmentSearchMaxChars caps the normalized search string. A longer
+	// request is truncated rather than widened: the cap narrows a search and
+	// never turns one term into another.
+	FulfillmentSearchMaxChars = 200
+	// FulfillmentSearchMaxTokens is the most whitespace-separated terms one
+	// search may carry. More than this is refused with ErrInvalid so a caller
+	// learns the limit instead of silently searching only part of the query.
+	FulfillmentSearchMaxTokens = 5
 )
 
 // IsFulfillmentStatus reports whether value is one of the four derived
@@ -73,10 +82,13 @@ func IsFulfillmentStatus(value FulfillmentStatus) bool {
 }
 
 // FulfillmentQuery is one validated drill-down request. Currency is required;
-// Status is "" or "all" for every status, otherwise one exact state. Search
-// matches the quotation number or the customer name snapshot. There is no
-// date-range filter: bought state spans revisions and time, so a date filter
-// would answer half the question.
+// Status is "" or "all" for every status, otherwise one exact state. Search is
+// tokenized: every token must match at least one of the quotation number, the
+// customer snapshot, the latest revision subject, its leaf item/sub-item
+// descriptions, or a saved purchase order's customer PO number. Extra expense
+// lines and removed-leaf descriptions are deliberately outside the search.
+// There is no date-range filter: bought state spans revisions and time, so a
+// date filter would answer half the question.
 type FulfillmentQuery struct {
 	Currency string `json:"currency"`
 	Status   string `json:"status"`
@@ -149,13 +161,15 @@ type FulfillmentExtraExpense struct {
 	GroupTitle      string `json:"groupTitle,omitempty"`
 }
 
-// FulfillmentQuotation is one quotation row of a fulfillment page. IssuedAt and
-// ValidUntil are WIB calendar dates (YYYY-MM-DD); ValidUntil is the latest
-// issued revision's last valid day.
+// FulfillmentQuotation is one quotation row of a fulfillment page. Subject is
+// the latest revision's subject, carried so the screen can show what a search
+// matched. IssuedAt and ValidUntil are WIB calendar dates (YYYY-MM-DD);
+// ValidUntil is the latest issued revision's last valid day.
 type FulfillmentQuotation struct {
 	QuotationID    int64                     `json:"quotationId"`
 	QuoteNumber    string                    `json:"quoteNumber"`
 	CustomerName   string                    `json:"customerName"`
+	Subject        string                    `json:"subject"`
 	Currency       string                    `json:"currency"`
 	LatestRevision int16                     `json:"latestRevision"`
 	IssuedAt       string                    `json:"issuedAt"`
@@ -178,10 +192,35 @@ type FulfillmentPage struct {
 	TotalPages int                    `json:"totalPages"`
 }
 
+// FulfillmentSearchTokens normalizes one search string and splits it into the
+// tokens the store matches. Whitespace is trimmed and collapsed, the text is
+// lower-cased, the normalized string is capped at FulfillmentSearchMaxChars
+// characters, and more than FulfillmentSearchMaxTokens tokens is refused with
+// ErrInvalid naming the limit. An empty or blank string yields no tokens and
+// therefore no filter.
+func FulfillmentSearchTokens(value string) ([]string, error) {
+	fields := strings.Fields(strings.ToLower(value))
+	if len(fields) > FulfillmentSearchMaxTokens {
+		return nil, fmt.Errorf(
+			"%w: search has %d tokens; at most %d are allowed",
+			ErrInvalid, len(fields), FulfillmentSearchMaxTokens)
+	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	normalized := strings.Join(fields, " ")
+	if utf8.RuneCountInString(normalized) > FulfillmentSearchMaxChars {
+		runes := []rune(normalized)
+		normalized = string(runes[:FulfillmentSearchMaxChars])
+	}
+	return strings.Fields(normalized), nil
+}
+
 // NormalizeFulfillmentQuery trims and validates one request. An empty status
 // means every status. A page below one is the first page; a page size of zero is
 // the default; a page size outside 1..FulfillmentMaxPageSize is refused rather
-// than clamped.
+// than clamped. Search is canonicalized to its lower-case, whitespace-collapsed
+// token string.
 func NormalizeFulfillmentQuery(query FulfillmentQuery) (FulfillmentQuery, error) {
 	query.Currency = strings.TrimSpace(query.Currency)
 	if query.Currency == "" {
@@ -199,7 +238,11 @@ func NormalizeFulfillmentQuery(query FulfillmentQuery) (FulfillmentQuery, error)
 			ErrInvalid, query.Status)
 	}
 
-	query.Search = strings.TrimSpace(query.Search)
+	searchTokens, err := FulfillmentSearchTokens(query.Search)
+	if err != nil {
+		return FulfillmentQuery{}, err
+	}
+	query.Search = strings.Join(searchTokens, " ")
 
 	if query.Page < 1 {
 		query.Page = 1

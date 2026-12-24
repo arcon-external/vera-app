@@ -99,7 +99,14 @@ func (s *Store) ReportPurchaseOrderFulfillment(
 	offset := int64(query.Page-1) * size
 	asOf := companyToday(now)
 	asOfText := asOf.Format(time.DateOnly)
-	search := escapeLike(query.Search)
+	tokens, err := poreport.FulfillmentSearchTokens(query.Search)
+	if err != nil {
+		return poreport.FulfillmentPage{}, err
+	}
+	searchTokens := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		searchTokens = append(searchTokens, escapeLike(token))
+	}
 
 	// The count and the page must read the same quotation population, so they
 	// share one snapshot. The heavy leaf/bought expansion is evaluated once per
@@ -114,7 +121,7 @@ func (s *Store) ReportPurchaseOrderFulfillment(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	filterSQL := purchaseOrderFulfillmentFilterSQL(s.configSchema())
-	filterArgs := []any{org.ID, query.Currency, query.Status, search, asOfText}
+	filterArgs := []any{org.ID, query.Currency, query.Status, searchTokens, asOfText}
 
 	var total int
 	if err := tx.QueryRow(ctx, filterSQL+`
@@ -144,7 +151,7 @@ SELECT COUNT(*) FROM filtered`, filterArgs...).Scan(&total); err != nil {
 	}
 
 	rows, err := tx.Query(ctx, filterSQL+`
-SELECT quotation_id, quote_number, customer_name, currency, latest_revision,
+SELECT quotation_id, quote_number, customer_name, subject, currency, latest_revision,
        issued_at, valid_until, status
 FROM filtered
 ORDER BY issued_at DESC, quotation_id DESC
@@ -156,8 +163,8 @@ LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
 	for rows.Next() {
 		var row fulfillmentQuotationRow
 		if err := rows.Scan(&row.QuotationID, &row.QuoteNumber, &row.CustomerName,
-			&row.Currency, &row.LatestRevision, &row.IssuedAt, &row.ValidUntil,
-			&row.Status); err != nil {
+			&row.Subject, &row.Currency, &row.LatestRevision, &row.IssuedAt,
+			&row.ValidUntil, &row.Status); err != nil {
 			rows.Close()
 			return poreport.FulfillmentPage{}, fmt.Errorf("scan purchase order fulfillment quotation: %w", err)
 		}
@@ -165,6 +172,7 @@ LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
 			QuotationID:    row.QuotationID,
 			QuoteNumber:    row.QuoteNumber,
 			CustomerName:   row.CustomerName,
+			Subject:        row.Subject,
 			Currency:       row.Currency,
 			LatestRevision: row.LatestRevision,
 			IssuedAt:       row.IssuedAt.Format(time.DateOnly),
@@ -192,6 +200,7 @@ type fulfillmentQuotationRow struct {
 	QuotationID    int64
 	QuoteNumber    string
 	CustomerName   string
+	Subject        string
 	Currency       string
 	LatestRevision int16
 	IssuedAt       time.Time
@@ -537,8 +546,19 @@ func checkFulfillmentExact(field string, value int64) error {
 // text feeds the count and the page, so filtering before pagination is
 // structural rather than a promise. Parameters are:
 //
-//	$1 org id, $2 currency, $3 status ('all' or one state), $4 escaped search,
-//	$5 as-of company date.
+//	$1 org id, $2 currency, $3 status ('all' or one state),
+//	$4 escaped search tokens (text[]), $5 as-of company date.
+//
+// Search is tokenized AND across fields: every token must match at least one
+// of the quotation number, customer snapshot, latest revision subject, a leaf
+// description of that latest revision, or a saved PO number in this org and
+// currency. The leaf expansion matches the report's exactly, so a package whose
+// priced children print is searched through its children and not its hidden
+// parent line. Every field is a correlated EXISTS inside one NOT EXISTS over
+// unnest($4): tokens, items and POs never join the candidate set, so a match
+// cannot multiply quotation rows. Extra expense and removed-leaf descriptions
+// are not searchable here; only the latest revision's leaves and saved PO
+// numbers are.
 func purchaseOrderFulfillmentFilterSQL(schema string) string {
 	return fmt.Sprintf(`
 WITH latest_revision AS (
@@ -547,7 +567,7 @@ WITH latest_revision AS (
     -- page from an older IDR revision.
     SELECT DISTINCT ON (r.quotation_id)
            r.id AS revision_id, r.quotation_id, r.revision_number,
-           r.currency, r.created_at, r.validity_days,
+           r.currency, r.created_at, r.validity_days, r.subject,
            q.quote_number, q.closed_at,
            COALESCE(NULLIF(r.recipient_company, ''), c.legal_name) AS customer_name
     FROM %[1]s.quotation_revisions r
@@ -558,10 +578,50 @@ WITH latest_revision AS (
 candidates AS (
     SELECT * FROM latest_revision
     WHERE currency = $2
-      AND (
-          $4 = ''
-          OR quote_number ILIKE '%%' || $4 || '%%'
-          OR customer_name ILIKE '%%' || $4 || '%%'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM unnest($4::text[]) AS t(token)
+          WHERE NOT (
+              quote_number ILIKE '%%' || t.token || '%%' ESCAPE '\'
+              OR customer_name ILIKE '%%' || t.token || '%%' ESCAPE '\'
+              OR subject ILIKE '%%' || t.token || '%%' ESCAPE '\'
+              OR EXISTS (
+                  SELECT 1
+                  FROM %[1]s.quotation_revision_items i
+                  WHERE i.revision_id = latest_revision.revision_id
+                    AND NOT (i.show_sub_prices AND EXISTS (
+                        SELECT 1 FROM %[1]s.quotation_revision_sub_items s
+                        WHERE s.revision_item_id = i.id
+                    ))
+                    AND i.description ILIKE '%%' || t.token || '%%' ESCAPE '\'
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM %[1]s.quotation_revision_items i
+                  WHERE i.revision_id = latest_revision.revision_id
+                    AND i.show_sub_prices
+                    AND EXISTS (
+                        SELECT 1
+                        FROM %[1]s.quotation_revision_sub_items s
+                        WHERE s.revision_item_id = i.id
+                          AND s.description ILIKE '%%' || t.token || '%%' ESCAPE '\'
+                    )
+              )
+              OR EXISTS (
+                  SELECT 1
+                  FROM %[1]s.purchase_orders po
+                  WHERE po.quotation_id = latest_revision.quotation_id
+                    -- The equality above already implies non-null; this explicit
+                    -- predicate lets the planner prove the partial-index
+                    -- predicate of purchase_orders_source_lookup_idx, keeping
+                    -- this lookup indexed instead of a per-candidate PO scan.
+                    AND po.quotation_id IS NOT NULL
+                    AND po.org_id = $1
+                    AND po.state = 'saved'
+                    AND po.currency = $2
+                    AND po.po_number ILIKE '%%' || t.token || '%%' ESCAPE '\'
+              )
+          )
       )
 ),
 leaves AS (
@@ -584,33 +644,34 @@ leaves AS (
     JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
     WHERE i.show_sub_prices
 ),
-bought AS (
-    -- Bought state is cross-revision and saved-only. Drafts reserve nothing.
-    SELECT a.quotation_id, a.quotation_item_no AS item_no,
-           COALESCE(a.quotation_sub_no, 0) AS sub_no,
-           SUM(a.quantity_scaled::numeric) AS bought_qty_scaled
-    FROM %[1]s.purchase_order_allocations a
-    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-    JOIN candidates c ON c.quotation_id = a.quotation_id
-    WHERE po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
-    GROUP BY a.quotation_id, a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)
-),
 leaf_state AS (
-    SELECT c.quotation_id,
-           COUNT(l.quotation_id) AS leaf_count,
+    -- Each leaf's bought quantity is a scalar lookup on the allocation index.
+    -- Joining the whole bought set to every leaf makes the planner multiply
+    -- leaf count by bought rows before aggregating; a broad search estimates
+    -- very few candidates and turns that join into a quadratic nested loop.
+    -- One correlated lookup per leaf keeps the status cheap however many
+    -- quotations the search matches.
+    SELECT l.quotation_id,
+           COUNT(*) AS leaf_count,
            COUNT(*) FILTER (
-               WHERE COALESCE(b.bought_qty_scaled, 0) < l.quoted_qty_scaled
+               WHERE COALESCE((
+                   SELECT SUM(a.quantity_scaled::numeric)
+                   FROM %[1]s.purchase_order_allocations a
+                   JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
+                   WHERE a.org_id = $1
+                     AND a.quotation_id = l.quotation_id
+                     AND a.quotation_item_no = l.item_no
+                     AND COALESCE(a.quotation_sub_no, 0) = COALESCE(l.sub_no, 0)
+                     AND po.org_id = $1
+                     AND po.state = 'saved'
+                     AND po.currency = $2
+               ), 0) < l.quoted_qty_scaled
            ) AS unbought_count
-    FROM candidates c
-    LEFT JOIN leaves l ON l.quotation_id = c.quotation_id
-    LEFT JOIN bought b
-           ON b.quotation_id = l.quotation_id
-          AND b.item_no = l.item_no
-          AND b.sub_no = COALESCE(l.sub_no, 0)
-    GROUP BY c.quotation_id
+    FROM leaves l
+    GROUP BY l.quotation_id
 ),
 statused AS (
-    SELECT c.quotation_id, c.quote_number, c.customer_name, c.currency,
+    SELECT c.quotation_id, c.quote_number, c.customer_name, c.subject, c.currency,
            c.revision_number AS latest_revision,
            (c.created_at AT TIME ZONE 'Asia/Jakarta')::date AS issued_at,
            (c.created_at AT TIME ZONE 'Asia/Jakarta')::date + c.validity_days

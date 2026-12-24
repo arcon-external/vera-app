@@ -209,7 +209,7 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 	records := make([]QuotationRecord, 0, 26)
 	for index := 0; index < 26; index++ {
 		records = append(records, seedReportQuotation(t, database, 2+index,
-			fmt.Sprintf("PT. Filter %02d", index), fmt.Sprintf("Filter source %02d", index),
+			fmt.Sprintf("PT. Filter Client%02d", index), fmt.Sprintf("Filter source %02d", index),
 			"IDR", "FTZ", []reportQuotationLine{{
 				Description: "Filtered line", UoM: "Pc", Qty: 1, Cost: 6_000, Sell: 10_000,
 			}}))
@@ -264,7 +264,7 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 			byNumber.Total, byNumber.Quotations)
 	}
 	byCustomer := mustFulfillment(t, database,
-		fulfillmentQuery("IDR", "all", "PT. Filter 17", 1, 0))
+		fulfillmentQuery("IDR", "all", "PT. Filter Client17", 1, 0))
 	if byCustomer.Total != 1 || byCustomer.Quotations[0].QuoteNumber != records[17].QuoteNumber {
 		t.Errorf("search by customer = total %d / %+v; want that one quotation",
 			byCustomer.Total, byCustomer.Quotations)
