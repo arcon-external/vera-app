@@ -175,6 +175,10 @@ export interface ReportChartModel {
   dividerIndex: number | null;
   moneyScale: ChartScale;
   percentScale: ChartScale | null;
+  /** False when staff hid the overall PO margin % line. */
+  overallVisible: boolean;
+  /** True when the overall line and every category line are hidden. */
+  marginLinesHidden: boolean;
   categories: ReportChartCategory[];
   categoryFootnote: string | null;
   /** The current-period explanation; null when a ghost is drawn. */
@@ -736,7 +740,8 @@ function monthStartOf(value: string): string {
 /** Maps the normalized report to chart buckets and both axis domains. */
 export function buildReportChart(
   report: PurchaseOrderReportData,
-  visibleCategories: readonly string[] = []
+  visibleCategories: readonly string[] = [],
+  overallVisible = true
 ): ReportChartModel {
   const bucket = report.filter.bucket;
   const visible = new Set(visibleCategories);
@@ -874,12 +879,15 @@ export function buildReportChart(
     allValues.push(value);
     if (completeActual[index]) completeValues.push(value);
   };
-  actual.forEach((entry, index) =>
-    collectPercent(
-      entry.marginBps === null ? null : entry.marginBps / 100,
-      index
-    )
-  );
+  const hasOverallSeries = actual.some((entry) => entry.marginBps !== null);
+  if (overallVisible) {
+    actual.forEach((entry, index) =>
+      collectPercent(
+        entry.marginBps === null ? null : entry.marginBps / 100,
+        index
+      )
+    );
+  }
   for (const category of categories) {
     if (!category.visible) continue;
     category.values.forEach((value, index) => collectPercent(value, index));
@@ -928,6 +936,13 @@ export function buildReportChart(
       projected.length > 0 && actual.length > 0 ? actual.length : null,
     moneyScale,
     percentScale,
+    overallVisible,
+    // Every margin line is switched off while there is something to show: the
+    // panel keeps its frame and says so instead of drawing an empty grid.
+    marginLinesHidden:
+      !overallVisible &&
+      !categories.some((category) => category.visible) &&
+      (hasOverallSeries || categories.length > 0),
     categories,
     categoryFootnote,
     projectionNote,
@@ -1249,7 +1264,9 @@ export function layoutReportChart(
     );
   const endTexts: Array<Omit<LabelDraft, "pointX" | "pointY">> = [];
   if (model.percentScale !== null) {
-    const overallIndex = lastValueIndex(overallValues);
+    const overallIndex = model.overallVisible
+      ? lastValueIndex(overallValues)
+      : null;
     if (overallIndex !== null) {
       endTexts.push({
         kind: "overall",
@@ -1272,13 +1289,33 @@ export function layoutReportChart(
       });
     }
   }
+  // The gutter is sized for every line that could be labelled, shown or not,
+  // so toggling a line never changes the plot width.
+  const gutterTexts: string[] = [];
+  {
+    const overallIndex = lastValueIndex(overallValues);
+    if (overallIndex !== null) {
+      gutterTexts.push(
+        `PO margin % ${formatMarginPct(overallValues[overallIndex]!)}`
+      );
+    }
+    for (const category of model.categories) {
+      const index = lastValueIndex(
+        category.values.slice(0, model.actualCount)
+      );
+      if (index === null) continue;
+      gutterTexts.push(
+        `${category.shortLabel} ${formatMarginPct(category.values[index]!)}`
+      );
+    }
+  }
   const gutterWidth =
-    endTexts.length === 0
+    gutterTexts.length === 0
       ? 0
       : Math.ceil(
           CHART_LABEL_GUTTER_GAP +
-            endTexts.reduce(
-              (widest, entry) => Math.max(widest, labelTextWidth(entry.text)),
+            gutterTexts.reduce(
+              (widest, text) => Math.max(widest, labelTextWidth(text)),
               0
             ) +
             8
@@ -1531,7 +1568,7 @@ export function layoutReportChart(
         })();
 
   const overallPoints =
-    model.percentScale === null
+    model.percentScale === null || !model.overallVisible
       ? []
       : marginPoints(
           overallValues,
