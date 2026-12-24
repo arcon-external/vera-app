@@ -3093,7 +3093,7 @@ const CASES: SnapshotCase[] = [
     element: (
       <>
         <ReconciliationSheetTrigger
-          unresolvedCount={1}
+          blockingCount={1}
           sourceLabel="QT-2026-018 · revision 02"
           expanded={false}
           onOpen={() => undefined}
@@ -3224,7 +3224,7 @@ const CASES: SnapshotCase[] = [
   {
     // Ticket 04: the live reconciliation pane with an unresolved difference,
     // a kept resolution and the link-time tax basis. Unresolved first, then
-    // resolved; the count reads 1 to resolve. What this case cannot show is
+    // resolved; under D4 the count reads 1 for reports. What this case cannot show is
     // committing, keep/use and the Final Save gate: those are interaction and
     // stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationPane",
@@ -3284,8 +3284,6 @@ const CASES: SnapshotCase[] = [
         onUse={() => undefined}
         onRetry={() => undefined}
         onAddLineFromSource={() => undefined}
-        onAcknowledgeMissing={() => undefined}
-        onAcknowledgeExtra={() => undefined}
         onFixMatch={() => undefined}
         currency={PO_EDITOR_IDR}
         actorNameFor={() => null}
