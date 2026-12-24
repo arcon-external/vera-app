@@ -73,7 +73,9 @@ describe("PurchaseOrderWorkspacePage tabs (issue #491)", () => {
     // nothing until Save draft or Link quotation.
     expect(html).toContain('input');
     expect(html).toContain('aria-label="Customer PO number"');
-    expect(html).toContain("Quotation</span> · Not linked");
+    expect(html).toContain('data-tutorial="po-link"');
+    expect(html).toContain("Not linked");
+    expect(html).toContain("Link a quotation before Final Save.");
     expect(html).toContain('aria-label="Link quotation"');
     expect(html).not.toContain("Add Purchase Order from a Quotation");
     expect(html).not.toContain("PurchaseOrderEntryPage");
