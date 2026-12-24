@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useReducer, useRef, useState } from "react";
+import { act, useReducer, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CurrencyInfo } from "../format";
@@ -13,7 +13,6 @@ import {
   type PurchaseOrderDTO,
   type PurchaseOrderDTOItem,
   type PurchaseOrderEditorState,
-  type PurchaseOrderEditorAction,
 } from "../purchaseOrder";
 import type { POSourceAvailability } from "../poSelector";
 import { PurchaseOrderEditorView } from "./PurchaseOrderEditor";
@@ -174,7 +173,6 @@ function ViewHarness({
   const [validationAttempted, setValidationAttempted] = useState(
     initialValidationAttempted
   );
-  const actionsRef = useRef<PurchaseOrderEditorAction | null>(null);
   return (
     <>
       <button
@@ -191,7 +189,6 @@ function ViewHarness({
       >
         final save attempt
       </button>
-      <DispatchProbe dispatch={dispatch} actionsRef={actionsRef} />
       <PurchaseOrderEditorView
         state={state}
         dispatch={dispatch}
@@ -211,16 +208,6 @@ function ViewHarness({
   );
 }
 
-function DispatchProbe({
-  dispatch,
-  actionsRef,
-}: {
-  dispatch: (action: PurchaseOrderEditorAction) => void;
-  actionsRef: { current: PurchaseOrderEditorAction | null };
-}) {
-  void dispatch;
-  return <span data-testid="dispatch-probe" data-action={actionsRef.current?.type ?? ""} />;
-}
 
 let container: HTMLDivElement;
 let root: Root;
