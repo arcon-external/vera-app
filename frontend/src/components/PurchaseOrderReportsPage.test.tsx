@@ -1963,7 +1963,7 @@ describe("independent month browser (issue #641)", () => {
     expect(
       monthBrowser().querySelector('[data-month-metric="PO margin %"]')
         ?.textContent
-    ).toBe("-100.00%");
+    ).toBe("−100.00%");
   });
 
   it("never paints old money under a loading or failed new month", async () => {
