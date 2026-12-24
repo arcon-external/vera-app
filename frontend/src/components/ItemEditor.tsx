@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadBindings, matchShortcut } from "../shortcuts";
+import { isEditableTarget } from "../selectionKeys";
 import { Button } from "./ui";
 import { DescriptionField } from "./DescriptionField";
 import {
@@ -493,9 +494,9 @@ export function ItemEditor({
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const purchaseOrder = mode === "purchase-order";
   const selectionActive = (selectedItemKeys?.size ?? 0) > 0;
+  // #740: quotation lines are selectable too, when the owner wires selection.
   const selectionEnabled =
-    mode === "purchase-order" &&
-    (onItemSelect !== undefined || selectedItemKeys !== undefined);
+    onItemSelect !== undefined || selectedItemKeys !== undefined;
 
   const filledLines = useMemo(
     () =>
@@ -686,6 +687,9 @@ export function ItemEditor({
           boughtFor={boughtFor}
           allowMergeSubItems={allowMergeSubItems}
           tutorialAnchors={tutorialAnchors}
+          selectionEnabled={selectionEnabled}
+          selected={selectedItemKeys?.has(item.key) ?? false}
+          onItemSelect={onItemSelect}
           onLineFieldFocus={onLineFieldFocus}
           onLineFieldBlur={onLineFieldBlur}
           onLineDiscountCommit={onLineDiscountCommit}
@@ -1532,6 +1536,95 @@ function DetailLines({
   );
 }
 
+const SELECT_CLICK_SKIP = 'input, select, textarea, button, a, [role="menu"]';
+const SELECT_PRESS_SKIP = 'select, textarea, button, a, [role="menu"]';
+
+type SelectGestureEvent = {
+  shiftKey: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+};
+
+function hasSelectModifier(event: SelectGestureEvent): boolean {
+  return event.shiftKey || Boolean(event.metaKey) || Boolean(event.ctrlKey);
+}
+
+function checkboxGesture(event: SelectGestureEvent): {
+  shift: boolean;
+  toggle: boolean;
+} {
+  if (event.shiftKey) {
+    return { shift: true, toggle: Boolean(event.metaKey || event.ctrlKey) };
+  }
+  return { shift: false, toggle: true };
+}
+
+/**
+ * #740: the pointer and keyboard handlers one selectable line row shares, for
+ * the PO grid and the quotation grid alike.
+ *
+ * - click on the row body selects (Shift extends, Cmd/Ctrl toggles); a plain
+ *   click is ignored while text is highlighted so dragging to copy still
+ *   works, but a modifier click always selects.
+ * - mousedown with a modifier on the row body is cancelled, so the browser
+ *   does not extend a text highlight under the selection gesture. Typing
+ *   fields, menus and buttons keep their own press behaviour.
+ */
+function rowSelectionHandlers(
+  enabled: boolean,
+  itemKey: number,
+  index: number,
+  onItemSelect:
+    | ((
+        itemKey: number,
+        index: number,
+        gesture: { shift: boolean; toggle: boolean }
+      ) => void)
+    | undefined
+) {
+  return {
+    onClick(event: React.MouseEvent<HTMLElement>) {
+      if (!enabled || onItemSelect === undefined) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(SELECT_CLICK_SKIP)) return;
+      if (!hasSelectModifier(event)) {
+        const highlighted =
+          typeof window !== "undefined" &&
+          typeof window.getSelection === "function"
+            ? window.getSelection()
+            : null;
+        if (
+          highlighted !== null &&
+          typeof highlighted.toString === "function" &&
+          highlighted.toString() !== ""
+        ) {
+          return;
+        }
+      }
+      onItemSelect(itemKey, index, {
+        shift: event.shiftKey,
+        toggle: event.metaKey || event.ctrlKey,
+      });
+    },
+    onMouseDown(event: React.MouseEvent<HTMLElement>) {
+      if (!enabled || !hasSelectModifier(event)) return;
+      const target = event.target as HTMLElement | null;
+      if (isEditableTarget(target)) return;
+      if (target?.closest?.(SELECT_PRESS_SKIP)) return;
+      event.preventDefault();
+    },
+    onCheckboxClick(event: React.MouseEvent<HTMLInputElement>) {
+      event.stopPropagation();
+      onItemSelect?.(itemKey, index, checkboxGesture(event));
+    },
+    onCheckboxKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+      if (event.key !== " " && event.key !== "Spacebar") return;
+      event.preventDefault();
+      onItemSelect?.(itemKey, index, checkboxGesture(event));
+    },
+  };
+}
+
 /**
  * The lead cell: the row number, with the selection checkbox in the same
  * place. The checkbox shows on row hover, on keyboard focus and when the row
@@ -1757,47 +1850,12 @@ const PoLineRow = memo(function PoLineRow({
           boughtQuantityScaled
         )}; the line keeps its number so the bought history stays with this product.`
       : removeLineTitle;
-  const handleRowClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!selectionEnabled || onItemSelect === undefined) return;
-    const target = event.target as HTMLElement | null;
-    if (target?.closest?.('input, select, textarea, button, a, [role="menu"]')) return;
-    const selection =
-      typeof window !== "undefined" && typeof window.getSelection === "function"
-        ? window.getSelection()
-        : null;
-    if (
-      selection !== null &&
-      typeof selection.toString === "function" &&
-      selection.toString() !== ""
-    ) {
-      return;
-    }
-    onItemSelect(item.key, index, {
-      shift: event.shiftKey,
-      toggle: event.metaKey || event.ctrlKey,
-    });
-  };
-  const checkboxGesture = (event: {
-    shiftKey: boolean;
-    metaKey?: boolean;
-    ctrlKey?: boolean;
-  }): { shift: boolean; toggle: boolean } => {
-    if (event.shiftKey) {
-      return { shift: true, toggle: Boolean(event.metaKey || event.ctrlKey) };
-    }
-    return { shift: false, toggle: true };
-  };
-  const handleSelectGesture = (event: React.MouseEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-    onItemSelect?.(item.key, index, checkboxGesture(event));
-  };
-  const handleSelectKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>
-  ) => {
-    if (event.key !== " " && event.key !== "Spacebar") return;
-    event.preventDefault();
-    onItemSelect?.(item.key, index, checkboxGesture(event));
-  };
+  const {
+    onClick: handleRowClick,
+    onMouseDown: handleRowMouseDown,
+    onCheckboxClick: handleSelectGesture,
+    onCheckboxKeyDown: handleSelectKeyDown,
+  } = rowSelectionHandlers(selectionEnabled, item.key, index, onItemSelect);
 
   const menuItems: RowMenuItem[] = [
     {
@@ -1883,6 +1941,7 @@ const PoLineRow = memo(function PoLineRow({
       data-tone={tone}
       data-in-aggregate={inAggregate ? "" : undefined}
       onClick={selectionEnabled ? handleRowClick : undefined}
+      onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
     >
       {selected ? (
         <span
@@ -2682,6 +2741,9 @@ const ItemRow = memo(function ItemRow({
   fieldError,
   allowMergeSubItems,
   tutorialAnchors = false,
+  selectionEnabled = false,
+  selected = false,
+  onItemSelect,
   onLineFieldFocus,
   onLineFieldBlur,
   onLineDiscountCommit,
@@ -2719,6 +2781,14 @@ const ItemRow = memo(function ItemRow({
   fieldError?: ItemFieldError;
   allowMergeSubItems: boolean;
   tutorialAnchors?: boolean;
+  /** #740: the owner wired selection, so the row shows a checkbox and takes row clicks. */
+  selectionEnabled?: boolean;
+  selected?: boolean;
+  onItemSelect?: (
+    itemKey: number,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
   onLineFieldFocus?: (
     itemKey: number,
     field: EditorLineField,
@@ -2879,12 +2949,38 @@ const ItemRow = memo(function ItemRow({
     },
   });
 
+  const {
+    onClick: handleRowClick,
+    onMouseDown: handleRowMouseDown,
+    onCheckboxClick: handleSelectGesture,
+    onCheckboxKeyDown: handleSelectKeyDown,
+  } = rowSelectionHandlers(selectionEnabled, item.key, index, onItemSelect);
+  const selectionBar = selected ? (
+    <span
+      aria-hidden="true"
+      data-selection-bar=""
+      className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+    />
+  ) : null;
+
   const tier1 = (
     // Stacked (below 48rem): number and ⋯ share the top line and the
     // description takes the full card width under them. Visual order only;
     // the DOM (and so Tab order) is unchanged, and the grid ignores it.
     <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
-      <LeadCell number={String(number)} />
+      <LeadCell
+        number={String(number)}
+        selection={
+          selectionEnabled
+            ? {
+                label: `Select line ${number}`,
+                selected,
+                onClick: handleSelectGesture,
+                onKeyDown: handleSelectKeyDown,
+              }
+            : undefined
+        }
+      />
       <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
         <DescriptionField
           {...gridCell(0)}
@@ -2940,12 +3036,24 @@ const ItemRow = memo(function ItemRow({
       <div
         ref={rowRef}
         data-quote-line={item.key}
+        data-selected={selected ? "true" : undefined}
         data-tutorial={tourLine ? "quotation-line-row" : undefined}
         // The entry animation keeps a transform, so every row is its own
         // stacking context; lift the row whose menu is open over the next.
         className="animate-item-in has-[[role=menu]]:z-10"
       >
-        <div className={quoteRowGrid}>
+        <div
+          className={`${quoteRowGrid}${
+            selectionEnabled
+              ? ` group/row transition-colors duration-150 ${
+                  selected ? "bg-accent-50" : "hover:bg-paper-subtle/40"
+                }`
+              : ""
+          }`}
+          onClick={selectionEnabled ? handleRowClick : undefined}
+          onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
+        >
+          {selectionBar}
           {tier1}
           <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-start-2 @3xl:col-end-5 @3xl:row-start-2">
             <button
@@ -3078,11 +3186,19 @@ const ItemRow = memo(function ItemRow({
       ref={rowRef}
       data-quote-line={item.key}
       data-below-cost={loss ? "" : undefined}
+      data-selected={selected ? "true" : undefined}
       data-tutorial={tourLine ? "quotation-line-row" : undefined}
       className={`animate-item-in transition-colors duration-150 has-[[role=menu]]:z-10 ${quoteRowGrid} ${
-        loss ? "bg-danger-50/50" : "hover:bg-paper-subtle/40"
-      }`}
+        selected
+          ? "bg-accent-50"
+          : loss
+            ? "bg-danger-50/50"
+            : "hover:bg-paper-subtle/40"
+      }${selectionEnabled ? " group/row" : ""}`}
+      onClick={selectionEnabled ? handleRowClick : undefined}
+      onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
     >
+      {selectionBar}
       {tier1}
       <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
         <GridField label="UoM" className="@3xl:col-start-2 @3xl:row-start-2">
