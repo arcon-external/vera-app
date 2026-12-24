@@ -3,15 +3,23 @@ import type { poreport } from "@backend/models";
 import type { CurrencyInfo } from "./format";
 import {
   FULFILLMENT_DEFAULT_PAGE_SIZE,
+  FULFILLMENT_PAGE_SIZE_OPTIONS,
   FULFILLMENT_STATUS_OPTIONS,
   FULFILLMENT_STATUS_ORDER,
   formatFulfillmentLoss,
   formatFulfillmentMoney,
+  fulfillmentLeafSummary,
+  fulfillmentMoneySummary,
   fulfillmentPageBounds,
+  fulfillmentPageNumbers,
+  fulfillmentPageOutOfRange,
   fulfillmentQueryKey,
+  fulfillmentRangeLabel,
+  fulfillmentSearchTokens,
   fulfillmentStatusLabel,
   fulfillmentStatusTone,
   groupFulfillmentItems,
+  highlightFulfillmentText,
   normalizePurchaseOrderFulfillmentPage,
   type PurchaseOrderFulfillmentItem,
   type PurchaseOrderFulfillmentPage,
@@ -49,6 +57,7 @@ function wirePage(): poreport.FulfillmentPage {
         quotationId: 7,
         quoteNumber: "1502260007",
         customerName: "PT. Infineon Technologies Batam",
+        subject: "Control panel retrofit",
         currency: "IDR",
         latestRevision: 1,
         issuedAt: "2026-10-10",
@@ -147,6 +156,7 @@ describe("normalizePurchaseOrderFulfillmentPage", () => {
 
     const quotation = page.quotations[0];
     expect(quotation.quoteNumber).toBe("1502260007");
+    expect(quotation.subject).toBe("Control panel retrofit");
     expect(quotation.status).toBe("closed");
 
     const [plain, grouped] = quotation.items;
@@ -180,6 +190,14 @@ describe("normalizePurchaseOrderFulfillmentPage", () => {
     const plain = page.quotations[0].items[0];
     expect(plain.groupTitle).toBe("");
     expect(plain.removed).toBe(false);
+
+    // A wire row from before the subject field existed renders with no
+    // subject, never a fabricated title.
+    const legacy = wirePage();
+    delete (legacy.quotations[0] as { subject?: string }).subject;
+    expect(
+      normalizePurchaseOrderFulfillmentPage(legacy).quotations[0].subject
+    ).toBe("");
   });
 });
 
@@ -263,18 +281,18 @@ describe("groupFulfillmentItems", () => {
 });
 
 describe("pagination and filters", () => {
-  it("cuts 26 quotations into 25 and 1 with honest bounds", () => {
+  it("cuts 26 quotations into pages of 10 with honest bounds", () => {
     const first = fulfillmentPageBounds(26, FULFILLMENT_DEFAULT_PAGE_SIZE, 1);
     expect(first).toEqual({
       page: 1,
-      totalPages: 2,
+      totalPages: 3,
       hasPrevious: false,
       hasNext: true,
     });
-    const second = fulfillmentPageBounds(26, 25, 2);
+    const second = fulfillmentPageBounds(26, 10, 3);
     expect(second).toEqual({
-      page: 2,
-      totalPages: 2,
+      page: 3,
+      totalPages: 3,
       hasPrevious: true,
       hasNext: false,
     });
@@ -331,5 +349,166 @@ describe("formatting", () => {
   it("renders a scaled quantity as the shortest decimal", () => {
     const page: PurchaseOrderFulfillmentPage = normalizePurchaseOrderFulfillmentPage(wirePage());
     expect(page.quotations[0].items[0].boughtQuantityScaled).toBe(30000);
+  });
+});
+
+describe("page size, counts and page numbers", () => {
+  it("defaults the UI to 10 rows and offers 10, 25 and 50 explicitly", () => {
+    expect(FULFILLMENT_DEFAULT_PAGE_SIZE).toBe(10);
+    expect(FULFILLMENT_PAGE_SIZE_OPTIONS.map((option) => option.value)).toEqual([
+      10, 25, 50,
+    ]);
+    expect(FULFILLMENT_PAGE_SIZE_OPTIONS.map((option) => option.label)).toEqual([
+      "10 per page",
+      "25 per page",
+      "50 per page",
+    ]);
+  });
+
+  it("labels the visible range honestly, including the last partial page and empty/past-end", () => {
+    expect(fulfillmentRangeLabel(134, 10, 2)).toBe("Showing 11–20 of 134");
+    expect(fulfillmentRangeLabel(134, 10, 1)).toBe("Showing 1–10 of 134");
+    expect(fulfillmentRangeLabel(134, 10, 14)).toBe("Showing 131–134 of 134");
+    expect(fulfillmentRangeLabel(0, 10, 1)).toBe("Showing 0 of 0");
+    expect(fulfillmentRangeLabel(134, 10, 15)).toBe("Showing 0 of 134");
+  });
+
+  it("renders every page while short and ellipses long runs around the current page", () => {
+    expect(fulfillmentPageNumbers(1, 1)).toEqual([1]);
+    expect(fulfillmentPageNumbers(3, 5)).toEqual([1, 2, 3, 4, 5]);
+    expect(fulfillmentPageNumbers(5, 10)).toEqual([
+      1,
+      "ellipsis",
+      4,
+      5,
+      6,
+      "ellipsis",
+      10,
+    ]);
+    expect(fulfillmentPageNumbers(1, 10)).toEqual([
+      1,
+      2,
+      3,
+      4,
+      "ellipsis",
+      10,
+    ]);
+    expect(fulfillmentPageNumbers(10, 10)).toEqual([
+      1,
+      "ellipsis",
+      7,
+      8,
+      9,
+      10,
+    ]);
+  });
+
+  it("distinguishes a page past the end from an empty result", () => {
+    expect(fulfillmentPageOutOfRange(134, 14, 15)).toBe(true);
+    expect(fulfillmentPageOutOfRange(134, 14, 14)).toBe(false);
+    expect(fulfillmentPageOutOfRange(0, 1, 9)).toBe(false);
+  });
+});
+
+describe("summary totals and token highlighting", () => {
+  const leaf = (
+    overrides: Partial<PurchaseOrderFulfillmentItem>
+  ): PurchaseOrderFulfillmentItem => ({
+    quotationItemNo: 1,
+    quotationSubNo: null,
+    label: "1",
+    description: "Line",
+    groupTitle: "",
+    removed: false,
+    quotedQuantityScaled: 50000,
+    boughtQuantityScaled: 30000,
+    unsoldQuantityScaled: 20000,
+    overBoughtQuantityScaled: 0,
+    realizedAmountMinor: 60000,
+    realizedMarginMinor: 30000,
+    unsoldAmountMinor: 40000,
+    unsoldMarginMinor: 20000,
+    quantityExtraIncomeAmountMinor: 0,
+    quantityExtraIncomeMarginMinor: 0,
+    priceExtraIncomeMinor: 0,
+    priceLossMinor: 0,
+    closedLossAmountMinor: 0,
+    closedLossMarginMinor: 0,
+    purchaseOrders: [],
+    ...overrides,
+  });
+
+  it("counts latest-revision leaves fully bought, excluding removed leaves and closed remainders", () => {
+    const items = [
+      leaf({ quotationItemNo: 1, boughtQuantityScaled: 50000 }), // fully bought
+      leaf({ quotationItemNo: 2, boughtQuantityScaled: 60000 }), // over-bought is fully bought
+      leaf({ quotationItemNo: 3, boughtQuantityScaled: 20000 }), // partial
+      leaf({
+        quotationItemNo: 4,
+        quotedQuantityScaled: 0,
+        boughtQuantityScaled: 0,
+      }),
+      leaf({ quotationItemNo: 5, boughtQuantityScaled: 0 }),
+      leaf({
+        quotationItemNo: 6,
+        removed: true,
+        quotedQuantityScaled: 0,
+        boughtQuantityScaled: 50000,
+        unsoldQuantityScaled: 0,
+      }),
+    ];
+    // 5 latest-revision leaves, 2 fully bought (the removed leaf is history).
+    expect(fulfillmentLeafSummary(items)).toEqual({
+      leaves: 5,
+      fullyBought: 2,
+    });
+  });
+
+  it("sums page-currency realized, unsold and closed loss exactly, never quantities", () => {
+    const items = [
+      leaf({
+        realizedAmountMinor: 60000,
+        unsoldAmountMinor: 40000,
+        closedLossAmountMinor: 0,
+      }),
+      leaf({
+        realizedAmountMinor: 250000,
+        unsoldAmountMinor: 0,
+        closedLossAmountMinor: 100000,
+      }),
+    ];
+    expect(fulfillmentMoneySummary(items)).toEqual({
+      realizedMinor: 310000,
+      unsoldMinor: 40000,
+      closedLossMinor: 100000,
+    });
+  });
+
+  it("tokenizes search and highlights every matched token case-insensitively", () => {
+    expect(fulfillmentSearchTokens("  Infineon   PO-657 ")).toEqual([
+      "infineon",
+      "po-657",
+    ]);
+    expect(fulfillmentSearchTokens("   ")).toEqual([]);
+
+    const segments = highlightFulfillmentText(
+      "PT. Infineon Technologies · 1502260007",
+      "1502 infineon"
+    );
+    expect(
+      segments.filter((segment) => segment.highlighted).map((segment) => segment.text)
+    ).toEqual(["Infineon", "1502"]);
+    expect(segments.map((segment) => segment.text).join("")).toBe(
+      "PT. Infineon Technologies · 1502260007"
+    );
+
+    expect(highlightFulfillmentText("C++ kit (v2)", "c++ (v2)")).toEqual([
+      { text: "C++", highlighted: true },
+      { text: " kit ", highlighted: false },
+      { text: "(v2)", highlighted: true },
+    ]);
+    expect(highlightFulfillmentText("No match here", "zzz")).toEqual([
+      { text: "No match here", highlighted: false },
+    ]);
   });
 });

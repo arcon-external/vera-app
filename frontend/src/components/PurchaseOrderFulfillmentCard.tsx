@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useState,
   type ReactNode,
@@ -11,22 +12,30 @@ import type { CurrencyInfo } from "../format";
 import { formatReceivedDate } from "../poList";
 import {
   FULFILLMENT_DEFAULT_PAGE_SIZE,
+  FULFILLMENT_PAGE_SIZE_OPTIONS,
   FULFILLMENT_STATUS_OPTIONS,
   formatFulfillmentLoss,
   formatFulfillmentMoney,
   formatFulfillmentQuantity,
+  fulfillmentLeafSummary,
+  fulfillmentMoneySummary,
   fulfillmentPageBounds,
+  fulfillmentPageNumbers,
+  fulfillmentPageOutOfRange,
   fulfillmentQueryKey,
+  fulfillmentRangeLabel,
   fulfillmentStatusLabel,
   fulfillmentStatusTone,
   groupFulfillmentItems,
+  highlightFulfillmentText,
   normalizePurchaseOrderFulfillmentPage,
   type PurchaseOrderFulfillmentItem,
   type PurchaseOrderFulfillmentPage,
   type PurchaseOrderFulfillmentQuery,
   type PurchaseOrderFulfillmentQuotation,
 } from "../poFulfillment";
-import { Badge, Button, Card, StatusBanner } from "./ui";
+import { Badge, Button, Card, StatusBanner, fieldClass } from "./ui";
+import { Select } from "./Select";
 import { QuotationCloseDialog } from "./QuotationCloseDialog";
 
 /**
@@ -75,14 +84,152 @@ export interface PurchaseOrderFulfillmentCardProps {
 }
 
 interface ReadState {
-  key: string;
+  /** The query this state belongs to (page included). */
+  queryKey: string;
+  /** The freshness generation (mutation, refresh, retry, currency). */
+  freshKey: string;
   page: PurchaseOrderFulfillmentPage | null;
   error: string;
   loading: boolean;
 }
 
+const EMPTY_EXPANDED_IDS: ReadonlySet<number> = new Set();
+
 function money(entry: CurrencyInfo | null, minor: number): string {
   return formatFulfillmentMoney(entry, minor);
+}
+
+function HighlightText({
+  text,
+  search,
+}: {
+  text: string;
+  search: string;
+}) {
+  const segments = highlightFulfillmentText(text, search);
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.highlighted ? (
+          <mark
+            key={index}
+            className="rounded-sm bg-accent-100 px-0.5 text-accent-900"
+          >
+            {segment.text}
+          </mark>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        )
+      )}
+    </>
+  );
+}
+
+function PaginationRow({
+  position,
+  total,
+  pageSize,
+  displayPage,
+  pagerPage,
+  totalPages,
+  loading,
+  busy,
+  onPage,
+  onPrevious,
+  onNext,
+}: {
+  position: "top" | "bottom";
+  total: number;
+  pageSize: number;
+  displayPage: number;
+  pagerPage: number;
+  totalPages: number;
+  loading: boolean;
+  busy: boolean;
+  onPage: (page: number) => void;
+  onPrevious: () => void;
+  onNext: () => void;
+}) {
+  const tokens = fulfillmentPageNumbers(pagerPage, totalPages);
+  return (
+    <div
+      data-fulfillment-pager={position}
+      className="flex flex-wrap items-center justify-between gap-2"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="tnum tabular-nums text-caption text-ink-500" data-fulfillment-count="">
+          {fulfillmentRangeLabel(total, pageSize, displayPage)}
+        </p>
+        {busy && position === "top" ? (
+          <span
+            role="status"
+            data-fulfillment-busy=""
+            className="inline-flex items-center gap-1.5 text-caption text-ink-500"
+          >
+            <span
+              aria-hidden="true"
+              className="inline-block size-3 animate-spin rounded-full border-2 border-rule-strong border-t-accent-500 motion-reduce:animate-none"
+            />
+            Updating…
+          </span>
+        ) : null}
+      </div>
+      <nav
+        aria-label={
+          position === "top"
+            ? "Fulfillment pagination"
+            : "Fulfillment pagination bottom"
+        }
+        className="flex flex-wrap items-center gap-1"
+      >
+        <Button
+          size="xs"
+          variant="secondary"
+          aria-label="Previous fulfillment page"
+          disabled={pagerPage <= 1 || loading}
+          onClick={onPrevious}
+        >
+          Prev
+        </Button>
+        {tokens.map((token, index) =>
+          token === "ellipsis" ? (
+            <span
+              key={`ellipsis-${index}`}
+              aria-hidden="true"
+              className="px-1 text-caption text-ink-400"
+            >
+              …
+            </span>
+          ) : (
+            <button
+              key={token}
+              type="button"
+              aria-label={`Page ${token}`}
+              aria-current={token === pagerPage ? "page" : undefined}
+              disabled={loading}
+              onClick={() => onPage(token)}
+              className={`inline-flex min-h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-small font-medium transition-colors duration-150 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 disabled:cursor-not-allowed disabled:opacity-45 ${
+                token === pagerPage
+                  ? "bg-accent-700 text-white"
+                  : "border border-rule-strong bg-white text-ink-700 hover:border-ink-300 hover:text-ink-900"
+              }`}
+            >
+              {token}
+            </button>
+          )
+        )}
+        <Button
+          size="xs"
+          variant="secondary"
+          aria-label="Next fulfillment page"
+          disabled={pagerPage >= totalPages || loading}
+          onClick={onNext}
+        >
+          Next
+        </Button>
+      </nav>
+    </div>
+  );
 }
 
 // The table's one column model. Every quotation renders this exact colgroup, so
@@ -107,15 +254,15 @@ const FULFILLMENT_COLUMN_WIDTHS = [
 // reading size at xl. The quantity headers are one short word each, so they stay
 // a step smaller at every width to fit their 6% columns.
 const TABLE_HEAD_CELL =
-  "px-2 py-2 text-left text-[10px] font-medium uppercase tracking-normal text-ink-500 xl:px-3 xl:text-[11px]";
+  "px-2 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-3";
 const TABLE_HEAD_ITEM =
-  "px-1 py-2 text-left text-[10px] font-medium uppercase tracking-normal text-ink-500 xl:px-2 xl:text-[11px]";
+  "px-1 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-2";
 const TABLE_HEAD_QUANTITY =
-  "px-1 py-2 text-right text-[9px] font-medium uppercase tracking-normal text-ink-500 xl:px-2 xl:text-[10px]";
-const TABLE_BODY_CELL = "px-2 py-2 xl:px-3";
-const TABLE_ITEM_CELL = "px-1 py-2 xl:px-2";
+  "px-1 py-2.5 text-right text-[9px] font-medium uppercase tracking-[0.06em] text-ink-500 xl:px-2 xl:text-micro";
+const TABLE_BODY_CELL = "px-2 py-2.5 xl:px-3";
+const TABLE_ITEM_CELL = "px-1 py-2.5 xl:px-2";
 const TABLE_QUANTITY_CELL =
-  "tnum whitespace-nowrap px-1 py-2 text-right text-small text-ink-900 xl:px-2";
+  "tnum tabular-nums whitespace-nowrap px-1 py-2.5 text-right text-small text-ink-900 xl:px-2";
 
 function FulfillmentColgroup() {
   return (
@@ -146,7 +293,7 @@ function MoneyLine({
       <dd
         data-fulfillment-money={narrow ? undefined : name}
         data-fulfillment-narrow-money={narrow ? name : undefined}
-        className={`tnum whitespace-nowrap text-small font-medium ${
+        className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
           negative ? "text-danger-700" : "text-ink-950"
         } xl:text-right`}
       >
@@ -410,7 +557,7 @@ function NarrowQuantity({
       </dt>
       <dd
         data-fulfillment-narrow-quantity={name}
-        className="tnum mt-0.5 text-small font-medium text-ink-950"
+        className="tnum tabular-nums mt-0.5 text-small font-medium text-ink-950"
       >
         {value}
       </dd>
@@ -590,6 +737,9 @@ function QuotationBlock({
   entry,
   isAdmin,
   closurePending,
+  expanded,
+  onToggle,
+  search,
   onCloseQuotation,
   onReopenQuotation,
 }: {
@@ -597,10 +747,21 @@ function QuotationBlock({
   entry: CurrencyInfo | null;
   isAdmin: boolean;
   closurePending: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  search: string;
   onCloseQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   onReopenQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
 }) {
   const groups = groupFulfillmentItems(quotation.items);
+  const leafSummary = fulfillmentLeafSummary(quotation.items);
+  const moneySummary = fulfillmentMoneySummary(quotation.items);
+  const progress =
+    leafSummary.leaves === 0
+      ? 0
+      : Math.round((leafSummary.fullyBought / leafSummary.leaves) * 100);
+  const panelId = `fulfillment-panel-${quotation.quotationId}`;
+  const subject = quotation.subject ?? "";
   // #648: open and expired rows can be closed; a closed row can be reopened.
   // An all-bought row has nothing to close, and staff never see either action.
   let closureButton: ReactNode = null;
@@ -641,48 +802,160 @@ function QuotationBlock({
   return (
     <article
       data-fulfillment-quotation={quotation.quoteNumber}
-      className="rounded-lg border border-rule"
+      data-fulfillment-expanded={expanded ? "true" : "false"}
+      className="overflow-hidden rounded-lg border border-rule bg-white"
     >
-      <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-rule bg-paper-subtle/40 px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-body font-semibold text-ink-950">
-              {quotation.quoteNumber}
-            </h3>
-            <span data-fulfillment-status={quotation.status}>
-              <Badge tone={fulfillmentStatusTone(quotation.status)}>
-                {fulfillmentStatusLabel(quotation.status)}
-              </Badge>
-            </span>
-            {closureButton === null ? null : (
-              <span data-fulfillment-closure-action={quotation.status}>
-                {closureButton}
+      <header className="flex flex-wrap items-start gap-3 px-4 py-3">
+        <button
+          type="button"
+          data-fulfillment-toggle={quotation.quoteNumber}
+          aria-expanded={expanded}
+          aria-controls={panelId}
+          onClick={onToggle}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onToggle();
+            }
+          }}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+        >
+          <span className="min-w-0 max-w-[14rem]">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="tnum tabular-nums text-body font-semibold text-ink-950">
+                <HighlightText text={quotation.quoteNumber} search={search} />
               </span>
-            )}
-          </div>
-          <p className="mt-0.5 truncate text-small text-ink-600">
-            {quotation.customerName}
-          </p>
-        </div>
-        <dl className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-caption text-ink-500">
-          <div className="flex items-baseline gap-1">
-            <dt>Revision</dt>
-            <dd className="tnum font-medium text-ink-700">
-              {quotation.latestRevision}
-            </dd>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <dt>Issued</dt>
-            <dd className="tnum font-medium text-ink-700">{quotation.issuedAt}</dd>
-          </div>
-          <div className="flex items-baseline gap-1">
-            <dt>Valid until</dt>
-            <dd className="tnum font-medium text-ink-700">
-              {quotation.validUntil}
-            </dd>
-          </div>
-        </dl>
+              <span data-fulfillment-status={quotation.status}>
+                <Badge tone={fulfillmentStatusTone(quotation.status)}>
+                  {fulfillmentStatusLabel(quotation.status)}
+                </Badge>
+              </span>
+            </span>
+            <span
+              className="mt-0.5 block truncate text-small text-ink-600"
+              title={quotation.customerName}
+            >
+              <HighlightText text={quotation.customerName} search={search} />
+            </span>
+          </span>
+          {subject === "" ? null : (
+            <span
+              data-fulfillment-subject=""
+              title={subject}
+              className="min-w-0 max-w-[20rem] truncate text-small text-ink-500"
+            >
+              <HighlightText text={subject} search={search} />
+            </span>
+          )}
+          <span
+            data-fulfillment-leaf-summary=""
+            className="flex min-w-[10.5rem] flex-col gap-1"
+          >
+            <span className="tnum tabular-nums text-caption text-ink-600">
+              {leafSummary.fullyBought} of {leafSummary.leaves} leaves fully
+              bought
+            </span>
+            <span
+              aria-hidden="true"
+              className="block h-1.5 w-24 overflow-hidden rounded-full bg-paper-muted"
+            >
+              <span
+                data-fulfillment-progress={`${leafSummary.fullyBought}/${leafSummary.leaves}`}
+                className="block h-full rounded-full bg-success-500"
+                style={{ width: `${progress}%` }}
+              />
+            </span>
+          </span>
+          <span
+            data-fulfillment-summary-totals=""
+            className="flex flex-wrap items-baseline gap-x-4 gap-y-1"
+          >
+            <span className="flex items-baseline gap-1.5">
+              <span className="text-caption text-ink-500">Realized</span>
+              <span
+                data-fulfillment-summary-money="realized"
+                className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
+              >
+                {money(entry, moneySummary.realizedMinor)}
+              </span>
+            </span>
+            <span className="flex items-baseline gap-1.5">
+              <span className="text-caption text-ink-500">Unsold</span>
+              <span
+                data-fulfillment-summary-money="unsold"
+                className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
+              >
+                {money(entry, moneySummary.unsoldMinor)}
+              </span>
+            </span>
+            <span className="flex items-baseline gap-1.5">
+              <span className="text-caption text-ink-500">Closed loss</span>
+              <span
+                data-fulfillment-summary-money="closed-loss"
+                className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
+                  moneySummary.closedLossMinor !== 0
+                    ? "text-danger-700"
+                    : "text-ink-950"
+                }`}
+              >
+                {formatFulfillmentLoss(entry, moneySummary.closedLossMinor)}
+              </span>
+            </span>
+          </span>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            className={`ml-auto shrink-0 text-ink-400 transition-transform duration-150 ease-out-quart ${
+              expanded ? "rotate-180" : ""
+            }`}
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        {closureButton === null ? null : (
+          <span
+            data-fulfillment-closure-action={quotation.status}
+            className="shrink-0"
+          >
+            {closureButton}
+          </span>
+        )}
       </header>
+
+      <div
+        id={panelId}
+        hidden={!expanded}
+        data-fulfillment-panel={quotation.quoteNumber}
+      >
+        {expanded ? (
+          <>
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-t border-rule bg-paper-subtle/30 px-4 py-2 text-caption text-ink-500">
+              <span>
+                Revision{" "}
+                <span className="tnum tabular-nums font-medium text-ink-700">
+                  {quotation.latestRevision}
+                </span>
+              </span>
+              <span>
+                Issued{" "}
+                <span className="tnum tabular-nums font-medium text-ink-700">
+                  {quotation.issuedAt}
+                </span>
+              </span>
+              <span>
+                Valid until{" "}
+                <span className="tnum tabular-nums font-medium text-ink-700">
+                  {quotation.validUntil}
+                </span>
+              </span>
+            </div>
 
       {/*
         Below md: a stacked block per item. The numbers never scroll
@@ -701,7 +974,7 @@ function QuotationBlock({
       <div className="hidden md:block">
         <table
           data-fulfillment-table=""
-          className="w-full table-fixed border-collapse"
+          className="w-full table-fixed border-collapse text-left text-body"
         >
           <caption className="sr-only">
             Quoted, bought, unsold and variance figures for quotation{" "}
@@ -709,7 +982,7 @@ function QuotationBlock({
           </caption>
           <FulfillmentColgroup />
           <thead>
-            <tr>
+            <tr className="border-y border-rule bg-paper-subtle/60">
               <th scope="col" className={TABLE_HEAD_ITEM}>Item</th>
               <th scope="col" className={TABLE_HEAD_CELL}>Description</th>
               <th scope="col" className={TABLE_HEAD_QUANTITY}>Quoted</th>
@@ -738,7 +1011,7 @@ function QuotationBlock({
                     <th
                       scope="colgroup"
                       colSpan={10}
-                      className="bg-paper-subtle/30 px-2 py-1.5 text-left text-caption font-semibold uppercase tracking-[0.08em] text-ink-600 xl:px-3"
+                      className="bg-paper-subtle/40 px-2 py-1.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 xl:px-3"
                     >
                       {group.title}
                     </th>
@@ -763,7 +1036,7 @@ function QuotationBlock({
         className="border-t border-rule px-4 py-3"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h4 className="text-caption font-semibold uppercase tracking-[0.08em] text-ink-500">
+          <h4 className="text-micro font-medium uppercase tracking-[0.1em] text-ink-500">
             Extra expenses
           </h4>
           <p className="text-caption text-ink-500">
@@ -795,7 +1068,7 @@ function QuotationBlock({
                     {extra.poNumber} line {extra.lineNumber}
                   </span>
                 </span>
-                <span className="tnum whitespace-nowrap">
+                <span className="tnum tabular-nums whitespace-nowrap">
                   {formatFulfillmentQuantity(extra.quantityScaled)} {extra.uom} ·{" "}
                   {money(entry, extra.amountMinor)}
                 </span>
@@ -804,6 +1077,9 @@ function QuotationBlock({
           </ul>
         )}
       </section>
+          </>
+        ) : null}
+      </div>
     </article>
   );
 }
@@ -833,6 +1109,18 @@ export interface PurchaseOrderFulfillmentCardViewProps {
   onCloseQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   onReopenQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   actionError?: string;
+  /** The committed search text; defaults to the page echo or draft. */
+  search?: string;
+  /** The UI's explicit page size (10/25/50). Defaults to the page echo. */
+  pageSize?: number;
+  onPageSizeChange?: (size: number) => void;
+  /** Navigate directly to a page number (pager and page-past-end clamp). */
+  onPageChange?: (page: number) => void;
+  /** Clear the search input and applied search in one action. */
+  onClearSearch?: () => void;
+  /** Quotations currently expanded; collapsed by default. */
+  expandedQuotationIds?: ReadonlySet<number>;
+  onToggleQuotation?: (quotationId: number) => void;
 }
 
 /**
@@ -863,15 +1151,73 @@ export function PurchaseOrderFulfillmentCardView({
   onCloseQuotation,
   onReopenQuotation,
   actionError = "",
+  search,
+  pageSize: pageSizeProp,
+  onPageSizeChange,
+  onPageChange,
+  onClearSearch,
+  expandedQuotationIds = EMPTY_EXPANDED_IDS,
+  onToggleQuotation,
 }: PurchaseOrderFulfillmentCardViewProps) {
+  const searchInputId = useId();
   const displayCurrency = page?.filter.currency ?? currency;
   const entry =
     catalogue?.find((item) => item.code === displayCurrency) ?? null;
-  const bounds = fulfillmentPageBounds(
+  const pageSize =
+    pageSizeProp ??
+    page?.pageSize ??
+    page?.filter.pageSize ??
+    FULFILLMENT_DEFAULT_PAGE_SIZE;
+  const displayPage = page?.page ?? page?.filter.page ?? pageNumber;
+  const computedBounds = fulfillmentPageBounds(
     page?.total ?? 0,
-    page?.pageSize ?? FULFILLMENT_DEFAULT_PAGE_SIZE,
-    pageNumber
+    pageSize,
+    displayPage
   );
+  const totalPages =
+    page === null
+      ? 1
+      : Math.max(
+          1,
+          Number.isFinite(page.totalPages) && page.totalPages > 0
+            ? Math.trunc(page.totalPages)
+            : computedBounds.totalPages
+        );
+  const outOfRange =
+    page !== null &&
+    fulfillmentPageOutOfRange(page.total, totalPages, displayPage);
+  const pagerPage = Math.min(Math.max(1, displayPage), totalPages);
+  const bounds = {
+    page: pagerPage,
+    totalPages,
+    hasPrevious: pagerPage > 1,
+    hasNext: pagerPage < totalPages,
+  };
+  const appliedSearch = page?.filter.search ?? search ?? searchDraft.trim();
+  const appliedStatus = page?.filter.status ?? status;
+  const busy = loading && page !== null;
+  const clearSearch =
+    onClearSearch ??
+    (() => {
+      onSearchDraftChange("");
+      onSearchSubmit();
+    });
+  const goToPage = (target: number) => {
+    if (onPageChange !== undefined) {
+      onPageChange(target);
+      return;
+    }
+    if (target < bounds.page) onPreviousPage();
+    else if (target > bounds.page) onNextPage();
+  };
+  const previousPage = () => {
+    if (onPageChange !== undefined) onPageChange(bounds.page - 1);
+    else onPreviousPage();
+  };
+  const nextPage = () => {
+    if (onPageChange !== undefined) onPageChange(bounds.page + 1);
+    else onNextPage();
+  };
 
   return (
     <Card
@@ -894,76 +1240,104 @@ export function PurchaseOrderFulfillmentCardView({
             the question.
           </p>
         </div>
-        <p className="tnum whitespace-nowrap text-caption text-ink-500">
-          {page === null
-            ? " "
-            : `${page.total} ${
-                page.total === 1 ? "quotation" : "quotations"
-              } · Page ${bounds.page} of ${bounds.totalPages}`}
-        </p>
       </header>
 
-      <div className="mt-4 flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-caption font-medium text-ink-600">
-          Status
-          <select
-            aria-label="Fulfillment status"
-            className="min-h-9 rounded-md border border-rule-strong bg-white px-2 text-small text-ink-900"
+      <div
+        className="mt-4 flex flex-wrap items-end gap-x-2 gap-y-3"
+        data-fulfillment-toolbar=""
+      >
+        <label className="grid w-full gap-1.5 sm:w-44">
+          <span className="text-small font-medium text-ink-700">Status</span>
+          <Select
+            ariaLabel="Fulfillment status"
+            options={FULFILLMENT_STATUS_OPTIONS}
             value={status}
-            onChange={(event) => onStatusChange(event.target.value)}
-          >
-            {FULFILLMENT_STATUS_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => onStatusChange(String(value))}
+          />
         </label>
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="grid min-w-0 flex-1 basis-64 gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
             onSearchSubmit();
           }}
         >
-          <label className="flex flex-col gap-1 text-caption font-medium text-ink-600">
+          <label
+            className="text-small font-medium text-ink-700"
+            htmlFor={searchInputId}
+          >
             Search
+          </label>
+          <div className="relative">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-400"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </span>
             <input
+              id={searchInputId}
               aria-label="Search quotations"
-              className="min-h-9 w-56 rounded-md border border-rule-strong bg-white px-2 text-small text-ink-900"
-              placeholder="Quote number or customer"
+              className={`${fieldClass} pl-9 pr-9`}
+              maxLength={200}
+              placeholder="Search quote, customer, subject, item or PO number"
               type="search"
               value={searchDraft}
               onChange={(event) => onSearchDraftChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  onSearchSubmit();
+                }
+              }}
             />
-          </label>
-          <Button aria-label="Search fulfillment" type="submit">
-            Search
-          </Button>
-          <Button
-            aria-label="Clear fulfillment filters"
-            type="button"
-            onClick={onClearFilters}
-          >
-            Clear
-          </Button>
+            {searchDraft === "" ? null : (
+              <button
+                type="button"
+                aria-label="Clear search field"
+                className="absolute inset-y-0 right-0 flex w-9 cursor-pointer items-center justify-center rounded-r-md text-ink-400 transition-colors hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                onClick={clearSearch}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            )}
+          </div>
         </form>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            aria-label="Previous fulfillment page"
-            disabled={!bounds.hasPrevious || loading}
-            onClick={onPreviousPage}
-          >
-            Previous
-          </Button>
-          <Button
-            aria-label="Next fulfillment page"
-            disabled={!bounds.hasNext || loading}
-            onClick={onNextPage}
-          >
-            Next
-          </Button>
-        </div>
+        <label className="grid w-full gap-1.5 sm:w-36">
+          <span className="text-small font-medium text-ink-700">
+            Rows per page
+          </span>
+          <Select
+            ariaLabel="Fulfillment page size"
+            options={FULFILLMENT_PAGE_SIZE_OPTIONS}
+            value={pageSize}
+            onChange={(value) => onPageSizeChange?.(Number(value))}
+          />
+        </label>
       </div>
 
       {actionError === "" ? null : (
@@ -972,48 +1346,153 @@ export function PurchaseOrderFulfillmentCardView({
         </div>
       )}
 
-      {loading ? (
-        <p role="status" className="mt-4 text-small text-ink-500">
-          Loading fulfillment…
-        </p>
-      ) : error !== "" ? (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      {error !== "" ? (
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-3"
+          data-fulfillment-error=""
+        >
           <StatusBanner tone="danger">{error}</StatusBanner>
           <Button aria-label="Retry fulfillment" onClick={onRetry}>
             Retry
           </Button>
         </div>
-      ) : page === null || page.quotations.length === 0 ? (
-        <div className="mt-4 rounded-lg border border-dashed border-rule-strong px-4 py-6">
-          <p className="text-small font-medium text-ink-700">
-            No quotations match these filters.
+      ) : page === null ? (
+        loading ? (
+          <p role="status" className="mt-4 text-small text-ink-500">
+            Loading fulfillment…
           </p>
-          <p className="mt-1 text-small text-ink-500">
-            No date filter applies: every saved purchase-order buy for the
-            selected currency is considered, across revisions.
-          </p>
-        </div>
+        ) : null
       ) : (
-        <div className="mt-4 space-y-3">
-          {page.quotations.map((quotation) => (
-            <QuotationBlock
-              key={quotation.quotationId}
-              quotation={quotation}
-              entry={entry}
-              isAdmin={isAdmin}
-              closurePending={closurePendingId === quotation.quotationId}
-              onCloseQuotation={onCloseQuotation}
-              onReopenQuotation={onReopenQuotation}
+        <>
+          <div className="mt-4">
+            <PaginationRow
+              position="top"
+              total={page.total}
+              pageSize={pageSize}
+              displayPage={displayPage}
+              pagerPage={pagerPage}
+              totalPages={totalPages}
+              loading={loading}
+              busy={busy}
+              onPage={goToPage}
+              onPrevious={previousPage}
+              onNext={nextPage}
             />
-          ))}
-        </div>
-      )}
-
-      {page === null ? null : (
-        <p className="mt-3 text-caption text-ink-500">
-          As of {page.asOf}. Aggregate titles are presentation only: they add no
-          row and no quantity of their own.
-        </p>
+          </div>
+          <div
+            className="mt-3"
+            data-fulfillment-rows=""
+            aria-busy={busy ? "true" : "false"}
+          >
+            {outOfRange ? (
+              <div
+                data-fulfillment-empty="page-out-of-range"
+                className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
+              >
+                <p className="text-small font-medium text-ink-700">
+                  Page {displayPage} is past the last page —{" "}
+                  <button
+                    type="button"
+                    aria-label={`Go to page ${totalPages}`}
+                    className="cursor-pointer rounded-sm font-medium text-accent-700 underline decoration-accent-300 underline-offset-2 transition-colors hover:text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                    onClick={() => goToPage(totalPages)}
+                  >
+                    Go to page {totalPages}
+                  </button>
+                </p>
+              </div>
+            ) : page.quotations.length === 0 ? (
+              appliedSearch !== "" ? (
+                <div
+                  data-fulfillment-empty="search"
+                  className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
+                >
+                  <p className="text-small font-medium text-ink-700">
+                    No quotations match &quot;{appliedSearch}&quot;
+                  </p>
+                  <p className="mt-1 text-small text-ink-500">
+                    No date filter applies: every saved purchase-order buy for
+                    the selected currency is considered, across revisions.
+                  </p>
+                  <Button
+                    aria-label="Clear search"
+                    className="mt-3"
+                    onClick={clearSearch}
+                  >
+                    Clear search
+                  </Button>
+                </div>
+              ) : appliedStatus !== "all" ? (
+                <div
+                  data-fulfillment-empty="status"
+                  className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
+                >
+                  <p className="text-small font-medium text-ink-700">
+                    No quotations in this status
+                  </p>
+                  <p className="mt-1 text-small text-ink-500">
+                    No date filter applies: every saved purchase-order buy for
+                    the selected currency is considered, across revisions.
+                  </p>
+                  <Button className="mt-3" onClick={onClearFilters}>
+                    Show all statuses
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  data-fulfillment-empty="all"
+                  className="rounded-lg border border-dashed border-rule-strong px-4 py-6"
+                >
+                  <p className="text-small font-medium text-ink-700">
+                    No quotations to show
+                  </p>
+                  <p className="mt-1 text-small text-ink-500">
+                    No date filter applies: every saved purchase-order buy for
+                    the selected currency is considered, across revisions.
+                  </p>
+                </div>
+              )
+            ) : (
+              <div className="space-y-3">
+                {page.quotations.map((quotation) => (
+                  <QuotationBlock
+                    key={quotation.quotationId}
+                    quotation={quotation}
+                    entry={entry}
+                    isAdmin={isAdmin}
+                    closurePending={
+                      closurePendingId === quotation.quotationId
+                    }
+                    expanded={expandedQuotationIds.has(quotation.quotationId)}
+                    onToggle={() => onToggleQuotation?.(quotation.quotationId)}
+                    search={appliedSearch}
+                    onCloseQuotation={onCloseQuotation}
+                    onReopenQuotation={onReopenQuotation}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="mt-3">
+            <PaginationRow
+              position="bottom"
+              total={page.total}
+              pageSize={pageSize}
+              displayPage={displayPage}
+              pagerPage={pagerPage}
+              totalPages={totalPages}
+              loading={loading}
+              busy={false}
+              onPage={goToPage}
+              onPrevious={previousPage}
+              onNext={nextPage}
+            />
+          </div>
+          <p className="mt-3 text-caption text-ink-500">
+            As of {page.asOf}. Aggregate titles are presentation only: they add
+            no row and no quantity of their own.
+          </p>
+        </>
       )}
     </Card>
   );
@@ -1040,7 +1519,11 @@ export function PurchaseOrderFulfillmentCard({
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
   const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState(FULFILLMENT_DEFAULT_PAGE_SIZE);
   const [retry, setRetry] = useState(0);
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(
+    () => new Set()
+  );
   // #648: the close dialog's target and request state live here, so the view
   // stays presentational and a refusal can keep the dialog and the reason.
   const [closureTarget, setClosureTarget] =
@@ -1050,7 +1533,8 @@ export function PurchaseOrderFulfillmentCard({
   const [reopenPendingId, setReopenPendingId] = useState<number | null>(null);
   const [closureActionError, setClosureActionError] = useState("");
   const [read, setRead] = useState<ReadState>({
-    key: "",
+    queryKey: "",
+    freshKey: "",
     page: null,
     error: "",
     loading: true,
@@ -1062,53 +1546,116 @@ export function PurchaseOrderFulfillmentCard({
       status,
       search,
       page: pageNumber,
-      pageSize: FULFILLMENT_DEFAULT_PAGE_SIZE,
+      pageSize,
     }),
-    [currency, pageNumber, search, status]
+    [currency, pageNumber, pageSize, search, status]
   );
   const queryKey = fulfillmentQueryKey(query);
-  // A page belongs to one query AND one freshness generation. Including the
-  // mutation epoch means a save or close hides the old figures on the first
-  // render after the bump, not on the frame after the next effect.
-  const readKey = `${queryKey}|${mutationEpoch}|${refreshToken}|${retry}`;
+  // Freshness covers the mutation epoch, the explicit Refresh control, retry
+  // and the currency: a stale figure must never survive any of those. Query
+  // changes (page/filter/size) keep the previous rows visible with a busy
+  // indicator until the new page arrives.
+  const freshKey = `${currency}|${mutationEpoch}|${refreshToken}|${retry}`;
 
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
-    setRead({ key: readKey, page: null, error: "", loading: true });
+    setRead((previous) => {
+      const keep =
+        previous.freshKey === freshKey &&
+        previous.page !== null &&
+        previous.error === "";
+      return {
+        queryKey,
+        freshKey,
+        page: keep ? previous.page : null,
+        error: "",
+        loading: true,
+      };
+    });
     void (async () => {
       try {
-        const page = await load(query);
-        if (!cancelled) {
-          setRead({ key: readKey, page, error: "", loading: false });
+        const loaded = await load(query);
+        if (cancelled) return;
+        setRead({
+          queryKey,
+          freshKey,
+          page: loaded,
+          error: "",
+          loading: false,
+        });
+        const echoedPage = loaded.page ?? loaded.filter?.page;
+        const echoedSize = loaded.pageSize ?? loaded.filter?.pageSize;
+        if (
+          typeof echoedPage === "number" &&
+          Number.isFinite(echoedPage) &&
+          echoedPage !== query.page
+        ) {
+          setPageNumber(echoedPage);
+        }
+        if (
+          typeof echoedSize === "number" &&
+          Number.isFinite(echoedSize) &&
+          echoedSize > 0 &&
+          echoedSize !== query.pageSize
+        ) {
+          setPageSize(echoedSize);
         }
       } catch (caught) {
-        if (!cancelled) {
-          setRead({
-            key: readKey,
-            page: null,
-            error: errorMessage(
-              caught,
-              "The fulfillment drill-down could not be read."
-            ),
-            loading: false,
-          });
-        }
+        if (cancelled) return;
+        setRead({
+          queryKey,
+          freshKey,
+          page: null,
+          error: errorMessage(
+            caught,
+            "The fulfillment drill-down could not be read."
+          ),
+          loading: false,
+        });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [active, load, query, readKey]);
+  }, [active, freshKey, load, query, queryKey]);
+
+  // 300ms debounce; Enter submits immediately through submitSearch, which
+  // changes `search` and makes this effect clear the pending timer.
+  useEffect(() => {
+    const trimmed = searchDraft.trim();
+    if (trimmed === search) return;
+    const timer = setTimeout(() => {
+      setSearch(trimmed);
+      setPageNumber(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, searchDraft]);
 
   const submitSearch = useCallback(() => {
-    setSearch(searchDraft.trim());
+    const trimmed = searchDraft.trim();
+    setSearch(trimmed);
     setPageNumber(1);
   }, [searchDraft]);
+
+  const clearSearch = useCallback(() => {
+    setSearchDraft("");
+    setSearch("");
+    setPageNumber(1);
+  }, []);
 
   const changeStatus = useCallback((next: string) => {
     setStatus(next);
     setPageNumber(1);
+  }, []);
+
+  const changePageSize = useCallback((size: number) => {
+    setPageSize(size);
+    setPageNumber(1);
+  }, []);
+
+  const changePage = useCallback((next: number) => {
+    setPageNumber(Math.max(1, Math.trunc(next)));
   }, []);
 
   const clearFilters = useCallback(() => {
@@ -1116,6 +1663,15 @@ export function PurchaseOrderFulfillmentCard({
     setSearch("");
     setSearchDraft("");
     setPageNumber(1);
+  }, []);
+
+  const toggleQuotation = useCallback((quotationId: number) => {
+    setExpandedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(quotationId)) next.delete(quotationId);
+      else next.add(quotationId);
+      return next;
+    });
   }, []);
 
   const requestClose = useCallback(
@@ -1174,13 +1730,15 @@ export function PurchaseOrderFulfillmentCard({
     [onReopenQuotation]
   );
 
-  const current = read.key === readKey;
+  const current = read.queryKey === queryKey && read.freshKey === freshKey;
+  const keepPage =
+    read.freshKey === freshKey && read.page !== null && read.error === "";
   const loading = !current || read.loading;
-  const readError = current ? read.error : "";
-  const page = current ? read.page : null;
+  const page = current ? read.page : keepPage ? read.page : null;
+  const error = current && !read.loading ? read.error : "";
   const bounds = fulfillmentPageBounds(
     page?.total ?? 0,
-    page?.pageSize ?? FULFILLMENT_DEFAULT_PAGE_SIZE,
+    page?.pageSize ?? pageSize,
     pageNumber
   );
 
@@ -1192,16 +1750,23 @@ export function PurchaseOrderFulfillmentCard({
         catalogue={catalogue}
         status={status}
         searchDraft={searchDraft}
+        search={search}
         pageNumber={pageNumber}
+        pageSize={pageSize}
         loading={loading}
-        error={readError}
+        error={error}
         onStatusChange={changeStatus}
         onSearchDraftChange={setSearchDraft}
         onSearchSubmit={submitSearch}
+        onClearSearch={clearSearch}
         onClearFilters={clearFilters}
-        onPreviousPage={() => setPageNumber(Math.max(1, bounds.page - 1))}
-        onNextPage={() => setPageNumber(bounds.page + 1)}
+        onPageSizeChange={changePageSize}
+        onPageChange={changePage}
+        onPreviousPage={() => changePage(Math.max(1, bounds.page - 1))}
+        onNextPage={() => changePage(bounds.page + 1)}
         onRetry={() => setRetry((current) => current + 1)}
+        expandedQuotationIds={expandedIds}
+        onToggleQuotation={toggleQuotation}
         isAdmin={isAdmin}
         closurePendingId={
           closurePending
