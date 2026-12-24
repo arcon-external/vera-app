@@ -9,8 +9,12 @@ import {
 } from "../listPageSize";
 import { useToast } from "../toast";
 import { usePagedList, type PagedListState } from "../usePagedList";
-import { ListSearchField } from "./ListSearchField";
 import { Pager } from "./Pager";
+import { HighlightMatches } from "./search/match";
+import { ListToolbar } from "./search/ListToolbar";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 import { Button, Card } from "./ui";
 
 interface DraftsPageProps {
@@ -73,6 +77,15 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
   const { pushToast } = useToast();
   const { rows, loading, loaded, error } = list;
   const searching = list.committed !== "";
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
+  const typed = list.searchText.trim();
+  const searchBusy = loading && (searching || typed !== "");
+  const status = loaded
+    ? searching
+      ? `${list.total} ${list.total === 1 ? "draft matches" : "drafts match"} “${list.committed}”`
+      : `${list.total} ${list.total === 1 ? "draft" : "drafts"}`
+    : "";
 
   useEffect(
     () => () => {
@@ -161,40 +174,35 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
           </h1>
           <p className="mt-1 max-w-2xl text-body text-ink-500">
             Quotations you saved but never exported. Only you can see these.
-            Opening one puts it back in the editor; exporting it turns it into a
-            real quotation and removes it from here.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
-          <Button onClick={() => list.reload()} disabled={loading}>
-            Refresh
-          </Button>
-          <Button variant="primary" onClick={onNewQuotation}>
-            New quotation
-          </Button>
-        </div>
+        <Button variant="primary" onClick={onNewQuotation}>
+          New quotation
+        </Button>
       </header>
 
       <Card className="overflow-hidden" data-tutorial="quotation-drafts-list">
-        {loaded || searching || list.searchText !== "" ? (
-          <div className="border-b border-rule p-4">
-            <ListSearchField
+        <ListToolbar
+          search={
+            <SearchField
               label="Search drafts"
               placeholder="Name, customer, subject"
               value={list.searchText}
               onChange={list.setSearchText}
               onSubmit={list.commitNow}
               onClear={list.clearSearch}
+              busy={searchBusy}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
             />
-            <p aria-live="polite" className="sr-only">
-              {loaded
-                ? searching
-                  ? `${list.total} ${list.total === 1 ? "draft matches" : "drafts match"} “${list.committed}”`
-                  : `${list.total} ${list.total === 1 ? "draft" : "drafts"}`
-                : ""}
-            </p>
-          </div>
-        ) : null}
+          }
+          actions={
+            <Button onClick={() => list.reload()} disabled={loading} className="h-10 min-h-10 py-0">
+              Refresh
+            </Button>
+          }
+          status={status}
+        />
         {!loaded && loading ? (
           <div className="space-y-3 p-6" aria-label="Loading drafts">
             {[0, 1, 2].map((row) => (
@@ -210,12 +218,7 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
             <Button onClick={() => list.reload()}>Try again</Button>
           </div>
         ) : rows.length === 0 && searching ? (
-          <div className="flex flex-col items-center gap-3 px-6 py-14 text-center">
-            <p className="text-lead font-medium text-ink-900">
-              No drafts match “{list.committed}”.
-            </p>
-            <Button onClick={list.clearSearch}>Clear search</Button>
-          </div>
+          <SearchEmptyState noun="drafts" query={list.committed} onClearSearch={list.clearSearch} />
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
             <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-rule bg-paper-subtle text-ink-400">
@@ -266,19 +269,23 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
                         className="block w-full rounded text-left text-body font-medium text-ink-900 underline-offset-4 transition-colors duration-150 hover:text-accent-700 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                       >
                         <span className="[display:-webkit-box] overflow-hidden [-webkit-box-orient:vertical] [-webkit-line-clamp:1]">
-                          {row.DisplayName}
+                          <HighlightMatches text={row.DisplayName} query={list.committed} />
                         </span>
                       </button>
                       {row.Subject && row.Label ? (
                         <p className="mt-0.5 max-w-[360px] text-caption text-ink-400">
                           <span className="[display:-webkit-box] overflow-hidden [-webkit-box-orient:vertical] [-webkit-line-clamp:1]">
-                            {row.Subject}
+                            <HighlightMatches text={row.Subject} query={list.committed} />
                           </span>
                         </p>
                       ) : null}
                     </td>
                     <td className="px-4 py-3 align-middle text-body text-ink-700">
-                      {row.CustomerName || <span className="text-ink-400">-</span>}
+                      {row.CustomerName ? (
+                        <HighlightMatches text={row.CustomerName} query={list.committed} />
+                      ) : (
+                        <span className="text-ink-400">-</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right align-middle text-body tnum text-ink-600">
                       {row.ItemCount}
@@ -311,15 +318,19 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
                   className="cursor-pointer rounded-lg border border-rule bg-white p-3 transition-colors duration-150 active:bg-paper-subtle/60"
                 >
                   <p className="line-clamp-2 text-body font-medium text-ink-900">
-                    {row.DisplayName}
+                    <HighlightMatches text={row.DisplayName} query={list.committed} />
                   </p>
                   {row.Subject && row.Label ? (
                     <p className="mt-0.5 line-clamp-1 text-small text-ink-500">
-                      {row.Subject}
+                      <HighlightMatches text={row.Subject} query={list.committed} />
                     </p>
                   ) : null}
                   <p className="mt-1.5 text-body text-ink-700">
-                    {row.CustomerName || <span className="text-ink-400">-</span>}
+                    {row.CustomerName ? (
+                      <HighlightMatches text={row.CustomerName} query={list.committed} />
+                    ) : (
+                      <span className="text-ink-400">-</span>
+                    )}
                   </p>
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <span className="text-caption text-ink-500">
