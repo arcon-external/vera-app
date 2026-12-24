@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -59,63 +60,6 @@ func autoFilterRef(t *testing.T, parts map[string]string, sheet string) string {
 		t.Fatalf("%s has no autoFilter element", sheet)
 	}
 	return match[1]
-}
-
-func maxMoneyText(t *testing.T, code string) string {
-	t.Helper()
-	info, ok := currency.Lookup(code)
-	if !ok {
-		t.Fatalf("currency %q not in catalogue", code)
-	}
-	// Build the widest formatted accounting string this currency can render:
-	// the maximum major amount with the currency's own symbol placement,
-	// grouping, decimal separator and parentheses for a negative loss.
-	bare := formatMajorDigits(9_007_199_254_740_991, info.Exponent, info.GroupSep, info.DecimalSep)
-	switch {
-	case info.SymbolAfter && info.SymbolSpaced:
-		return "(" + bare + " " + info.Symbol + ")"
-	case info.SymbolAfter:
-		return "(" + bare + info.Symbol + ")"
-	default:
-		return "(" + info.Symbol + bare + ")"
-	}
-}
-
-func formatMajorDigits(minor int64, exponent int, groupSep, decimalSep string) string {
-	if exponent == 0 {
-		return groupDigits(strconv.FormatInt(minor, 10), groupSep)
-	}
-	divisor := int64(1)
-	for index := 0; index < exponent; index++ {
-		divisor *= 10
-	}
-	whole := strconv.FormatInt(minor/divisor, 10)
-	fraction := fmt.Sprintf("%0*d", exponent, minor%divisor)
-	return groupDigits(whole, groupSep) + decimalSep + fraction
-}
-
-func groupDigits(digits, sep string) string {
-	if len(digits) <= 3 {
-		return digits
-	}
-	var parts []string
-	for len(digits) > 3 {
-		parts = append([]string{digits[len(digits)-3:]}, parts...)
-		digits = digits[:len(digits)-3]
-	}
-	parts = append([]string{digits}, parts...)
-	return strings.Join(parts, sep)
-}
-
-func assertColWidth(t *testing.T, workbook *excelize.File, sheet, col string, want float64) {
-	t.Helper()
-	got, err := workbook.GetColWidth(sheet, col)
-	if err != nil {
-		t.Fatalf("GetColWidth(%s, %s): %v", sheet, col, err)
-	}
-	if got != want {
-		t.Errorf("%s!%s width = %v, want %v", sheet, col, got, want)
-	}
 }
 
 // findRowWithLabel is rowWithLabel without the failure: used to assert that a
@@ -215,63 +159,255 @@ func TestXLSXHeaderAlignmentMatchesColumnData(t *testing.T) {
 
 // --- B2: widths ------------------------------------------------------------
 
-func TestXLSXWidthsCoverMoneyCountsPercentStatusAndLabels(t *testing.T) {
-	raw := renderXLSXSnapshot(t, currentYearReport())
-	workbook := openWorkbook(t, raw)
+// extremeCellValue is the boundary a signed 53-bit report figure may reach.
+const extremeCellValue int64 = 9_007_199_254_740_991
 
-	for col, want := range map[string]float64{
-		"A": 24, "B": 10, "C": 28, "D": 28, "E": 28, "F": 28,
-		"G": 12, "H": 12, "I": 28, "J": 16,
-	} {
-		assertColWidth(t, workbook, "Periods", col, want)
-	}
-	for col, want := range map[string]float64{
-		"A": 14, "B": 28, "C": 10, "D": 28, "E": 28, "F": 28,
-		"G": 28, "H": 12, "I": 12, "J": 28,
-	} {
-		assertColWidth(t, workbook, "Categories", col, want)
-	}
-	for col, want := range map[string]float64{
-		"A": 24, "B": 28, "C": 28, "D": 28, "E": 28, "F": 28, "G": 12,
-	} {
-		assertColWidth(t, workbook, "Forecast", col, want)
-	}
-	assertColWidth(t, workbook, "Notes", "A", 24)
+func exactCellPointer(value int64) *int64 { return &value }
 
-	// Proxy guard only: manual Excel open is the ### proof. Every configured
-	// money column is wide enough for the widest formatted currency string
-	// plus two characters of breathing room.
-	moneyColumns := map[string][]string{
-		"Periods":    {"C", "D", "E", "F", "I"},
-		"Categories": {"D", "E", "F", "G", "J"},
-		"Forecast":   {"B", "C", "D", "E", "F"},
+// extremeValuesReport is the largest-values fixture: every money, count and
+// percentage cell carries an extreme positive or negative value on every
+// sheet, so the content-fitted widths must accommodate the longest formatted
+// strings available without reaching a fixed gulf.
+func extremeValuesReport() poreport.Report {
+	snapshot := currentYearReport()
+	maximum, minimum := extremeCellValue, -extremeCellValue
+	metrics := func(margin, costed, amount, uncosted int64) poreport.Metrics {
+		return poreport.Metrics{
+			PoCount:       extremeCellValue,
+			AmountMinor:   amount,
+			CostedMinor:   costed,
+			UncostedMinor: uncosted,
+			CapitalMinor:  maximum,
+			MarginMinor:   margin,
+			MarginBps:     exactCellPointer(minimum),
+			CoverageBps:   exactCellPointer(minimum),
+		}
 	}
-	for _, code := range []string{"IDR", "USD", "EUR"} {
-		snapshot := currentYearReport()
-		snapshot.Filter.Currency = code
-		book := openWorkbook(t, renderXLSXSnapshot(t, snapshot))
-		needed := float64(len([]rune(maxMoneyText(t, code))) + 2)
-		for sheet, columns := range moneyColumns {
-			for _, col := range columns {
-				width, err := book.GetColWidth(sheet, col)
-				if err != nil {
-					t.Fatalf("GetColWidth(%s, %s): %v", sheet, col, err)
+	for index := range snapshot.Periods {
+		metricsValue := metrics(minimum, minimum, maximum, minimum)
+		if index%2 == 1 {
+			metricsValue = metrics(maximum, maximum, maximum, maximum)
+		}
+		snapshot.Periods[index].Metrics = metricsValue
+	}
+	for index := range snapshot.Categories {
+		metricsValue := metrics(minimum, minimum, maximum, minimum)
+		if index%2 == 1 {
+			metricsValue = metrics(maximum, maximum, maximum, maximum)
+		}
+		snapshot.Categories[index].Metrics = metricsValue
+	}
+	snapshot.Totals = metrics(minimum, minimum, maximum, minimum)
+	snapshot.CategorySeries = nil
+	for index := range snapshot.CurrentProjection.Buckets {
+		bucket := &snapshot.CurrentProjection.Buckets[index]
+		bucket.AmountLowMinor = minimum
+		bucket.AmountBaseMinor = maximum
+		bucket.AmountHighMinor = maximum
+		bucket.CapitalMinor = minimum
+		bucket.MarginMinor = maximum
+		bucket.MarginBps = exactCellPointer(minimum)
+	}
+	if snapshot.CurrentProjection.CurrentMonth != nil {
+		snapshot.CurrentProjection.CurrentMonth.Actual = metrics(maximum, maximum, maximum, maximum)
+		remainder := &snapshot.CurrentProjection.CurrentMonth.Remainder
+		remainder.LowMinor = minimum
+		remainder.BaseMinor = maximum
+		remainder.HighMinor = maximum
+		remainder.CapitalMinor = minimum
+		remainder.MarginMinor = maximum
+		remainder.MarginBps = exactCellPointer(minimum)
+	}
+	return snapshot
+}
+
+func displayMoneyTest(code string, minor int64) string {
+	if minor == 0 {
+		return "-"
+	}
+	if minor < 0 {
+		return "(" + formatMoney(code, -minor) + ")"
+	}
+	return formatMoney(code, minor)
+}
+
+func displayPercentTest(bps *int64) string {
+	if bps == nil {
+		return "-"
+	}
+	if *bps < 0 {
+		return "(" + formatPct(exactCellPointer(-*bps)) + ")"
+	}
+	return formatPct(bps)
+}
+
+func displayCountTest(count int64) string {
+	if count == 0 {
+		return "-"
+	}
+	if count < 0 {
+		return "(" + formatCount(-count) + ")"
+	}
+	return formatCount(count)
+}
+
+// writtenDisplay reconstructs what the workbook cell shows, independently of
+// the width calculator, from the stored raw value and the cell's number format.
+func writtenDisplay(t *testing.T, workbook *excelize.File, sheet, col string, row int, info currency.Info) (string, bool) {
+	t.Helper()
+	raw, err := workbook.GetCellValue(sheet, fmt.Sprintf("%s%d", col, row), excelize.Options{RawCellValue: true})
+	if err != nil {
+		t.Fatalf("GetCellValue(%s!%s%d): %v", sheet, col, row, err)
+	}
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return "", false
+	}
+	format := cellNumberFormat(t, workbook, sheet, fmt.Sprintf("%s%d", col, row))
+	if format == "" {
+		return text, true
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		t.Fatalf("%s!%s%d raw value %q is not numeric for format %q: %v", sheet, col, row, text, format, err)
+	}
+	switch {
+	case strings.Contains(format, "%"):
+		bps := int64(math.Round(value * 10000))
+		return displayPercentTest(&bps), true
+	case strings.HasPrefix(format, "#,##0;"):
+		return displayCountTest(int64(math.Round(value))), true
+	default:
+		scale := math.Pow10(info.Exponent)
+		minor := int64(math.Round(value * scale))
+		return displayMoneyTest(info.Code, minor), true
+	}
+}
+
+func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
+	sheets := []struct {
+		name     string
+		columns  []string
+		startRow int
+	}{
+		{"Periods", []string{"B", "C", "D", "E", "F", "G", "H", "I"}, 1},
+		{"Categories", []string{"C", "D", "E", "F", "G", "H", "I", "J"}, 1},
+		{"Forecast", []string{"B", "C", "D", "E", "F", "G"}, 8},
+	}
+	check := func(t *testing.T, name string, snapshot poreport.Report) {
+		t.Helper()
+		info, ok := currency.Lookup(snapshot.Filter.Currency)
+		if !ok {
+			t.Fatalf("currency %q not supported", snapshot.Filter.Currency)
+		}
+		raw := renderXLSXSnapshot(t, snapshot)
+		book := openWorkbook(t, raw)
+		for _, sheet := range sheets {
+			rows, err := book.GetRows(sheet.name)
+			if err != nil {
+				t.Fatalf("read %s: %v", sheet.name, err)
+			}
+			// A merged multi-column prose band (title, subtitle, metadata,
+			// section or empty message) is not one column's data width.
+			mergedWide := map[string]bool{}
+			merges, err := book.GetMergeCells(sheet.name)
+			if err != nil {
+				t.Fatalf("GetMergeCells(%s): %v", sheet.name, err)
+			}
+			for _, merge := range merges {
+				if len(merge) == 0 {
+					continue
 				}
-				if width < needed {
-					t.Errorf("%s %s %s width = %v < formatted max %q + 2 = %v",
-						code, sheet, col, width, maxMoneyText(t, code), needed)
+				parts := strings.Split(merge[0], ":")
+				if len(parts) != 2 {
+					continue
+				}
+				startCol, startRow, err := excelize.CellNameToCoordinates(parts[0])
+				if err != nil {
+					t.Fatalf("coordinates %q: %v", parts[0], err)
+				}
+				endCol, endRow, err := excelize.CellNameToCoordinates(parts[1])
+				if err != nil {
+					t.Fatalf("coordinates %q: %v", parts[1], err)
+				}
+				if startCol == endCol {
+					continue
+				}
+				for c := startCol; c <= endCol; c++ {
+					for r := startRow; r <= endRow; r++ {
+						mergedWide[fmt.Sprintf("%d:%d", c, r)] = true
+					}
+				}
+			}
+			for _, col := range sheet.columns {
+				colNumber, err := excelize.ColumnNameToNumber(col)
+				if err != nil {
+					t.Fatalf("column %q: %v", col, err)
+				}
+				longest := 0
+				longestText := ""
+				for row := sheet.startRow; row <= len(rows); row++ {
+					if mergedWide[fmt.Sprintf("%d:%d", colNumber, row)] {
+						continue
+					}
+					display, written := writtenDisplay(t, book, sheet.name, col, row, info)
+					if !written {
+						continue
+					}
+					if length := len([]rune(display)); length > longest {
+						longest = length
+						longestText = display
+					}
+				}
+				if longest == 0 {
+					// A forecast sheet with no available projection writes no
+					// numeric bucket cells; there is nothing to fit there.
+					continue
+				}
+				width, err := book.GetColWidth(sheet.name, col)
+				if err != nil {
+					t.Fatalf("GetColWidth(%s, %s): %v", sheet.name, col, err)
+				}
+				want := math.Min(30, math.Max(10, float64(longest+3)))
+				if width != want {
+					t.Errorf("%s %s %s width = %v; want content-fitted %v (longest %q = %d chars + 3)",
+						name, sheet.name, col, width, want, longestText, longest)
+				}
+				if width < float64(longest+2) {
+					t.Errorf("%s %s %s width = %v < longest %q (%d chars) + 2",
+						name, sheet.name, col, width, longestText, longest)
 				}
 			}
 		}
 	}
-	// The notes code column holds the longest legacy note code.
-	noteCode := "legacy_order_adjustment"
-	width, err := workbook.GetColWidth("Notes", "A")
-	if err != nil {
-		t.Fatalf("GetColWidth Notes A: %v", err)
+
+	check(t, "currentYear", currentYearReport())
+	check(t, "sample", sampleReport())
+	check(t, "extreme", extremeValuesReport())
+	for _, code := range []string{"USD", "EUR"} {
+		snapshot := extremeValuesReport()
+		snapshot.Filter.Currency = code
+		check(t, "extreme-"+code, snapshot)
 	}
-	if width < float64(len(noteCode)) || width != 24 {
-		t.Errorf("Notes A width = %v; want 24 covering %d-char %q", width, len(noteCode), noteCode)
+
+	// The ordinary fixture is no longer a sparse 28-wide gulf.
+	book := openWorkbook(t, renderXLSXSnapshot(t, currentYearReport()))
+	if width, err := book.GetColWidth("Periods", "C"); err != nil {
+		t.Fatalf("GetColWidth Periods C: %v", err)
+	} else if width >= 28 || width != 18 {
+		t.Errorf("Periods C width = %v; want content-fitted 18 (was fixed 28)", width)
+	}
+	// The notes code column fits the longest legacy note code.
+	notes := openWorkbook(t, renderXLSXSnapshot(t, sampleReport()))
+	if width, err := notes.GetColWidth("Notes", "A"); err != nil {
+		t.Fatalf("GetColWidth Notes A: %v", err)
+	} else if width != 26 {
+		t.Errorf("Notes A width = %v; want 26 (23-char code + 3)", width)
+	}
+	for _, sheet := range []string{"Periods", "Categories", "Forecast"} {
+		if hidden, err := book.GetColVisible(sheet, "L"); err == nil && sheet == "Periods" && hidden {
+			t.Errorf("Periods helper column L became visible")
+		}
 	}
 }
 

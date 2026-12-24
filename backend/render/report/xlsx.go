@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
@@ -110,18 +111,17 @@ type reportWorkbook struct {
 	varianceFmt string
 	percentFmt  string
 	countFmt    string
+	// maxWidth records the longest display text written per sheet column, so
+	// table columns are content-fitted instead of a fixed sparse gulf.
+	maxWidth map[string]map[int]int
 }
 
-// Worksheet column geometry. Money columns are 28 wide: that covers the widest
-// formatted accounting string "(Rp9.007.199.254.740.991)" at 25 characters
-// with two characters of breathing room, so Excel does not render "###".
+// Minimum and maximum content-fitted column width. Width is the longest
+// display string in the column plus three characters, clamped into this band.
 const (
-	xlsxMoneyWidth     = 28
-	xlsxCountWidth     = 10
-	xlsxPercentWidth   = 12
-	xlsxStatusWidth    = 16
-	xlsxPeriodWidth    = 24
-	xlsxNotesCodeWidth = 24
+	xlsxMinColumnWidth = 10
+	xlsxMaxColumnWidth = 30
+	xlsxColumnPadding  = 3
 )
 
 func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
@@ -138,6 +138,7 @@ func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
 		varianceFmt: varianceMoneyNumberFormat(info),
 		percentFmt:  "0.00%;(0.00%);\"-\"",
 		countFmt:    "#,##0;(#,##0);\"-\"",
+		maxWidth:    map[string]map[int]int{},
 	}
 	if err := file.SetSheetName("Sheet1", xlsxSummarySheet); err != nil {
 		return nil, fmt.Errorf("name the summary sheet: %w", err)
@@ -315,79 +316,99 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 }
 
 func (b *reportWorkbook) setWidths() error {
-	widths := map[string]struct {
-		start, end string
-		width      float64
+	// Summary and Notes B are prose panels with fixed comfortable widths; every
+	// table column is content-fitted by fitColumns after its sheet is written.
+	widths := []struct {
+		sheet, column string
+		width         float64
 	}{
-		xlsxSummarySheet:    {"A", "A", 38},
-		xlsxPeriodsSheet:    {"A", "A", xlsxPeriodWidth},
-		xlsxCategoriesSheet: {"A", "A", 14},
-		xlsxForecastSheet:   {"A", "A", xlsxPeriodWidth},
-		xlsxNotesSheet:      {"A", "A", xlsxNotesCodeWidth},
+		{xlsxSummarySheet, "A", 38},
+		{xlsxSummarySheet, "B", 46},
+		{xlsxNotesSheet, "B", 110},
+		{xlsxPeriodsSheet, "L", 12},
 	}
-	for sheet, width := range widths {
-		if err := b.file.SetColWidth(sheet, width.start, width.end, width.width); err != nil {
-			return fmt.Errorf("size the %s sheet: %w", sheet, err)
+	for _, item := range widths {
+		if err := b.file.SetColWidth(item.sheet, item.column, item.column, item.width); err != nil {
+			return fmt.Errorf("size the %s sheet: %w", item.sheet, err)
 		}
-	}
-	// Summary labels and values.
-	if err := b.file.SetColWidth(xlsxSummarySheet, "B", "B", 46); err != nil {
-		return fmt.Errorf("size the summary values: %w", err)
-	}
-	// Periods: A label, B count, C-F money, G-H percent, I money, J status.
-	for _, column := range []string{"B"} {
-		if err := b.file.SetColWidth(xlsxPeriodsSheet, column, column, xlsxCountWidth); err != nil {
-			return fmt.Errorf("size the period count column: %w", err)
-		}
-	}
-	if err := b.file.SetColWidth(xlsxPeriodsSheet, "C", "F", xlsxMoneyWidth); err != nil {
-		return fmt.Errorf("size the period money columns: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxPeriodsSheet, "G", "H", xlsxPercentWidth); err != nil {
-		return fmt.Errorf("size the period percent columns: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxPeriodsSheet, "I", "I", xlsxMoneyWidth); err != nil {
-		return fmt.Errorf("size the period uncosted column: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxPeriodsSheet, "J", "J", xlsxStatusWidth); err != nil {
-		return fmt.Errorf("size the period status column: %w", err)
 	}
 	// The hidden helper column feeds the margin chart so an unknown margin can
 	// be blank there while the table still prints its dash.
-	if err := b.file.SetColWidth(xlsxPeriodsSheet, "L", "L", 12); err != nil {
-		return fmt.Errorf("size the period chart helper column: %w", err)
-	}
 	if err := b.file.SetColVisible(xlsxPeriodsSheet, "L", false); err != nil {
 		return fmt.Errorf("hide the period chart helper column: %w", err)
 	}
-	// Categories: A code, B label, C count, D-G money, H-I percent, J money.
-	if err := b.file.SetColWidth(xlsxCategoriesSheet, "B", "B", 28); err != nil {
-		return fmt.Errorf("size the category label column: %w", err)
+	return nil
+}
+
+// noteColumn records one written display string for content-fitted width.
+func (b *reportWorkbook) noteColumn(sheet string, column int, display string) {
+	length := utf8.RuneCountInString(display)
+	if length == 0 {
+		return
 	}
-	if err := b.file.SetColWidth(xlsxCategoriesSheet, "C", "C", xlsxCountWidth); err != nil {
-		return fmt.Errorf("size the category count column: %w", err)
+	columns := b.maxWidth[sheet]
+	if columns == nil {
+		columns = map[int]int{}
+		b.maxWidth[sheet] = columns
 	}
-	if err := b.file.SetColWidth(xlsxCategoriesSheet, "D", "G", xlsxMoneyWidth); err != nil {
-		return fmt.Errorf("size the category money columns: %w", err)
+	if length > columns[column] {
+		columns[column] = length
 	}
-	if err := b.file.SetColWidth(xlsxCategoriesSheet, "H", "I", xlsxPercentWidth); err != nil {
-		return fmt.Errorf("size the category percent columns: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxCategoriesSheet, "J", "J", xlsxMoneyWidth); err != nil {
-		return fmt.Errorf("size the category uncosted column: %w", err)
-	}
-	// Forecast: A period, B-F money, G percent.
-	if err := b.file.SetColWidth(xlsxForecastSheet, "B", "F", xlsxMoneyWidth); err != nil {
-		return fmt.Errorf("size the forecast money columns: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxForecastSheet, "G", "G", xlsxPercentWidth); err != nil {
-		return fmt.Errorf("size the forecast percent column: %w", err)
-	}
-	if err := b.file.SetColWidth(xlsxNotesSheet, "B", "B", 110); err != nil {
-		return fmt.Errorf("size the notes column: %w", err)
+}
+
+// fitColumns applies the content-fitted width rule: longest display string in
+// the column (including header and total) + 3, clamped to 10..30.
+func (b *reportWorkbook) fitColumns(sheet string) error {
+	for column, longest := range b.maxWidth[sheet] {
+		width := float64(longest + xlsxColumnPadding)
+		if width < xlsxMinColumnWidth {
+			width = xlsxMinColumnWidth
+		}
+		if width > xlsxMaxColumnWidth {
+			width = xlsxMaxColumnWidth
+		}
+		letter := columnLetter(column)
+		if err := b.file.SetColWidth(sheet, letter, letter, width); err != nil {
+			return fmt.Errorf("size %s column %s: %w", sheet, letter, err)
+		}
 	}
 	return nil
 }
+
+// moneyDisplay is the string the workbook's money format shows for a minor
+// amount: parentheses for a loss, the currency's own affixes for a gain, and a
+// dash for zero.
+func (b *reportWorkbook) moneyDisplay(minor int64) string {
+	if minor == 0 {
+		return "-"
+	}
+	if minor < 0 {
+		return "(" + formatMoney(b.info.Code, -minor) + ")"
+	}
+	return formatMoney(b.info.Code, minor)
+}
+
+func percentDisplay(bps *int64) string {
+	if bps == nil {
+		return "-"
+	}
+	if *bps < 0 {
+		return "(" + formatPct(intPtr(-*bps)) + ")"
+	}
+	return formatPct(bps)
+}
+
+func countDisplay(count int64) string {
+	if count == 0 {
+		return "-"
+	}
+	if count < 0 {
+		return "(" + formatCount(-count) + ")"
+	}
+	return formatCount(count)
+}
+
+func intPtr(value int64) *int64 { return &value }
 
 func (b *reportWorkbook) render(overview poreport.Report, resolved *resolvedView) error {
 	if err := b.renderSummary(overview); err != nil {
@@ -423,6 +444,28 @@ func (b *reportWorkbook) set(sheet, cell string, value any, style int) error {
 	return nil
 }
 
+// setTracked writes a cell and records the display string its format shows so
+// the column width covers the longest actually written value.
+func (b *reportWorkbook) setTracked(sheet string, column int, cell string, value any, style int, display string) error {
+	if err := b.set(sheet, cell, value, style); err != nil {
+		return err
+	}
+	b.noteColumn(sheet, column, display)
+	return nil
+}
+
+func (b *reportWorkbook) setTrackedPercent(sheet string, column int, cell string, bps *int64, textStyle, percentStyle int) error {
+	if bps == nil {
+		if err := b.set(sheet, cell, "-", textStyle); err != nil {
+			return err
+		}
+	} else if err := b.set(sheet, cell, float64(*bps)/10000, percentStyle); err != nil {
+		return err
+	}
+	b.noteColumn(sheet, column, percentDisplay(bps))
+	return nil
+}
+
 // writeHeaderRow writes one header band whose alignment matches each column's
 // data alignment: text headers left, numeric/money/percent headers right.
 func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string, numeric []bool) error {
@@ -434,6 +477,7 @@ func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string,
 		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), row), header, style); err != nil {
 			return err
 		}
+		b.noteColumn(sheet, index, header)
 	}
 	return nil
 }
@@ -498,6 +542,9 @@ func noteRowHeight(text string) float64 {
 // after AutoFilter so the tab colour survives excelize resetting sheet
 // properties when a filter is attached.
 func (b *reportWorkbook) finishSheet(sheet, tabColor, freezeTopLeft string, freezeYSplit, printTitleRows int, printArea string) error {
+	if err := b.fitColumns(sheet); err != nil {
+		return err
+	}
 	if err := b.file.SetSheetView(sheet, 0, &excelize.ViewOptions{ShowGridLines: boolPtr(false)}); err != nil {
 		return fmt.Errorf("set the %s view: %w", sheet, err)
 	}
@@ -754,6 +801,7 @@ func (b *reportWorkbook) metaRow(sheet string, row int, label, value, endColumn 
 	if err := b.set(sheet, fmt.Sprintf("A%d", row), label, b.styles.label); err != nil {
 		return err
 	}
+	b.noteColumn(sheet, 0, label)
 	if value == "" {
 		value = "-"
 	}
@@ -1035,7 +1083,7 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 		moneyStyle := b.alternating(b.styles.money, b.styles.moneyAlt, index)
 		percentStyle := b.alternating(b.styles.percent, b.styles.percentAlt, index)
 		countStyle := b.alternating(b.styles.count, b.styles.countAlt, index)
-		if err := b.set(sheet, fmt.Sprintf("A%d", row), period.Label, textStyle); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), period.Label, textStyle, period.Label); err != nil {
 			return err
 		}
 		if !period.HasMetrics {
@@ -1059,31 +1107,34 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 			if err := b.set(sheet, fmt.Sprintf("I%d", row), nil, moneyStyle); err != nil {
 				return err
 			}
-			if err := b.set(sheet, fmt.Sprintf("J%d", row), period.Status, textStyle); err != nil {
+			if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), period.Status, textStyle, period.Status); err != nil {
 				return err
 			}
 			row++
 			continue
 		}
-		if err := b.set(sheet, fmt.Sprintf("B%d", row), period.Metrics.PoCount, countStyle); err != nil {
+		if err := b.setTracked(sheet, 1, fmt.Sprintf("B%d", row), period.Metrics.PoCount, countStyle,
+			countDisplay(period.Metrics.PoCount)); err != nil {
 			return err
 		}
 		for index, minor := range []int64{
 			period.Metrics.AmountMinor, period.Metrics.CostedMinor,
 			period.Metrics.CapitalMinor, period.Metrics.MarginMinor,
 		} {
-			column := columnLetter(2 + index)
-			if err := b.set(sheet, fmt.Sprintf("%s%d", column, row), b.major(minor), moneyStyle); err != nil {
+			column := 2 + index
+			if err := b.setTracked(sheet, column, fmt.Sprintf("%s%d", columnLetter(column), row), b.major(minor), moneyStyle,
+				b.moneyDisplay(minor)); err != nil {
 				return err
 			}
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("G%d", row), period.Metrics.MarginBps, textStyle, percentStyle); err != nil {
+		if err := b.setTrackedPercent(sheet, 6, fmt.Sprintf("G%d", row), period.Metrics.MarginBps, textStyle, percentStyle); err != nil {
 			return err
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("H%d", row), period.Metrics.CoverageBps, textStyle, percentStyle); err != nil {
+		if err := b.setTrackedPercent(sheet, 7, fmt.Sprintf("H%d", row), period.Metrics.CoverageBps, textStyle, percentStyle); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("I%d", row), b.major(period.Metrics.UncostedMinor), moneyStyle); err != nil {
+		if err := b.setTracked(sheet, 8, fmt.Sprintf("I%d", row), b.major(period.Metrics.UncostedMinor), moneyStyle,
+			b.moneyDisplay(period.Metrics.UncostedMinor)); err != nil {
 			return err
 		}
 		status := period.Status
@@ -1095,7 +1146,7 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 				status = "Partial"
 			}
 		}
-		if err := b.set(sheet, fmt.Sprintf("J%d", row), status, textStyle); err != nil {
+		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), status, textStyle, status); err != nil {
 			return err
 		}
 		// Hidden helper column for the margin chart: a known margin is a
@@ -1114,27 +1165,30 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 	if section.total != nil {
 		total := *section.total
 		totalRow = row
-		if err := b.set(sheet, fmt.Sprintf("A%d", totalRow), section.totalLabel, b.styles.totalText); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", totalRow), section.totalLabel, b.styles.totalText, section.totalLabel); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("B%d", totalRow), total.PoCount, b.styles.totalCount); err != nil {
+		if err := b.setTracked(sheet, 1, fmt.Sprintf("B%d", totalRow), total.PoCount, b.styles.totalCount,
+			countDisplay(total.PoCount)); err != nil {
 			return err
 		}
 		for index, minor := range []int64{
 			total.AmountMinor, total.CostedMinor, total.CapitalMinor, total.MarginMinor,
 		} {
-			column := columnLetter(2 + index)
-			if err := b.set(sheet, fmt.Sprintf("%s%d", column, totalRow), b.major(minor), b.styles.totalMoney); err != nil {
+			column := 2 + index
+			if err := b.setTracked(sheet, column, fmt.Sprintf("%s%d", columnLetter(column), totalRow), b.major(minor), b.styles.totalMoney,
+				b.moneyDisplay(minor)); err != nil {
 				return err
 			}
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("G%d", totalRow), total.MarginBps, b.styles.totalText, b.styles.totalPct); err != nil {
+		if err := b.setTrackedPercent(sheet, 6, fmt.Sprintf("G%d", totalRow), total.MarginBps, b.styles.totalText, b.styles.totalPct); err != nil {
 			return err
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("H%d", totalRow), total.CoverageBps, b.styles.totalText, b.styles.totalPct); err != nil {
+		if err := b.setTrackedPercent(sheet, 7, fmt.Sprintf("H%d", totalRow), total.CoverageBps, b.styles.totalText, b.styles.totalPct); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("I%d", totalRow), b.major(total.UncostedMinor), b.styles.totalMoney); err != nil {
+		if err := b.setTracked(sheet, 8, fmt.Sprintf("I%d", totalRow), b.major(total.UncostedMinor), b.styles.totalMoney,
+			b.moneyDisplay(total.UncostedMinor)); err != nil {
 			return err
 		}
 		row++
@@ -1338,30 +1392,33 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 		if strings.TrimSpace(label) == "" {
 			label = categoryLabel(category.BusinessCategory)
 		}
-		if err := b.set(sheet, fmt.Sprintf("A%d", row), category.BusinessCategory, textStyle); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), category.BusinessCategory, textStyle, category.BusinessCategory); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("B%d", row), label, textStyle); err != nil {
+		if err := b.setTracked(sheet, 1, fmt.Sprintf("B%d", row), label, textStyle, label); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("C%d", row), category.PoCount, countStyle); err != nil {
+		if err := b.setTracked(sheet, 2, fmt.Sprintf("C%d", row), category.PoCount, countStyle,
+			countDisplay(category.PoCount)); err != nil {
 			return err
 		}
 		for index, minor := range []int64{
 			category.AmountMinor, category.CostedMinor, category.CapitalMinor, category.MarginMinor,
 		} {
-			column := columnLetter(3 + index)
-			if err := b.set(sheet, fmt.Sprintf("%s%d", column, row), b.major(minor), moneyStyle); err != nil {
+			column := 3 + index
+			if err := b.setTracked(sheet, column, fmt.Sprintf("%s%d", columnLetter(column), row), b.major(minor), moneyStyle,
+				b.moneyDisplay(minor)); err != nil {
 				return err
 			}
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("H%d", row), category.MarginBps, textStyle, percentStyle); err != nil {
+		if err := b.setTrackedPercent(sheet, 7, fmt.Sprintf("H%d", row), category.MarginBps, textStyle, percentStyle); err != nil {
 			return err
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("I%d", row), category.CoverageBps, textStyle, percentStyle); err != nil {
+		if err := b.setTrackedPercent(sheet, 8, fmt.Sprintf("I%d", row), category.CoverageBps, textStyle, percentStyle); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("J%d", row), b.major(category.UncostedMinor), moneyStyle); err != nil {
+		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), b.major(category.UncostedMinor), moneyStyle,
+			b.moneyDisplay(category.UncostedMinor)); err != nil {
 			return err
 		}
 		row++
@@ -1372,27 +1429,30 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 	if section.total != nil {
 		total := *section.total
 		totalRow = row
-		if err := b.set(sheet, fmt.Sprintf("A%d", totalRow), section.totalLabel, b.styles.totalText); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", totalRow), section.totalLabel, b.styles.totalText, section.totalLabel); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("C%d", totalRow), total.PoCount, b.styles.totalCount); err != nil {
+		if err := b.setTracked(sheet, 2, fmt.Sprintf("C%d", totalRow), total.PoCount, b.styles.totalCount,
+			countDisplay(total.PoCount)); err != nil {
 			return err
 		}
 		for index, minor := range []int64{
 			total.AmountMinor, total.CostedMinor, total.CapitalMinor, total.MarginMinor,
 		} {
-			column := columnLetter(3 + index)
-			if err := b.set(sheet, fmt.Sprintf("%s%d", column, totalRow), b.major(minor), b.styles.totalMoney); err != nil {
+			column := 3 + index
+			if err := b.setTracked(sheet, column, fmt.Sprintf("%s%d", columnLetter(column), totalRow), b.major(minor), b.styles.totalMoney,
+				b.moneyDisplay(minor)); err != nil {
 				return err
 			}
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("H%d", totalRow), total.MarginBps, b.styles.totalText, b.styles.totalPct); err != nil {
+		if err := b.setTrackedPercent(sheet, 7, fmt.Sprintf("H%d", totalRow), total.MarginBps, b.styles.totalText, b.styles.totalPct); err != nil {
 			return err
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("I%d", totalRow), total.CoverageBps, b.styles.totalText, b.styles.totalPct); err != nil {
+		if err := b.setTrackedPercent(sheet, 8, fmt.Sprintf("I%d", totalRow), total.CoverageBps, b.styles.totalText, b.styles.totalPct); err != nil {
 			return err
 		}
-		if err := b.set(sheet, fmt.Sprintf("J%d", totalRow), b.major(total.UncostedMinor), b.styles.totalMoney); err != nil {
+		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", totalRow), b.major(total.UncostedMinor), b.styles.totalMoney,
+			b.moneyDisplay(total.UncostedMinor)); err != nil {
 			return err
 		}
 		row++
@@ -1533,18 +1593,20 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 		textStyle := b.alternating(b.styles.text, b.styles.textAlt, index)
 		moneyStyle := b.alternating(b.styles.money, b.styles.moneyAlt, index)
 		percentStyle := b.alternating(b.styles.percent, b.styles.percentAlt, index)
-		if err := b.set(sheet, fmt.Sprintf("A%d", row), bucket.PeriodStart, textStyle); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), bucket.PeriodStart, textStyle, bucket.PeriodStart); err != nil {
 			return err
 		}
 		for column, minor := range []int64{
 			bucket.AmountLowMinor, bucket.AmountBaseMinor, bucket.AmountHighMinor,
 			bucket.CapitalMinor, bucket.MarginMinor,
 		} {
-			if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(1+column), row), b.major(minor), moneyStyle); err != nil {
+			cellColumn := 1 + column
+			if err := b.setTracked(sheet, cellColumn, fmt.Sprintf("%s%d", columnLetter(cellColumn), row), b.major(minor), moneyStyle,
+				b.moneyDisplay(minor)); err != nil {
 				return err
 			}
 		}
-		if err := b.setPercentCellStyled(sheet, fmt.Sprintf("G%d", row), bucket.MarginBps, textStyle, percentStyle); err != nil {
+		if err := b.setTrackedPercent(sheet, 6, fmt.Sprintf("G%d", row), bucket.MarginBps, textStyle, percentStyle); err != nil {
 			return err
 		}
 		row++
@@ -1681,9 +1743,13 @@ func (b *reportWorkbook) renderNotes(snapshot poreport.Report) error {
 		return err
 	}
 	headerRow := 4
-	if err := b.writeHeaderRow(sheet, headerRow, []string{"Code", "Note"}, []bool{false, false}); err != nil {
+	if err := b.set(sheet, fmt.Sprintf("A%d", headerRow), "Code", b.styles.headerText); err != nil {
 		return err
 	}
+	if err := b.set(sheet, fmt.Sprintf("B%d", headerRow), "Note", b.styles.headerText); err != nil {
+		return err
+	}
+	b.noteColumn(sheet, 0, "Code")
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
 		return fmt.Errorf("size the notes header row: %w", err)
 	}
@@ -1699,7 +1765,8 @@ func (b *reportWorkbook) renderNotes(snapshot poreport.Report) error {
 	}
 	row := headerRow + 1
 	for index, note := range snapshot.Notes {
-		if err := b.set(sheet, fmt.Sprintf("A%d", row), note.Code, b.alternating(b.styles.text, b.styles.textAlt, index)); err != nil {
+		if err := b.setTracked(sheet, 0, fmt.Sprintf("A%d", row), note.Code,
+			b.alternating(b.styles.text, b.styles.textAlt, index), note.Code); err != nil {
 			return err
 		}
 		if err := b.set(sheet, fmt.Sprintf("B%d", row), note.Text, b.alternating(b.styles.wrapped, b.styles.wrapAlt, index)); err != nil {
