@@ -1120,8 +1120,9 @@ const subCellClass =
 const miniButtonClass =
   "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
 
-/** PO grid control: one fixed height shared by every field, sub-item and menu. */
-const poCellClass =
+/** Line-grid control (PO and quotation): one fixed height shared by every
+ *  field, sub-item and menu. */
+const gridCellClass =
   "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:cursor-not-allowed disabled:bg-paper-subtle disabled:text-ink-500";
 
 /** The same input shape with the invalid-state border and focus ring. */
@@ -1214,7 +1215,7 @@ function UoMSelect({
   // the "(not recognised)" fallback, which would look like a stored fault.
   const loading = options.length === 0;
   const known = options.some((option) => option.value === value);
-  const baseClass = po ? poCellClass : dense ? subCellClass : cellClass;
+  const baseClass = po ? gridCellClass : dense ? subCellClass : cellClass;
   const selectClass = `${error === null ? baseClass : invalidCellClass(baseClass)} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`;
   return (
     <select
@@ -1245,7 +1246,7 @@ function UoMSelect({
   );
 }
 
-interface PoRowMenuItem {
+interface RowMenuItem {
   id: string;
   label: string;
   ariaLabel?: string;
@@ -1256,15 +1257,19 @@ interface PoRowMenuItem {
 }
 
 /**
- * The PO line / sub-item row menu (⋯): keyboard opened with Enter/Space or the
- * arrows, arrow-moved between items, Escape closes and returns to the trigger.
+ * The line / sub-item row menu (⋯), shared by the PO and quotation grids:
+ * keyboard opened with Enter/Space or the arrows, arrow-moved between items,
+ * Escape closes and returns to the trigger.
  */
-function PoRowMenu({
+function RowMenu({
   label,
   items,
+  tutorialAnchor,
 }: {
   label: string;
-  items: PoRowMenuItem[];
+  items: RowMenuItem[];
+  /** #735: the quotation tour points at the menu that now holds Split. */
+  tutorialAnchor?: string;
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
@@ -1325,7 +1330,7 @@ function PoRowMenu({
     itemRefs.current[enabled[next]]?.focus();
   };
 
-  const choose = (item: PoRowMenuItem) => {
+  const choose = (item: RowMenuItem) => {
     if (item.disabled) return;
     const trigger = triggerRef.current;
     setOpen(false);
@@ -1388,7 +1393,11 @@ function PoRowMenu({
   };
 
   return (
-    <div ref={rootRef} className="relative flex justify-end">
+    <div
+      ref={rootRef}
+      data-tutorial={tutorialAnchor}
+      className="relative flex justify-end"
+    >
       <button
         ref={triggerRef}
         type="button"
@@ -1443,9 +1452,9 @@ function PoRowMenu({
   );
 }
 
-/** One captioned PO grid field; below @3xl the caption is visible, at grid
+/** One captioned line-grid field; below @3xl the caption is visible, at grid
  *  widths it is visually hidden under the shared column header. */
-function PoField({
+function GridField({
   label,
   className,
   children,
@@ -1465,18 +1474,28 @@ function PoField({
 }
 
 /** A money figure that sits on the same 36px line as the inputs beside it. */
-function PoAmount({
+function GridAmount({
   value,
   emphasis,
+  title,
 }: {
   value: string;
-  emphasis: "line" | "sub";
+  /** line/sub: a sell total; muted/loss: the quotation's signed profit. */
+  emphasis: "line" | "sub" | "muted" | "loss";
+  title?: string;
 }) {
+  const tone =
+    emphasis === "line"
+      ? "font-semibold text-ink-900"
+      : emphasis === "sub"
+        ? "text-ink-700"
+        : emphasis === "loss"
+          ? "font-medium text-danger-600"
+          : "text-ink-500";
   return (
     <div
-      className={`tnum flex h-9 items-center justify-end whitespace-nowrap text-body tabular-nums ${
-        emphasis === "line" ? "font-semibold text-ink-900" : "text-ink-700"
-      }`}
+      title={title}
+      className={`tnum flex h-9 items-center justify-end whitespace-nowrap text-body tabular-nums ${tone}`}
     >
       {value}
     </div>
@@ -1489,18 +1508,21 @@ function PoAmount({
  * Qty cell into four lines or pushes one input below its neighbours; the red
  * border marks the field, and aria-describedby ties each message to it.
  */
-function PoRowErrors({
+function RowErrors({
   errors,
   className = "",
+  span = PO_LINE_META_SPAN,
 }: {
   errors: Array<{ invalidField: string; message: string }>;
   className?: string;
+  /** The grid columns the strip spans (the PO or the quotation template). */
+  span?: string;
 }) {
   if (errors.length === 0) return null;
   return (
     <div
       data-po-row-errors=""
-      className={`flex flex-wrap gap-x-4 gap-y-0.5 ${PO_LINE_META_SPAN} ${className}`}
+      className={`flex flex-wrap gap-x-4 gap-y-0.5 ${span} ${className}`}
     >
       {errors.map((error) => (
         <p
@@ -1515,14 +1537,17 @@ function PoRowErrors({
   );
 }
 
-function PoDetailLinesToggle({
+function DetailLinesToggle({
   count,
   expanded,
   onToggle,
+  noun = " detail",
 }: {
   count: number;
   expanded: boolean;
   onToggle: () => void;
+  /** What the lines are called: PO "detail", quotation "description". */
+  noun?: string;
 }) {
   return (
     <button
@@ -1545,18 +1570,20 @@ function PoDetailLinesToggle({
       >
         <path d="M6 3.5l4 4.5-4 4.5" />
       </svg>
-      <span className="tnum tabular-nums">{count}</span> detail
+      <span className="tnum tabular-nums">{count}</span>
+      {noun}
       {count === 1 ? " line" : " lines"}
     </button>
   );
 }
 
 /**
- * PO detail lines: a quiet bulleted list in the description column. Each line
+ * Detail lines (PO detail lines, quotation description lines and
+ * sub-sub-items): a quiet bulleted list in the description column. Each line
  * is a borderless wrapping field; its remove button appears on hover or focus
  * so a list of ten details is not a column of ten ×s.
  */
-function PoDetailLines({
+function DetailLines({
   lines,
   placeholder,
   ariaLabel,
@@ -1635,7 +1662,7 @@ function PoDetailLines({
  * is selected; otherwise the number reads alone, so 60 rows do not carry 60
  * empty boxes and the description column starts one column earlier.
  */
-function PoLeadCell({
+function LeadCell({
   number,
   selection,
 }: {
@@ -1896,7 +1923,7 @@ const PoLineRow = memo(function PoLineRow({
     onItemSelect?.(item.key, index, checkboxGesture(event));
   };
 
-  const menuItems: PoRowMenuItem[] = [
+  const menuItems: RowMenuItem[] = [
     {
       id: "description-lines",
       label: "Description lines",
@@ -2009,7 +2036,7 @@ const PoLineRow = memo(function PoLineRow({
       ) : null}
 
       <div className="flex items-start gap-2 @3xl:contents">
-        <PoLeadCell
+        <LeadCell
           number={String(index + 1)}
           selection={
             selectionEnabled
@@ -2041,26 +2068,26 @@ const PoLineRow = memo(function PoLineRow({
           onBlur={() => onLineFieldBlur?.(item.key, "description")}
           className={`${
             descriptionError === null
-              ? poCellClass
-              : invalidCellClass(poCellClass)
+              ? gridCellClass
+              : invalidCellClass(gridCellClass)
           }${hasSubItems ? " font-medium" : ""}`}
           />
         </div>
         <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
-          <PoRowMenu label={`line ${index + 1}`} items={menuItems} />
+          <RowMenu label={`line ${index + 1}`} items={menuItems} />
         </div>
       </div>
 
       {hasSubItems ? (
-        <PoField
+        <GridField
           label="Total"
           className="flex items-center justify-between gap-3 @3xl:col-start-6 @3xl:row-start-1 @3xl:block"
         >
-          <PoAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
-        </PoField>
+          <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
+        </GridField>
       ) : (
         <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
-          <PoField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
+          <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
             <UoMSelect
               po
               value={item.uom}
@@ -2081,9 +2108,9 @@ const PoLineRow = memo(function PoLineRow({
                 "data-grid-col": 1,
               }}
             />
-          </PoField>
+          </GridField>
 
-          <PoField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
+          <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
             <input
               type="text"
               data-grid-cell=""
@@ -2110,13 +2137,13 @@ const PoLineRow = memo(function PoLineRow({
               onBlur={() => onLineFieldBlur?.(item.key, "quantity")}
               className={`${
                 quantityError === null
-                  ? poCellClass
-                  : invalidCellClass(poCellClass)
+                  ? gridCellClass
+                  : invalidCellClass(gridCellClass)
               } text-right tnum`}
             />
-          </PoField>
+          </GridField>
 
-          <PoField
+          <GridField
             label="Unit price"
             className="@3xl:col-start-5 @3xl:row-start-1"
           >
@@ -2150,19 +2177,19 @@ const PoLineRow = memo(function PoLineRow({
               onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
               className={`${
                 unitPriceError === null
-                  ? poCellClass
-                  : invalidCellClass(poCellClass)
+                  ? gridCellClass
+                  : invalidCellClass(gridCellClass)
               } text-right tnum`}
             />
-          </PoField>
+          </GridField>
 
-          <PoField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
-            <PoAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
-          </PoField>
+          <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
+            <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
+          </GridField>
         </div>
       )}
 
-      <PoRowErrors errors={rowErrors} />
+      <RowErrors errors={rowErrors} />
 
       {hasMeta ? (
         <div
@@ -2177,7 +2204,7 @@ const PoLineRow = memo(function PoLineRow({
             what={`line ${index + 1}`}
           />
           {detailCount > 0 ? (
-            <PoDetailLinesToggle
+            <DetailLinesToggle
               count={detailCount}
               expanded={showPanel}
               onToggle={() =>
@@ -2193,7 +2220,7 @@ const PoLineRow = memo(function PoLineRow({
 
       {!hasSubItems && showPanel ? (
         <div className="min-w-0 @3xl:col-start-2 @3xl:col-end-3">
-          <PoDetailLines
+          <DetailLines
             lines={item.bullets}
             addLabel="Add description line"
             placeholder="Description line"
@@ -2405,7 +2432,7 @@ function PoSubRow({
     onAddBullet();
     setFocusTick((tick) => tick + 1);
   };
-  const menuItems: PoRowMenuItem[] = [
+  const menuItems: RowMenuItem[] = [
     {
       id: "move-up",
       label: "Move up",
@@ -2462,7 +2489,7 @@ function PoSubRow({
       data-po-sub-row=""
     >
       <div className="flex items-start gap-2 @3xl:contents">
-        <PoLeadCell number={`${index + 1}.${subIndex + 1}`} />
+        <LeadCell number={`${index + 1}.${subIndex + 1}`} />
         <div className={`min-w-0 flex-1 @3xl:col-start-2 @3xl:row-start-1 ${indent}`}>
           <input
           type="text"
@@ -2476,18 +2503,18 @@ function PoSubRow({
           onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
           className={
             descriptionError === null
-              ? poCellClass
-              : invalidCellClass(poCellClass)
+              ? gridCellClass
+              : invalidCellClass(gridCellClass)
           }
           />
         </div>
         <div className="flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1">
-          <PoRowMenu label={label} items={menuItems} />
+          <RowMenu label={label} items={menuItems} />
         </div>
       </div>
 
       <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
-        <PoField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
+        <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
           <UoMSelect
             po
             value={sub.uom}
@@ -2503,9 +2530,9 @@ function PoSubRow({
             onFocus={() => onFieldFocus?.(itemKey, "uom", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "uom", sub.id)}
           />
-        </PoField>
+        </GridField>
 
-        <PoField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
+        <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
           <input
             type="text"
             inputMode="decimal"
@@ -2525,13 +2552,13 @@ function PoSubRow({
             onBlur={() => onFieldBlur?.(itemKey, "quantity", sub.id)}
             className={`${
               quantityError === null
-                ? poCellClass
-                : invalidCellClass(poCellClass)
+                ? gridCellClass
+                : invalidCellClass(gridCellClass)
             } text-right tnum`}
           />
-        </PoField>
+        </GridField>
 
-        <PoField label="Unit price" className="@3xl:col-start-5 @3xl:row-start-1">
+        <GridField label="Unit price" className="@3xl:col-start-5 @3xl:row-start-1">
           <input
             type="text"
             inputMode="numeric"
@@ -2553,18 +2580,18 @@ function PoSubRow({
             onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
             className={`${
               unitPriceError === null
-                ? poCellClass
-                : invalidCellClass(poCellClass)
+                ? gridCellClass
+                : invalidCellClass(gridCellClass)
             } text-right tnum`}
           />
-        </PoField>
+        </GridField>
 
-        <PoField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
-          <PoAmount value={formatMoney(currency, sellTotal)} emphasis="sub" />
-        </PoField>
+        <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
+          <GridAmount value={formatMoney(currency, sellTotal)} emphasis="sub" />
+        </GridField>
       </div>
 
-      <PoRowErrors errors={rowErrors} className={indent} />
+      <RowErrors errors={rowErrors} className={indent} />
 
       {hasMeta ? (
         <div
@@ -2575,7 +2602,7 @@ function PoSubRow({
           {varianceBadges.length > 0 ? <VarianceBadges badges={varianceBadges} /> : null}
           <BoughtBadge po quantityScaled={boughtQuantityScaled} what={label} />
           {hasDetails ? (
-            <PoDetailLinesToggle
+            <DetailLinesToggle
               count={sub.bullets.length}
               expanded={detailsOpen}
               onToggle={() => setDetailsOpen((open) => !open)}
@@ -2586,7 +2613,7 @@ function PoSubRow({
 
       {hasDetails && detailsOpen ? (
         <div className={`min-w-0 @3xl:col-start-2 @3xl:col-end-3 ${indent}`}>
-          <PoDetailLines
+          <DetailLines
             lines={sub.bullets}
             focusTick={focusTick}
             placeholder="Sub-sub-item: what this includes"
