@@ -21,6 +21,7 @@ const quotation = vi.hoisted(() => ({
   ListQuotationsPage: vi.fn(),
   GetPurchaseOrderReport: vi.fn(),
   GetPurchaseOrderFulfillment: vi.fn(),
+  GetHomeSummary: vi.fn(),
 }));
 
 vi.mock("@backend/backend/Quotation", () => quotation);
@@ -30,8 +31,6 @@ vi.mock("@backend/backend/AdminAPI", async (importOriginal) => {
 });
 
 const adminAPI = (await import("@backend/backend/AdminAPI")) as unknown as Record<string, ReturnType<typeof vi.fn>>;
-
-const summaryBinding = vi.fn();
 
 function primeBindings() {
   quotation.ListDraftsPage.mockResolvedValue({
@@ -86,7 +85,7 @@ function primeBindings() {
   });
   quotation.ListQuotationsPage.mockResolvedValue({ Quotations: [], Page: 1, PageSize: 3, Total: 0, TotalPages: 0 });
   quotation.GetPurchaseOrderReport.mockResolvedValue(purchaseOrderReportMonthFixture());
-  summaryBinding.mockResolvedValue({
+  quotation.GetHomeSummary.mockResolvedValue({
     month: "2026-12",
     asOf: "2026-12-24T14:00:00+07:00",
     currency: "IDR",
@@ -122,7 +121,6 @@ let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
   primeBindings();
-  (globalThis as { go?: unknown }).go = { backend: { Quotation: { GetHomeSummary: summaryBinding } } };
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -133,7 +131,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  delete (globalThis as { go?: unknown }).go;
   vi.restoreAllMocks();
 });
 
@@ -197,7 +194,7 @@ describe("HomeDashboard access (issue #741)", () => {
     expect(quotation.GetPurchaseOrderReport).not.toHaveBeenCalled();
     expect(quotation.GetPurchaseOrderFulfillment).not.toHaveBeenCalled();
     // The staff month card comes from the session-only summary.
-    expect(summaryBinding).toHaveBeenCalledWith("2026-12");
+    expect(quotation.GetHomeSummary).toHaveBeenCalledWith("2026-12");
     expect(container.textContent).toContain("Rp250.000.000");
     expect(container.textContent).toContain("quoted in 3 new and 1 revised quotations");
   });
@@ -212,7 +209,7 @@ describe("HomeDashboard access (issue #741)", () => {
       category: "all",
       currency: "IDR",
     });
-    expect(summaryBinding).not.toHaveBeenCalled();
+    expect(quotation.GetHomeSummary).not.toHaveBeenCalled();
     // Percentages go through the reports' formatter.
     expect(container.textContent).toContain("12 saved · margin 25.00%");
     expect(container.textContent).toContain("Rp190.000.000");
@@ -244,8 +241,8 @@ describe("HomeDashboard access (issue #741)", () => {
     expect(container.textContent).not.toContain("may be incomplete");
   });
 
-  it("a missing summary binding is a month-card error, not a crash", async () => {
-    delete (globalThis as { go?: unknown }).go;
+  it("a failed summary read is a month-card error, not a crash", async () => {
+    quotation.GetHomeSummary.mockRejectedValue(new Error("boom"));
     await renderDashboard(false);
     expect(container.textContent).toContain("Couldn't load this month's quotations.");
     expect(container.querySelectorAll("[data-next-up]").length).toBe(3);

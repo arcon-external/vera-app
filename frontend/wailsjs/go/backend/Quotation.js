@@ -90,6 +90,10 @@ export function GetDraft(arg1) {
   return window['go']['backend']['Quotation']['GetDraft'](arg1);
 }
 
+export function GetHomeSummary(arg1) {
+  return window['go']['backend']['Quotation']['GetHomeSummary'](arg1);
+}
+
 export function GetInternalBreakdown() {
   return window['go']['backend']['Quotation']['GetInternalBreakdown']();
 }

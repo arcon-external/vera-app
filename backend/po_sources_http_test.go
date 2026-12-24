@@ -63,6 +63,33 @@ func TestListPOSourceQuotationsMapsPageAndQuery(t *testing.T) {
 	}
 }
 
+func TestListPOSourceQuotationsSendsQueueOnlyWhenSet(t *testing.T) {
+	var seenQuery []map[string][]string
+	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
+		seenQuery = append(seenQuery, request.URL.Query())
+		_ = json.NewEncoder(writer).Encode(apicontract.POSourceListResponse{
+			Quotations: []apicontract.POSourceQuotationRow{},
+		})
+	})
+
+	q := newTestQuotation()
+	if _, err := q.ListPOSourceQuotations(POSourceQuery{Queue: "awaiting"}); err != nil {
+		t.Fatalf("ListPOSourceQuotations with queue failed: %v", err)
+	}
+	if _, err := q.ListPOSourceQuotations(POSourceQuery{}); err != nil {
+		t.Fatalf("ListPOSourceQuotations without queue failed: %v", err)
+	}
+	if len(seenQuery) != 2 {
+		t.Fatalf("requests = %d; want 2", len(seenQuery))
+	}
+	if got := seenQuery[0]["queue"]; len(got) != 1 || got[0] != "awaiting" {
+		t.Errorf("queue = %v; want [awaiting]", got)
+	}
+	if got, present := seenQuery[1]["queue"]; present {
+		t.Errorf("empty queue sent as %v; want parameter omitted", got)
+	}
+}
+
 func TestListPOSourceRevisionsMapsNewestFirst(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v1/po-sources/12/revisions" {

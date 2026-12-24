@@ -49,6 +49,8 @@ export function GetCustomerPreview():Promise<backend.CustomerPreview>;
 
 export function GetDraft(arg1:number):Promise<backend.DraftDTO>;
 
+export function GetHomeSummary(arg1:string):Promise<backend.HomeSummaryDTO>;
+
 export function GetInternalBreakdown():Promise<backend.InternalBreakdown>;
 
 export function GetPOSourceOccupancy(arg1:number):Promise<backend.POSourceOccupancyDTO>;
