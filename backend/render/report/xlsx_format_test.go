@@ -145,6 +145,74 @@ func chartContentForSheet(t *testing.T, parts map[string]string, sheet string) [
 	return found
 }
 
+// --- rc3 #715 finding 1: header alignment matches column data --------------
+
+func cellHorizontalAlignment(t *testing.T, workbook *excelize.File, sheet, cell string) string {
+	t.Helper()
+	styleID, err := workbook.GetCellStyle(sheet, cell)
+	if err != nil {
+		t.Fatalf("GetCellStyle(%s!%s): %v", sheet, cell, err)
+	}
+	style, err := workbook.GetStyle(styleID)
+	if err != nil {
+		t.Fatalf("GetStyle(%s!%s): %v", sheet, cell, err)
+	}
+	if style.Alignment == nil {
+		return ""
+	}
+	return style.Alignment.Horizontal
+}
+
+func TestXLSXHeaderAlignmentMatchesColumnData(t *testing.T) {
+	book := openWorkbook(t, renderXLSXSnapshot(t, currentYearReport()))
+	tables := []struct {
+		sheet     string
+		headerRow int
+		dataRow   int
+		align     map[string]string
+	}{
+		{
+			sheet: "Periods", headerRow: 4, dataRow: 5,
+			align: map[string]string{
+				"A": "left", "B": "right", "C": "right", "D": "right", "E": "right",
+				"F": "right", "G": "right", "H": "right", "I": "right", "J": "left",
+			},
+		},
+		{
+			sheet: "Categories", headerRow: 4, dataRow: 5,
+			align: map[string]string{
+				"A": "left", "B": "left", "C": "right", "D": "right", "E": "right",
+				"F": "right", "G": "right", "H": "right", "I": "right", "J": "right",
+			},
+		},
+		{
+			sheet: "Forecast", headerRow: 8, dataRow: 9,
+			align: map[string]string{
+				"A": "left", "B": "right", "C": "right", "D": "right",
+				"E": "right", "F": "right", "G": "right",
+			},
+		},
+		{
+			sheet: "Notes", headerRow: 4, dataRow: 5,
+			align: map[string]string{"A": "left", "B": "left"},
+		},
+	}
+	for _, table := range tables {
+		for col, want := range table.align {
+			headerCell := fmt.Sprintf("%s%d", col, table.headerRow)
+			if got := cellHorizontalAlignment(t, book, table.sheet, headerCell); got != want {
+				t.Errorf("%s!%s header alignment = %q; want %q (match the column's data alignment)",
+					table.sheet, headerCell, got, want)
+			}
+			dataCell := fmt.Sprintf("%s%d", col, table.dataRow)
+			if got := cellHorizontalAlignment(t, book, table.sheet, dataCell); got != want {
+				t.Errorf("%s!%s data alignment = %q; want %q (same as header)",
+					table.sheet, dataCell, got, want)
+			}
+		}
+	}
+}
+
 // --- B2: widths ------------------------------------------------------------
 
 func TestXLSXWidthsCoverMoneyCountsPercentStatusAndLabels(t *testing.T) {

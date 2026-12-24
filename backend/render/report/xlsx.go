@@ -78,27 +78,28 @@ func RenderXLSX(document ExportDocument) ([]byte, error) {
 // of these few formats; no per-cell style is ever created, so the workbook's
 // style part stays small however many rows a report carries.
 type workbookStyles struct {
-	title      int
-	subtitle   int
-	section    int
-	header     int
-	label      int
-	strong     int
-	text       int
-	textAlt    int
-	wrapped    int
-	wrapAlt    int
-	money      int
-	moneyAlt   int
-	percent    int
-	percentAlt int
-	count      int
-	countAlt   int
-	variance   int
-	totalText  int
-	totalMoney int
-	totalPct   int
-	totalCount int
+	title        int
+	subtitle     int
+	section      int
+	headerText   int
+	headerNumber int
+	label        int
+	strong       int
+	text         int
+	textAlt      int
+	wrapped      int
+	wrapAlt      int
+	money        int
+	moneyAlt     int
+	percent      int
+	percentAlt   int
+	count        int
+	countAlt     int
+	variance     int
+	totalText    int
+	totalMoney   int
+	totalPct     int
+	totalCount   int
 }
 
 type reportWorkbook struct {
@@ -237,73 +238,77 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 	headerBorder := []excelize.Border{{Type: "bottom", Color: "9CA3AF", Style: 1}}
 	rowBorder := []excelize.Border{{Type: "bottom", Color: "D1D5DB", Style: 1}}
 	totalBorder := []excelize.Border{{Type: "top", Color: "9CA3AF", Style: 1}}
-	wrap := &excelize.Alignment{WrapText: true, Vertical: "center"}
-	wrapTop := &excelize.Alignment{WrapText: true, Vertical: "top"}
-	center := &excelize.Alignment{Vertical: "center"}
+	left := &excelize.Alignment{Horizontal: "left", Vertical: "center"}
+	right := &excelize.Alignment{Horizontal: "right", Vertical: "center"}
+	wrapLeft := &excelize.Alignment{Horizontal: "left", WrapText: true, Vertical: "center"}
+	wrapTopLeft := &excelize.Alignment{Horizontal: "left", WrapText: true, Vertical: "top"}
 
 	var styles workbookStyles
 	var err error
-	if styles.title, err = style(base(true, 14, "111827"), "", nil, nil, center); err != nil {
+	if styles.title, err = style(base(true, 14, "111827"), "", nil, nil, left); err != nil {
 		return styles, err
 	}
-	if styles.subtitle, err = style(&excelize.Font{Family: "Arial", Size: 9, Italic: true, Color: "6B7280"}, "", nil, nil, wrap); err != nil {
+	if styles.subtitle, err = style(&excelize.Font{Family: "Arial", Size: 9, Italic: true, Color: "6B7280"}, "", nil, nil, wrapLeft); err != nil {
 		return styles, err
 	}
-	if styles.section, err = style(base(true, 10, "FFFFFF"), "", sectionFill, nil, center); err != nil {
+	if styles.section, err = style(base(true, 10, "FFFFFF"), "", sectionFill, nil, left); err != nil {
 		return styles, err
 	}
-	if styles.header, err = style(base(true, 10, "111827"), "", headerFill, headerBorder, &excelize.Alignment{WrapText: true, Vertical: "center"}); err != nil {
+	if styles.headerText, err = style(base(true, 10, "111827"), "", headerFill, headerBorder, wrapLeft); err != nil {
 		return styles, err
 	}
-	if styles.label, err = style(base(false, 10, "374151"), "", nil, nil, center); err != nil {
+	if styles.headerNumber, err = style(base(true, 10, "111827"), "", headerFill, headerBorder, &excelize.Alignment{Horizontal: "right", WrapText: true, Vertical: "center"}); err != nil {
 		return styles, err
 	}
-	if styles.strong, err = style(base(true, 10, "111827"), "", nil, nil, center); err != nil {
+	if styles.label, err = style(base(false, 10, "374151"), "", nil, nil, left); err != nil {
 		return styles, err
 	}
-	if styles.text, err = style(base(false, 10, "111827"), "", nil, rowBorder, center); err != nil {
+	if styles.strong, err = style(base(true, 10, "111827"), "", nil, nil, left); err != nil {
 		return styles, err
 	}
-	if styles.textAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, center); err != nil {
+	if styles.text, err = style(base(false, 10, "111827"), "", nil, rowBorder, left); err != nil {
 		return styles, err
 	}
-	if styles.wrapped, err = style(base(false, 10, "111827"), "", nil, rowBorder, wrapTop); err != nil {
+	if styles.textAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, left); err != nil {
 		return styles, err
 	}
-	if styles.wrapAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, wrapTop); err != nil {
+	if styles.wrapped, err = style(base(false, 10, "111827"), "", nil, rowBorder, wrapTopLeft); err != nil {
 		return styles, err
 	}
-	if styles.money, err = style(base(false, 10, "111827"), b.moneyFmt, nil, rowBorder, center); err != nil {
+	if styles.wrapAlt, err = style(base(false, 10, "111827"), "", altFill, rowBorder, wrapTopLeft); err != nil {
 		return styles, err
 	}
-	if styles.moneyAlt, err = style(base(false, 10, "111827"), b.moneyFmt, altFill, rowBorder, center); err != nil {
+	if styles.money, err = style(base(false, 10, "111827"), b.moneyFmt, nil, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.percent, err = style(base(false, 10, "111827"), b.percentFmt, nil, rowBorder, center); err != nil {
+	if styles.moneyAlt, err = style(base(false, 10, "111827"), b.moneyFmt, altFill, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.percentAlt, err = style(base(false, 10, "111827"), b.percentFmt, altFill, rowBorder, center); err != nil {
+	if styles.percent, err = style(base(false, 10, "111827"), b.percentFmt, nil, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.count, err = style(base(false, 10, "111827"), b.countFmt, nil, rowBorder, center); err != nil {
+	if styles.percentAlt, err = style(base(false, 10, "111827"), b.percentFmt, altFill, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.countAlt, err = style(base(false, 10, "111827"), b.countFmt, altFill, rowBorder, center); err != nil {
+	if styles.count, err = style(base(false, 10, "111827"), b.countFmt, nil, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.variance, err = style(base(false, 10, "111827"), b.varianceFmt, nil, rowBorder, center); err != nil {
+	if styles.countAlt, err = style(base(false, 10, "111827"), b.countFmt, altFill, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.totalText, err = style(base(true, 10, "111827"), "", totalFill, totalBorder, center); err != nil {
+	if styles.variance, err = style(base(false, 10, "111827"), b.varianceFmt, nil, rowBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.totalMoney, err = style(base(true, 10, "111827"), b.moneyFmt, totalFill, totalBorder, center); err != nil {
+	if styles.totalText, err = style(base(true, 10, "111827"), "", totalFill, totalBorder, left); err != nil {
 		return styles, err
 	}
-	if styles.totalPct, err = style(base(true, 10, "111827"), b.percentFmt, totalFill, totalBorder, center); err != nil {
+	if styles.totalMoney, err = style(base(true, 10, "111827"), b.moneyFmt, totalFill, totalBorder, right); err != nil {
 		return styles, err
 	}
-	if styles.totalCount, err = style(base(true, 10, "111827"), b.countFmt, totalFill, totalBorder, center); err != nil {
+	if styles.totalPct, err = style(base(true, 10, "111827"), b.percentFmt, totalFill, totalBorder, right); err != nil {
+		return styles, err
+	}
+	if styles.totalCount, err = style(base(true, 10, "111827"), b.countFmt, totalFill, totalBorder, right); err != nil {
 		return styles, err
 	}
 	return styles, nil
@@ -414,6 +419,21 @@ func (b *reportWorkbook) set(sheet, cell string, value any, style int) error {
 	}
 	if err := b.file.SetCellStyle(sheet, cell, cell, style); err != nil {
 		return fmt.Errorf("style %s!%s: %w", sheet, cell, err)
+	}
+	return nil
+}
+
+// writeHeaderRow writes one header band whose alignment matches each column's
+// data alignment: text headers left, numeric/money/percent headers right.
+func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string, numeric []bool) error {
+	for index, header := range headers {
+		style := b.styles.headerText
+		if index < len(numeric) && numeric[index] {
+			style = b.styles.headerNumber
+		}
+		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), row), header, style); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -985,10 +1005,10 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 	headers := []string{
 		"Period", "PO count", "Amount", "Costed", "Capital", "Margin", "PO margin %", "Coverage %", "Uncosted", "Status",
 	}
-	for index, header := range headers {
-		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), headerRow), header, b.styles.header); err != nil {
-			return err
-		}
+	if err := b.writeHeaderRow(sheet, headerRow, headers, []bool{
+		false, true, true, true, true, true, true, true, true, false,
+	}); err != nil {
+		return err
 	}
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
 		return fmt.Errorf("size the period header row: %w", err)
@@ -1285,10 +1305,10 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 	headers := []string{
 		"Code", "Category", "PO count", "Amount", "Costed", "Capital", "Margin", "PO margin %", "Coverage %", "Uncosted",
 	}
-	for index, header := range headers {
-		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), headerRow), header, b.styles.header); err != nil {
-			return err
-		}
+	if err := b.writeHeaderRow(sheet, headerRow, headers, []bool{
+		false, false, true, true, true, true, true, true, true, true,
+	}); err != nil {
+		return err
 	}
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
 		return fmt.Errorf("size the category header row: %w", err)
@@ -1498,10 +1518,10 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 
 	headerRow := 8
 	headers := []string{"Period", "Amount low", "Amount base", "Amount high", "Capital", "Margin", "PO margin %"}
-	for index, header := range headers {
-		if err := b.set(sheet, fmt.Sprintf("%s%d", columnLetter(index), headerRow), header, b.styles.header); err != nil {
-			return err
-		}
+	if err := b.writeHeaderRow(sheet, headerRow, headers, []bool{
+		false, true, true, true, true, true, true,
+	}); err != nil {
+		return err
 	}
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
 		return fmt.Errorf("size the forecast header row: %w", err)
@@ -1661,10 +1681,7 @@ func (b *reportWorkbook) renderNotes(snapshot poreport.Report) error {
 		return err
 	}
 	headerRow := 4
-	if err := b.set(sheet, fmt.Sprintf("A%d", headerRow), "Code", b.styles.header); err != nil {
-		return err
-	}
-	if err := b.set(sheet, fmt.Sprintf("B%d", headerRow), "Note", b.styles.header); err != nil {
+	if err := b.writeHeaderRow(sheet, headerRow, []string{"Code", "Note"}, []bool{false, false}); err != nil {
 		return err
 	}
 	if err := b.file.SetRowHeight(sheet, headerRow, 22); err != nil {
