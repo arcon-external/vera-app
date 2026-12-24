@@ -1525,7 +1525,7 @@ function ExportCard() {
   );
 }
 
-function KeyboardCard() {
+export function KeyboardCard() {
   const [bindings, setBindings] = useState<Record<ActionId, Binding>>(() => loadBindings());
   const [recording, setRecording] = useState<ActionId | null>(null);
   const [error, setError] = useState("");
@@ -1593,7 +1593,7 @@ function KeyboardCard() {
 
   const groups: { title: string; ids: ActionId[] }[] = [
     { title: "Editor", ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack"] },
-    { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp"] },
+    { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "focusSearch", "toggleHelp"] },
     { title: "Archive", ids: ["archiveUp", "archiveDown", "archiveOpen"] },
   ];
 
