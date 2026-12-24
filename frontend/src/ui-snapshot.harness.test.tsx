@@ -41,6 +41,7 @@ import { DocumentHomePage } from "./components/DocumentHomePage";
 import { AppShell } from "./components/AppShell";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
+import { PurchaseOrderReportChart } from "./components/PurchaseOrderReportChart";
 import { PurchaseOrderFulfillmentCardView } from "./components/PurchaseOrderFulfillmentCard";
 import { PurchaseOrderReportPickerView } from "./components/PurchaseOrderReportPicker";
 import {
@@ -2290,6 +2291,38 @@ function LineMatchChipSnapshot() {
   );
 }
 
+// Issue #724: reproduces the review's all-categories year view. Four category
+// lines are visible in the lower margin panel; the partial current month
+// (November) is at 200% and clamps to the top edge instead of flattening every
+// other value into the bottom 10% of the scale.
+function categoryLinesReport(): PurchaseOrderReportData {
+  const report = purchaseOrderReportYearFixture();
+  report.currentProjection.currentMonth!.actual.marginBps = 20_000;
+  const series: Array<[string, number[]]> = [
+    [
+      "FM",
+      [2200, 2400, 2300, 2600, 2450, 2520, 2380, 2500, 2440, 2500, 2300, 2400],
+    ],
+    [
+      "FAB",
+      [1900, 1700, 2150, 1800, 2350, 1950, 2400, 2050, 2450, 2450, 2200, 2300],
+    ],
+    [
+      "SUPPLY_GEN",
+      [1400, 1600, 1250, 1750, 1300, 1850, 1350, 2000, 1500, 2550, 1800, 1700],
+    ],
+    [
+      "OTHERS",
+      [3100, 3300, 2900, 3500, 3000, 3250, 3050, 3350, 2950, 3150, 3050, 3100],
+    ],
+  ];
+  report.categorySeries = series.map(([businessCategory, marginBps]) => ({
+    businessCategory,
+    marginBps,
+  }));
+  return report;
+}
+
 const CASES: SnapshotCase[] = [
   {
     // Ticket #536: the "Stay signed in" window, idle and with the last
@@ -3125,6 +3158,23 @@ const CASES: SnapshotCase[] = [
       purchaseOrderReportYearFixture(),
       "year",
       REPORT_YEAR_PAGE_READOUT
+    ),
+  },
+  {
+    // Issue #724 review reproduction: all-categories year view with four
+    // category lines visible, end labels de-overlapped at the last complete
+    // month (October), and the partial current month (November) at 200%
+    // clamped to the top edge of the margin panel with an outward arrow.
+    name: "ReportsChartCategoryLines",
+    cropToHeading: "Performance",
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        initialVisibleCategories={["FM", "FAB", "SUPPLY_GEN", "OTHERS"]}
+      />
     ),
   },
   {
