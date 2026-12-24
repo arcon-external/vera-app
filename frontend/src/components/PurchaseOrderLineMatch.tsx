@@ -6,6 +6,8 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { MatchCandidate } from "../poSourceMatch";
+import { HighlightMatches, matchesSearch } from "./search/match";
+import { SearchField } from "./search/SearchField";
 
 export type LineMatchState =
   | { kind: "matched"; ref: string; origin: "auto" | "manual" }
@@ -132,16 +134,10 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
       disabled: false,
       selected: state.kind === "extra",
     };
-    const needle = filter.trim().toLowerCase();
     const leaves: PickerOption[] = sourceOptions
       .filter((option) => {
         if (restrict !== null && !restrict.includes(option.ref)) return false;
-        if (needle === "") return true;
-        return (
-          option.ref.toLowerCase().includes(needle) ||
-          option.label.toLowerCase().includes(needle) ||
-          option.description.toLowerCase().includes(needle)
-        );
+        return matchesSearch(filter, [option.ref, option.label, option.description]);
       })
       .map((option) => {
         const label =
@@ -417,17 +413,16 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
               className="absolute left-0 top-full z-50 mt-1 w-[360px] max-w-[calc(100vw-24px)] rounded-lg border border-rule bg-white py-1 shadow-pop"
             >
               {showSearch ? (
-                <div className="border-b border-rule px-2 py-1.5">
-                  <input
-                    ref={searchRef}
-                    type="text"
+                <div className="border-b border-rule px-2 py-2">
+                  <SearchField
+                    size="picker"
+                    inputRef={searchRef}
                     value={query}
-                    aria-label={`Filter quotation matches for ${lineLabel}`}
-                    aria-controls={listboxId}
-                    aria-activedescendant={activeDescendant}
-                    placeholder="Filter by reference or description"
-                    onChange={(event) => onQueryChange(event.target.value)}
-                    className="w-full rounded-md border border-rule bg-white px-2 py-1 text-small text-ink-900 outline-hidden placeholder:text-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
+                    onChange={onQueryChange}
+                    label={`Filter quotation matches for ${lineLabel}`}
+                    placeholder="Reference or description"
+                    ariaControls={listboxId}
+                    ariaActiveDescendant={activeDescendant}
                   />
                 </div>
               ) : null}
@@ -463,7 +458,9 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
                           : "text-ink-700"
                     }`}
                   >
-                    <span className="truncate">{option.text}</span>
+                    <span className="truncate">
+                      <HighlightMatches text={option.text} query={query} />
+                    </span>
                     {option.selected ? (
                       <svg
                         width="12"
@@ -480,6 +477,14 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
                     ) : null}
                   </button>
                 ))}
+                {query.trim() !== "" && pickerOptions.length === 1 ? (
+                  <p
+                    data-line-match-empty=""
+                    className="px-3 py-2 text-small text-ink-500"
+                  >
+                    No matches for “{query.trim()}”.
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}
