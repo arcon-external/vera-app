@@ -732,17 +732,23 @@ function NarrowQuotationItems({
   );
 }
 
-// rc4 (#726): the collapsed quotation row is one fixed column grid shared by
-// every row. The eight tracks always exist, including the chevron and the
-// (possibly empty) 9rem action column, so a row without a Close/Reopen button
-// never shifts. The template applies from a container width of 56rem; below
-// that the same markup becomes a compact card. `minmax(0, …)` keeps the exact
-// widths whenever the container fits and lets the tracks shrink instead of
-// overflowing between 56rem and the full desktop width.
+// rc4 (#726 fix round 1): the collapsed quotation row is one fixed column
+// grid shared by every row. Identity is the flexible column and holds quote +
+// status, customer and subject on three lines; the remaining tracks are fixed:
+// progress 11rem, realized/unsold/closed loss 9rem each, chevron 2rem and the
+// (possibly empty) 9.5rem action column. The seven tracks always exist, so a
+// row without a Close/Reopen button never shifts.
+//
+// Breakpoint arithmetic: fixed tracks 49.5rem + six gap-x-6 gaps (9rem) =
+// 58.5rem. For identity to keep at least 12rem, the container needs 70.5rem
+// (1128px). That rules out 56rem (896px) and 64rem (1024px, which leaves only
+// 5.5rem identity), so the grid starts at 72rem (1152px), leaving 13.5rem
+// identity at the threshold and ~15rem at a 1280px viewport. Below that the
+// same markup stays the accepted compact card.
 const FULFILLMENT_SUMMARY_TRACKS =
-  "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)_minmax(0,9rem)] @min-[56rem]:items-center @min-[56rem]:gap-x-1";
+  "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem_9.5rem] @min-[72rem]:items-center @min-[72rem]:gap-x-6";
 const FULFILLMENT_TOGGLE_TRACKS =
-  "@min-[56rem]:col-span-7 @min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)] @min-[56rem]:items-center @min-[56rem]:gap-x-1";
+  "@min-[72rem]:col-span-6 @min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem] @min-[72rem]:items-center @min-[72rem]:gap-x-6";
 const FULFILLMENT_COLUMN_HEAD =
   "text-micro font-medium uppercase tracking-[0.1em] text-ink-500";
 
@@ -835,9 +841,9 @@ function QuotationBlock({
               onToggle();
             }
           }}
-          className={`grid min-w-0 grid-cols-6 items-start gap-x-3 gap-y-2 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @min-[56rem]:col-start-1 @min-[56rem]:row-start-1 @min-[56rem]:gap-y-0 ${FULFILLMENT_TOGGLE_TRACKS}`}
+          className={`grid min-w-0 grid-cols-6 items-start gap-x-3 gap-y-2 rounded-lg text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 @min-[72rem]:col-start-1 @min-[72rem]:row-start-1 @min-[72rem]:gap-y-0 ${FULFILLMENT_TOGGLE_TRACKS}`}
         >
-          <span className="col-span-5 col-start-1 row-start-1 min-w-0 @min-[56rem]:col-span-1 @min-[56rem]:col-start-1 @min-[56rem]:row-start-1">
+          <span className="col-span-5 col-start-1 row-start-1 min-w-0 @min-[72rem]:col-span-1 @min-[72rem]:col-start-1 @min-[72rem]:row-start-1">
             <span className="flex min-w-0 items-center gap-2">
               <span className="tnum tabular-nums truncate text-body font-semibold text-ink-950">
                 <HighlightText text={quotation.quoteNumber} search={search} />
@@ -861,13 +867,13 @@ function QuotationBlock({
           <span
             data-fulfillment-subject=""
             title={subject === "" ? undefined : subject}
-            className="col-span-6 min-w-0 truncate text-small text-ink-500 @min-[56rem]:col-span-1 @min-[56rem]:col-start-2 @min-[56rem]:row-start-1"
+            className="col-span-6 min-w-0 truncate text-small text-ink-500 @min-[72rem]:col-span-1 @min-[72rem]:col-start-1 @min-[72rem]:row-start-2"
           >
             <HighlightText text={subject} search={search} />
           </span>
           <span
             data-fulfillment-leaf-summary=""
-            className="col-span-6 flex min-w-0 flex-col gap-1 @min-[56rem]:col-span-1 @min-[56rem]:col-start-3 @min-[56rem]:row-start-1"
+            className="col-span-6 flex min-w-0 flex-col gap-1 @min-[72rem]:col-span-1 @min-[72rem]:col-start-2 @min-[72rem]:row-span-2 @min-[72rem]:row-start-1 @min-[72rem]:self-center"
           >
             <span
               className="tnum tabular-nums truncate text-caption text-ink-600"
@@ -888,8 +894,8 @@ function QuotationBlock({
             </span>
           </span>
           <span data-fulfillment-summary-totals="" className="contents">
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[56rem]:col-span-1 @min-[56rem]:col-start-4 @min-[56rem]:row-start-1">
-              <span className="text-caption text-ink-500 @min-[56rem]:sr-only">
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[72rem]:col-span-1 @min-[72rem]:col-start-3 @min-[72rem]:row-span-2 @min-[72rem]:row-start-1 @min-[72rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[72rem]:sr-only">
                 Realized
               </span>
               <span
@@ -899,8 +905,8 @@ function QuotationBlock({
                 {money(entry, moneySummary.realizedMinor)}
               </span>
             </span>
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[56rem]:col-span-1 @min-[56rem]:col-start-5 @min-[56rem]:row-start-1">
-              <span className="text-caption text-ink-500 @min-[56rem]:sr-only">
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[72rem]:col-span-1 @min-[72rem]:col-start-4 @min-[72rem]:row-span-2 @min-[72rem]:row-start-1 @min-[72rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[72rem]:sr-only">
                 Unsold
               </span>
               <span
@@ -910,8 +916,8 @@ function QuotationBlock({
                 {money(entry, moneySummary.unsoldMinor)}
               </span>
             </span>
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[56rem]:col-span-1 @min-[56rem]:col-start-6 @min-[56rem]:row-start-1">
-              <span className="text-caption text-ink-500 @min-[56rem]:sr-only">
+            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[72rem]:col-span-1 @min-[72rem]:col-start-5 @min-[72rem]:row-span-2 @min-[72rem]:row-start-1 @min-[72rem]:self-center">
+              <span className="text-caption text-ink-500 @min-[72rem]:sr-only">
                 Closed loss
               </span>
               <span
@@ -936,7 +942,7 @@ function QuotationBlock({
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"
-            className={`col-start-6 row-start-1 shrink-0 justify-self-end self-center text-ink-400 transition-transform duration-150 ease-out-quart @min-[56rem]:col-start-7 @min-[56rem]:justify-self-center ${
+            className={`col-start-6 row-start-1 shrink-0 justify-self-end self-center text-ink-400 transition-transform duration-150 ease-out-quart @min-[72rem]:col-span-1 @min-[72rem]:row-span-2 @min-[72rem]:justify-self-center ${
               expanded ? "rotate-180" : ""
             }`}
           >
@@ -946,7 +952,7 @@ function QuotationBlock({
         {closureButton === null ? null : (
           <span
             data-fulfillment-closure-action={quotation.status}
-            className="justify-self-end @min-[56rem]:col-span-1 @min-[56rem]:col-start-8 @min-[56rem]:row-start-1"
+            className="justify-self-end @min-[72rem]:col-span-1 @min-[72rem]:col-start-7 @min-[72rem]:row-start-1"
           >
             {closureButton}
           </span>
@@ -1485,10 +1491,9 @@ export function PurchaseOrderFulfillmentCardView({
                 <div
                   data-fulfillment-column-header=""
                   aria-hidden="true"
-                  className={`hidden border-x border-transparent px-4 pb-1.5 @min-[56rem]:grid ${FULFILLMENT_SUMMARY_TRACKS}`}
+                  className={`hidden border-x border-transparent px-4 pb-1.5 @min-[72rem]:grid ${FULFILLMENT_SUMMARY_TRACKS}`}
                 >
                   <span className={FULFILLMENT_COLUMN_HEAD}>Quotation</span>
-                  <span className={FULFILLMENT_COLUMN_HEAD}>Subject</span>
                   <span className={FULFILLMENT_COLUMN_HEAD}>Fulfilment</span>
                   <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
                     Realized

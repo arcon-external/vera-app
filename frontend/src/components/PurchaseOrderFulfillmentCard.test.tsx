@@ -335,19 +335,34 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(header).not.toBeNull();
     expect(header?.getAttribute("aria-hidden")).toBe("true");
     expect(header?.className).not.toContain("sticky");
-    expect(header?.className).toContain("@min-[56rem]:grid");
+    expect(header?.className).toContain("@min-[72rem]:grid");
+    expect(header?.className).toContain("@min-[72rem]:gap-x-6");
     expect(header?.className).toContain(
-      "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)_minmax(0,9rem)]"
+      "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem_9.5rem]"
     );
     for (const label of [
       "Quotation",
-      "Subject",
       "Fulfilment",
       "Realized",
       "Unsold",
       "Closed loss",
     ]) {
       expect(header?.textContent).toContain(label);
+    }
+    expect(header?.textContent).not.toContain("Subject");
+    // Money header captions are right-aligned in their own columns.
+    const headerCells = Array.from(header?.children ?? []) as HTMLElement[];
+    expect(headerCells.map((cell) => cell.textContent)).toEqual([
+      "Quotation",
+      "Fulfilment",
+      "Realized",
+      "Unsold",
+      "Closed loss",
+      "",
+      "",
+    ]);
+    for (const index of [2, 3, 4]) {
+      expect(headerCells[index].className).toContain("text-right");
     }
 
     const rows = Array.from(
@@ -358,36 +373,49 @@ describe("PurchaseOrderFulfillmentCard", () => {
       const toggle = row.querySelector<HTMLButtonElement>(
         "[data-fulfillment-toggle]"
       );
+      expect(toggle?.className).toContain("@min-[72rem]:gap-x-6");
       expect(toggle?.className).toContain(
-        "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)]"
+        "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem]"
       );
-      // The full eight-column template lives on the row header, so the last
-      // 9rem action column exists even when a row has no action button.
+      // The full seven-column template lives on the row header, so the last
+      // 9.5rem action column exists even when a row has no action button.
       const rowHeader = row.querySelector<HTMLElement>(
         "[data-fulfillment-row-header]"
       );
       expect(rowHeader?.className).toContain(
-        "@min-[56rem]:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_minmax(0,11rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,9.5rem)_minmax(0,2rem)_minmax(0,9rem)]"
+        "@min-[72rem]:grid-cols-[minmax(0,1fr)_11rem_9rem_9rem_9rem_2rem_9.5rem]"
       );
+      expect(rowHeader?.className).toContain("@min-[72rem]:gap-x-6");
     }
     expect(
       rows[0].querySelector("[data-fulfillment-closure-action]")
     ).toBeNull();
 
+    const identity = summary()
+      .querySelector<HTMLButtonElement>("[data-fulfillment-toggle]")
+      ?.querySelector<HTMLElement>("[data-fulfillment-status]")
+      ?.closest("span.col-span-5");
+    expect(identity?.className).toContain("@min-[72rem]:col-start-1");
+    const subject = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-subject]"
+    );
+    expect(subject?.className).toContain("@min-[72rem]:col-start-1");
+    expect(subject?.className).toContain("@min-[72rem]:row-start-2");
+    expect(subject?.getAttribute("title")).toBe("Control panel retrofit");
     const progress = summary().querySelector<HTMLElement>(
       "[data-fulfillment-leaf-summary]"
     );
-    expect(progress?.className).toContain("@min-[56rem]:col-start-3");
+    expect(progress?.className).toContain("@min-[72rem]:col-start-2");
     for (const [name, column] of [
-      ["realized", "4"],
-      ["unsold", "5"],
-      ["closed-loss", "6"],
+      ["realized", "3"],
+      ["unsold", "4"],
+      ["closed-loss", "5"],
     ] as const) {
       const value = summary().querySelector<HTMLElement>(
         `[data-fulfillment-summary-money="${name}"]`
       );
       expect(value?.parentElement?.className).toContain(
-        `@min-[56rem]:col-start-${column}`
+        `@min-[72rem]:col-start-${column}`
       );
     }
   });
@@ -399,7 +427,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
         `[data-fulfillment-summary-money="${name}"]`
       );
       const caption = value?.previousElementSibling as HTMLElement | null;
-      expect(caption?.className).toContain("@min-[56rem]:sr-only");
+      expect(caption?.className).toContain("@min-[72rem]:sr-only");
       expect(caption?.textContent?.trim().length).toBeGreaterThan(0);
     }
   });
@@ -420,7 +448,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       summary()
         .querySelector<HTMLElement>("[data-fulfillment-leaf-summary]")
         ?.className
-    ).toContain("@min-[56rem]:col-start-3");
+    ).toContain("@min-[72rem]:col-start-2");
   });
 
   it("lists extras separately (standalone and grouped) and never inside the item quantities", async () => {
