@@ -38,6 +38,11 @@ import { CompanyUnitsPanel } from "./components/CompanyUnitsPanel";
 import { LoginPage, LoginUpdateNotice, loginUpdateNotice } from "./components/LoginPage";
 import { SessionRenewBanner } from "./components/SessionRenewBanner";
 import { DocumentHomePage } from "./components/DocumentHomePage";
+import { ArchiveView } from "./components/ArchivePage";
+import { DraftsView } from "./components/DraftsPage";
+import type { PagedListState } from "./usePagedList";
+import type { ArchivedQuotationSummary } from "./archive";
+import type { DraftSummaryDTO } from "./drafts";
 import { AppShell } from "./components/AppShell";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
@@ -886,6 +891,81 @@ const PO_LIST_CUSTOMERS = [
 ];
 const PO_DRAFT_ROWS = PO_LIST_ROWS.filter((row) => row.State === "draft");
 const PO_SAVED_ROWS = PO_LIST_ROWS.filter((row) => row.State === "saved");
+
+// rc4 (#725): the quotation Archive and Drafts rendered inside the real AppShell
+// (the page grid and width the reviewer sees), with a hand-built list state
+// because renderToString runs no effects. Searching, paging and stale-dimming
+// are asserted in ListPaging.dom.test.tsx; this shows composition only.
+function harnessList<T>(
+  rows: T[],
+  over: Partial<PagedListState<T>> = {}
+): PagedListState<T> {
+  return {
+    rows,
+    page: 2,
+    pageSize: 10,
+    total: 57,
+    totalPages: 6,
+    searchText: "",
+    setSearchText: () => undefined,
+    committed: "",
+    commitNow: () => undefined,
+    clearSearch: () => undefined,
+    setPage: () => undefined,
+    setPageSize: () => undefined,
+    reload: () => undefined,
+    removed: () => undefined,
+    loading: false,
+    loaded: true,
+    error: "",
+    ...over,
+  };
+}
+const QUOTATION_ARCHIVE_ROWS: ArchivedQuotationSummary[] = [
+  ["1502260042", "PT. Infineon Technologies Batam", "Annual HVAC maintenance for the cleanroom, level 2 plant and the utility building", 1, "12.450.000", false],
+  ["1502260041", "PT. Datalec Global Solution", "Chiller overhaul", 0, "184.200.000", false],
+  ["1505260038", "PT. H-Tech Oilfield Equipment, NOV XL Systems", "Pump skid replacement parts", 3, "1.250.675.000", true],
+  ["1503260037", "PT. Sat Nusapersada Tbk", "Spare parts, filters and belts", 0, "9.870.000", false],
+  ["1502260036", "PT. Infineon Technologies Batam", "Cooling tower repair", 2, "76.300.000", false],
+  ["1504260035", "PT. Panasonic Manufacturing", "Compressor service", 0, "22.100.000", false],
+  ["1502260034", "PT. Datalec Global Solution", "Switchgear inspection", 1, "5.440.000", false],
+  ["1502260033", "PT. Infineon Technologies Batam", "Control panel upgrade, phase 2", 0, "310.000.000", false],
+  ["1503260032", "PT. Sat Nusapersada Tbk", "Boiler tube replacement", 4, "98.760.000", false],
+  ["1502260031", "PT. Datalec Global Solution", "Air handling unit coils", 0, "41.050.000", false],
+].map(([QuoteNumber, CustomerName, Subject, RevisionNumber, DisplayGrand, Closed], index) => ({
+  ID: 90 - index,
+  QuoteNumber: String(QuoteNumber),
+  RevisionNumber: Number(RevisionNumber),
+  CustomerName: String(CustomerName),
+  Subject: String(Subject),
+  Currency: "IDR",
+  CreatedAt: `2026-10-${String(20 - index).padStart(2, "0")}T09:00:00Z`,
+  GrandTotal: 0,
+  DisplayGrand: String(DisplayGrand),
+  Closed: Boolean(Closed),
+}));
+const QUOTATION_DRAFT_ROWS = [
+  ["Cooling tower repair", "", "", "PT. Infineon Technologies Batam", 12],
+  ["Q3 filters", "Spare parts, filters and belts", "Filters", "PT. Sat Nusapersada Tbk", 4],
+  ["Untitled draft", "", "", "", 0],
+  ["Pump skid replacement parts for the offshore platform and the shore base", "", "", "PT. H-Tech Oilfield Equipment, NOV XL Systems", 31],
+  ["Switchgear inspection", "", "", "PT. Datalec Global Solution", 2],
+].map(([DisplayName, Subject, Label, CustomerName, ItemCount], index) => ({
+  ID: 20 - index,
+  DisplayName: String(DisplayName),
+  Subject: String(Subject),
+  Label: String(Label),
+  CustomerName: String(CustomerName),
+  ItemCount: Number(ItemCount),
+  UpdatedAt: new Date(Date.now() - (index + 1) * 3600_000 * 5).toISOString(),
+})) as unknown as DraftSummaryDTO[];
+const listShell = (page: "drafts" | "archive" | "po-drafts" | "po-archive", children: ReactNode) => (
+  <ToastProvider>
+    <AppShell page={page} onNavigate={() => undefined}>
+      {children}
+    </AppShell>
+  </ToastProvider>
+);
 const PO_LIST_DRAFTS: POListState = {
   ...initialPOListStateFor("drafts"),
   rows: PO_DRAFT_ROWS,
@@ -3337,7 +3417,8 @@ const CASES: SnapshotCase[] = [
     // focus order and the real breakpoint behavior stay hand-driven and are
     // read from the PNGs, not asserted here.
     name: "PurchaseOrderDrafts",
-    element: (
+    element: listShell(
+      "po-drafts",
       <PurchaseOrderListView
         mode="drafts"
         state={PO_LIST_DRAFTS}
@@ -3349,10 +3430,40 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // rc4 (#725): the quotation Archive inside the real shell: search field,
+    // table, pager. Row 3 is closed with a long customer name; row 1 has the
+    // longest subject.
+    name: "QuotationArchive",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        isAdmin
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList(QUOTATION_ARCHIVE_ROWS)}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc4 (#725): the quotation Drafts list, including an unnamed draft and one
+    // long name.
+    name: "QuotationDrafts",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList(QUOTATION_DRAFT_ROWS, { page: 1, total: 5, totalPages: 1, pageSize: 25 })}
+      />
+    ),
+  },
+  {
     // Issue #491: the Archive tab. The state is pinned to saved records, so the
     // State control is gone while search, dates, customers and source remain.
     name: "PurchaseOrderArchive",
-    element: (
+    element: listShell(
+      "po-archive",
       <PurchaseOrderListView
         mode="archive"
         state={PO_LIST_ARCHIVE}
