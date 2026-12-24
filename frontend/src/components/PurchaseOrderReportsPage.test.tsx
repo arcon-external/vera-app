@@ -725,8 +725,8 @@ describe("Reports figures (issue #630)", () => {
     const unassigned = rows.find((row) =>
       row.textContent?.includes("Unassigned")
     );
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
-    expect(fabrication?.textContent).toContain("-20.00%");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
+    expect(fabrication?.textContent).toContain("−20.00%");
     expect(unassigned?.textContent).toContain("-");
     expect(unassigned?.textContent).not.toContain("0.00%");
   });
@@ -1958,7 +1958,7 @@ describe("independent month browser (issue #641)", () => {
     const margin = monthBrowser().querySelector(
       '[data-month-metric="PO margin"]'
     );
-    expect(margin?.textContent).toContain("Rp-1.000.000");
+    expect(margin?.textContent).toContain("−Rp1.000.000");
     expect(margin?.className).toContain("text-danger-700");
     expect(
       monthBrowser().querySelector('[data-month-metric="PO margin %"]')
@@ -3715,7 +3715,7 @@ describe("category comparison (issue #643)", () => {
     expect(aggregate).not.toBeNull();
     const fabrication = browser!.querySelector('[data-category-row="FAB"]');
     expect(fabrication?.textContent).toContain("Rp120.000.000");
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
     expect(
       browser!.querySelector('[data-category-row="UNASSIGNED"]')
     ).not.toBeNull();

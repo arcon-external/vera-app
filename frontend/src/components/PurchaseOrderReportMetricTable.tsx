@@ -8,9 +8,9 @@
 
 import type { JSX } from "react";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
 import type { PurchaseOrderReportMetrics } from "../poReport";
-import { formatReportBps, formatReportCount } from "../poReportPage";
+import { formatReportCount } from "../poReportPage";
+import { reportBps, reportMoney } from "../poReportSigned";
 
 export interface PurchaseOrderReportMetricTableProps {
   metrics: PurchaseOrderReportMetrics | null;
@@ -23,7 +23,7 @@ export interface PurchaseOrderReportMetricTableProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 /**
@@ -60,7 +60,7 @@ export function PurchaseOrderReportMetricTable({
     },
     {
       label: "PO margin %",
-      value: metrics ? formatReportBps(metrics.marginBps) : "-",
+      value: metrics ? reportBps(metrics.marginBps) : "-",
     },
   ];
   const metricAttribute =

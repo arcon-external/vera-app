@@ -17,7 +17,8 @@ import {
   type PurchaseOrderCategoryReadout,
   type ReportComparisonLayout,
 } from "../poReportComparison";
-import { formatReportBps, formatReportCount, formatReportDate } from "../poReportPage";
+import { formatReportCount, formatReportDate } from "../poReportPage";
+import { reportBps, reportMoney } from "../poReportSigned";
 import type { PurchaseOrderReportMetrics } from "../poReport";
 import { PurchaseOrderReportComparisonGrid } from "./PurchaseOrderReportComparisonGrid";
 import { PurchaseOrderReportMetricTable } from "./PurchaseOrderReportMetricTable";
@@ -39,7 +40,7 @@ export interface PurchaseOrderReportCategoryBrowserProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function scopeLabel(readout: PurchaseOrderCategoryReadout): string {
@@ -131,7 +132,7 @@ function totalMetricCells(
       value: money(entry, metrics.marginMinor),
       negative: metrics.marginMinor < 0,
     },
-    { label: "Margin %", value: formatReportBps(metrics.marginBps) },
+    { label: "Margin %", value: reportBps(metrics.marginBps) },
   ];
 }
 
@@ -218,7 +219,7 @@ export function PurchaseOrderReportCategoryAggregate({
                         {money(entry, item.metrics.marginMinor)}
                       </td>
                       <td className="tnum whitespace-nowrap py-3 pr-5 text-right align-middle text-ink-700">
-                        {formatReportBps(item.metrics.marginBps)}
+                        {reportBps(item.metrics.marginBps)}
                       </td>
                     </tr>
                   ))}

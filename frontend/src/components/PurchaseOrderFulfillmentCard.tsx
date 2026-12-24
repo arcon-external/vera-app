@@ -239,15 +239,15 @@ function PaginationRow({
 // instead of growing a column to fit one long value.
 const FULFILLMENT_COLUMN_WIDTHS = [
   "5%", // item
-  "16%", // description
+  "13%", // description
   "6%", // quoted
   "6%", // bought
   "6%", // unsold
   "6%", // over-bought
-  "12%", // realized
-  "12%", // unsold value
-  "13%", // variance
-  "18%", // saved POs
+  "14%", // realized (label + figure on one line at xl)
+  "14%", // unsold value
+  "16%", // variance
+  "14%", // saved POs
 ] as const;
 
 // The table starts at md, where ten fixed columns are tight, and gets its normal
@@ -288,8 +288,8 @@ function MoneyLine({
   narrow?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-0 xl:flex-row xl:items-baseline xl:justify-between xl:gap-3">
-      <dt className="text-[10px] text-ink-500 xl:text-caption">{label}</dt>
+    <div className="flex flex-col gap-0 xl:flex-row xl:items-baseline xl:justify-between xl:gap-2">
+      <dt className="whitespace-nowrap text-[10px] text-ink-500 xl:text-caption">{label}</dt>
       <dd
         data-fulfillment-money={narrow ? undefined : name}
         data-fulfillment-narrow-money={narrow ? name : undefined}

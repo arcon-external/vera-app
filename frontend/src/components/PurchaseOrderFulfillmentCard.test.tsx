@@ -587,15 +587,15 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(tables).toHaveLength(2);
     const widths = [
       "5%",
-      "16%",
-      "6%",
-      "6%",
-      "6%",
-      "6%",
-      "12%",
-      "12%",
       "13%",
-      "18%",
+      "6%",
+      "6%",
+      "6%",
+      "6%",
+      "14%",
+      "14%",
+      "16%",
+      "14%",
     ];
     for (const table of tables) {
       expect(table.className).toContain("table-fixed");

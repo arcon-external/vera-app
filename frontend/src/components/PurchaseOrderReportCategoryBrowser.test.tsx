@@ -266,10 +266,10 @@ describe("category browser — single card (issue #643)", () => {
       "Rp150.000.000"
     );
     const margin = metric(card as HTMLElement, "PO margin");
-    expect(margin?.textContent).toBe("Rp-30.000.000");
+    expect(margin?.textContent).toBe("−Rp30.000.000");
     expect(margin?.className).toContain("text-danger-700");
     expect(metric(card as HTMLElement, "PO margin %")?.textContent).toBe(
-      "-20.00%"
+      "−20.00%"
     );
     // Single presentation has no grid and no aggregate table.
     expect(document.querySelector("[data-comparison-grid]")).toBeNull();
@@ -330,7 +330,7 @@ describe("category browser — single card (issue #643)", () => {
     ]) {
       expect(metric(card!, label)?.textContent).toBe("-");
     }
-    expect(metric(card!, "PO margin %")?.textContent).toBe("-20.00%");
+    expect(metric(card!, "PO margin %")?.textContent).toBe("−20.00%");
   });
 });
 

@@ -6,7 +6,6 @@
 // table instead of introducing a parallel per-month implementation.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
 import {
   monthLabel,
   monthUnavailableLabel,
@@ -14,13 +13,13 @@ import {
   type PurchaseOrderMonthReadout,
 } from "../poReportComparison";
 import {
-  formatReportBps,
   formatReportCount,
   formatReportDate,
   projectionSourceLabel,
   reportCategoryLabel,
 } from "../poReportPage";
 import type { PurchaseOrderReportMetrics } from "../poReport";
+import { reportBps, reportMoney } from "../poReportSigned";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 import { PurchaseOrderReportMetricTable } from "./PurchaseOrderReportMetricTable";
 
@@ -43,7 +42,7 @@ export interface PurchaseOrderReportMonthCardProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function EvidenceGrid({
@@ -65,7 +64,7 @@ function EvidenceGrid({
       value: money(entry, metrics.marginMinor),
       negative: metrics.marginMinor < 0,
     },
-    { label: "PO margin %", value: formatReportBps(metrics.marginBps) },
+    { label: "PO margin %", value: reportBps(metrics.marginBps) },
   ];
   return (
     <dl
@@ -127,7 +126,7 @@ function EstimateBlock({
       value: money(entry, estimate.margin),
       negative: estimate.margin < 0,
     },
-    { label: "PO margin %", value: formatReportBps(estimate.marginBps) },
+    { label: "PO margin %", value: reportBps(estimate.marginBps) },
   ];
   return (
     <div
