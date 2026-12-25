@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   dragTarget,
+  ringLabelPlacement,
   HOLD_DURATIONS,
   ROW_ACTIONS_STORAGE_KEY,
   RING_ORDER,
@@ -205,5 +206,29 @@ describe("dragTarget (#746)", () => {
   });
   it("above the first row is the top, the line on its top edge", () => {
     expect(dragTarget(rows, 3, -20)).toEqual({ index: 0, steps: -3, lineY: 0 });
+  });
+});
+
+describe("ringLabelPlacement (#746)", () => {
+  // A slot 36px wide; labels of 120px with the shortcut, 70px without.
+  const base = { half: 18, full: 120, short: 70, viewportWidth: 360 };
+  it("keeps the open side when the full label fits", () => {
+    expect(ringLabelPlacement({ ...base, side: 1, centreX: 100, vertical: false })).toEqual({ side: "right", shortcut: true, shift: 0 });
+    expect(ringLabelPlacement({ ...base, side: -1, centreX: 300, vertical: false })).toEqual({ side: "left", shortcut: true, shift: 0 });
+  });
+  it("flips only to a side with more room, never into less", () => {
+    // Opening left at x=150: 122px on the left, 186px on the right.
+    expect(ringLabelPlacement({ ...base, side: -1, centreX: 150, vertical: false }).side).toBe("left");
+    // Opening left at x=120: 92px left, 216px right: the full label fits right.
+    expect(ringLabelPlacement({ ...base, side: -1, centreX: 120, vertical: false })).toEqual({ side: "right", shortcut: true, shift: 0 });
+  });
+  it("drops the shortcut when neither side fits the full label", () => {
+    // 300px on a 360 screen at x=180: 152px each side; a 170px label does not fit.
+    expect(ringLabelPlacement({ ...base, full: 170, side: 1, centreX: 180, vertical: false })).toEqual({ side: "right", shortcut: false, shift: 0 });
+  });
+  it("clamps a label above or below its slot inside the viewport", () => {
+    // Centred on x=330, a 120px label would end at 390: shifted 34px left.
+    expect(ringLabelPlacement({ ...base, side: -1, centreX: 330, vertical: true })).toEqual({ side: "centre", shortcut: true, shift: -34 });
+    expect(ringLabelPlacement({ ...base, side: 1, centreX: 20, vertical: true })).toEqual({ side: "centre", shortcut: true, shift: 44 });
   });
 });

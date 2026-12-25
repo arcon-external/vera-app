@@ -356,11 +356,27 @@ export function RowActionsProvider({
       );
       const from = siblings.indexOf(el);
       if (from === -1 || siblings.length < 2) return null;
-      const rects = siblings.map((node) => node.getBoundingClientRect());
+      // A row's block is its highest ancestor holding no other sibling: a
+      // split line's row is only its top part, its sub-items sit beside it.
+      const selector = `[data-row-sibling="${group}"]`;
+      const blockOf = (node: HTMLElement) => {
+        let block = node;
+        while (
+          block.parentElement !== null &&
+          block.parentElement !== document.body &&
+          block.parentElement.querySelectorAll(selector).length === 1
+        ) {
+          block = block.parentElement;
+        }
+        return block;
+      };
+      const blocks = siblings.map(blockOf);
+      const rects = blocks.map((node) => node.getBoundingClientRect());
       const box = rects[from];
+      const source = blocks[from];
       let steps = 0;
       document.body.setAttribute("data-dragging", "");
-      el.setAttribute("data-drag-source", "");
+      source.setAttribute("data-drag-source", "");
       const update = (y: number) => {
         const target = dragTarget(rects, from, y);
         steps = target.steps;
@@ -372,7 +388,7 @@ export function RowActionsProvider({
         window.removeEventListener("pointercancel", onCancel, true);
         window.removeEventListener("keydown", onKey, true);
         document.body.removeAttribute("data-dragging");
-        el.removeAttribute("data-drag-source");
+        source.removeAttribute("data-drag-source");
         setDrop(null);
         swallowGripClick.current = true;
         if (!commit || steps === 0) return;

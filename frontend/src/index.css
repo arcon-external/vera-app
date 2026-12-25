@@ -124,8 +124,9 @@
     user-select: none;
   }
 
+  /* filter, not opacity: the rows' entry animation fills opacity forward. */
   :where([data-drag-source]) {
-    opacity: 0.55;
+    filter: opacity(0.5) saturate(0.6);
   }
 
   /* A region running a blocking request. Controls inside keep their own role. */

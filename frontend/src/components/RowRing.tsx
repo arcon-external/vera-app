@@ -7,6 +7,8 @@ import {
   type RingSlotId,
   type RowAction,
   type RowActionSet,
+  ringLabelPlacement,
+  ringLabelWidth,
 } from "../rowActions";
 import { formatBinding, loadBindings } from "../shortcuts";
 
@@ -549,22 +551,28 @@ function SlotLabel({
 }) {
   const half = layout.slotSize / 2;
   const vertical = layout.shape === "half" && (slot.id === "moveUp" || slot.id === "moveDown");
+  const place = ringLabelPlacement({
+    side: layout.side,
+    centreX,
+    half,
+    full: ringLabelWidth(text, shortcut),
+    short: ringLabelWidth(text),
+    viewportWidth,
+    vertical,
+  });
+  const showShortcut = shortcut !== undefined && place.shortcut;
   let style: React.CSSProperties;
-  if (vertical) {
+  if (place.side === "centre") {
+    const x = `calc(-50% + ${place.shift}px)`;
     style =
       slot.id === "moveUp"
-        ? { left: "50%", bottom: `calc(100% + 6px)`, transform: "translateX(-50%)" }
-        : { left: "50%", top: `calc(100% + 6px)`, transform: "translateX(-50%)" };
+        ? { left: "50%", bottom: "calc(100% + 6px)", transform: `translateX(${x})` }
+        : { left: "50%", top: "calc(100% + 6px)", transform: `translateX(${x})` };
   } else {
-    // Beside the slot on the open side; kept inside the viewport.
-    const estimate = text.length * 7 + (shortcut === undefined ? 0 : shortcut.length * 7 + 8) + 20;
-    const room =
-      layout.side === 1 ? viewportWidth - (centreX + half + 6) : centreX - half - 6;
-    const flip = room < estimate;
-    const toRight = layout.side === 1 ? !flip : flip;
-    style = toRight
-      ? { left: `calc(100% + 6px)`, top: "50%", transform: "translateY(-50%)" }
-      : { right: `calc(100% + 6px)`, top: "50%", transform: "translateY(-50%)" };
+    style =
+      place.side === "right"
+        ? { left: "calc(100% + 6px)", top: "50%", transform: "translateY(-50%)" }
+        : { right: "calc(100% + 6px)", top: "50%", transform: "translateY(-50%)" };
   }
   return (
     <span
@@ -580,9 +588,9 @@ function SlotLabel({
       }`}
     >
       {text}
-      {shortcut === undefined ? null : (
+      {showShortcut ? (
         <span className="font-normal tabular-nums text-ink-400">{shortcut}</span>
-      )}
+      ) : null}
     </span>
   );
 }

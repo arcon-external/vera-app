@@ -638,6 +638,40 @@ describe("E: drag to reorder (#746)", () => {
     expect(onMoveItem).not.toHaveBeenCalled();
   });
 
+  it("a split line is measured with its sub-items: the drop line sits between whole lines", () => {
+    const onMoveItem = vi.fn();
+    mount({ onMoveItem });
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
+    // Line 2's own row is 40px tall, but its block (with its sub-items) runs to 200.
+    const tops = [0, 40, 200];
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () =>
+        ({ top: tops[index], bottom: tops[index] + 40, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    });
+    const block = rows[1].parentElement as HTMLElement;
+    const blocks = rows.map((row) => {
+      let node = row;
+      while (node.parentElement && node.parentElement.querySelectorAll('[data-row-sibling="lines"]').length === 1) {
+        node = node.parentElement;
+      }
+      return node;
+    });
+    blocks[1].getBoundingClientRect = () =>
+      ({ top: 40, bottom: 200, left: 0, right: 800, width: 800, height: 160 }) as DOMRect;
+    blocks[0].getBoundingClientRect = () =>
+      ({ top: 0, bottom: 40, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    blocks[2].getBoundingClientRect = () =>
+      ({ top: 200, bottom: 240, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    expect(block).not.toBeNull();
+    pointer("pointerdown", byLabel("Actions for line 1"), { x: 10, y: 20 });
+    pointer("pointermove", window, { x: 10, y: 150 });
+    // Past line 2's middle (120): the line goes under line 2's whole block.
+    expect(document.querySelector<HTMLElement>("[data-row-drop-line]")?.style.top).toBe("199px");
+    expect(blocks[0].hasAttribute("data-drag-source")).toBe(true);
+    pointer("pointerup", window, { x: 10, y: 150 });
+    expect(onMoveItem).toHaveBeenCalledTimes(1);
+  });
+
   it("sub-items drag among their own line's sub-items only", () => {
     mount();
     expect(document.querySelectorAll('[data-row-sibling="subs:1"]')).toHaveLength(2);

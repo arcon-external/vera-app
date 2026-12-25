@@ -327,3 +327,55 @@ export function dragTarget(
   else lineY = (others[index - 1].bottom + others[index].top) / 2;
   return { index, steps: index - from, lineY };
 }
+
+/** #746: a ring label's rough width at the caption size (no layout pass). */
+export function ringLabelWidth(text: string, shortcut?: string): number {
+  return Math.ceil(text.length * 6.6 + (shortcut === undefined ? 0 : shortcut.length * 6.6 + 6) + 18);
+}
+
+/**
+ * #746: where a slot's label goes, kept inside the viewport. Beside the slot
+ * on the ring's open side when the full label fits there; else on the other
+ * side if it fits there; else on whichever side has more room, without its
+ * shortcut. A label above or below a slot (Move up / Move down on a half
+ * ring) is centred and shifted back inside the viewport. 4px margins.
+ */
+export function ringLabelPlacement({
+  side,
+  centreX,
+  half,
+  full,
+  short,
+  viewportWidth,
+  vertical,
+}: {
+  side: 1 | -1;
+  centreX: number;
+  half: number;
+  full: number;
+  short: number;
+  viewportWidth: number;
+  vertical: boolean;
+}): { side: "left" | "right" | "centre"; shortcut: boolean; shift: number } {
+  const margin = 4;
+  if (vertical) {
+    const shortcut = full <= viewportWidth - margin * 2;
+    const width = shortcut ? full : short;
+    const left = centreX - width / 2;
+    const right = centreX + width / 2;
+    let shift = 0;
+    if (left < margin) shift = margin - left;
+    else if (right > viewportWidth - margin) shift = viewportWidth - margin - right;
+    return { side: "centre", shortcut, shift: Math.round(shift) };
+  }
+  const room = {
+    right: viewportWidth - (centreX + half + 6) - margin,
+    left: centreX - half - 6 - margin,
+  };
+  const preferred = side === 1 ? "right" : "left";
+  const other = side === 1 ? "left" : "right";
+  if (room[preferred] >= full) return { side: preferred, shortcut: true, shift: 0 };
+  if (room[other] >= full) return { side: other, shortcut: true, shift: 0 };
+  const roomier = room[other] > room[preferred] ? other : preferred;
+  return { side: roomier, shortcut: false, shift: 0 };
+}
