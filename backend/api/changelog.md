@@ -4,6 +4,97 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.24.0] - 2026-12-25
+
+### Added
+
+- **A home screen that shows your work.** Home opens on a greeting and a
+  ranked **Next up** list, with New purchase order and New quotation one click
+  away. The list gathers what needs you from every workspace: purchase orders
+  to fix, offers that lapsed or are about to, purchase orders ready for Final
+  Save, and your own drafts. Each row carries its reason and the action that
+  takes you there. Rows with the same reason are grouped, every workspace with
+  work keeps a place, and the list pages within its card. Beside it are the
+  month at a glance and your recent quotations. Staff see their own quotation
+  figures; admins also see the month's purchase-order value and its projection.
+  (#741, #748, #750)
+- **Several purchase orders per quotation.** A quotation can now be bought
+  across more than one purchase order. Each purchase-order line is tied to the
+  quotation item it fulfils. Already-bought quantities are tracked, and items
+  not yet on any order are offered as reference lines you can add. Extra
+  expense lines are kept separate.
+  (#648, #649, #650, #651, #677)
+- **A blank-first purchase-order editor.** Start a purchase order empty, type
+  the customer's order, then link the quotation in two steps. Lines are matched
+  to quotation items automatically, with one Undo; your typed values are never
+  overwritten. Each line has its own quotation-match picker. You can select
+  several lines and group them into an aggregate line. (#717, #718)
+- **Unsold pipeline and price variance in Reports.** Reports show what is still
+  unsold on open quotations and how purchase-order prices differ from the
+  quotation, per currency. (#653, #663)
+- **Excel export for Reports**, with aligned headers, readable widths, human
+  period labels and native charts. (#684, #715)
+- **Search and paging everywhere.** Quotation and purchase-order drafts and
+  archives have search and a pager with rows per page. Every list and picker
+  uses the same search field, with Clear, Esc, a live count and highlighted
+  matches. (#725, #733)
+- **Select and delete lines like a spreadsheet.** In both line-item editors,
+  Cmd/Ctrl-click, Shift-click or click a row to select it. Sub-items can be
+  selected too: selecting a line selects all of its sub-items, and selecting
+  only some sub-items marks the line as partly selected. Delete (⌫ on Mac, Del
+  on Windows) removes the selection, with Undo. (#740, #747)
+- **Row actions at your hand.** The ⋯ menu is replaced:
+  - a grip ⠿ on each row opens the row's actions and drags the row to reorder it;
+  - a one-click Add sub-item button;
+  - Alt+↑/↓ moves a line;
+  - the selection bar moves a selected block.
+
+  **Hold on any row** (or right-click, or press Ctrl+.) and the actions fan out
+  around the pointer: slide to one and let go. The hold speed, and an option to
+  show the actions as a plain list, are in Settings. (#746)
+- **A Final Save checklist.** While a purchase order is not ready, Final Save
+  shows how many items are left. Hover over it for a short checklist, then
+  click an item to jump to its field. (#749)
+
+### Changed
+
+- **One line-item layout in both editors.** Quotations and purchase orders now
+  share one layout: the description takes the full width, with the figures
+  below it, and the column headers align. Both editors use the same words in
+  their menus and selection bar, such as "Delete" rather than "Remove".
+  (#722, #735, #747)
+- **The quotation link and its differences live in the purchase-order editor's
+  side panel.** (#723)
+- **Differences from the quotation no longer block Final Save.** Missing, extra
+  or changed lines are kept as evidence for Reports. Final Save is still
+  blocked by a missing quotation link, a missing business category, a duplicate
+  or unknown item reference, a closed quotation or an item already fully
+  bought. (#717)
+- **Quotation discounts are per line only.** Older quotations with a
+  whole-quotation discount keep printing as issued and are marked as legacy.
+  (#652)
+- **Reports are for admins.** They have Performance and Fulfillment tabs, a
+  clearer chart with separate money and margin panels, and category lines that
+  start hidden. (#684, #714, #716, #724, #734)
+- **One dialog style** for every confirmation, with the main action on the
+  right. (#731)
+- **A consistent mouse pointer.** It shows a hand on anything clickable, a text
+  cursor in fields, and "not allowed" on anything disabled. A button that is
+  saving or exporting shows a busy pointer. (#743)
+
+### Fixed
+
+- **Menus and pickers are never hidden** behind the next row; near the bottom of
+  the screen they open upward. (#747)
+- **The selection bar stays visible** under the top bar when you scroll. (#746)
+- **Long descriptions wrap** instead of being cut off, in both editors. (#739)
+- **Losses print with a true minus sign** on screen, in PDFs and in Excel.
+  (#726, #736)
+- **Rows and actions line up** across Reports and purchase-order screens, and
+  the source-quotation selector keeps its rows at full height. (#726, #730,
+  #732)
+- **More reliable automated release checks** behind the scenes. (#682, #688)
+
 ## [0.23.0] - 2026-11-21
 
 ### Added
