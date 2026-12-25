@@ -555,7 +555,7 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         event.stopPropagation();
         props.onClear();
       }}
-      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-[calc(var(--shell-header-h,64px)+0.5rem)] z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="tnum text-small font-semibold tabular-nums">{`${
         props.summary === undefined || props.summary === "" ? props.count : props.summary
