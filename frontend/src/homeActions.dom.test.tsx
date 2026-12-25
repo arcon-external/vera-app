@@ -574,14 +574,14 @@ describe("home actions land on the right screen (#741)", () => {
 
   it("the three view-all links open Drafts, PO Drafts and Archive", async () => {
     await renderHome();
-    await click("View all quotation drafts");
+    await click("Open quotation drafts");
     expect(workspace()).toBe("quotation");
     expect(activeTab()).toBe("Drafts");
   });
 
-  it("View all purchase order drafts opens the PO Drafts tab", async () => {
+  it("Open purchase order drafts opens the PO Drafts tab", async () => {
     await renderHome();
-    await click("View all purchase order drafts");
+    await click("Open purchase order drafts");
     expect(workspace()).toBe("purchase-order");
     expect(activeTab()).toBe("Drafts");
   });

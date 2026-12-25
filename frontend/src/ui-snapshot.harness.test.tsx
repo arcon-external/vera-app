@@ -3101,7 +3101,7 @@ const HOME_NAV: Omit<HomePageProps, "data" | "asOf" | "displayName" | "isAdmin" 
   onOpenArchive: () => undefined,
   onOpenRecent: () => undefined,
 };
-const HOME_VARIANTS: [string, HomeData, boolean, boolean?][] = [
+const HOME_VARIANTS: [string, HomeData, boolean, boolean?, ("quotation" | "po")?][] = [
   ["Admin", HOME_DATA_ADMIN, true],
   ["Staff", HOME_DATA_STAFF, false],
   ["Empty", HOME_DATA_EMPTY, false],
@@ -3113,8 +3113,9 @@ const HOME_VARIANTS: [string, HomeData, boolean, boolean?][] = [
   ["ManyFixesStaff", HOME_DATA_MANY_FIXES_STAFF, false],
   ["ManyFixesExpanded", HOME_DATA_MANY_FIXES, true, true],
   ["AdminExpanded", HOME_DATA_ADMIN, true, true],
+  ["ManyFixesQuotationChip", HOME_DATA_MANY_FIXES, true, true, "quotation"],
 ];
-const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, startExpanded]) => ({
+const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, startExpanded, startFilter]) => ({
   name: `Home-${variant}`,
   bare: true,
   element: (
@@ -3138,6 +3139,7 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, s
           isAdmin={isAdmin}
           currency={HOME_IDR}
           startExpanded={startExpanded}
+          startFilter={startFilter}
         />
       </AppShell>
     </ToastProvider>

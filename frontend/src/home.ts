@@ -279,26 +279,32 @@ const TIERS = ["fix", "deadline", "ready", "resume"] as const;
 
 function poItem(po: HomePODraft): NextUpItem {
   const blockers = poDraftBlockers(po);
-  const title = po.poNumber.trim() !== "" ? po.poNumber : "No PO number yet";
   const blocked = blockers.length > 0;
   const verb = blocked ? "Fix" : "Final Save";
-  // The quote number leads the customer so truncation eats a name, not the number.
+  // Staff recognise a draft by its source quotation and customer, so those are
+  // the title; the PO number (or its absence) and the received date are detail.
+  const poNumber = po.poNumber.trim();
+  const quote = po.quoteNumber.trim();
+  const customer = po.customerName.trim();
+  const title = customer !== "" ? customer : poNumber !== "" ? poNumber : "Purchase order draft";
   const received = po.receivedDate.trim() === "" ? "" : `Received ${shortDate(po.receivedDate)}`;
-  const meta = [received, po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · ");
+  const meta = [received, poNumber !== "" ? `PO no. ${poNumber}` : "no PO number yet"].filter((part) => part !== "").join(" · ");
   const rank = blocked ? 0 : 2;
+  const handle = poNumber !== "" ? poNumber : quote !== "" ? quote : "without a number";
   return {
     key: `po-${po.id}`,
     rank,
     tier: TIERS[rank],
     workspace: "po",
     reason: blocked ? (po.sourceState !== "live" ? "po-no-quotation" : "po-no-category") : "po-ready",
-    detail: [received, po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · "),
+    detail: meta,
     kind: "po",
+    ...(quote !== "" ? { titleNumber: quote } : {}),
     title,
     meta,
     chip: blocked ? { text: blockers[0], tone: "internal" } : { text: "Ready to save", tone: "success" },
     verb,
-    ariaLabel: `${verb} purchase order draft ${title}${po.customerName ? `, ${po.customerName}` : ""}`,
+    ariaLabel: `${verb} purchase order draft ${handle}${customer !== "" ? `, ${customer}` : ""}`,
     action: blocked ? { kind: "fix-po", poId: po.id } : { kind: "final-save", poId: po.id },
   };
 }

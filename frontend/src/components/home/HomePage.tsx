@@ -16,7 +16,7 @@ import {
   type Section,
   type WorkspaceId,
 } from "../../home";
-import { NEXT_UP_SOURCES, rankCandidates, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
+import { NEXT_UP_SOURCES, rankCandidates, expandControl, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
 import type { HomeSource } from "../../homeSource";
 import { formatReportBps } from "../../poReportPage";
 import { compactChartMoney } from "../../poReportChart";
@@ -72,6 +72,8 @@ export interface HomePageProps extends HomeNavigation {
   onRetry: (key: HomeSectionKey) => void;
   /** Start with View all open (the snapshot harness; the page itself starts collapsed). */
   startExpanded?: boolean;
+  /** With startExpanded: the workspace chip that starts active (harness only). */
+  startFilter?: WorkspaceId;
 }
 
 // ── Small pieces ────────────────────────────────────────────────────────────
@@ -99,6 +101,13 @@ function ChevronIcon() {
   return (
     <svg {...iconProps} width={14} height={14}>
       <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
+function ArrowIcon() {
+  return (
+    <svg {...iconProps} width={14} height={14}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
     </svg>
   );
 }
@@ -202,6 +211,25 @@ function LinkButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
+/**
+ * A "go to this list" link. Deliberately not the chevron LinkButton: two of
+ * those side by side read as a breadcrumb ("Drafts > PO drafts").
+ */
+function ListLink({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      data-next-up-link=""
+      onClick={onClick}
+      className="inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-50 hover:text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+    >
+      {children}
+      <ArrowIcon />
+    </button>
+  );
+}
+
 function SectionCard({
   title,
   action,
@@ -215,9 +243,9 @@ function SectionCard({
 }) {
   return (
     <Card className={`@container flex min-w-0 flex-col overflow-hidden ${className}`}>
-      <div className="flex min-h-14 items-center gap-3 border-b border-rule px-6 py-3">
+      <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-rule px-6 py-3">
         <h2 className="text-lead font-medium text-ink-900">{title}</h2>
-        {action ? <div className="ml-auto flex items-center gap-1">{action}</div> : null}
+        {action ? <div className="-ml-2 flex w-full flex-wrap items-center justify-start gap-x-3 gap-y-1 @sm:ml-auto @sm:w-auto @sm:justify-end">{action}</div> : null}
       </div>
       <div className="flex flex-1 flex-col">{children}</div>
     </Card>
@@ -395,6 +423,7 @@ function NextUp({
   onRetry,
   onViewList,
   startExpanded = false,
+  startFilter,
 }: {
   data: HomeData;
   asOf: string;
@@ -402,9 +431,10 @@ function NextUp({
   onRetry: (key: HomeSectionKey) => void;
   onViewList: (list: NextUpListId) => void;
   startExpanded?: boolean;
+  startFilter?: WorkspaceId;
 }) {
   const [expanded, setExpanded] = useState(startExpanded);
-  const [filter, setFilter] = useState<WorkspaceId | "all">("all");
+  const [filter, setFilter] = useState<WorkspaceId | "all">(startFilter ?? "all");
   const sectionKeys = [...new Set(NEXT_UP_SOURCES.flatMap((source) => source.sections))];
   const sources: { key: HomeSectionKey; section: Section<unknown> }[] = sectionKeys.map((key) => ({ key, section: data[key] as Section<unknown> }));
   const failed = sources.filter(
@@ -419,29 +449,38 @@ function NextUp({
   );
   const selection = useMemo(() => selectNextUp(candidates, NEXT_UP_SOURCES, NEXT_UP_LIMIT), [candidates]);
   const everything = useMemo(() => rankCandidates(candidates), [candidates]);
-  const links = NEXT_UP_SOURCES.flatMap((source) => source.links);
+  // The header links follow what is on screen: one per workspace that has
+  // rows in the current view (the active chip when expanded, else the visible rows).
+  const inView = new Set<WorkspaceId>(
+    expanded
+      ? everything.filter((item) => filter === "all" || item.workspace === filter).map((item) => item.workspace)
+      : selection.rows.map((row) => (row.type === "item" ? row.item.workspace : row.workspace))
+  );
+  const links = NEXT_UP_SOURCES.filter((source) => inView.has(source.workspace)).flatMap((source) => source.links);
   const listOf = (row: Extract<NextUpRowModel, { type: "group" }>) => () => onViewList(row.list);
   const visible = expanded ? everything.filter((item) => filter === "all" || item.workspace === filter) : null;
   const total = everything.length;
+  const control = expandControl(selection, total);
 
   return (
     <SectionCard
       title="Next up"
-      className="h-full"
       action={
-        <>
-          {links.map((link) => (
-            <LinkButton key={link.id} label={link.ariaLabel} onClick={() => onViewList(link.id)}>
-              {link.label}
-            </LinkButton>
-          ))}
-        </>
+        links.length > 0 ? (
+          <>
+            {links.map((link) => (
+              <ListLink key={link.id} label={link.ariaLabel} onClick={() => onViewList(link.id)}>
+                {link.label}
+              </ListLink>
+            ))}
+          </>
+        ) : undefined
       }
     >
       {allPending ? (
         <SkeletonRows rows={5} />
       ) : total === 0 && failed.length === 0 && !pending ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
           <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-success-50 text-success-600">
             <CheckIcon />
           </span>
@@ -516,13 +555,13 @@ function NextUp({
               >
                 Show fewer
               </button>
-            ) : selection.hidden > 0 || selection.rows.some((row) => row.type === "group") ? (
+            ) : control !== null ? (
               <button
                 type="button"
                 onClick={() => setExpanded(true)}
                 className="tnum -ml-2 min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 @sm:ml-0 @sm:-mr-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
-                View all {total}
+                {control.label}
               </button>
             ) : null}
           </p>
@@ -893,13 +932,14 @@ export function HomePage(props: HomePageProps) {
         onNewQuotation={props.onNewQuotation}
         onNewPurchaseOrder={props.onNewPurchaseOrder}
       />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
         <NextUp
           data={data}
           asOf={asOf}
           onAction={props.onAction}
           onRetry={onRetry}
           startExpanded={props.startExpanded}
+          startFilter={props.startFilter}
           onViewList={(list) => (list === "po-drafts" ? props.onViewPODrafts() : props.onViewDrafts())}
         />
         <div className="flex min-w-0 flex-col gap-6">

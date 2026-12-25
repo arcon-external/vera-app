@@ -24,6 +24,12 @@ export interface NextUpContext {
   data: HomeData;
 }
 
+/**
+ * Adding a workspace: register one source here (see sources.ts) AND add that
+ * workspace's section load to `useHomeData` (its key in `HomeSectionKey`, its
+ * read and its error message), because `sections` names sections of the
+ * page's `HomeData` that `candidates` reads synchronously.
+ */
 export interface NextUpSource {
   /** The dock's workspace id. */
   workspace: WorkspaceId;

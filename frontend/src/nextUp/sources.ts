@@ -20,7 +20,7 @@ export const quotationSource: NextUpSource = {
       ...draftCandidates(drafts?.rows ?? [], today),
     ];
   },
-  links: [{ id: "quotation-drafts", label: "Drafts", ariaLabel: "View all quotation drafts" }],
+  links: [{ id: "quotation-drafts", label: "Quotation drafts", ariaLabel: "Open quotation drafts" }],
   groupLists: { "quotation-draft": "quotation-drafts" },
 };
 
@@ -36,7 +36,7 @@ export const purchaseOrderSource: NextUpSource = {
       ...lapsingCandidates(awaiting?.rows ?? [], today).filter((item) => item.workspace === "po"),
     ];
   },
-  links: [{ id: "po-drafts", label: "PO drafts", ariaLabel: "View all purchase order drafts" }],
+  links: [{ id: "po-drafts", label: "PO drafts", ariaLabel: "Open purchase order drafts" }],
   groupLists: { "po-no-category": "po-drafts", "po-no-quotation": "po-drafts", "po-ready": "po-drafts" },
 };
 

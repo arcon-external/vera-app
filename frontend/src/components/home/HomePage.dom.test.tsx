@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOME_IDR, HomeDashboard, HomePage, type HomeNavigation } from "./HomePage";
-import { HOME_DATA_ADMIN, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
+import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
 import { createHomeSource } from "../../homeSource";
 import type { HomeData } from "../../useHomeData";
 import { purchaseOrderReportMonthFixture } from "../../poReportFixtures";
@@ -252,14 +252,14 @@ describe("HomeDashboard access (issue #741)", () => {
 describe("HomePage routes every action (issue #741)", () => {
   it("sends each Next up verb to its real place", () => {
     const { nav } = renderPage(HOME_DATA_ADMIN, true);
-    act(() => button("Fix purchase order draft No PO number yet, PT Panasonic Industrial Devices Batam").click());
+    act(() => button("Fix purchase order draft 1504260061, PT Panasonic Industrial Devices Batam").click());
     act(() => button("Re-issue quotation 1506260019, PT McDermott Indonesia").click());
     act(() => button("Create a purchase order from quotation 1503260097, PT Schneider Electric Manufacturing Batam").click());
     act(() => button("Final Save purchase order draft 4500218837, PT Infineon Technologies Batam").click());
     // Issue #748: three quotation drafts collapse into one group row; Review
     // opens the drafts list, and View all expands to the single Resume rows.
     act(() => button("Review: 3 quotation drafts in progress").click());
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all") || entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
     act(() => button("Resume draft Penggantian lampu LED high-bay area produksi, PT Panasonic Industrial Devices Batam").click());
     expect(nav.onViewDrafts).toHaveBeenCalledTimes(1);
     expect(nav.onAction.mock.calls.map(([action]) => action)).toEqual([
@@ -275,7 +275,7 @@ describe("HomePage routes every action (issue #741)", () => {
     renderPage(HOME_DATA_ADMIN, true);
     const rows = () => container.querySelectorAll("[data-next-up]").length;
     expect(rows()).toBe(6);
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all") || entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
     expect(rows()).toBe(8);
     const chips = [...container.querySelectorAll("[data-next-up-filter]")].map((chip) => chip.getAttribute("data-next-up-filter"));
     expect(chips).toEqual(["all", "quotation", "po"]);
@@ -287,10 +287,35 @@ describe("HomePage routes every action (issue #741)", () => {
     expect(rows()).toBe(6);
   });
 
-  it("header links come from the registry (issue #748)", () => {
+  it("header links follow what is on screen, not a fixed pair (issue #748)", () => {
+    const links = () => [...container.querySelectorAll("[data-next-up-link]")].map((link) => link.getAttribute("aria-label"));
+    const chip = (id: string) => act(() => container.querySelector<HTMLButtonElement>(`[data-next-up-filter="${id}"]`)!.click());
     renderPage(HOME_DATA_ADMIN, true);
-    expect(container.querySelector('button[aria-label="View all quotation drafts"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="View all purchase order drafts"]')).not.toBeNull();
+    expect(links()).toEqual(["Open quotation drafts", "Open purchase order drafts"]);
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all")) as HTMLButtonElement).click());
+    expect(links()).toEqual(["Open quotation drafts", "Open purchase order drafts"]);
+    chip("quotation");
+    expect(links()).toEqual(["Open quotation drafts"]);
+    chip("po");
+    expect(links()).toEqual(["Open purchase order drafts"]);
+    chip("all");
+    expect(links()).toHaveLength(2);
+  });
+
+  it("collapsed with only PO rows shows only the PO link; nothing to show means no links", () => {
+    const links = () => [...container.querySelectorAll("[data-next-up-link]")].map((link) => link.getAttribute("aria-label"));
+    const onlyPO: HomeData = { ...HOME_DATA_ADMIN, drafts: { status: "ready", data: { rows: [], total: 0 } }, awaiting: { status: "ready", data: { rows: [], total: 0 } } };
+    renderPage(onlyPO, true);
+    expect(links()).toEqual(["Open purchase order drafts"]);
+    renderPage(HOME_DATA_EMPTY, false);
+    expect(links()).toEqual([]);
+  });
+
+  it("the header links are not a breadcrumb: no chevron inside them (issue #748)", () => {
+    renderPage(HOME_DATA_ADMIN, true);
+    for (const link of container.querySelectorAll("[data-next-up-link]")) {
+      expect(link.querySelector('path[d="M9 6l6 6-6 6"]')).toBeNull();
+    }
   });
 
   it("keeps every workspace one click away, Reports and Admin for an admin only", () => {
@@ -317,8 +342,8 @@ describe("HomePage routes every action (issue #741)", () => {
     const { nav } = renderPage(HOME_DATA_STAFF, false);
     act(() => button("New quotation").click());
     act(() => button("New purchase order").click());
-    act(() => button("View all quotation drafts").click());
-    act(() => button("View all purchase order drafts").click());
+    act(() => button("Open quotation drafts").click());
+    act(() => button("Open purchase order drafts").click());
     act(() => button("Open the quotation archive").click());
     act(() => button("Open quotation 1503260097, PT Schneider Electric Manufacturing Batam").click());
     expect(nav.onNewQuotation).toHaveBeenCalledTimes(1);

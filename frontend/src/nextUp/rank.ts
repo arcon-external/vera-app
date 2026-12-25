@@ -79,6 +79,8 @@ const workspaceOf = (row: NextUpRowModel): WorkspaceId => (row.type === "item" ?
 export interface NextUpSelection {
   /** The visible rows, in rank order. */
   rows: NextUpRowModel[];
+  /** True when any visible row is a collapsed group. */
+  hasGroups: boolean;
   /** Candidates not visible (every member of a hidden group counts). */
   hidden: number;
 }
@@ -109,7 +111,18 @@ export function selectNextUp(
   });
   const visible = rows.filter((_, index) => chosen.has(index));
   const hidden = rows.reduce((sum, row, index) => (chosen.has(index) ? sum : sum + weight(row)), 0);
-  return { rows: visible, hidden };
+  return { rows: visible, hidden, hasGroups: visible.some((row) => row.type === "group") };
 }
 
 export type { NextUpItem };
+
+/**
+ * The control under the list: "View all N" only when rows are hidden past the
+ * visible slots; "Show all N individually" when the only difference is
+ * collapsed groups; nothing when there is nothing more to show.
+ */
+export function expandControl(selection: NextUpSelection, total: number): { label: string } | null {
+  if (selection.hidden > 0) return { label: `View all ${total}` };
+  if (selection.hasGroups) return { label: `Show all ${total} individually` };
+  return null;
+}
