@@ -34,7 +34,7 @@ export interface FinalSaveChecklistItem {
 export const FINAL_SAVE_OPEN_DELAY_MS = 120;
 export const FINAL_SAVE_CLOSE_DELAY_MS = 250;
 
-const POPOVER_WIDTH = 288;
+const POPOVER_WIDTH = 320;
 const POPOVER_GAP = 8;
 const POPOVER_EDGE = 8;
 
@@ -414,11 +414,12 @@ export function FinalSaveButton({
                   className="mt-2 flex gap-1"
                   data-final-save-progress
                 >
-                  {items.map((item) => (
+                  {items.map((item, index) => (
                     <span
                       key={item.key}
+                      data-filled={index < readyCount ? "true" : "false"}
                       className={`h-1 flex-1 rounded-full ${
-                        item.done ? "bg-accent-600" : "bg-rule"
+                        index < readyCount ? "bg-accent-600" : "bg-rule"
                       }`}
                     />
                   ))}
@@ -451,13 +452,26 @@ export function FinalSaveButton({
                           type="button"
                           data-final-save-item="open"
                           onClick={() => jump(item)}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-small font-medium text-ink-900 hover:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-small font-medium text-ink-900 hover:bg-accent-50 hover:ring-1 hover:ring-accent-200 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                         >
                           <span
                             aria-hidden="true"
                             className="h-3.5 w-3.5 shrink-0 rounded-full border border-ink-400"
                           />
                           {item.label}
+                          <svg
+                            aria-hidden="true"
+                            width="14"
+                            height="14"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            data-final-save-arrow
+                            className="ml-auto shrink-0 text-ink-400"
+                          >
+                            <path d="M3 8h10M9 4l4 4-4 4" />
+                          </svg>
                         </button>
                       )}
                     </li>

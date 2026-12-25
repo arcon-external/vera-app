@@ -190,4 +190,23 @@ describe("FinalSaveButton popover (#749)", () => {
     ]);
     expect(finalSaveSummary(items)).toBe("3 of 5 ready: link a quotation, fix quantity on line 1");
   });
+
+  it("fills the progress bar left to right by the ready count", () => {
+    mount(blockers());
+    act(() => btn().focus());
+    const segs = Array.from(
+      popover()!.querySelectorAll<HTMLElement>("[data-final-save-progress] > span")
+    ).map((el) => el.getAttribute("data-filled"));
+    // 2 of 4 ready: the first two segments, not the done items' positions.
+    expect(segs).toEqual(["true", "true", "false", "false"]);
+  });
+
+  it("open items carry a trailing arrow and done items do not", () => {
+    mount(blockers());
+    act(() => btn().focus());
+    for (const el of popover()!.querySelectorAll('[data-final-save-item="open"]'))
+      expect(el.querySelector("[data-final-save-arrow]")).not.toBeNull();
+    for (const el of popover()!.querySelectorAll('[data-final-save-item="done"]'))
+      expect(el.querySelector("[data-final-save-arrow]")).toBeNull();
+  });
 });
