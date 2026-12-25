@@ -31,6 +31,7 @@ import {
   PO_LINE_DESCRIPTION_INSET,
   PO_LINE_GRID,
   PO_LINE_META_SPAN,
+  PO_LINE_WIDE_SPAN,
 } from "./poLineGrid";
 
 // The IDR entry, transcribed field-for-field from
@@ -828,7 +829,6 @@ export function ItemEditor({
             className={`hidden rounded-t-[11px] border-b border-rule bg-paper-subtle/60 px-4 py-2 text-caption font-medium text-ink-500 ${PO_LINE_GRID}`}
           >
             <span className="@3xl:col-start-1 @3xl:row-start-1 @3xl:text-right">#</span>
-            <span className="@3xl:col-start-2 @3xl:row-start-1 @3xl:pl-2.5">Description</span>
             <span className="@3xl:col-start-3 @3xl:row-start-1 @3xl:pl-2.5">UoM</span>
             <span className="@3xl:col-start-4 @3xl:row-start-1 @3xl:pr-2.5 @3xl:text-right">
               Qty
@@ -2126,7 +2126,7 @@ const PoLineRow = memo(function PoLineRow({
               : undefined
           }
         />
-        <div className="order-last min-w-0 basis-full @3xl:order-none @3xl:col-start-2 @3xl:row-start-1">
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
           <DescriptionField
             data-grid-cell=""
             data-grid-row={index}
@@ -2154,13 +2154,13 @@ const PoLineRow = memo(function PoLineRow({
       {hasSubItems ? (
         <GridField
           label="Total"
-          className="flex items-center justify-between gap-3 @3xl:col-start-6 @3xl:row-start-1 @3xl:block"
+          className="flex items-center justify-between gap-3 @3xl:col-start-6 @3xl:row-start-2 @3xl:block"
         >
           <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
         </GridField>
       ) : (
         <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
-          <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
+          <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-2">
             <UoMSelect
               value={item.uom}
               options={uomOptions}
@@ -2182,7 +2182,7 @@ const PoLineRow = memo(function PoLineRow({
             />
           </GridField>
 
-          <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
+          <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-2">
             <input
               type="text"
               data-grid-cell=""
@@ -2217,7 +2217,7 @@ const PoLineRow = memo(function PoLineRow({
 
           <GridField
             label="Unit price"
-            className="@3xl:col-start-5 @3xl:row-start-1"
+            className="@3xl:col-start-5 @3xl:row-start-2"
           >
             <input
               type="text"
@@ -2255,7 +2255,7 @@ const PoLineRow = memo(function PoLineRow({
             />
           </GridField>
 
-          <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
+          <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-2">
             <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
           </GridField>
         </div>
@@ -2266,7 +2266,7 @@ const PoLineRow = memo(function PoLineRow({
       {hasMeta ? (
         <div
           data-po-row-meta=""
-          className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 ${PO_LINE_META_SPAN}`}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 @3xl:col-start-2 @3xl:row-start-2 @3xl:min-h-9"
         >
           {resolvedMeta}
           {varianceBadges.length > 0 ? <VarianceBadges badges={varianceBadges} /> : null}
@@ -2290,7 +2290,7 @@ const PoLineRow = memo(function PoLineRow({
       ) : null}
 
       {!hasSubItems && showPanel ? (
-        <div className="min-w-0 @3xl:col-start-2 @3xl:col-end-3">
+        <div className={`min-w-0 ${PO_LINE_WIDE_SPAN}`}>
           <DetailLines
             lines={item.bullets}
             addLabel="Add description line"
@@ -2320,12 +2320,6 @@ const PoLineRow = memo(function PoLineRow({
           }}
         >
           <div className="relative">
-            {/* The tree guide: one quiet line in the description column that
-                ties the sub-items to their line without moving any column. */}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-[62px] hidden w-px bg-rule-strong @3xl:block"
-            />
             {item.subItems.map((sub, subIndex) => (
               <PoSubRow
                 key={sub.id}
@@ -2361,7 +2355,7 @@ const PoLineRow = memo(function PoLineRow({
             ))}
           </div>
           <div className={`${PO_LINE_GRID} mt-1`}>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-start-2 @3xl:row-start-1 @3xl:pl-4">
+            <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
               <button
                 type="button"
                 onClick={() => onAddSubRow(item.key)}
@@ -2394,7 +2388,7 @@ const PoLineRow = memo(function PoLineRow({
                 aria-label={`Paste sub-item rows for line ${index + 1}`}
                 placeholder="Or paste rows from Excel: description, qty, UoM, unit price"
                 onPaste={(event) => onPasteSubRows(item.key, event)}
-                className="block h-8 w-full resize-none rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 @3xl:col-start-2 @3xl:col-end-7 @3xl:row-start-1 @3xl:ml-4 @3xl:w-[calc(100%-16px)]"
+                className="block h-8 w-full resize-none rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 @3xl:col-start-2 @3xl:col-end-7 @3xl:row-start-1"
               />
             </div>
           ) : null}
@@ -2550,13 +2544,14 @@ function PoSubRow({
       rowErrors.push({ invalidField: subInvalidField(field), message });
     }
   }
-  // Below the grid a sub-item is a nested card: a left rule says "inside the
-  // line above". At grid widths the shared tree guide does that instead.
-  const indent = "@3xl:pl-4";
+  // #747: the quotation's sub-item grammar. Below the grid a sub-item is a
+  // nested card (a left rule says "inside the line above"); at grid widths a
+  // dashed rule above it and its N.M number do, and every column keeps the
+  // line's edges, so the description is as wide as the quotation's.
 
   return (
     <div
-      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 @3xl:gap-y-1.5 @3xl:border-l-0 @3xl:pl-0 ${PO_LINE_GRID}`}
+      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 @3xl:gap-y-2 @3xl:border-l-0 @3xl:py-2.5 @3xl:pl-0 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-0 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID}`}
       data-po-sub-row=""
     >
       {/* #739: stacked, the number and ⋯ share the top line and the wrapping
@@ -2564,7 +2559,7 @@ function PoSubRow({
           rows do). Visual order only; DOM and Tab order are unchanged. */}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell number={`${index + 1}.${subIndex + 1}`} />
-        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:col-start-2 @3xl:row-start-1 ${indent}`}>
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
             placeholder="Sub-item description"
@@ -2586,7 +2581,7 @@ function PoSubRow({
       </div>
 
       <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
-        <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-1">
+        <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-2">
           <UoMSelect
             value={sub.uom}
             options={uomOptions}
@@ -2603,7 +2598,7 @@ function PoSubRow({
           />
         </GridField>
 
-        <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-1">
+        <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-2">
           <input
             type="text"
             inputMode="decimal"
@@ -2629,7 +2624,7 @@ function PoSubRow({
           />
         </GridField>
 
-        <GridField label="Unit price" className="@3xl:col-start-5 @3xl:row-start-1">
+        <GridField label="Unit price" className="@3xl:col-start-5 @3xl:row-start-2">
           <input
             type="text"
             inputMode="numeric"
@@ -2657,17 +2652,17 @@ function PoSubRow({
           />
         </GridField>
 
-        <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-1">
+        <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-2">
           <GridAmount value={formatMoney(currency, sellTotal)} emphasis="sub" />
         </GridField>
       </div>
 
-      <RowErrors errors={rowErrors} className={indent} />
+      <RowErrors errors={rowErrors} />
 
       {hasMeta ? (
         <div
           data-po-row-meta=""
-          className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 ${PO_LINE_META_SPAN} ${indent}`}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 @3xl:col-start-2 @3xl:row-start-2 @3xl:min-h-9"
         >
           {meta}
           {varianceBadges.length > 0 ? <VarianceBadges badges={varianceBadges} /> : null}
@@ -2683,7 +2678,7 @@ function PoSubRow({
       ) : null}
 
       {hasDetails && detailsOpen ? (
-        <div className={`min-w-0 @3xl:col-start-2 @3xl:col-end-3 ${indent}`}>
+        <div className={`min-w-0 ${PO_LINE_WIDE_SPAN}`}>
           <DetailLines
             lines={sub.bullets}
             focusTick={focusTick}

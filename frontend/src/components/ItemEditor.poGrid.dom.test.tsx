@@ -220,7 +220,9 @@ describe("PO line grid header", () => {
     expect(header.getAttribute("role")).toBeNull();
     expect(header.className).toContain("@3xl:grid");
     expect(header.textContent).toContain("#");
-    expect(header.textContent).toContain("Description");
+    // #747: tier 1 is the full-width description, so (as in the quotation)
+    // the header labels only the tier-2 columns.
+    expect(header.textContent).not.toContain("Description");
     expect(header.textContent).toContain("UoM");
     expect(header.textContent).toContain("Qty");
     expect(header.textContent).toContain("Unit price");
