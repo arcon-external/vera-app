@@ -181,8 +181,16 @@ One priced row of a quotation, with description, quantity, unit, cost, margin an
 _Avoid_: Row, product
 
 **Sub-item**:
-An optional child line that breaks down a line item's price.
+An optional child line that breaks down a line item's price. In a purchase order, the children of a split line are its sub-items.
 _Avoid_: Child item, detail
+
+**Sub-sub-item**:
+One unpriced text line under a sub-item, in both the quotation and the purchase order editors. It is selectable and deletable on its own. A line item's own description lines are not sub-sub-items.
+_Avoid_: Detail line, bullet (in staff copy)
+
+**Delete** (editor verb):
+The one verb both editors use to take a line, sub-item, sub-sub-item or description line out of the document; every row menu and selection bar says Delete, and the shared Undo restores it. A selected line counts once: its sub-items and sub-sub-items go with it.
+_Avoid_: Remove (in menus and labels)
 
 **Quotation depth**:
 A quotation's presentation level (item, sub-item or sub-sub-item), preserved by an aggregate PO line for its quotation-backed children.
