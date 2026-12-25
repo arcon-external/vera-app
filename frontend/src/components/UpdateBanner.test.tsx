@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { backend } from "@backend/models";
 import { UpdateBanner } from "./UpdateBanner";
 import { UPDATE_NEWER, UPDATE_REQUIRED } from "../updateFixture";
@@ -49,5 +49,36 @@ describe("UpdateBanner version labels", () => {
     });
     expect(html).toContain("Vera v0.13.1 is available (you have v0.12.1).");
     expect(html).not.toContain("vv");
+  });
+});
+
+// Node has no window, so a dismissal is stubbed in as a localStorage that holds
+// the key the banner writes. Ticket #751: a dismissed optional banner must not
+// hide the required one that follows it at the same version.
+describe("UpdateBanner dismissal", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function dismiss(latest: string) {
+    const store = new Map([["vera-update-dismissed-" + latest, "1"]]);
+    vi.stubGlobal("window", {
+      localStorage: { getItem: (k: string) => store.get(k) ?? null },
+    });
+  }
+
+  it("still shows a required update after its version was dismissed", () => {
+    dismiss(UPDATE_REQUIRED.Latest);
+    const html = renderBanner(UPDATE_REQUIRED);
+    expect(html).toContain("below the minimum supported version");
+  });
+
+  it("hides an optional update once dismissed", () => {
+    dismiss(UPDATE_NEWER.Latest);
+    expect(renderBanner(UPDATE_NEWER)).toBe("");
+  });
+
+  it("offers no Dismiss button on a required update", () => {
+    expect(renderBanner(UPDATE_REQUIRED)).not.toContain("Dismiss");
   });
 });

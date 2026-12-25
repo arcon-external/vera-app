@@ -98,7 +98,8 @@ export function UpdateBanner({
   state: UpdateState;
   onDismiss: () => void;
 }) {
-  if (!state.UpdateAvailable || isDismissed(state.Latest)) return null;
+  // A required update ignores an earlier dismissal of the same version (#751).
+  if (!state.UpdateAvailable || (!state.Required && isDismissed(state.Latest))) return null;
   const openDownload = () => {
     try {
       const target = state.DownloadURL || state.NotesURL;
