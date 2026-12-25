@@ -5,16 +5,19 @@ import { Button } from "./ui";
 /**
  * #740: the selection bar the quotation editor shows (count, Delete, Clear
  * Esc). It carries the purchase order bar's look, without Aggregate.
+ * #747: `summary` names what is selected ("1 line · 2 sub-items").
  */
 const barControlClass =
   "inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45";
 
 export function LineSelectionBar({
   count,
+  summary,
   onDelete,
   onClear,
 }: {
   count: number;
+  summary?: string;
   onDelete: () => void;
   onClear: () => void;
 }) {
@@ -32,7 +35,9 @@ export function LineSelectionBar({
       }}
       className="sticky top-2 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
-      <span className="text-small font-semibold">{`${count} selected`}</span>
+      <span className="tnum text-small font-semibold tabular-nums">{`${
+        summary === undefined || summary === "" ? count : summary
+      } selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
       <button
         type="button"

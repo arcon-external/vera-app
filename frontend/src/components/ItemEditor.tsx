@@ -24,6 +24,12 @@ import {
 import { sanitizeQuantityInput } from "../poAggregate";
 import { boughtLeafKey } from "../quotationItemIdentity";
 import {
+  lineRowKey,
+  subRowKey,
+  subSubRowKey,
+  type RowSelectionState,
+} from "../selectionTree";
+import {
   QUOTE_LINE_GRID,
   QUOTE_LINE_WIDE_SPAN,
 } from "./quoteLineGrid";
@@ -435,6 +441,16 @@ interface ItemEditorProps {
   onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
   /** Display-group keys (EditorItem.key) currently selected. */
   selectedItemKeys?: ReadonlySet<number>;
+  /**
+   * #747: tree selection. Each row's state by its selectionTree key (lines,
+   * sub-items, sub-sub-items): "checked" or "mixed". With `onRowSelect` set,
+   * sub-items and sub-sub-items get their own checkboxes and row clicks too.
+   */
+  rowSelection?: ReadonlyMap<string, RowSelectionState>;
+  onRowSelect?: (
+    rowKey: string,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
   /** Pointer/keyboard selection gesture on a row's rail or background. */
   onItemSelect?: (
     itemKey: number,
@@ -487,6 +503,8 @@ export function ItemEditor({
   onSubBulletChange,
   onPasteItems,
   selectedItemKeys,
+  rowSelection,
+  onRowSelect,
   onItemSelect,
   itemTone,
   fieldError,
@@ -498,7 +516,63 @@ export function ItemEditor({
   const selectionActive = (selectedItemKeys?.size ?? 0) > 0;
   // #740: quotation lines are selectable too, when the owner wires selection.
   const selectionEnabled =
-    onItemSelect !== undefined || selectedItemKeys !== undefined;
+    onItemSelect !== undefined ||
+    selectedItemKeys !== undefined ||
+    onRowSelect !== undefined;
+  const subSelectionEnabled = onRowSelect !== undefined;
+  const treeSelectionActive = rowSelection !== undefined && rowSelection.size > 0;
+
+  // #747: one stable select callback for every row, so a memoized row only
+  // re-renders when its own selection view changes.
+  const selectHandlers = useRef({ onRowSelect, onItemSelect });
+  selectHandlers.current = { onRowSelect, onItemSelect };
+  const selectRow = useCallback(
+    (rowKey: string, index: number, gesture: { shift: boolean; toggle: boolean }) => {
+      const { onRowSelect: tree, onItemSelect: flat } = selectHandlers.current;
+      if (tree !== undefined) {
+        tree(rowKey, gesture);
+        return;
+      }
+      if (flat !== undefined && rowKey.startsWith("item:")) {
+        flat(Number(rowKey.slice(5)), index, gesture);
+      }
+    },
+    []
+  );
+  const viewCache = useRef(new Map<number, { sig: string; view: SubSelectionView }>());
+  const lineStateOf = (item: EditorItem): RowSelectionState | undefined =>
+    rowSelection !== undefined
+      ? rowSelection.get(lineRowKey(item.key))
+      : selectedItemKeys?.has(item.key)
+        ? "checked"
+        : undefined;
+  const subViewOf = (item: EditorItem): SubSelectionView | undefined => {
+    if (!subSelectionEnabled || item.subItems.length === 0) return undefined;
+    const states = rowSelection;
+    let sig = "";
+    for (const sub of item.subItems) {
+      sig += `${sub.id}=${states?.get(subRowKey(item.key, sub.id)) ?? ""}[`;
+      sub.bullets.forEach((_, index) => {
+        sig += `${states?.get(subSubRowKey(item.key, sub.id, index)) ?? ""},`;
+      });
+      sig += "]";
+    }
+    const cached = viewCache.current.get(item.key);
+    if (cached !== undefined && cached.sig === sig) return cached.view;
+    const view: SubSelectionView = new Map(
+      item.subItems.map((sub) => [
+        sub.id,
+        {
+          state: states?.get(subRowKey(item.key, sub.id)),
+          bullets: sub.bullets.map((_, index) =>
+            states?.get(subSubRowKey(item.key, sub.id, index))
+          ),
+        },
+      ])
+    );
+    viewCache.current.set(item.key, { sig, view });
+    return view;
+  };
 
   const filledLines = useMemo(
     () =>
@@ -641,8 +715,10 @@ export function ItemEditor({
           uomPendingLabel={uomPendingLabel}
           renderItemMeta={renderItemMeta}
           selectionEnabled={selectionEnabled}
-          selected={selectedItemKeys?.has(item.key) ?? false}
-          onItemSelect={onItemSelect}
+          selectionState={lineStateOf(item)}
+          subSelection={subViewOf(item)}
+          subSelectionEnabled={subSelectionEnabled}
+          onSelectRow={selectRow}
           itemTone={itemTone}
           fieldError={fieldError}
           inAggregate={inAggregate}
@@ -690,8 +766,10 @@ export function ItemEditor({
           allowMergeSubItems={allowMergeSubItems}
           tutorialAnchors={tutorialAnchors}
           selectionEnabled={selectionEnabled}
-          selected={selectedItemKeys?.has(item.key) ?? false}
-          onItemSelect={onItemSelect}
+          selectionState={lineStateOf(item)}
+          subSelection={subViewOf(item)}
+          subSelectionEnabled={subSelectionEnabled}
+          onSelectRow={selectRow}
           onLineFieldFocus={onLineFieldFocus}
           onLineFieldBlur={onLineFieldBlur}
           onLineDiscountCommit={onLineDiscountCommit}
@@ -851,7 +929,7 @@ export function ItemEditor({
         <div
           ref={gridRef}
           onKeyDown={gridKeyDown}
-          className={`divide-y divide-rule${selectionActive ? " has-selection" : ""}`}
+          className={`divide-y divide-rule${selectionActive || treeSelectionActive ? " has-selection" : ""}`}
         >
           {lineRows}
         </div>
@@ -1617,6 +1695,8 @@ function DetailLines({
   onAdd,
   addLabel,
   focusTick,
+  layout,
+  selectLine,
 }: {
   lines: string[];
   placeholder: string;
@@ -1628,6 +1708,13 @@ function DetailLines({
   addLabel?: string;
   /** Bumped by the sub-item menu to focus the newly added detail line. */
   focusTick?: number;
+  /**
+   * #747: sub-sub-items render as rows of their own on the line grid (the
+   * container spans the whole row, each line is a grid row whose text sits in
+   * the description span), so each can carry a lead-column checkbox.
+   */
+  layout?: { container: string; grid: string; span: string };
+  selectLine?: (index: number) => SubSubSelection | undefined;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -1636,6 +1723,59 @@ function DetailLines({
     fields?.[fields.length - 1]?.focus();
   }, [focusTick, lines.length]);
   if (lines.length === 0 && onAdd === undefined) return null;
+  if (layout !== undefined) {
+    return (
+      <div
+        ref={listRef}
+        data-po-detail-lines=""
+        className={`flex flex-col ${layout.container}`}
+      >
+        {lines.map((line, lineIndex) => {
+          const selection = selectLine?.(lineIndex);
+          const selected = selection?.state === "checked";
+          return (
+            <div
+              key={lineIndex}
+              data-sub-sub-row=""
+              data-row-select={selection === undefined ? undefined : ""}
+              data-selected={selected ? "true" : undefined}
+              onClick={selection?.onRowClick}
+              onMouseDown={selection?.onRowMouseDown}
+              className={`group/detail relative flex items-start gap-2 rounded-md transition-colors duration-150 ${layout.grid}${
+                selection === undefined ? "" : " group/row"
+              }${selected ? " bg-accent-50" : ""}`}
+            >
+              {selection === undefined ? null : (
+                <LeadCell number="" height="h-6" selection={selection} />
+              )}
+              <div className={`flex min-w-0 flex-1 items-start gap-1.5 ${layout.span}`}>
+                <span
+                  aria-hidden="true"
+                  className="ml-1 mt-[10px] size-1 shrink-0 rounded-full bg-ink-300"
+                />
+                <WrappingLine
+                  ariaLabel={ariaLabel(lineIndex + 1)}
+                  placeholder={placeholder}
+                  value={line}
+                  onChange={(value) => onChange(lineIndex, value)}
+                />
+                <button
+                  type="button"
+                  aria-label={`Delete ${lowerFirst(ariaLabel(lineIndex + 1))}`}
+                  onClick={() => onRemove(lineIndex)}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                >
+                  <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div ref={listRef} data-po-detail-lines="" className="flex flex-col">
       {lines.map((line, lineIndex) => (
@@ -1717,19 +1857,19 @@ function checkboxGesture(event: SelectGestureEvent): {
  */
 function rowSelectionHandlers(
   enabled: boolean,
-  itemKey: number,
-  index: number,
-  onItemSelect:
-    | ((
-        itemKey: number,
-        index: number,
-        gesture: { shift: boolean; toggle: boolean }
-      ) => void)
-    | undefined
+  select: ((gesture: { shift: boolean; toggle: boolean }) => void) | undefined
 ) {
+  // #747: rows nest (a PO sub-item sits inside its line's row, a sub-sub-item
+  // inside its sub-item's), so a row only answers gestures that landed on
+  // itself, never ones a nested selectable row owns.
+  const ownsEvent = (event: React.MouseEvent<HTMLElement>): boolean => {
+    const target = event.target as HTMLElement | null;
+    return target?.closest?.("[data-row-select]") === event.currentTarget;
+  };
   return {
     onClick(event: React.MouseEvent<HTMLElement>) {
-      if (!enabled || onItemSelect === undefined) return;
+      if (!enabled || select === undefined) return;
+      if (!ownsEvent(event)) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest?.(SELECT_CLICK_SKIP)) return;
       if (!hasSelectModifier(event)) {
@@ -1746,13 +1886,14 @@ function rowSelectionHandlers(
           return;
         }
       }
-      onItemSelect(itemKey, index, {
+      select({
         shift: event.shiftKey,
         toggle: event.metaKey || event.ctrlKey,
       });
     },
     onMouseDown(event: React.MouseEvent<HTMLElement>) {
       if (!enabled || !hasSelectModifier(event)) return;
+      if (!ownsEvent(event)) return;
       const target = event.target as HTMLElement | null;
       if (isEditableTarget(target)) return;
       if (target?.closest?.(SELECT_PRESS_SKIP)) return;
@@ -1760,12 +1901,12 @@ function rowSelectionHandlers(
     },
     onCheckboxClick(event: React.MouseEvent<HTMLInputElement>) {
       event.stopPropagation();
-      onItemSelect?.(itemKey, index, checkboxGesture(event));
+      select?.(checkboxGesture(event));
     },
     onCheckboxKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
       if (event.key !== " " && event.key !== "Spacebar") return;
       event.preventDefault();
-      onItemSelect?.(itemKey, index, checkboxGesture(event));
+      select?.(checkboxGesture(event));
     },
   };
 }
@@ -1776,51 +1917,120 @@ function rowSelectionHandlers(
  * is selected; otherwise the number reads alone, so 60 rows do not carry 60
  * empty boxes and the description column starts one column earlier.
  */
+type SubSelectionView = ReadonlyMap<
+  number,
+  { state?: RowSelectionState; bullets: Array<RowSelectionState | undefined> }
+>;
+
+interface LeadSelection {
+  label: string;
+  state: RowSelectionState | undefined;
+  onClick: (event: React.MouseEvent<HTMLInputElement>) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+}
+
+/** A sub-sub-item row's checkbox plus its row-body gestures. */
+interface SubSubSelection extends LeadSelection {
+  onRowClick: (event: React.MouseEvent<HTMLElement>) => void;
+  onRowMouseDown: (event: React.MouseEvent<HTMLElement>) => void;
+}
+
+/** What a sub-item row needs to be selectable: its states and the selector. */
+interface SubRowSelection {
+  state?: RowSelectionState;
+  bullets: Array<RowSelectionState | undefined>;
+  select: (rowKey: string, gesture: { shift: boolean; toggle: boolean }) => void;
+}
+
+/** The checkbox and row gestures for one selectable row. */
+function rowSelection(
+  rowKey: string,
+  label: string,
+  state: RowSelectionState | undefined,
+  select: SubRowSelection["select"]
+): SubSubSelection {
+  const handlers = rowSelectionHandlers(true, (gesture) => select(rowKey, gesture));
+  return {
+    label,
+    state,
+    onClick: handlers.onCheckboxClick,
+    onKeyDown: handlers.onCheckboxKeyDown,
+    onRowClick: handlers.onClick,
+    onRowMouseDown: handlers.onMouseDown,
+  };
+}
+
+/** #747: the selection checkbox, with the mixed (indeterminate) state. */
+function SelectionCheckbox({
+  selection,
+  className,
+}: {
+  selection: LeadSelection;
+  className: string;
+}) {
+  const ref = useRef<HTMLInputElement | null>(null);
+  const mixed = selection.state === "mixed";
+  useEffect(() => {
+    if (ref.current !== null) ref.current.indeterminate = mixed;
+  }, [mixed]);
+  const shown = selection.state !== undefined;
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={selection.label}
+      aria-checked={mixed ? "mixed" : undefined}
+      data-selection-state={selection.state}
+      checked={selection.state === "checked"}
+      onChange={() => undefined}
+      onClick={selection.onClick}
+      onKeyDown={selection.onKeyDown}
+      className={`peer absolute top-1/2 size-4 -translate-y-1/2 rounded border-rule-strong accent-accent-700 transition-opacity duration-150 ${className} ${
+        shown
+          ? "opacity-100"
+          : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+      }`}
+    />
+  );
+}
+
 function LeadCell({
   number,
   selection,
+  height = "h-9",
 }: {
   number: string;
-  selection?: {
-    label: string;
-    selected: boolean;
-    onClick: (event: React.MouseEvent<HTMLInputElement>) => void;
-    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
-  };
+  selection?: LeadSelection;
+  /** A sub-sub-item row is one caption line tall. */
+  height?: string;
 }) {
+  const shown = selection?.state !== undefined;
   return (
     <div
       data-selection-rail={selection === undefined ? undefined : ""}
-      className="relative flex h-9 min-w-6 shrink-0 items-center @3xl:col-start-1 @3xl:row-start-1 @3xl:justify-end"
+      className={`relative flex ${height} min-w-6 shrink-0 items-center @3xl:col-start-1 @3xl:row-start-1 @3xl:justify-end`}
     >
       {selection === undefined ? null : (
-        <input
-          type="checkbox"
-          aria-label={selection.label}
-          checked={selection.selected}
-          onChange={() => undefined}
-          onClick={selection.onClick}
-          onKeyDown={selection.onKeyDown}
-          className={`peer absolute left-0 top-1/2 size-4 -translate-y-1/2 rounded border-rule-strong accent-accent-700 transition-opacity duration-150 @3xl:left-auto @3xl:right-0 ${
-            selection.selected
-              ? "opacity-100"
-              : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
-          }`}
+        <SelectionCheckbox
+          selection={selection}
+          className="left-0 @3xl:left-auto @3xl:right-0"
         />
       )}
-      <span
-        aria-hidden="true"
-        data-po-row-number=""
-        className={`tnum whitespace-nowrap text-caption tabular-nums text-ink-400${
-          selection === undefined
-            ? ""
-            : selection.selected
-              ? " invisible"
-              : " group-hover/row:invisible peer-focus-visible:invisible [@media(pointer:coarse)]:invisible"
-        }`}
-      >
-        {number}
-      </span>
+      {number === "" ? null : (
+        <span
+          aria-hidden="true"
+          data-po-row-number=""
+          className={`tnum whitespace-nowrap text-caption tabular-nums text-ink-400${
+            selection === undefined
+              ? ""
+              : shown
+                ? " invisible"
+                : " group-hover/row:invisible peer-focus-visible:invisible [@media(pointer:coarse)]:invisible"
+          }`}
+        >
+          {number}
+        </span>
+      )}
     </div>
   );
 }
@@ -1841,8 +2051,10 @@ const PoLineRow = memo(function PoLineRow({
   boughtQuantityScaled,
   boughtFor,
   selectionEnabled = false,
-  selected = false,
-  onItemSelect,
+  selectionState,
+  subSelection,
+  subSelectionEnabled = false,
+  onSelectRow,
   itemTone,
   fieldError,
   inAggregate = false,
@@ -1885,9 +2097,13 @@ const PoLineRow = memo(function PoLineRow({
   boughtQuantityScaled?: number;
   boughtFor?: (no: number, subNo?: number) => number | undefined;
   selectionEnabled?: boolean;
-  selected?: boolean;
-  onItemSelect?: (
-    itemKey: number,
+  /** #747: this line's own selection state. */
+  selectionState?: RowSelectionState;
+  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
+  subSelection?: SubSelectionView;
+  subSelectionEnabled?: boolean;
+  onSelectRow?: (
+    rowKey: string,
     index: number,
     gesture: { shift: boolean; toggle: boolean }
   ) => void;
@@ -2000,7 +2216,13 @@ const PoLineRow = memo(function PoLineRow({
     onMouseDown: handleRowMouseDown,
     onCheckboxClick: handleSelectGesture,
     onCheckboxKeyDown: handleSelectKeyDown,
-  } = rowSelectionHandlers(selectionEnabled, item.key, index, onItemSelect);
+  } = rowSelectionHandlers(
+    selectionEnabled,
+    onSelectRow === undefined
+      ? undefined
+      : (gesture) => onSelectRow(lineRowKey(item.key), index, gesture)
+  );
+  const selected = selectionState === "checked";
 
   const menuItems: RowMenuItem[] = lineMenuItems({
     hasSubItems,
@@ -2119,7 +2341,7 @@ const PoLineRow = memo(function PoLineRow({
             selectionEnabled
               ? {
                   label: `Select line ${index + 1}`,
-                  selected,
+                  state: selectionState,
                   onClick: handleSelectGesture,
                   onKeyDown: handleSelectKeyDown,
                 }
@@ -2341,6 +2563,15 @@ const PoLineRow = memo(function PoLineRow({
                 onFieldFocus={onLineFieldFocus}
                 onFieldBlur={onLineFieldBlur}
                 onSelectCommit={onLineSelectCommit}
+                selection={
+                  subSelectionEnabled && onSelectRow !== undefined
+                    ? {
+                        state: subSelection?.get(sub.id)?.state,
+                        bullets: subSelection?.get(sub.id)?.bullets ?? [],
+                        select: (rowKey, gesture) => onSelectRow(rowKey, index, gesture),
+                      }
+                    : undefined
+                }
                 onPatch={(patch) => onPatchSubRow(item.key, sub.id, patch)}
                 onRemove={() => onRemoveSubRow(item.key, sub.id)}
                 onMove={(direction) => onMoveSubRow(item.key, sub.id, direction)}
@@ -2420,6 +2651,7 @@ function PoSubRow({
   onFieldFocus,
   onFieldBlur,
   onSelectCommit,
+  selection,
   onPatch,
   onRemove,
   onMove,
@@ -2456,6 +2688,8 @@ function PoSubRow({
     value: string,
     subId?: number
   ) => void;
+  /** #747: present when sub-items are selectable. */
+  selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
   onMove: (direction: -1 | 1) => void;
@@ -2549,16 +2783,35 @@ function PoSubRow({
   // dashed rule above it and its N.M number do, and every column keeps the
   // line's edges, so the description is as wide as the quotation's.
 
+  const subKey = subRowKey(itemKey, sub.id);
+  const lead =
+    selection === undefined
+      ? undefined
+      : rowSelection(subKey, `Select ${label}`, selection.state, selection.select);
+  const selected = selection?.state === "checked";
   return (
     <div
-      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 @3xl:gap-y-2 @3xl:border-l-0 @3xl:py-2.5 @3xl:pl-0 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-0 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID}`}
+      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 transition-colors duration-150 @3xl:-mx-4 @3xl:gap-y-2 @3xl:border-l-0 @3xl:px-4 @3xl:py-2.5 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-4 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID}${
+        lead === undefined ? "" : " group/row"
+      }${selected ? " bg-accent-50" : ""}`}
       data-po-sub-row=""
+      data-row-select={lead === undefined ? undefined : ""}
+      data-selected={selected ? "true" : undefined}
+      onClick={lead?.onRowClick}
+      onMouseDown={lead?.onRowMouseDown}
     >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
       {/* #739: stacked, the number and ⋯ share the top line and the wrapping
           description takes the full card width under them (as the quotation
           rows do). Visual order only; DOM and Tab order are unchanged. */}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
-        <LeadCell number={`${index + 1}.${subIndex + 1}`} />
+        <LeadCell number={`${index + 1}.${subIndex + 1}`} selection={lead} />
         <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
@@ -2678,8 +2931,23 @@ function PoSubRow({
       ) : null}
 
       {hasDetails && detailsOpen ? (
-        <div className={`min-w-0 ${PO_LINE_WIDE_SPAN}`}>
-          <DetailLines
+        <DetailLines
+            layout={{
+              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-8",
+              grid: PO_LINE_GRID,
+              span: PO_LINE_WIDE_SPAN,
+            }}
+            selectLine={
+              selection === undefined
+                ? undefined
+                : (bulletIndex) =>
+                    rowSelection(
+                      subSubRowKey(itemKey, sub.id, bulletIndex),
+                      `Select sub-sub-item ${bulletIndex + 1} for ${label}`,
+                      selection.bullets[bulletIndex],
+                      selection.select
+                    )
+            }
             lines={sub.bullets}
             focusTick={focusTick}
             placeholder="Sub-sub-item: what this includes"
@@ -2687,7 +2955,6 @@ function PoSubRow({
             onRemove={onRemoveBullet}
             onChange={onBulletChange}
           />
-        </div>
       ) : null}
     </div>
   );
@@ -2876,8 +3143,10 @@ const ItemRow = memo(function ItemRow({
   allowMergeSubItems,
   tutorialAnchors = false,
   selectionEnabled = false,
-  selected = false,
-  onItemSelect,
+  selectionState,
+  subSelection,
+  subSelectionEnabled = false,
+  onSelectRow,
   onLineFieldFocus,
   onLineFieldBlur,
   onLineDiscountCommit,
@@ -2917,9 +3186,13 @@ const ItemRow = memo(function ItemRow({
   tutorialAnchors?: boolean;
   /** #740: the owner wired selection, so the row shows a checkbox and takes row clicks. */
   selectionEnabled?: boolean;
-  selected?: boolean;
-  onItemSelect?: (
-    itemKey: number,
+  /** #747: this line's own selection state. */
+  selectionState?: RowSelectionState;
+  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
+  subSelection?: SubSelectionView;
+  subSelectionEnabled?: boolean;
+  onSelectRow?: (
+    rowKey: string,
     index: number,
     gesture: { shift: boolean; toggle: boolean }
   ) => void;
@@ -3075,7 +3348,13 @@ const ItemRow = memo(function ItemRow({
     onMouseDown: handleRowMouseDown,
     onCheckboxClick: handleSelectGesture,
     onCheckboxKeyDown: handleSelectKeyDown,
-  } = rowSelectionHandlers(selectionEnabled, item.key, index, onItemSelect);
+  } = rowSelectionHandlers(
+    selectionEnabled,
+    onSelectRow === undefined
+      ? undefined
+      : (gesture) => onSelectRow(lineRowKey(item.key), index, gesture)
+  );
+  const selected = selectionState === "checked";
   const selectionBar = selected ? (
     <span
       aria-hidden="true"
@@ -3095,7 +3374,7 @@ const ItemRow = memo(function ItemRow({
           selectionEnabled
             ? {
                 label: `Select line ${number}`,
-                selected,
+                state: selectionState,
                 onClick: handleSelectGesture,
                 onKeyDown: handleSelectKeyDown,
               }
@@ -3260,6 +3539,15 @@ const ItemRow = memo(function ItemRow({
                 onFieldBlur={onLineFieldBlur}
                 onDiscountCommit={onLineDiscountCommit}
                 onSelectCommit={onLineSelectCommit}
+                selection={
+                  subSelectionEnabled && onSelectRow !== undefined
+                    ? {
+                        state: subSelection?.get(sub.id)?.state,
+                        bullets: subSelection?.get(sub.id)?.bullets ?? [],
+                        select: (rowKey, gesture) => onSelectRow(rowKey, index, gesture),
+                      }
+                    : undefined
+                }
                 onPatch={(patch) => onPatchSubRow(item.key, sub.id, patch)}
                 onRemove={() => onRemoveSubRow(item.key, sub.id)}
                 onMove={(direction) => onMoveSubRow(item.key, sub.id, direction)}
@@ -3487,6 +3775,7 @@ function SubRow({
   onFieldBlur,
   onDiscountCommit,
   onSelectCommit,
+  selection,
   onPatch,
   onRemove,
   onMove,
@@ -3529,6 +3818,8 @@ function SubRow({
     value: string,
     subId?: number
   ) => void;
+  /** #747: present when sub-items are selectable. */
+  selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
   onMove: (direction: -1 | 1) => void;
@@ -3610,16 +3901,33 @@ function SubRow({
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
 
+  const subKey = subRowKey(itemKey, sub.id);
+  const lead =
+    selection === undefined
+      ? undefined
+      : rowSelection(subKey, `Select ${label}`, selection.state, selection.select);
+  const selected = selection?.state === "checked";
   return (
     <div
       data-quote-sub-row=""
       data-below-cost={loss ? "" : undefined}
+      data-row-select={lead === undefined ? undefined : ""}
+      data-selected={selected ? "true" : undefined}
+      onClick={lead?.onRowClick}
+      onMouseDown={lead?.onRowMouseDown}
       className={`${quoteRowGrid} before:pointer-events-none before:absolute before:inset-x-4 before:top-0 before:border-t before:border-dashed before:border-rule ${
-        loss ? "bg-danger-50/50" : ""
-      }`}
+        selected ? "bg-accent-50" : loss ? "bg-danger-50/50" : ""
+      }${lead === undefined ? "" : " group/row transition-colors duration-150"}`}
     >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
-        <LeadCell number={`${index + 1}.${subIndex + 1}`} />
+        <LeadCell number={`${index + 1}.${subIndex + 1}`} selection={lead} />
         <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
@@ -3760,8 +4068,23 @@ function SubRow({
         </div>
       ) : null}
       {sub.bullets.length > 0 ? (
-        <div className={`min-w-0 ${QUOTE_LINE_WIDE_SPAN}`}>
-          <DetailLines
+        <DetailLines
+            layout={{
+              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-10",
+              grid: QUOTE_LINE_GRID,
+              span: QUOTE_LINE_WIDE_SPAN,
+            }}
+            selectLine={
+              selection === undefined
+                ? undefined
+                : (bulletIndex) =>
+                    rowSelection(
+                      subSubRowKey(itemKey, sub.id, bulletIndex),
+                      `Select sub-sub-item ${bulletIndex + 1} for ${label}`,
+                      selection.bullets[bulletIndex],
+                      selection.select
+                    )
+            }
             lines={sub.bullets}
             focusTick={focusTick}
             placeholder="Sub-sub-item: what this includes"
@@ -3769,7 +4092,6 @@ function SubRow({
             onRemove={onRemoveBullet}
             onChange={onBulletChange}
           />
-        </div>
       ) : null}
     </div>
   );

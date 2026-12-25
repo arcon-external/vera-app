@@ -3694,6 +3694,7 @@ function App() {
                   </div>
                   <LineSelectionBar
                     count={lineSelection.count}
+                    summary={lineSelection.summary}
                     onDelete={lineSelection.deleteSelected}
                     onClear={lineSelection.clear}
                   />
@@ -3705,8 +3706,8 @@ function App() {
                   <ItemEditor
                     items={items}
                     currency={liveEntry}
-                    selectedItemKeys={lineSelection.selectedKeys}
-                    onItemSelect={lineSelection.onItemSelect}
+                    rowSelection={lineSelection.rowSelection}
+                    onRowSelect={lineSelection.onRowSelect}
                     boughtQuantities={boughtQuantities}
                     uomOptions={storedUoMs ?? []}
                     uomPendingLabel={
