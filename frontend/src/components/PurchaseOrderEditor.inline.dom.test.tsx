@@ -373,6 +373,26 @@ async function renderEditor(
   await flush();
 }
 
+describe("one Final Save per layout (#746)", () => {
+  const finalSaves = () =>
+    Array.from(document.querySelectorAll("button")).filter((b) =>
+      /Final Save/.test(b.getAttribute("aria-label") ?? b.textContent ?? "")
+    );
+
+  it("renders none of its own when the shell bar carries the actions", async () => {
+    reviewMock.mockResolvedValue(review({ Source: reviewSource([sourceLine()]) }));
+    await renderEditor(fakeTransport(null));
+    expect(shellActions).not.toBeNull();
+    expect(finalSaves()).toHaveLength(0);
+  });
+
+  it("renders exactly one in the standalone footer", async () => {
+    reviewMock.mockResolvedValue(review({ Source: reviewSource([sourceLine()]) }));
+    await renderEditor(fakeTransport(null), linkedOrder(), { actionsInShell: false, onShellActions: undefined });
+    expect(finalSaves()).toHaveLength(1);
+  });
+});
+
 describe("inline quotation values", () => {
   it("shows a blue field, then turns green when the quotation value is used", async () => {
     reviewMock.mockResolvedValue(
