@@ -283,8 +283,8 @@ function poItem(po: HomePODraft): NextUpItem {
   const blocked = blockers.length > 0;
   const verb = blocked ? "Fix" : "Final Save";
   // The quote number leads the customer so truncation eats a name, not the number.
-  const received = po.receivedDate.trim() === "" ? "" : `received ${shortDate(po.receivedDate)}`;
-  const meta = ["PO draft", po.quoteNumber, po.customerName, received].filter((part) => part.trim() !== "").join(" · ");
+  const received = po.receivedDate.trim() === "" ? "" : `Received ${shortDate(po.receivedDate)}`;
+  const meta = [received, po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · ");
   const rank = blocked ? 0 : 2;
   return {
     key: `po-${po.id}`,
@@ -292,7 +292,7 @@ function poItem(po: HomePODraft): NextUpItem {
     tier: TIERS[rank],
     workspace: "po",
     reason: blocked ? (po.sourceState !== "live" ? "po-no-quotation" : "po-no-category") : "po-ready",
-    detail: [po.quoteNumber, po.customerName, received].filter((part) => part.trim() !== "").join(" · "),
+    detail: [received, po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · "),
     kind: "po",
     title,
     meta,

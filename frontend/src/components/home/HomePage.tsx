@@ -70,6 +70,8 @@ export interface HomePageProps extends HomeNavigation {
   /** The report currency for the admin month card; null when unknown. */
   currency: CurrencyInfo | null;
   onRetry: (key: HomeSectionKey) => void;
+  /** Start with View all open (the snapshot harness; the page itself starts collapsed). */
+  startExpanded?: boolean;
 }
 
 // ── Small pieces ────────────────────────────────────────────────────────────
@@ -392,14 +394,16 @@ function NextUp({
   onAction,
   onRetry,
   onViewList,
+  startExpanded = false,
 }: {
   data: HomeData;
   asOf: string;
   onAction: (action: NextUpAction) => void;
   onRetry: (key: HomeSectionKey) => void;
   onViewList: (list: NextUpListId) => void;
+  startExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(startExpanded);
   const [filter, setFilter] = useState<WorkspaceId | "all">("all");
   const sectionKeys = [...new Set(NEXT_UP_SOURCES.flatMap((source) => source.sections))];
   const sources: { key: HomeSectionKey; section: Section<unknown> }[] = sectionKeys.map((key) => ({ key, section: data[key] as Section<unknown> }));
@@ -508,7 +512,7 @@ function NextUp({
                   setExpanded(false);
                   setFilter("all");
                 }}
-                className="min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                className="-ml-2 min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 @sm:ml-0 @sm:-mr-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
                 Show fewer
               </button>
@@ -516,7 +520,7 @@ function NextUp({
               <button
                 type="button"
                 onClick={() => setExpanded(true)}
-                className="tnum min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                className="tnum -ml-2 min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 @sm:ml-0 @sm:-mr-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
                 View all {total}
               </button>
@@ -895,6 +899,7 @@ export function HomePage(props: HomePageProps) {
           asOf={asOf}
           onAction={props.onAction}
           onRetry={onRetry}
+          startExpanded={props.startExpanded}
           onViewList={(list) => (list === "po-drafts" ? props.onViewPODrafts() : props.onViewDrafts())}
         />
         <div className="flex min-w-0 flex-col gap-6">

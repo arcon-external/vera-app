@@ -246,3 +246,34 @@ export function quietHomeSource(): import("../../homeSource").HomeSource {
     monthReport: async (range) => ({ ...HOME_FIXTURE_MONTH, amount: 0, poCount: 0, marginBps: null, daily: [], daysInMonth: range.daysInMonth, remainder: null, unsold: 0 }),
   };
 }
+
+/**
+ * Issue #748: the reviewer's morning -- seven PO drafts with no business
+ * category crowding out the quotation work. Rows differ by customer, quote
+ * number and received date.
+ */
+const MANY_CUSTOMERS = [
+  "PT Contoh Satu Batam",
+  "PT Panasonic Industrial Devices Batam",
+  "PT Schneider Electric Manufacturing Batam",
+  "PT Infineon Technologies Batam",
+  "PT Epson Batam",
+  "PT McDermott Indonesia",
+  "PT Sinar Mas Persada",
+];
+export const HOME_FIXTURE_PO_FIXES: HomePODraft[] = MANY_CUSTOMERS.map((customerName, index) => ({
+  id: 200 + index,
+  poNumber: "",
+  quoteNumber: `15042600${50 + index}`,
+  customerName,
+  receivedDate: `2026-12-${String(24 - index).padStart(2, "0")}`,
+  businessCategory: "",
+  sourceState: "live",
+}));
+
+export const HOME_DATA_MANY_FIXES: HomeData = {
+  ...HOME_DATA_ADMIN,
+  poDrafts: ready({ rows: HOME_FIXTURE_PO_FIXES, total: 7 }),
+  drafts: ready({ rows: HOME_FIXTURE_DRAFTS.slice(0, 2), total: 2 }),
+};
+export const HOME_DATA_MANY_FIXES_STAFF: HomeData = { ...HOME_DATA_MANY_FIXES, month: null, summary: HOME_DATA_STAFF.summary };
