@@ -440,8 +440,12 @@ export function PurchaseOrderGhostPanel(props: PurchaseOrderGhostPanelProps) {
 export interface PurchaseOrderSelectionBarProps {
   /** Selected display lines plus selected ghosts. */
   count: number;
+  /** #747: what is selected, e.g. "1 line · 2 sub-items"; the count otherwise. */
+  summary?: string;
   /** Aggregate needs two or more selected items. */
   canAggregate: boolean;
+  /** #747: why Aggregate is disabled when it is not the item count. */
+  aggregateDisabledReason?: string;
   /** How many selected lines are matched to quotation items (Delete confirms then). */
   matchedCount: number;
   /** Selected ghosts among `count` (Delete hides them). */
@@ -523,9 +527,14 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
     props.deleteRequestRef.current = props.count === 0 ? null : requestDelete;
   }
   if (props.count === 0) return null;
-  const confirmMessage = `Delete ${props.count} ${
-    props.count === 1 ? "line" : "lines"
-  }? ${props.matchedCount} ${
+  const what =
+    props.summary === undefined || props.summary === ""
+      ? `${props.count} ${props.count === 1 ? "line" : "lines"}`
+      : props.summary;
+  const aggregateReason = props.canAggregate
+    ? undefined
+    : props.aggregateDisabledReason ?? "Select two or more items";
+  const confirmMessage = `Delete ${what}? ${props.matchedCount} ${
     props.matchedCount === 1 ? "is" : "are"
   } matched to quotation items — they return to the pipeline.`;
 
@@ -542,18 +551,15 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
       }}
       className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
-      <span className="text-small font-semibold">{`${props.count} selected`}</span>
+      <span className="tnum text-small font-semibold tabular-nums">{`${
+        props.summary === undefined || props.summary === "" ? props.count : props.summary
+      } selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
-      <span
-        className="inline-flex"
-        title={
-          props.canAggregate ? undefined : "Select two or more items"
-        }
-      >
+      <span className="inline-flex" title={aggregateReason}>
         <button
           type="button"
           disabled={!props.canAggregate}
-          title={props.canAggregate ? undefined : "Select two or more items"}
+          title={aggregateReason}
           onClick={props.onAggregate}
           className={`${barControlClass} bg-white text-accent-800 hover:bg-accent-50 disabled:bg-white/15 disabled:text-white/80`}
         >

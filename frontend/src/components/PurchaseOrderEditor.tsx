@@ -89,12 +89,21 @@ import {
   type SourceLeaf,
 } from "../poSourceMatch";
 import {
-  applySelection,
   clearSelection,
-  pruneSelection,
   type SelectionGesture,
   type SelectionState,
 } from "../lineSelection";
+import {
+  applyTreeSelection,
+  buildSelectionTree,
+  countRoots,
+  describeSelection,
+  lineRowKey,
+  parseRowKey,
+  pruneTreeSelection,
+  rowSelectionStates,
+  selectionRoots,
+} from "../selectionTree";
 import {
   InlineQuoteField,
   InlineQuoteSelect,
@@ -205,11 +214,7 @@ interface EditorStableActions {
     index: number,
     subIndex: number
   ) => React.ReactNode;
-  onItemSelect: (
-    itemKey: number,
-    index: number,
-    gesture: SelectionGesture
-  ) => void;
+  onRowSelect: (rowKey: string, gesture: SelectionGesture) => void;
   itemTone: (item: EditorItem) => "error" | "warning" | "matched" | undefined;
   fieldError: (
     item: EditorItem,
@@ -1067,18 +1072,20 @@ export function PurchaseOrderEditorView({
     ]
   );
 
-  // rc3 C7: one selection state for display groups and ghost leaves. The
-  // order is display items first, then ghost refs in panel order.
+  // rc3 C7 / #747: one selection over the line tree (lines, their sub-items
+  // and each sub-item's sub-sub-items) and the ghost leaves, which sit beside
+  // the lines at the top level in panel order.
   const [selection, setSelection] = useState<SelectionState>(() =>
     clearSelection()
   );
   const [focusAggregateKey, setFocusAggregateKey] = useState<number | null>(null);
 
-  const selectionOrder = useMemo(
-    () => [
-      ...editorItems.map((item) => `item:${item.key}`),
-      ...ghostLeafRefs.map((ref) => `ghost:${ref}`),
-    ],
+  const selectionTree = useMemo(
+    () =>
+      buildSelectionTree(
+        editorItems,
+        ghostLeafRefs.map((ref) => `ghost:${ref}`)
+      ),
     [editorItems, ghostLeafRefs]
   );
   const ghostSelectionSignature = ghostLeafRefs
@@ -1092,11 +1099,19 @@ export function PurchaseOrderEditorView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ghostLeafRefs, ghostSelectionSignature]
   );
+  const rowSelection = useMemo(
+    () => rowSelectionStates(selection.selected, selectionTree),
+    [selection.selected, selectionTree]
+  );
+  const selectionRootKeys = useMemo(
+    () => selectionRoots(selection.selected, selectionTree),
+    [selection.selected, selectionTree]
+  );
   const selectedItemKeySet = useMemo(
     () =>
       new Set(
         editorItems
-          .filter((item) => selection.selected.has(`item:${item.key}`))
+          .filter((item) => selection.selected.has(lineRowKey(item.key)))
           .map((item) => item.key)
       ),
     [editorItems, selection.selected]
@@ -1105,21 +1120,31 @@ export function PurchaseOrderEditorView({
     () => new Set(selectedGhostRefsOrdered),
     [selectedGhostRefsOrdered]
   );
-  const selectedCount = selectedItemKeySet.size + selectedGhostRefSet.size;
+  const selectionCounts = countRoots(selectionRootKeys);
+  const selectedCount = selectionRootKeys.length;
+  const selectedSubRowCount =
+    selectionCounts.subItems + selectionCounts.subSubItems;
   const selectedMatchedCount = useMemo(() => {
     let matched = 0;
-    for (const key of selectedItemKeySet) {
-      const group = groupByKey.get(key);
-      if (group !== undefined && group.lines.some((line) => lineRef(line) !== null)) {
-        matched += 1;
+    for (const key of selectionRootKeys) {
+      const parsed = parseRowKey(key);
+      if (parsed === null) continue;
+      if (parsed.kind === "line") {
+        const group = groupByKey.get(parsed.itemKey);
+        if (group !== undefined && group.lines.some((line) => lineRef(line) !== null)) {
+          matched += 1;
+        }
+      } else if (parsed.kind === "subItem") {
+        const line = state.lines.find((entry) => entry.key === parsed.subId);
+        if (line !== undefined && lineRef(line) !== null) matched += 1;
       }
     }
     return matched;
-  }, [selectedItemKeySet, groupByKey]);
+  }, [selectionRootKeys, groupByKey, state.lines]);
 
   useEffect(() => {
-    setSelection((current) => pruneSelection(current, selectionOrder));
-  }, [selectionOrder]);
+    setSelection((current) => pruneTreeSelection(current, selectionTree));
+  }, [selectionTree]);
 
   const aggregateGroupByKey = useMemo(
     () => new Map(state.aggregateGroups.map((group) => [group.key, group] as const)),
@@ -1157,19 +1182,15 @@ export function PurchaseOrderEditorView({
       ? "Lot"
       : uomOptions[0]?.value ?? "";
 
-  const handleItemSelect = (
-    itemKey: number,
-    _index: number,
-    gesture: SelectionGesture
-  ) => {
+  const handleRowSelect = (rowKey: string, gesture: SelectionGesture) => {
     setSelection((current) =>
-      applySelection(current, `item:${itemKey}`, selectionOrder, gesture)
+      applyTreeSelection(current, rowKey, selectionTree, gesture)
     );
   };
 
   const handleGhostSelect = (ref: string, gesture: SelectionGesture) => {
     setSelection((current) =>
-      applySelection(current, `ghost:${ref}`, selectionOrder, gesture)
+      applyTreeSelection(current, `ghost:${ref}`, selectionTree, gesture)
     );
   };
 
@@ -1237,18 +1258,54 @@ export function PurchaseOrderEditorView({
       groups: state.aggregateGroups,
       hidden: hiddenRefs,
     };
+    // #747: the selection roots, by kind. A selected line takes its
+    // sub-items; a sub-item its sub-sub-items. Removing every sub-item of a
+    // split line removes the line, exactly as removing each one in turn does
+    // (a split line is only the presentation of its sub-item rows).
     let lines = [...state.lines];
     const removedKeys = new Set<number>();
-    for (const itemKey of selectedItemKeySet) {
-      const group = groupByKey.get(itemKey);
-      if (group === undefined) continue;
-      if (group.groupKey === "") {
-        removedKeys.add(group.lines[0].key);
-      } else {
-        for (const line of group.lines) removedKeys.add(line.key);
+    const removedBullets = new Map<number, Set<number>>();
+    const removed = { lines: 0, subItems: 0, subSubItems: 0 };
+    for (const key of selectionRootKeys) {
+      const parsed = parseRowKey(key);
+      if (parsed === null) continue;
+      if (parsed.kind === "line") {
+        const group = groupByKey.get(parsed.itemKey);
+        if (group === undefined) continue;
+        removed.lines += 1;
+        if (group.groupKey === "") {
+          removedKeys.add(group.lines[0].key);
+        } else {
+          for (const line of group.lines) removedKeys.add(line.key);
+        }
+      } else if (parsed.kind === "subItem" && parsed.subId !== undefined) {
+        removed.subItems += 1;
+        removedKeys.add(parsed.subId);
+      } else if (
+        parsed.kind === "subSubItem" &&
+        parsed.subId !== undefined &&
+        parsed.index !== undefined
+      ) {
+        removed.subSubItems += 1;
+        const set = removedBullets.get(parsed.subId) ?? new Set<number>();
+        set.add(parsed.index);
+        removedBullets.set(parsed.subId, set);
       }
     }
-    if (removedKeys.size > 0) {
+    for (const [subId, indexes] of removedBullets) {
+      if (removedKeys.has(subId)) continue;
+      const line = lines.find((entry) => entry.key === subId);
+      if (line === undefined) continue;
+      lines = patchSubLine(
+        lines,
+        subId,
+        {
+          bullets: line.descriptionLines.filter((_, index) => !indexes.has(index)),
+        },
+        activeCurrency
+      );
+    }
+    if (removedKeys.size > 0 || removedBullets.size > 0) {
       lines = lines.filter((line) => !removedKeys.has(line.key));
       dispatch({ type: "linesReplaced", lines });
       dispatch({ type: "aggregatePruned" });
@@ -1261,11 +1318,11 @@ export function PurchaseOrderEditorView({
       });
     }
     setSelection(clearSelection());
-    const removedCount = removedKeys.size;
     const hiddenCount = selectedGhostRefSet.size;
     const parts: string[] = [];
-    if (removedCount > 0) {
-      parts.push(`${removedCount} ${removedCount === 1 ? "line" : "lines"} deleted`);
+    const removedSummary = describeSelection(removed);
+    if (removedSummary !== "") {
+      parts.push(`${removedSummary} deleted`);
     }
     if (hiddenCount > 0) {
       parts.push(
@@ -2199,7 +2256,7 @@ export function PurchaseOrderEditorView({
     renderItemMeta: (item, index) => renderItemMeta(item, index),
     renderSubItemMeta: (item, sub, index, subIndex) =>
       renderSubItemMeta(item, sub, index, subIndex),
-    onItemSelect: handleItemSelect,
+    onRowSelect: handleRowSelect,
     itemTone: itemToneFor,
     fieldError: fieldErrorFor,
     onToggleAggregate: toggleCollapsedAggregate,
@@ -2229,8 +2286,7 @@ export function PurchaseOrderEditorView({
       renderItemMeta: (item, index) => current().renderItemMeta(item, index),
       renderSubItemMeta: (item, sub, index, subIndex) =>
         current().renderSubItemMeta(item, sub, index, subIndex),
-      onItemSelect: (itemKey, index, gesture) =>
-        current().onItemSelect(itemKey, index, gesture),
+      onRowSelect: (rowKey, gesture) => current().onRowSelect(rowKey, gesture),
       itemTone: (item) => current().itemTone(item),
       fieldError: (item, sub, field) => current().fieldError(item, sub, field),
       onToggleAggregate: (key) => current().onToggleAggregate(key),
@@ -3021,7 +3077,13 @@ export function PurchaseOrderEditorView({
         />
         <PurchaseOrderSelectionBar
           count={selectedCount}
-          canAggregate={selectedCount >= 2}
+          summary={describeSelection(selectionCounts)}
+          canAggregate={selectedCount >= 2 && selectedSubRowCount === 0}
+          aggregateDisabledReason={
+            selectedSubRowCount > 0
+              ? "Aggregate combines whole lines; clear the sub-item selection"
+              : undefined
+          }
           matchedCount={selectedMatchedCount}
           ghostCount={selectedGhostRefSet.size}
           onAggregate={groupSelection}
@@ -3045,8 +3107,8 @@ export function PurchaseOrderEditorView({
             renderAggregateHeader={stableEditorActions.renderAggregateHeader}
             renderItemMeta={stableEditorActions.renderItemMeta}
             renderSubItemMeta={stableEditorActions.renderSubItemMeta}
-            selectedItemKeys={selectedItemKeySet}
-            onItemSelect={stableEditorActions.onItemSelect}
+            rowSelection={rowSelection}
+            onRowSelect={stableEditorActions.onRowSelect}
             itemTone={stableEditorActions.itemTone}
             fieldError={stableEditorActions.fieldError}
             collapsedAggregateKeys={collapsedAggregateKeys}
