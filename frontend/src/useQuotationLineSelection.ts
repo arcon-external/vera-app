@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorItem } from "./components/ItemEditor";
 import { useDeleteNotice } from "./components/LineSelectionBar";
+import type { SelectionRowActions } from "./components/RowActions";
 import {
   clearSelection,
   type SelectionGesture,
@@ -12,6 +13,7 @@ import {
   countRoots,
   describeSelection,
   lineRowKey,
+  planBlockMove,
   planTreeDelete,
   pruneTreeSelection,
   rowSelectionStates,
@@ -100,6 +102,41 @@ export function useQuotationLineSelection(
     onClear: clear,
   });
 
+  // #746: a contiguous same-parent block moves one place; the selection
+  // follows the moved rows (sub-sub-item keys carry their position).
+  const canMoveUp = roots.length > 0 && planBlockMove(items, roots, -1) !== null;
+  const canMoveDown = roots.length > 0 && planBlockMove(items, roots, 1) !== null;
+  const moveSelected = (direction: -1 | 1) => {
+    const plan = planBlockMove(items, roots, direction);
+    if (plan === null) return;
+    setItems(plan.items);
+    if (plan.roots.some((key, index) => key !== roots[index])) {
+      const tree = buildSelectionTree(plan.items);
+      setSelection((current) => {
+        const selected = new Set<string>();
+        for (const key of plan.roots) {
+          selected.add(key);
+          const stack = [...(tree.children.get(key) ?? [])];
+          while (stack.length > 0) {
+            const next = stack.pop() as string;
+            selected.add(next);
+            stack.push(...(tree.children.get(next) ?? []));
+          }
+        }
+        return { selected, anchor: current.anchor === null ? null : plan.roots[0] };
+      });
+    }
+  };
+  const selectionActions: SelectionRowActions = {
+    count: roots.length,
+    summary,
+    canMoveUp,
+    canMoveDown,
+    moveUp: () => moveSelected(-1),
+    moveDown: () => moveSelected(1),
+    remove: deleteSelected,
+  };
+
   return {
     selectedKeys,
     rowSelection,
@@ -110,6 +147,8 @@ export function useQuotationLineSelection(
     onItemSelect,
     clear,
     deleteSelected,
+    /** #746: the bar's and the ring's batch actions. */
+    selectionActions,
     notice,
     undo,
     dismissNotice: dismiss,

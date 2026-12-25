@@ -582,7 +582,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
   function openRowMenu(label: string): HTMLElement {
     const trigger = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="More actions for ${label}"]`
+      `button[aria-label="Actions for ${label}"]`
     );
     if (trigger === null) throw new Error(`no row menu for ${label}`);
     act(() => trigger.click());
@@ -929,7 +929,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
   it("ungroups back to normal lines without deleting anything", () => {
     render(MIXED_DEPTH_ORDER);
-    act(() => button("More actions for Combined items").click());
+    act(() => button("Actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
 
     expect(document.querySelector("[data-aggregate-key]")).toBeNull();
@@ -1063,7 +1063,7 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(document.body.textContent).toContain(
       "This saved aggregate has no lines left. Ungroup it to clear it."
     );
-    act(() => button("More actions for Combined items").click());
+    act(() => button("Actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
     expect(document.querySelector("[data-aggregate-header-card]")).toBeNull();
     expect(document.body.textContent).not.toContain("This saved aggregate");
@@ -1075,5 +1075,176 @@ describe("PO editor aggregate mode (#654)", () => {
     if (header === null) throw new Error("no aggregate header");
     expect(header.textContent ?? "").not.toMatch(/cost|margin|variance|supplier/i);
     expect(header.querySelector("[data-variance-badge]")).toBeNull();
+  });
+});
+
+// #746: the PO editor's row actions. Lines move among their siblings (a
+// whole aggregate counts as one at the top level), the aggregate header
+// takes the grip and moves its block, the selection bar moves a contiguous
+// block, and the ring opens on PO rows.
+describe("PO editor row actions (#746)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const ORDER = aggregateOrder({
+    Items: [
+      aggregateDtoItem({ ID: 1, LineNumber: 1, Description: "Alpha", QuotationItemNo: null }),
+      aggregateDtoItem({ ID: 2, LineNumber: 2, Description: "Bravo", QuotationItemNo: null, AggregateGroupID: 1 }),
+      aggregateDtoItem({ ID: 3, LineNumber: 3, Description: "Charlie", QuotationItemNo: null, AggregateGroupID: 1 }),
+      aggregateDtoItem({ ID: 4, LineNumber: 4, Description: "Delta", QuotationItemNo: null }),
+    ],
+    AggregateGroups: [
+      {
+        ID: 1,
+        DisplayOrder: 1,
+        Title: "Combined items",
+        OrderedQuantityScaled: 10000,
+        OrderedUoM: "Lot",
+        ShowChildrenToCustomer: false,
+        TotalMinor: 40000,
+        DisplayUnitPriceMinor: 40000,
+      },
+    ],
+  });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    window.localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root.render(<ViewHarness order={ORDER} />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    document.body.innerHTML = "";
+  });
+
+  const order = () =>
+    Array.from(
+      container.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Description for line"]')
+    ).map((field) => field.value);
+  const button = (label: string) => {
+    const found = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (found === null) throw new Error(`no button labelled ${label}`);
+    return found;
+  };
+  const check = (label: string) => {
+    const box = document.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
+    if (box === null) throw new Error(`no checkbox ${label}`);
+    act(() => {
+      box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it("a top-level line moves past a whole aggregate", () => {
+    expect(order()).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+    act(() => button("Actions for line 1").click());
+    expect(button("Move line 1 up").disabled).toBe(true);
+    act(() => button("Move line 1 down").click());
+    expect(order()).toEqual(["Bravo", "Charlie", "Alpha", "Delta"]);
+  });
+
+  it("a line inside an aggregate moves only among its lines", () => {
+    act(() => button("Actions for line 2").click());
+    expect(button("Move line 2 up").disabled).toBe(true);
+    act(() => button("Move line 2 down").click());
+    expect(order()).toEqual(["Alpha", "Charlie", "Bravo", "Delta"]);
+    act(() => button("Actions for line 3").click());
+    expect(button("Move line 3 down").disabled).toBe(true);
+  });
+
+  it("the aggregate header takes the grip, keeps its actions, and moves its block", () => {
+    expect(document.querySelector('[aria-label="More actions for Combined items"]')).toBeNull();
+    act(() => button("Actions for Combined items").click());
+    const items = Array.from(document.querySelectorAll("[data-row-menu] [role='menuitem']")).map(
+      (node) => node.textContent?.trim()
+    );
+    expect(items).toEqual(["Move up", "Move down", "Customer display…", "Ungroup"]);
+    act(() => button("Move Combined items up").click());
+    expect(order()).toEqual(["Bravo", "Charlie", "Alpha", "Delta"]);
+  });
+
+  it("the selection bar moves a contiguous block and refuses a broken one", () => {
+    check("Select line 1");
+    check("Select line 4");
+    expect(button("Move selection up").disabled).toBe(true);
+    check("Select line 1");
+    expect(button("Move selection up").disabled).toBe(false);
+    act(() => button("Move selection up").click());
+    expect(order()).toEqual(["Alpha", "Delta", "Bravo", "Charlie"]);
+    // The selection follows the moved line.
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select line 2"]')?.checked
+    ).toBe(true);
+  });
+
+  it("Ctrl+. opens the ring on a PO row, outside the editor", () => {
+    const field = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label^="Description for line 4"]'
+    );
+    act(() => {
+      field?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: ".", ctrlKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    const ring = document.querySelector("[data-row-ring] [role='menu']");
+    expect(ring?.getAttribute("aria-label")).toBe("Actions for Line 4");
+    expect(container.contains(ring)).toBe(false);
+  });
+});
+
+describe("PO editor drag (#746)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root.render(
+        <ViewHarness
+          order={aggregateOrder({
+            Items: [1, 2, 3].map((id) =>
+              aggregateDtoItem({ ID: id, LineNumber: id, Description: `Row ${id}`, QuotationItemNo: null })
+            ),
+          })}
+        />
+      )
+    );
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    document.body.innerHTML = "";
+  });
+
+  it("a drop two rows down applies both steps", () => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
+    expect(rows).toHaveLength(3);
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () =>
+        ({ top: index * 40, bottom: index * 40 + 40, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    });
+    const grip = container.querySelector<HTMLButtonElement>('button[aria-label="Actions for line 1"]');
+    const fire = (type: string, target: EventTarget, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1 });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      Object.defineProperty(event, "isPrimary", { value: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+    };
+    fire("pointerdown", grip as HTMLElement, 20);
+    fire("pointermove", window, 110);
+    fire("pointerup", window, 110);
+    const order = Array.from(
+      container.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Description for line"]')
+    ).map((field) => field.value);
+    expect(order).toEqual(["Row 2", "Row 3", "Row 1"]);
   });
 });

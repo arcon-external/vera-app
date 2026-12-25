@@ -6,6 +6,7 @@
 // 718-editor-integration. Do not change the props without the lead.
 
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { BarMoveButtons } from "./LineSelectionBar";
 import { formatMoney, type CurrencyInfo } from "../format";
 import type { SelectionGesture } from "../lineSelection";
 import { lineGrossMinor } from "../poAggregate";
@@ -458,6 +459,11 @@ export interface PurchaseOrderSelectionBarProps {
    * confirm (or deletes) exactly as the Delete button does.
    */
   deleteRequestRef?: MutableRefObject<(() => void) | null>;
+  /** #746: move a contiguous same-parent block one place. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }
 
 const FOCUSABLE_SELECTOR =
@@ -549,12 +555,20 @@ export function PurchaseOrderSelectionBar(props: PurchaseOrderSelectionBarProps)
         event.stopPropagation();
         props.onClear();
       }}
-      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-[calc(var(--shell-header-h,64px)+0.5rem)] z-20 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="tnum text-small font-semibold tabular-nums">{`${
         props.summary === undefined || props.summary === "" ? props.count : props.summary
       } selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
+      {props.onMoveUp === undefined || props.onMoveDown === undefined ? null : (
+        <BarMoveButtons
+          onMoveUp={props.onMoveUp}
+          onMoveDown={props.onMoveDown}
+          canMoveUp={props.canMoveUp ?? false}
+          canMoveDown={props.canMoveDown ?? false}
+        />
+      )}
       <span className="inline-flex" title={aggregateReason}>
         <button
           type="button"

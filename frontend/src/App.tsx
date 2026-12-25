@@ -164,6 +164,7 @@ import { ClearRecovery, LoadRecovery, SaveRecovery } from "@backend/backend/Reco
 import { GetCompanyUnits, GetCurrencyCatalogue } from "@backend/backend/AdminAPI";
 import { loadBindings, matchShortcut } from "./shortcuts";
 import { useQuotationLineSelection } from "./useQuotationLineSelection";
+import { lineRowKey, planBlockMove } from "./selectionTree";
 import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { WhatsNewModal, useWhatsNew } from "./components/WhatsNew";
@@ -2274,6 +2275,12 @@ function App() {
     []
   );
 
+  // #746: a top-level line moves one place (Move up / Move down, Alt+↑/↓,
+  // the ring). Its number follows its position; its identity (`no`) stays.
+  const handleMoveItem = useCallback((key: number, direction: -1 | 1) => {
+    setItems((prev) => planBlockMove(prev, [lineRowKey(key)], direction)?.items ?? prev);
+  }, []);
+
   const handleAddSubBullet = useCallback((key: number, subId: number) => {
     setItems((prev) =>
       prev.map((item) =>
@@ -3652,6 +3659,10 @@ function App() {
                     summary={lineSelection.summary}
                     onDelete={lineSelection.deleteSelected}
                     onClear={lineSelection.clear}
+                    canMoveUp={lineSelection.selectionActions.canMoveUp}
+                    canMoveDown={lineSelection.selectionActions.canMoveDown}
+                    onMoveUp={lineSelection.selectionActions.moveUp}
+                    onMoveDown={lineSelection.selectionActions.moveDown}
                   />
                   <LineDeleteNotice
                     notice={lineSelection.notice}
@@ -3663,6 +3674,8 @@ function App() {
                     currency={liveEntry}
                     rowSelection={lineSelection.rowSelection}
                     onRowSelect={lineSelection.onRowSelect}
+                    selectionActions={lineSelection.selectionActions}
+                    onMoveItem={handleMoveItem}
                     boughtQuantities={boughtQuantities}
                     uomOptions={storedUoMs ?? []}
                     uomPendingLabel={

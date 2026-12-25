@@ -15,11 +15,20 @@ export function LineSelectionBar({
   summary,
   onDelete,
   onClear,
+  onMoveUp,
+  onMoveDown,
+  canMoveUp = false,
+  canMoveDown = false,
 }: {
   count: number;
   summary?: string;
   onDelete: () => void;
   onClear: () => void;
+  /** #746: move a contiguous same-parent block one place. */
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }) {
   if (count === 0) return null;
   return (
@@ -33,12 +42,20 @@ export function LineSelectionBar({
         event.stopPropagation();
         onClear();
       }}
-      className="sticky top-2 z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
+      className="sticky top-[calc(var(--shell-header-h,64px)+0.5rem)] z-20 mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-accent-700 px-3 py-2 text-white shadow-pop motion-safe:animate-status-in"
     >
       <span className="tnum text-small font-semibold tabular-nums">{`${
         summary === undefined || summary === "" ? count : summary
       } selected`}</span>
       <span aria-hidden="true" className="h-4 w-px bg-white/15" />
+      {onMoveUp === undefined || onMoveDown === undefined ? null : (
+        <BarMoveButtons
+          onMoveUp={onMoveUp}
+          onMoveDown={onMoveDown}
+          canMoveUp={canMoveUp}
+          canMoveDown={canMoveDown}
+        />
+      )}
       <button
         type="button"
         onClick={onDelete}
@@ -67,6 +84,55 @@ export function LineSelectionBar({
         </kbd>
       </button>
     </div>
+  );
+}
+
+const NOT_CONTIGUOUS =
+  "Select rows next to each other, at one level, to move them together";
+
+/**
+ * #746: Move up / Move down for the selection, shared by the quotation bar
+ * and the purchase order's. Icon buttons with names; a disabled one says why.
+ */
+export function BarMoveButtons({
+  onMoveUp,
+  onMoveDown,
+  canMoveUp,
+  canMoveDown,
+}: {
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+}) {
+  const arrow = (d: string) => (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+  return (
+    <span role="group" aria-label="Move" className="inline-flex items-center">
+      <button
+        type="button"
+        aria-label="Move selection up"
+        title={canMoveUp ? "Move up" : NOT_CONTIGUOUS}
+        disabled={!canMoveUp}
+        onClick={onMoveUp}
+        className={`${barControlClass} size-7 px-0 text-white/90 hover:bg-white/10`}
+      >
+        {arrow("M8 12.5v-9M4.5 7 8 3.5 11.5 7")}
+      </button>
+      <button
+        type="button"
+        aria-label="Move selection down"
+        title={canMoveDown ? "Move down" : NOT_CONTIGUOUS}
+        disabled={!canMoveDown}
+        onClick={onMoveDown}
+        className={`${barControlClass} size-7 px-0 text-white/90 hover:bg-white/10`}
+      >
+        {arrow("M8 3.5v9M4.5 9 8 12.5 11.5 9")}
+      </button>
+    </span>
   );
 }
 

@@ -6217,6 +6217,57 @@ const CASES: SnapshotCase[] = [
       </div>
     ),
   },
+  {
+    // #746: the row grips and the batch move buttons. At a narrow container
+    // the grip is always shown (no hover on touch-width screens), so the
+    // cursor audit reads its grab cursor; the bar carries Move up / down.
+    name: "o746-rows-narrow-grips-quotation",
+    element: (
+      <div className="mx-auto w-[360px]">
+        <LineSelectionBar
+          count={2}
+          summary="2 sub-items"
+          onDelete={() => undefined}
+          onClear={() => undefined}
+          canMoveUp
+          canMoveDown={false}
+          onMoveUp={() => undefined}
+          onMoveDown={() => undefined}
+        />
+        <ItemEditor
+          items={SNAPSHOT_SEL_ITEMS}
+          uomOptions={PO_EDITOR_UOM_OPTIONS}
+          currency={PO_EDITOR_IDR}
+          mode="quotation"
+          onMoveItem={() => undefined}
+          {...(() => {
+            const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+            void _legacy;
+            return noops;
+          })()}
+        />
+      </div>
+    ),
+  },
+  {
+    name: "o746-rows-narrow-grips-po",
+    element: (
+      <div className="mx-auto w-[360px]">
+        <ItemEditor
+          items={SNAPSHOT_SEL_ITEMS}
+          uomOptions={PO_EDITOR_UOM_OPTIONS}
+          currency={PO_EDITOR_IDR}
+          mode="purchase-order"
+          onMoveItem={() => undefined}
+          {...(() => {
+            const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+            void _legacy;
+            return noops;
+          })()}
+        />
+      </div>
+    ),
+  },
 ];
 
 // newestBuiltCss reads the most recently written frontend/dist/assets/*.css.

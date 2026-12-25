@@ -20,6 +20,11 @@ const GROUPS: { title: string; ids: ActionId[] }[] = [
     title: "Archive",
     ids: ["archiveUp", "archiveDown", "archiveOpen"],
   },
+  // #746: row actions from any line or sub-item field.
+  {
+    title: "Rows",
+    ids: ["rowMoveUp", "rowMoveDown", "rowAddChild", "rowAddDescription", "rowDelete", "rowActions"],
+  },
 ];
 
 // ShortcutsHelp is the ? overlay: a live view of the registry, so

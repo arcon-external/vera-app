@@ -199,7 +199,7 @@ describe("ItemEditor PO selection rail", () => {
     if (uom === null) throw new Error("no UoM select");
     clickWith(uom);
     const menuTrigger = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="More actions for line 1"]'
+      'button[aria-label="Actions for line 1"]'
     );
     if (menuTrigger === null) throw new Error("no row menu trigger");
     clickWith(menuTrigger);
@@ -252,7 +252,7 @@ describe("ItemEditor PO selection rail", () => {
     const uom = host.querySelector<HTMLSelectElement>('select[aria-label="Unit of measure for line 1"]');
     if (uom === null) throw new Error("no UoM select");
     expect(mouseDown(uom, { shiftKey: true })).toBe(false);
-    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="More actions for line 1"]');
+    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for line 1"]');
     if (menu === null) throw new Error("no menu trigger");
     expect(mouseDown(menu, { shiftKey: true })).toBe(false);
     // The checkbox is not a typing field: shift-click on it must not highlight either.
@@ -529,7 +529,7 @@ describe("ItemEditor quotation selection", () => {
     mount({ mode: "quotation", items: two, selectedItemKeys: new Set<number>(), onItemSelect });
     clickWith(field("Description for line 1"));
     clickWith(field("Quantity for line 1"));
-    clickWith(host.querySelector('button[aria-label="More actions for line 1"]')!);
+    clickWith(host.querySelector('button[aria-label="Actions for line 1"]')!);
     expect(onItemSelect).not.toHaveBeenCalled();
   });
 

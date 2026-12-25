@@ -63,6 +63,10 @@ function Harness({ initial = INITIAL }: { initial?: EditorItem[] }) {
         summary={selection.summary}
         onDelete={selection.deleteSelected}
         onClear={selection.clear}
+        canMoveUp={selection.selectionActions.canMoveUp}
+        canMoveDown={selection.selectionActions.canMoveDown}
+        onMoveUp={selection.selectionActions.moveUp}
+        onMoveDown={selection.selectionActions.moveDown}
       />
       <LineDeleteNotice
         notice={selection.notice}
@@ -74,6 +78,7 @@ function Harness({ initial = INITIAL }: { initial?: EditorItem[] }) {
         uomOptions={UOMS}
         rowSelection={selection.rowSelection}
         onRowSelect={selection.onRowSelect}
+        selectionActions={selection.selectionActions}
         onAddItem={noop}
         onRemoveItem={noop}
         onChange={noop}
@@ -168,9 +173,10 @@ describe("quotation sub-item selection, delete and undo (#747)", () => {
     click(box("Select line 2"));
     click(box("Select sub-item 1 of line 2"));
     expect(box("Select line 2").indeterminate).toBe(true);
+    // #746: Move comes first in the bar now; this is its Delete.
     act(() =>
-      host
-        .querySelector<HTMLButtonElement>("[data-line-selection-bar] button")
+      Array.from(host.querySelectorAll<HTMLButtonElement>("[data-line-selection-bar] button"))
+        .find((button) => button.textContent?.startsWith("Delete"))
         ?.click()
     );
     expect(subIds()).toEqual([10]);
@@ -206,5 +212,58 @@ describe("quotation sub-item selection, delete and undo (#747)", () => {
     press("Escape");
     expect(host.querySelector("[data-line-selection-bar]")).toBeNull();
     expect(box("Select sub-item 1 of line 2").checked).toBe(false);
+  });
+});
+
+// #746: the bar moves a contiguous same-parent block one place; so does
+// Alt+↑/↓ from a field in a selected row.
+describe("quotation selection: Move up / Move down (#746)", () => {
+  const bar = (name: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-line-selection-bar] button[aria-label="${name}"]`
+    );
+
+  it("moves a selected block of sub-items, and the selection stays on them", () => {
+    mount();
+    click(box("Select sub-item 2 of line 2"));
+    click(box("Select sub-item 3 of line 2"));
+    expect(bar("Move selection down")?.disabled).toBe(true);
+    act(() => bar("Move selection up")?.click());
+    expect(subIds()).toEqual([11, 12, 10]);
+    expect(barText()).toContain("2 sub-items selected");
+    expect(box("Select sub-item 1 of line 2").checked).toBe(true);
+    expect(box("Select sub-item 3 of line 2").checked).toBe(false);
+  });
+
+  it("a block that is not contiguous cannot move", () => {
+    mount();
+    click(box("Select sub-item 1 of line 2"));
+    click(box("Select sub-item 3 of line 2"));
+    expect(bar("Move selection up")?.disabled).toBe(true);
+    expect(bar("Move selection down")?.disabled).toBe(true);
+  });
+
+  it("moves sub-sub-items and the selection follows them", () => {
+    mount();
+    click(box("Select sub-sub-item 2 for sub-item 1 of line 2"));
+    act(() => bar("Move selection up")?.click());
+    expect(current[1].subItems[0].bullets).toEqual(["b", "a"]);
+    expect(box("Select sub-sub-item 1 for sub-item 1 of line 2").checked).toBe(true);
+    expect(box("Select sub-sub-item 2 for sub-item 1 of line 2").checked).toBe(false);
+  });
+
+  it("Alt+↑ in a field of a selected row moves the whole block", () => {
+    mount();
+    click(box("Select sub-item 2 of line 2"));
+    click(box("Select sub-item 3 of line 2"));
+    const description = host.querySelector<HTMLElement>(
+      '[aria-label="Description for sub-item 3 of line 2"]'
+    );
+    act(() => {
+      description?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    expect(subIds()).toEqual([11, 12, 10]);
   });
 });

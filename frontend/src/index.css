@@ -106,6 +106,29 @@
     cursor: crosshair;
   }
 
+  /* #746: the row grip is a drag handle (press and move reorders; a click on
+     the same grip opens the row's list, so grab wins over pointer). While a
+     drag runs, the dragged row and the page show grabbing. These sit after
+     the action rule and win at equal specificity. */
+  :where([data-drag-handle]) {
+    cursor: grab;
+  }
+
+  :where([data-dragging], [data-dragging] *) {
+    cursor: grabbing;
+  }
+
+  /* #746: while a row drags, the page does not select text and the row
+     being moved fades; the drop line shows where it lands. */
+  :where(body[data-dragging]) {
+    user-select: none;
+  }
+
+  /* filter, not opacity: the rows' entry animation fills opacity forward. */
+  :where([data-drag-source]) {
+    filter: opacity(0.5) saturate(0.6);
+  }
+
   /* A region running a blocking request. Controls inside keep their own role. */
   :where([aria-busy="true"]:not(input, textarea, select, button)) {
     cursor: progress;
@@ -312,5 +335,83 @@
 
   .report-chart-line-in {
     stroke-dasharray: none;
+  }
+}
+
+/* #746: the action ring and the hold cue. Used through arbitrary animate-[…]
+   utilities under motion-safe:, so reduced motion gets no scale or bloom. */
+@keyframes row-hold-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes row-hold-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* The cue grows to the hub's size (32px to 60px) as the hub takes over. */
+@keyframes row-hold-morph {
+  to {
+    opacity: 0;
+    transform: scale(1.875);
+  }
+}
+
+@keyframes row-hold-fill {
+  from {
+    stroke-dashoffset: var(--hold-circ);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes row-ring-slot-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--ring-from-x), var(--ring-from-y)) scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The hub starts as the hold cue (32 of its 60px, at the press point) and
+   grows into the ring's centre. */
+@keyframes row-ring-hub-in {
+  from {
+    transform: translate(var(--ring-from-x), var(--ring-from-y)) scale(0.533);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes row-ring-disc-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes row-ring-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

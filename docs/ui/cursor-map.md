@@ -26,6 +26,10 @@ written; no `cursor-*` utility is needed or wanted.
 | Region loading or running a blocking request | `progress` | `[aria-busy=true]` (not a form control) | Work is happening. Never `wait`, which freezes the whole page. |
 | Disabled control (`disabled` or `aria-disabled=true`), and a label around one | `not-allowed` | `:disabled, [aria-disabled=true], label:has(:disabled)` | Refused. It never shows `pointer`. |
 | Disabled control whose own request is running (`aria-busy=true`) | `progress` | `button[aria-busy=true]:disabled` | Accepted, in flight. |
+| Row grip in the editors (#746) | `grab` | `[data-drag-handle]` | Press and move reorders the row; a click on the same grip opens the row's list, so `grab` wins over `pointer`. |
+| A row being dragged, and the page while it is | `grabbing` | `[data-dragging], [data-dragging] *` | The drag is in progress. |
+| Action ring slots (#746) | `pointer`; a dimmed slot `not-allowed` | `button[role=menuitem]`, `[aria-disabled=true]` | Slots are menu items. A dimmed slot stays in place, refused. |
+| Action ring hub, scrim, labels and the hold progress ring | `default` | none | Static. A press on the scrim closes the ring, which promises nothing a pointer should. |
 
 ### Busy: who shows `progress`, who stays `not-allowed`
 
@@ -50,15 +54,19 @@ element can still override them. The disabled rules come last and win.
 | Disabled | `not-allowed` |
 | Busy (button) | `progress` |
 | Busy (region) | `progress` on the region; controls inside keep their own |
-| Dragging | see below |
+| Dragging | `grabbing` (see the grip rows above) |
+| Holding on a row (click-and-hold, #746) | unchanged: the progress ring is the cue |
 
 ## Not mapped, on purpose
 
-- **Drag.** Nothing in the app drags: there is no `draggable`, no `onDrop`, no
-  reorder gesture, and no file drop zone (the PO PDF and the company logo use a
-  file-picker button; Excel paste is a keyboard paste, not a drag). So no
-  `grab`, `grabbing` or `copy` cursor exists. If one is added, add its role to
-  this table and to the guard in the same change.
+- **Holding.** A press held on a row keeps its cursor (`text` over a field,
+  the row's own otherwise). From 150ms a progress ring fills around the
+  pointer and becomes the action ring's hub at the threshold; switching the
+  cursor as well would flicker on every slow ordinary click, which looks the
+  same for the first 150ms.
+- **File drop.** There is no drop zone (the PO PDF and the company logo use a
+  file-picker button). A drop zone would need a `copy` role, added here and to
+  the guard together.
 - **Resize.** There are no custom resizers. The browser's own `textarea` grip
   keeps the browser's resize cursor.
 - **Modal backdrops, the PDF preview.** Static. They show `default`/`auto`;
