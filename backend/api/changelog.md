@@ -4,6 +4,15 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.24.1] - 2026-12-25
+
+### Fixed
+
+- **A required update is always announced.** When your version of Vera is
+  older than the minimum supported version, the red update banner now always
+  appears, even if you dismissed the update notice for that version earlier.
+  An optional update can still be dismissed. (#751, #752)
+
 ## [0.24.0] - 2026-12-25
 
 ### Added
