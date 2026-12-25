@@ -340,7 +340,7 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
     expect(input("Unit price for sub-item 1 of line 1").value).toBe("Rp9.000");
 
     openRowMenu("line 1");
-    act(() => button("Remove split line 1").click());
+    act(() => button("Delete split line 1").click());
     expect(ghostRefs()).toEqual(["3"]);
     expect(document.body.textContent).toContain(
       "Quotation items not on this order · 1"
@@ -640,7 +640,7 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
     expect(orderRef.current.lines[1].quotationItemNo).toBe(2);
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     expect(orderRef.current.lines).toHaveLength(1);
     expect(orderRef.current.lines[0].description).toBe("Cable gland");
 

@@ -1,4 +1,5 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { isEditableTarget } from "../selectionKeys";
 import { Button } from "./ui";
@@ -1114,6 +1115,57 @@ function UoMSelect({
   );
 }
 
+/**
+ * #747: the line menu's actions, one list for both editors so the labels,
+ * their order and their position cannot drift apart. Delete is appended by
+ * the caller (it carries the row's own name and bought warning).
+ */
+function lineMenuItems({
+  hasSubItems,
+  allowMerge,
+  onAddSubItem,
+  onAddDescriptionLine,
+  onSplit,
+  onMerge,
+}: {
+  hasSubItems: boolean;
+  allowMerge: boolean;
+  onAddSubItem: () => void;
+  onAddDescriptionLine: () => void;
+  onSplit: () => void;
+  onMerge: () => void;
+}): RowMenuItem[] {
+  if (hasSubItems) {
+    const out: RowMenuItem[] = [
+      { id: "add-sub-item", label: "Add sub-item", onSelect: onAddSubItem },
+    ];
+    if (allowMerge) {
+      out.push({
+        id: "merge",
+        label: "Convert back to a plain line",
+        title:
+          "The sub-item descriptions return as description lines; quantities, costs and margins are discarded.",
+        onSelect: onMerge,
+      });
+    }
+    return out;
+  }
+  return [
+    {
+      id: "add-description-line",
+      label: "Add description line",
+      onSelect: onAddDescriptionLine,
+    },
+    {
+      id: "split",
+      label: "Split into sub-items",
+      title:
+        "Each sub-item is priced on its own; the line becomes their sum and always quantity 1.",
+      onSelect: onSplit,
+    },
+  ];
+}
+
 interface RowMenuItem {
   id: string;
   label: string;
@@ -1124,10 +1176,40 @@ interface RowMenuItem {
   onSelect: () => void;
 }
 
+/** The menu's width (w-52) and the gap to its trigger, in px. */
+const ROW_MENU_WIDTH = 208;
+const ROW_MENU_GAP = 4;
+const ROW_MENU_EDGE = 8;
+
 /**
- * The line / sub-item row menu (⋯), shared by the PO and quotation grids:
- * keyboard opened with Enter/Space or the arrows, arrow-moved between items,
- * Escape closes and returns to the trigger.
+ * Where the open menu sits: under its trigger, right edges aligned, or above
+ * it when the viewport has no room below. Pure, so the flip is testable.
+ */
+export function rowMenuPlacement(
+  trigger: { top: number; bottom: number; right: number },
+  menuHeight: number,
+  viewport: { width: number; height: number }
+): { top: number; left: number; placement: "top" | "bottom" } {
+  const left = Math.max(
+    ROW_MENU_EDGE,
+    Math.min(trigger.right - ROW_MENU_WIDTH, viewport.width - ROW_MENU_WIDTH - ROW_MENU_EDGE)
+  );
+  const below = trigger.bottom + ROW_MENU_GAP;
+  const fitsBelow = below + menuHeight <= viewport.height - ROW_MENU_EDGE;
+  const above = trigger.top - ROW_MENU_GAP - menuHeight;
+  if (!fitsBelow && above >= ROW_MENU_EDGE) {
+    return { top: above, left, placement: "top" };
+  }
+  return { top: below, left, placement: "bottom" };
+}
+
+/**
+ * The line / sub-item row menu (⋯), shared by the PO and quotation grids.
+ * #747: it renders in a portal on document.body, so no later row can paint
+ * over it, anchored to its trigger and flipped upward when there is no room
+ * below. Keyboard: Enter/Space or the arrows open it, the arrows move, Esc
+ * closes and returns focus to the trigger; an outside click, a scroll or a
+ * resize closes it too. A divider sets the danger action (Delete) apart.
  */
 function RowMenu({
   label,
@@ -1140,30 +1222,66 @@ function RowMenu({
   tutorialAnchor?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{
+    top: number;
+    left: number;
+    placement: "top" | "bottom";
+  } | null>(null);
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const closeMenu = useCallback((refocusTrigger: boolean) => {
     setOpen(false);
+    setPosition(null);
     if (refocusTrigger) triggerRef.current?.focus();
   }, []);
+
+  const place = useCallback(() => {
+    const trigger = triggerRef.current;
+    const menu = menuRef.current;
+    if (trigger === null || menu === null) return;
+    setPosition(
+      rowMenuPlacement(trigger.getBoundingClientRect(), menu.offsetHeight, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place]);
 
   useEffect(() => {
     if (!open) return;
     const first = items.findIndex((item) => !item.disabled);
-    if (first >= 0) itemRefs.current[first]?.focus();
+    if (first >= 0) itemRefs.current[first]?.focus({ preventScroll: true });
+    const inside = (target: EventTarget | null) =>
+      target instanceof Node &&
+      ((rootRef.current?.contains(target) ?? false) ||
+        (menuRef.current?.contains(target) ?? false));
     const onPointerDown = (event: MouseEvent) => {
-      if (
-        rootRef.current !== null &&
-        !rootRef.current.contains(event.target as Node)
-      ) {
-        setOpen(false);
-      }
+      if (!inside(event.target)) closeMenu(false);
+    };
+    // Anything that moves the trigger would leave the menu floating in the
+    // wrong place, so it closes; focus goes back to the ⋯ button when it was
+    // inside the menu.
+    const onMove = (event: Event) => {
+      if (event.type === "scroll" && inside(event.target)) return;
+      const focusInside = inside(document.activeElement);
+      closeMenu(focusInside);
     };
     document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
     // Focus moves when the menu opens; item identity is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -1202,16 +1320,17 @@ function RowMenu({
     if (item.disabled) return;
     const trigger = triggerRef.current;
     setOpen(false);
+    setPosition(null);
     item.onSelect();
     const active = document.activeElement;
-    const focusLeftRoot =
+    const focusLeftMenu =
       active !== null &&
       active !== document.body &&
-      rootRef.current !== null &&
-      !rootRef.current.contains(active);
+      !(rootRef.current?.contains(active) ?? false) &&
+      !(menuRef.current?.contains(active) ?? false);
     // Keep focus on the trigger for in-place actions; when the action moved
     // focus somewhere else (the next line, a new detail input), leave it there.
-    if (trigger !== null && trigger.isConnected && !focusLeftRoot) {
+    if (trigger !== null && trigger.isConnected && !focusLeftMenu) {
       trigger.focus();
     }
   };
@@ -1236,7 +1355,8 @@ function RowMenu({
       return;
     }
     if (event.key === "Tab") {
-      setOpen(false);
+      event.preventDefault();
+      closeMenu(true);
       return;
     }
     if (event.key === "ArrowDown") {
@@ -1260,6 +1380,57 @@ function RowMenu({
     }
   };
 
+  const firstDanger = items.findIndex((item) => item.tone === "danger");
+  const menu =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={`Actions for ${label}`}
+            data-row-menu=""
+            data-placement={position?.placement ?? "bottom"}
+            onKeyDown={onMenuKeyDown}
+            style={{
+              top: position?.top ?? 0,
+              left: position?.left ?? 0,
+              visibility: position === null ? "hidden" : undefined,
+            }}
+            className="fixed z-50 w-52 rounded-lg border border-rule bg-white py-1 shadow-pop"
+          >
+            {items.map((item, index) => (
+              <Fragment key={item.id}>
+                {index === firstDanger && index > 0 ? (
+                  <div role="separator" className="my-1 h-px bg-rule" />
+                ) : null}
+                <button
+                  ref={(node) => {
+                    itemRefs.current[index] = node;
+                  }}
+                  type="button"
+                  role="menuitem"
+                  aria-label={item.ariaLabel}
+                  title={item.title}
+                  disabled={item.disabled}
+                  onClick={() => choose(item)}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-small outline-hidden transition-colors duration-100 focus-visible:outline-hidden ${
+                    item.disabled
+                      ? "text-ink-300"
+                      : item.tone === "danger"
+                        ? "text-danger-700 hover:bg-danger-50 focus-visible:bg-danger-50"
+                        : "text-ink-700 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              </Fragment>
+            ))}
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <div
       ref={rootRef}
@@ -1273,9 +1444,11 @@ function RowMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => (open ? closeMenu(false) : setOpen(true))}
         onKeyDown={onTriggerKeyDown}
-        className="flex h-8 w-8 items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+        className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+          open ? "bg-paper-muted text-ink-700" : "text-ink-400"
+        }`}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <circle cx="3" cy="8" r="1.4" />
@@ -1283,39 +1456,7 @@ function RowMenu({
           <circle cx="13" cy="8" r="1.4" />
         </svg>
       </button>
-      {open ? (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={`Actions for ${label}`}
-          onKeyDown={onMenuKeyDown}
-          className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border border-rule bg-white py-1 shadow-pop"
-        >
-          {items.map((item, index) => (
-            <button
-              key={item.id}
-              ref={(node) => {
-                itemRefs.current[index] = node;
-              }}
-              type="button"
-              role="menuitem"
-              aria-label={item.ariaLabel}
-              title={item.title}
-              disabled={item.disabled}
-              onClick={() => choose(item)}
-              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-small outline-hidden transition-colors duration-100 focus-visible:outline-hidden ${
-                item.disabled
-                  ? "text-ink-300"
-                  : item.tone === "danger"
-                    ? "text-ink-700 hover:bg-danger-50 hover:text-danger-700 focus-visible:bg-danger-50 focus-visible:text-danger-700"
-                    : "text-ink-700 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {menu}
     </div>
   );
 }
@@ -1457,6 +1598,10 @@ function DetailLinesToggle({
   );
 }
 
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
 /**
  * Detail lines (PO detail lines, quotation description lines and
  * sub-sub-items): a quiet bulleted list in the description column. Each line
@@ -1510,7 +1655,7 @@ function DetailLines({
           />
           <button
             type="button"
-            aria-label={`Remove ${ariaLabel(lineIndex + 1)}`}
+            aria-label={`Delete ${lowerFirst(ariaLabel(lineIndex + 1))}`}
             onClick={() => onRemove(lineIndex)}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
           >
@@ -1839,11 +1984,11 @@ const PoLineRow = memo(function PoLineRow({
         currency
       );
   const removeLineLabel = hasSubItems
-    ? `Remove split line ${index + 1}`
-    : `Remove line ${index + 1}`;
+    ? `Delete split line ${index + 1}`
+    : `Delete line ${index + 1}`;
   const removeLineTitle = hasSubItems
-    ? `Remove split line ${index + 1} and all its sub-items`
-    : `Remove line ${index + 1}`;
+    ? `Delete split line ${index + 1} and all its sub-items`
+    : `Delete line ${index + 1}`;
   const removeLineTitleWithBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
       ? `${removeLineTitle} — Bought ${formatQuantityScaled(
@@ -1857,27 +2002,20 @@ const PoLineRow = memo(function PoLineRow({
     onCheckboxKeyDown: handleSelectKeyDown,
   } = rowSelectionHandlers(selectionEnabled, item.key, index, onItemSelect);
 
-  const menuItems: RowMenuItem[] = [
-    {
-      id: "description-lines",
-      label: "Description lines",
-      onSelect: () =>
-        onTogglePanel(
-          item.key,
-          item.subItems.length > 0 || item.bullets.length > 0
-        ),
+  const menuItems: RowMenuItem[] = lineMenuItems({
+    hasSubItems,
+    allowMerge: allowMergeSubItems,
+    onAddSubItem: () => onAddSubRow(item.key),
+    onAddDescriptionLine: () => {
+      if (!showPanel) onTogglePanel(item.key, item.bullets.length > 0);
+      onAddBullet(item.key);
     },
-  ];
-  if (!hasSubItems) {
-    menuItems.push({
-      id: "split",
-      label: "Split into sub-items",
-      onSelect: () => onEnableSubItems(item.key),
-    });
-  }
+    onSplit: () => onEnableSubItems(item.key),
+    onMerge: () => onDisableSubItems(item.key),
+  });
   menuItems.push({
-    id: "remove",
-    label: "Remove line",
+    id: "delete",
+    label: "Delete",
     ariaLabel: removeLineLabel,
     title: removeLineTitleWithBought,
     disabled: !canRemove,
@@ -2356,10 +2494,10 @@ function PoSubRow({
   );
   const removeTitle =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
-      ? `Remove ${label} — Bought ${formatQuantityScaled(
+      ? `Delete ${label} — Bought ${formatQuantityScaled(
           boughtQuantityScaled
         )}; the sub-item keeps its number so the bought history stays with this product.`
-      : `Remove ${label}`;
+      : `Delete ${label}`;
   const addDetailLine = () => {
     setDetailsOpen(true);
     onAddBullet();
@@ -2381,14 +2519,14 @@ function PoSubRow({
       onSelect: () => onMove(1),
     },
     {
-      id: "add-detail",
-      label: "Add detail line",
+      id: "add-sub-sub-item",
+      label: "Add sub-sub-item",
       onSelect: addDetailLine,
     },
     {
-      id: "remove",
-      label: "Remove",
-      ariaLabel: `Remove ${label}`,
+      id: "delete",
+      label: "Delete",
+      ariaLabel: `Delete ${label}`,
       title: removeTitle,
       tone: "danger",
       onSelect: onRemove,
@@ -2886,11 +3024,11 @@ const ItemRow = memo(function ItemRow({
   // #580: the parent control removes the whole split line, so its name says
   // so; a sub-item has its own distinct control further down.
   const removeLineLabel = hasSubItems
-    ? `Remove split line ${number}`
-    : `Remove line ${number}`;
+    ? `Delete split line ${number}`
+    : `Delete line ${number}`;
   const removeLineTitle = hasSubItems
-    ? `Remove split line ${number} and all its sub-items`
-    : `Remove line ${number}`;
+    ? `Delete split line ${number} and all its sub-items`
+    : `Delete line ${number}`;
   // #648: removing a bought line is allowed, but the control says what is at
   // stake first. The number is kept, so the bought history still points here.
   const hasBought =
@@ -2903,36 +3041,23 @@ const ItemRow = memo(function ItemRow({
   const togglePanel = () =>
     onTogglePanel(item.key, item.subItems.length > 0 || item.bullets.length > 0);
 
-  const menuItems: RowMenuItem[] = [];
-  if (hasSubItems) {
-    if (allowMergeSubItems) {
-      menuItems.push({
-        id: "merge",
-        label: "Convert back to a plain line",
-        title:
-          "The sub-item descriptions return as description lines; quantities, costs and margins are discarded.",
-        onSelect: () => onDisableSubItems(item.key),
-      });
-    }
-  } else {
-    menuItems.push(
-      {
-        id: "description-lines",
-        label: "Description lines",
-        onSelect: togglePanel,
-      },
-      {
-        id: "split",
-        label: "Split into sub-items",
-        title:
-          "Each sub-item is priced on its own; the line becomes their sum and always quantity 1.",
-        onSelect: () => onEnableSubItems(item.key),
-      }
-    );
-  }
+  const menuItems: RowMenuItem[] = lineMenuItems({
+    hasSubItems,
+    allowMerge: allowMergeSubItems,
+    onAddSubItem: () => {
+      if (!showPanel) togglePanel();
+      onAddSubRow(item.key);
+    },
+    onAddDescriptionLine: () => {
+      if (!showPanel) togglePanel();
+      onAddBullet(item.key);
+    },
+    onSplit: () => onEnableSubItems(item.key),
+    onMerge: () => onDisableSubItems(item.key),
+  });
   menuItems.push({
-    id: "remove",
-    label: "Remove line",
+    id: "delete",
+    label: "Delete",
     ariaLabel: removeLineLabel,
     title: removeLineTitleWithBought,
     disabled: !canRemove,
@@ -3041,7 +3166,7 @@ const ItemRow = memo(function ItemRow({
         data-tutorial={tourLine ? "quotation-line-row" : undefined}
         // The entry animation keeps a transform, so every row is its own
         // stacking context; lift the row whose menu is open over the next.
-        className="animate-item-in has-[[role=menu]]:z-10"
+        className="animate-item-in "
       >
         <div
           className={`${quoteRowGrid}${
@@ -3190,7 +3315,7 @@ const ItemRow = memo(function ItemRow({
       data-below-cost={loss ? "" : undefined}
       data-selected={selected ? "true" : undefined}
       data-tutorial={tourLine ? "quotation-line-row" : undefined}
-      className={`animate-item-in transition-colors duration-150 has-[[role=menu]]:z-10 ${quoteRowGrid} ${
+      className={`animate-item-in transition-colors duration-150  ${quoteRowGrid} ${
         selected
           ? "bg-accent-50"
           : loss
@@ -3432,10 +3557,10 @@ function SubRow({
   // number is kept, so the bought history stays with this part.
   const removeTitle =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
-      ? `Remove ${label} — Bought ${formatQuantityScaled(
+      ? `Delete ${label} — Bought ${formatQuantityScaled(
           boughtQuantityScaled
         )}; the sub-item keeps its number so the bought history stays with this product.`
-      : `Remove ${label}`;
+      : `Delete ${label}`;
   const subError = (field: ItemField): string | null =>
     fieldError?.(item, sub, field) ?? null;
   const subInvalidField = (field: ItemField): string =>
@@ -3479,9 +3604,9 @@ function SubRow({
       },
     },
     {
-      id: "remove",
-      label: "Remove",
-      ariaLabel: `Remove ${label}`,
+      id: "delete",
+      label: "Delete",
+      ariaLabel: `Delete ${label}`,
       title: removeTitle,
       tone: "danger",
       onSelect: onRemove,

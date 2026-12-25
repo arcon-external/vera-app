@@ -69,7 +69,7 @@ const BULLETED: EditorItem = {
   showSubPrices: false,
 };
 
-function renderQuotation(): string {
+export function renderQuotation(): string {
   return renderToString(
     <ItemEditor
       items={[SPLIT, BULLETED]}

@@ -490,7 +490,7 @@ describe("inline quotation values", () => {
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
 
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
     expect(document.body.textContent).toContain("Quotation 1");
@@ -507,7 +507,7 @@ describe("inline quotation values", () => {
     expect(input("Description for line 1").value).toBe("Widget");
 
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
     expect(document.body.textContent).toContain("Quotation 1");

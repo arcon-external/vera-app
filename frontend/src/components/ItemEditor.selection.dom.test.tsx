@@ -203,8 +203,10 @@ describe("ItemEditor PO selection rail", () => {
     );
     if (menuTrigger === null) throw new Error("no row menu trigger");
     clickWith(menuTrigger);
-    const remove = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove line 1"]'
+    // #747: the menu renders in a portal; its clicks still bubble through
+    // the React tree to the row, which must ignore them.
+    const remove = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete line 1"]'
     );
     if (remove === null) throw new Error("no remove menu item");
     clickWith(remove);
