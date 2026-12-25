@@ -435,6 +435,12 @@ interface ItemEditorProps {
    */
   onMoveItem?: (key: number, direction: -1 | 1) => void;
   /**
+   * #746: whether a line can move. Absent, a line's edges are the list's; the
+   * purchase order passes its own, because a line inside an aggregate moves
+   * only among that aggregate's lines.
+   */
+  canMoveItem?: (key: number, direction: -1 | 1) => boolean;
+  /**
    * #746: the selection's batch actions. A ring, a shortcut or the list on a
    * selected row acts on the whole selection when more than one row is in it.
    */
@@ -516,6 +522,7 @@ export function ItemEditor({
   onPatchSubRow,
   onMoveSubRow,
   onMoveItem,
+  canMoveItem,
   selectionActions,
   onPasteSubRows,
   onAddSubBullet,
@@ -730,7 +737,8 @@ export function ItemEditor({
           item={item}
           index={index}
           canRemove={allowEmpty || items.length > 1}
-          isLast={index === items.length - 1}
+          isFirst={canMoveItem ? !canMoveItem(item.key, -1) : index === 0}
+          isLast={canMoveItem ? !canMoveItem(item.key, 1) : index === items.length - 1}
           onMoveItem={onMoveItem}
           currency={currency}
           uomOptions={uomOptions}
@@ -779,7 +787,8 @@ export function ItemEditor({
           item={item}
           index={index}
           canRemove={allowEmpty || items.length > 1}
-          isLast={index === items.length - 1}
+          isFirst={canMoveItem ? !canMoveItem(item.key, -1) : index === 0}
+          isLast={canMoveItem ? !canMoveItem(item.key, 1) : index === items.length - 1}
           onMoveItem={onMoveItem}
           currency={currency}
           uomOptions={uomOptions}
@@ -1228,7 +1237,7 @@ function UoMSelect({
  */
 function lineActionSet({
   number,
-  index,
+  isFirst,
   isLast,
   hasSubItems,
   allowMerge,
@@ -1241,7 +1250,7 @@ function lineActionSet({
   remove,
 }: {
   number: number;
-  index: number;
+  isFirst: boolean;
   isLast: boolean;
   hasSubItems: boolean;
   allowMerge: boolean;
@@ -1262,7 +1271,7 @@ function lineActionSet({
         : {
             label: "Move up",
             ariaLabel: `Move ${what} up`,
-            disabled: index === 0,
+            disabled: isFirst,
             run: () => onMoveItem(itemKey, -1),
           },
     moveDown:
@@ -1860,6 +1869,7 @@ const PoLineRow = memo(function PoLineRow({
   item,
   index,
   canRemove,
+  isFirst = index === 0,
   isLast = false,
   onMoveItem,
   currency,
@@ -1903,7 +1913,9 @@ const PoLineRow = memo(function PoLineRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
-  /** #746: the last line cannot move down. */
+  /** #746: the first line at its level cannot move up (default: index 0). */
+  isFirst?: boolean;
+  /** #746: the last line at its level cannot move down. */
   isLast?: boolean;
   onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
@@ -2048,7 +2060,7 @@ const PoLineRow = memo(function PoLineRow({
 
   const actionSet = lineActionSet({
     number: index + 1,
-    index,
+    isFirst,
     isLast,
     hasSubItems,
     allowMerge: allowMergeSubItems,
@@ -2951,6 +2963,7 @@ const ItemRow = memo(function ItemRow({
   item,
   index,
   canRemove,
+  isFirst = index === 0,
   isLast = false,
   onMoveItem,
   currency,
@@ -2992,7 +3005,9 @@ const ItemRow = memo(function ItemRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
-  /** #746: the last line cannot move down. */
+  /** #746: the first line at its level cannot move up (default: index 0). */
+  isFirst?: boolean;
+  /** #746: the last line at its level cannot move down. */
   isLast?: boolean;
   onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
@@ -3133,7 +3148,7 @@ const ItemRow = memo(function ItemRow({
 
   const actionSet = lineActionSet({
     number,
-    index,
+    isFirst,
     isLast,
     hasSubItems,
     allowMerge: allowMergeSubItems,

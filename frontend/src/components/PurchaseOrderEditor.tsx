@@ -104,6 +104,8 @@ import {
   rowSelectionStates,
   selectionRoots,
 } from "../selectionTree";
+import { canMovePoUnit, movePoUnit, planPoBlockMove } from "../poRowMoves";
+import { RowActionsProvider, type SelectionRowActions } from "./RowActions";
 import {
   InlineQuoteField,
   InlineQuoteSelect,
@@ -246,6 +248,8 @@ interface EditorStableActions {
   onRemoveSubRow: (key: number, subId: number) => void;
   onPatchSubRow: (key: number, subId: number, patch: Partial<EditorSubItem>) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
+  onMoveItem: (key: number, direction: -1 | 1) => void;
+  canMoveItem: (key: number, direction: -1 | 1) => boolean;
   onAddSubBullet: (key: number, subId: number) => void;
   onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
   onSubBulletChange: (
@@ -1315,6 +1319,46 @@ export function PurchaseOrderEditorView({
   // #740: the key takes the bar's own path (confirm when matched lines are
   // selected), so key and button behave identically.
   const deleteRequestRef = useRef<(() => void) | null>(null);
+
+  // #746: the bar's and the ring's Move up / Move down for a contiguous
+  // same-parent block; the selection follows the moved rows.
+  const moveSelection = (direction: -1 | 1) => {
+    const plan = planPoBlockMove(state.lines, editorItems, selectionRootKeys, direction);
+    if (plan === null) return;
+    replaceLines(plan.lines);
+    const tree = buildSelectionTree(
+      editorItemsFromGroups(groupPurchaseOrderLines(plan.lines), activeCurrency),
+      ghostLeafRefs.map((ref) => `ghost:${ref}`)
+    );
+    setSelection((current) => {
+      const selected = new Set<string>();
+      for (const key of plan.roots) {
+        selected.add(key);
+        const stack = [...(tree.children.get(key) ?? [])];
+        while (stack.length > 0) {
+          const next = stack.pop() as string;
+          selected.add(next);
+          stack.push(...(tree.children.get(next) ?? []));
+        }
+      }
+      return { ...current, selected, anchor: current.anchor === null ? null : plan.roots[0] };
+    });
+  };
+  const selectionCanMoveUp =
+    selectedCount > 0 &&
+    planPoBlockMove(state.lines, editorItems, selectionRootKeys, -1) !== null;
+  const selectionCanMoveDown =
+    selectedCount > 0 &&
+    planPoBlockMove(state.lines, editorItems, selectionRootKeys, 1) !== null;
+  const selectionActions: SelectionRowActions = {
+    count: selectedCount,
+    summary: describeSelection(selectionCounts),
+    canMoveUp: selectionCanMoveUp,
+    canMoveDown: selectionCanMoveDown,
+    moveUp: () => moveSelection(-1),
+    moveDown: () => moveSelection(1),
+    remove: () => deleteRequestRef.current?.(),
+  };
   useSelectionKeys({
     active: selection.selected.size > 0,
     onDelete: () => (deleteRequestRef.current ?? deleteSelection)(),
@@ -1352,6 +1396,12 @@ export function PurchaseOrderEditorView({
         }
         collapsed={collapsed}
         onToggleCollapsed={() => toggleCollapsedAggregate(key)}
+        onMove={(direction) => {
+          const moved = movePoUnit(state.lines, { kind: "aggregate", key: numeric }, direction);
+          if (moved !== null) replaceLines(moved);
+        }}
+        canMoveUp={canMovePoUnit(state.lines, { kind: "aggregate", key: numeric }, -1)}
+        canMoveDown={canMovePoUnit(state.lines, { kind: "aggregate", key: numeric }, 1)}
       />
     );
   };
@@ -2075,6 +2125,15 @@ export function PurchaseOrderEditorView({
     replaceLines(patchSubLine(state.lines, subId, patch, activeCurrency));
   };
 
+  // #746: a top-level line (or a line inside an aggregate, among that
+  // aggregate's lines) moves one place; a whole aggregate counts as one.
+  const moveItem = (key: number, direction: -1 | 1) => {
+    const moved = movePoUnit(state.lines, { kind: "line", key }, direction);
+    if (moved !== null) replaceLines(moved);
+  };
+  const canMoveItem = (key: number, direction: -1 | 1) =>
+    canMovePoUnit(state.lines, { kind: "line", key }, direction);
+
   const moveSubRow = (key: number, subId: number, direction: -1 | 1) => {
     const group = groupForItem(key);
     if (group === undefined) return;
@@ -2236,6 +2295,8 @@ export function PurchaseOrderEditorView({
     onRemoveSubRow: removeSubRow,
     onPatchSubRow: patchSubRow,
     onMoveSubRow: moveSubRow,
+    onMoveItem: moveItem,
+    canMoveItem,
     onAddSubBullet: addSubBullet,
     onRemoveSubBullet: removeSubBullet,
     onSubBulletChange: changeSubBullet,
@@ -2273,6 +2334,8 @@ export function PurchaseOrderEditorView({
         current().onPatchSubRow(key, subId, patch),
       onMoveSubRow: (key, subId, direction) =>
         current().onMoveSubRow(key, subId, direction),
+      onMoveItem: (key, direction) => current().onMoveItem(key, direction),
+      canMoveItem: (key, direction) => current().canMoveItem(key, direction),
       onAddSubBullet: (key, subId) => current().onAddSubBullet(key, subId),
       onRemoveSubBullet: (key, subId, bulletIndex) =>
         current().onRemoveSubBullet(key, subId, bulletIndex),
@@ -3033,6 +3096,10 @@ export function PurchaseOrderEditorView({
           onDelete={deleteSelection}
           onClear={clearSelected}
           deleteRequestRef={deleteRequestRef}
+          canMoveUp={selectionCanMoveUp}
+          canMoveDown={selectionCanMoveDown}
+          onMoveUp={selectionActions.moveUp}
+          onMoveDown={selectionActions.moveDown}
         />
         {/* #722: one container-query root for the line grid and any orphan
             aggregate header, so both use the same columns at the same width.
@@ -3071,11 +3138,15 @@ export function PurchaseOrderEditorView({
             onRemoveSubRow={stableEditorActions.onRemoveSubRow}
             onPatchSubRow={stableEditorActions.onPatchSubRow}
             onMoveSubRow={stableEditorActions.onMoveSubRow}
+            onMoveItem={stableEditorActions.onMoveItem}
+            canMoveItem={stableEditorActions.canMoveItem}
+            selectionActions={selectionActions}
             onAddSubBullet={stableEditorActions.onAddSubBullet}
             onRemoveSubBullet={stableEditorActions.onRemoveSubBullet}
             onSubBulletChange={stableEditorActions.onSubBulletChange}
           />
 
+          <RowActionsProvider>
           {orphanAggregateGroups().map((group) => {
             const index = state.aggregateGroups.findIndex(
               (entry) => entry.key === group.key
@@ -3111,6 +3182,7 @@ export function PurchaseOrderEditorView({
               </div>
             );
           })}
+          </RowActionsProvider>
         </div>
 
         {ghostPanel}

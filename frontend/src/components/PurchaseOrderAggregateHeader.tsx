@@ -4,6 +4,8 @@ import { MAX_AGGREGATE_TITLE_LENGTH, sanitizeQuantityInput } from "../poAggregat
 import type { PurchaseOrderAggregateGroupState } from "../purchaseOrder";
 import { PO_LINE_GRID } from "./poLineGrid";
 import { RowMenu } from "./RowMenu";
+import { RowGrip, useRowActions } from "./RowActions";
+import type { RowActionSet } from "../rowActions";
 import { Select } from "./Select";
 import { fieldClass } from "./ui";
 
@@ -49,6 +51,13 @@ export interface PurchaseOrderAggregateHeaderProps {
   onToggleCollapsed?: () => void;
   /** A childless orphan aggregate: red border and "Ungroup to clear". */
   invalid?: boolean;
+  /**
+   * #746: moves the whole aggregate block one place among the top-level
+   * lines. Absent, the header offers no Move up / Move down.
+   */
+  onMove?: (direction: -1 | 1) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
 }
 
 function codePointLength(value: string): number {
@@ -68,6 +77,9 @@ export function PurchaseOrderAggregateHeader({
   collapsed = false,
   onToggleCollapsed,
   invalid = false,
+  onMove,
+  canMoveUp = false,
+  canMoveDown = false,
 }: PurchaseOrderAggregateHeaderProps) {
   const [customerDisplayOpen, setCustomerDisplayOpen] = useState(false);
   const [titleFocused, setTitleFocused] = useState(false);
@@ -95,6 +107,45 @@ export function PurchaseOrderAggregateHeader({
             : formatMoney(currency, displayUnitPriceMinor)
         }`;
 
+  const menuItems = [
+    {
+      id: "customer-display",
+      label: "Customer display…",
+      expanded: customerDisplayOpen,
+      controls: displayRowId,
+      onSelect: () => setCustomerDisplayOpen((open) => !open),
+    },
+    {
+      id: "ungroup",
+      label: "Ungroup",
+      ariaLabel: `Ungroup ${title}`,
+      onSelect: onUngroup,
+    },
+  ];
+  // #746: inside the editors the header takes the grip, the ring and the
+  // hold like every row; its adds and Delete stay dimmed (an aggregate is
+  // undone with Ungroup, never deleted). Outside a row-actions host (a
+  // standalone render) it keeps its ⋯.
+  const actionSet: RowActionSet = {
+    label: title,
+    moveUp:
+      onMove === undefined
+        ? undefined
+        : { label: "Move up", ariaLabel: `Move ${title} up`, disabled: !canMoveUp, run: () => onMove(-1) },
+    moveDown:
+      onMove === undefined
+        ? undefined
+        : {
+            label: "Move down",
+            ariaLabel: `Move ${title} down`,
+            disabled: !canMoveDown,
+            run: () => onMove(1),
+          },
+    extras: menuItems,
+  };
+  const actions = useRowActions(`aggregate:${group.key}`, actionSet);
+  const hosted = actions.host !== null;
+
   const itemCount = (
     <>
       <span className="tnum tabular-nums">{childCount}</span>{" "}
@@ -104,14 +155,20 @@ export function PurchaseOrderAggregateHeader({
 
   return (
     <div
+      {...actions.rowProps}
       data-aggregate-header-card={group.key}
       data-invalid={invalid ? "true" : undefined}
-      className={`px-4 py-3 ${
+      className={`group/row relative px-4 py-3 ${
         invalid
           ? "rounded-lg border border-danger-300 bg-danger-50/40"
           : "border-b border-accent-100"
       }`}
     >
+      {hosted ? (
+        <div className="absolute left-0 top-3">
+          <RowGrip label={title} set={actionSet} handle={actions.handle} />
+        </div>
+      ) : null}
       <div
         data-aggregate-main-row=""
         className={`flex flex-wrap items-start gap-x-2 gap-y-2 ${PO_LINE_GRID}`}
@@ -179,27 +236,13 @@ export function PurchaseOrderAggregateHeader({
         </div>
 
         {/* #747: the shared portal menu: above the page, flips upward,
-            Esc/outside/scroll/resize close it and focus returns to ⋯. */}
-        <div className="order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end">
-          <RowMenu
-            label={title}
-            items={[
-              {
-                id: "customer-display",
-                label: "Customer display…",
-                expanded: customerDisplayOpen,
-                controls: displayRowId,
-                onSelect: () => setCustomerDisplayOpen((open) => !open),
-              },
-              {
-                id: "ungroup",
-                label: "Ungroup",
-                ariaLabel: `Ungroup ${title}`,
-                onSelect: onUngroup,
-              },
-            ]}
-          />
-        </div>
+            Esc/outside/scroll/resize close it and focus returns to ⋯.
+            #746: only outside a row-actions host; inside, the grip holds it. */}
+        {hosted ? null : (
+          <div className="order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end">
+            <RowMenu label={title} items={menuItems} />
+          </div>
+        )}
 
         <div className="order-4 flex basis-full items-center justify-between gap-3 pl-8 @3xl:contents">
           {/* At grid widths the item count moves out of the title column so
