@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useState } from "react";
 import { formatMoney, type CurrencyInfo } from "../format";
 import { MAX_AGGREGATE_TITLE_LENGTH, sanitizeQuantityInput } from "../poAggregate";
 import type { PurchaseOrderAggregateGroupState } from "../purchaseOrder";
 import { PO_LINE_GRID } from "./poLineGrid";
+import { RowMenu } from "./RowMenu";
 import { Select } from "./Select";
 import { fieldClass } from "./ui";
 
@@ -70,11 +71,6 @@ export function PurchaseOrderAggregateHeader({
 }: PurchaseOrderAggregateHeaderProps) {
   const [customerDisplayOpen, setCustomerDisplayOpen] = useState(false);
   const [titleFocused, setTitleFocused] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const menuTriggerRef = useRef<HTMLButtonElement>(null);
-  const firstMenuItemRef = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
   const label = `aggregate line ${index + 1}`;
   const title = group.title.trim() === "" ? label : group.title.trim();
   // The shared field class, tightened horizontally for the grid's narrow
@@ -105,52 +101,6 @@ export function PurchaseOrderAggregateHeader({
       {childCount === 1 ? "item" : "items"}
     </>
   );
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    firstMenuItemRef.current?.focus();
-  }, [menuOpen]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (menuRef.current?.contains(event.target as Node) !== true) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [menuOpen]);
-
-  const closeMenuToTrigger = () => {
-    setMenuOpen(false);
-    menuTriggerRef.current?.focus();
-  };
-
-  const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeMenuToTrigger();
-      return;
-    }
-    if (event.key === "Tab") {
-      setMenuOpen(false);
-      return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const items = Array.from(
-        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ??
-          []
-      );
-      if (items.length === 0) return;
-      const current = items.indexOf(document.activeElement as HTMLButtonElement);
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      const next = (current + step + items.length) % items.length;
-      items[next]?.focus();
-    }
-  };
 
   return (
     <div
@@ -228,70 +178,27 @@ export function PurchaseOrderAggregateHeader({
           </span>
         </div>
 
-        <div
-          ref={menuRef}
-          className="relative order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end"
-          onKeyDown={onMenuKeyDown}
-        >
-          <button
-            ref={menuTriggerRef}
-            type="button"
-            aria-label={`More actions for ${title}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            aria-controls={menuOpen ? menuId : undefined}
-            onClick={() => setMenuOpen((open) => !open)}
-            onKeyDown={(event) => {
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
-                if (menuOpen) firstMenuItemRef.current?.focus();
-                else setMenuOpen(true);
-              }
-            }}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <circle cx="3" cy="8" r="1.4" />
-              <circle cx="8" cy="8" r="1.4" />
-              <circle cx="13" cy="8" r="1.4" />
-            </svg>
-          </button>
-          {menuOpen ? (
-            <div
-              id={menuId}
-              role="menu"
-              aria-label={`More actions for ${title}`}
-              className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border border-rule bg-white py-1 shadow-pop"
-            >
-              <button
-                ref={firstMenuItemRef}
-                type="button"
-                role="menuitem"
-                aria-expanded={customerDisplayOpen}
-                aria-controls={displayRowId}
-                onClick={() => {
-                  setMenuOpen(false);
-                  setCustomerDisplayOpen((open) => !open);
-                  menuTriggerRef.current?.focus();
-                }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
-              >
-                Customer display…
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label={`Ungroup ${title}`}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onUngroup();
-                }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-small text-ink-700 transition-colors duration-100 hover:bg-paper-subtle focus-visible:bg-accent-50 focus-visible:text-accent-800 focus-visible:outline-hidden"
-              >
-                Ungroup
-              </button>
-            </div>
-          ) : null}
+        {/* #747: the shared portal menu: above the page, flips upward,
+            Esc/outside/scroll/resize close it and focus returns to ⋯. */}
+        <div className="order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end">
+          <RowMenu
+            label={title}
+            items={[
+              {
+                id: "customer-display",
+                label: "Customer display…",
+                expanded: customerDisplayOpen,
+                controls: displayRowId,
+                onSelect: () => setCustomerDisplayOpen((open) => !open),
+              },
+              {
+                id: "ungroup",
+                label: "Ungroup",
+                ariaLabel: `Ungroup ${title}`,
+                onSelect: onUngroup,
+              },
+            ]}
+          />
         </div>
 
         <div className="order-4 flex basis-full items-center justify-between gap-3 pl-8 @3xl:contents">

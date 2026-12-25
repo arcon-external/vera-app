@@ -309,7 +309,8 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     expect(unitPrice?.textContent).toBe("$140.00");
     expect(host.textContent).toContain("2 items");
     openMoreActions("Combined items");
-    expect(host.textContent).toContain("Ungroup");
+    // #747: the menu renders in a portal on document.body.
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Ungroup");
   });
 
   it("edits the header through onChange and ungroups explicitly", () => {
@@ -332,7 +333,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     expect(onChange).toHaveBeenLastCalledWith({ showChildrenToCustomer: true });
 
     openMoreActions("Combined items");
-    const ungroup = Array.from(host.querySelectorAll("button")).find(
+    const ungroup = Array.from(document.querySelectorAll("button")).find(
       (candidate) => candidate.getAttribute("aria-label") === "Ungroup Combined items"
     );
     if (ungroup === undefined) throw new Error("no ungroup button");
@@ -358,7 +359,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     renderHeader({ group: { ...GROUP, title: "" } });
     openMoreActions("aggregate line 1");
     expect(
-      Array.from(host.querySelectorAll("button")).some(
+      Array.from(document.querySelectorAll("button")).some(
         (candidate) =>
           candidate.getAttribute("aria-label") === "Ungroup aggregate line 1"
       )

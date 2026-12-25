@@ -81,7 +81,8 @@ function box(label: string): HTMLInputElement {
 }
 
 function button(label: string): HTMLButtonElement {
-  const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  // #747: menu items render in a portal on document.body.
+  const found = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   if (found === null) throw new Error(`no button labelled ${label}`);
   return found;
 }
@@ -102,14 +103,14 @@ function menuTrigger(): HTMLButtonElement {
 
 function openMenu(): HTMLElement {
   act(() => menuTrigger().click());
-  const menu = host.querySelector<HTMLElement>('[role="menu"]');
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
   if (menu === null) throw new Error("menu did not open");
   return menu;
 }
 
 function menuItems(): HTMLButtonElement[] {
   return Array.from(
-    host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
   );
 }
 
@@ -171,7 +172,7 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     expect(total?.className).toContain("whitespace-nowrap");
     expect(total?.className).toContain("tnum");
 
-    expect(menuTrigger().parentElement?.className).toContain("@3xl:col-start-7");
+    expect(menuTrigger().closest('[class*="@3xl:col-start-7"]')).not.toBeNull();
     expect(
       host.querySelector('[data-aggregate-header-card="0"]')
     ).not.toBeNull();
@@ -222,8 +223,8 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
 
   it("opens the customer display panel from the overflow menu with display quantity, unit and derived unit price", () => {
     render();
-    expect(host.querySelector('[role="menu"]')).toBeNull();
-    expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
 
     const trigger = menuTrigger();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
@@ -235,15 +236,16 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     expect(secondRow.hidden).toBe(true);
 
     openMenu();
-    const menu = host.querySelector<HTMLElement>('[role="menu"]');
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
     if (menu === null) throw new Error("no open menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(menu.getAttribute("aria-label")).toBe("More actions for Combined items");
+    // #747: every row menu is named "Actions for …"; its ⋯ trigger "More actions for …".
+    expect(menu.getAttribute("aria-label")).toBe("Actions for Combined items");
     const labels = menuItems().map((item) => item.textContent?.trim());
     expect(labels).toEqual(["Customer display…", "Ungroup"]);
 
     act(() => menuItems()[0].click());
-    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
     const opened = host.querySelector<HTMLElement>("[data-customer-display]");
     expect(opened?.hidden).toBe(false);
     expect(box("Aggregate line 1 display quantity").value).toBe("2");
@@ -276,12 +278,13 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       );
     });
-    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
   it("moves between menu items with arrow keys and closes on Tab", () => {
     render();
+    const trigger = menuTrigger();
     openMenu();
     const items = menuItems();
     expect(document.activeElement).toBe(items[0]);
@@ -302,17 +305,19 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
         new KeyboardEvent("keydown", { key: "Tab", bubbles: true })
       );
     });
-    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    // #747: the shared row menu returns focus to ⋯ on Tab, as on Esc.
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("closes the overflow menu when clicking outside", () => {
     render();
     openMenu();
-    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
     act(() => {
-      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
-    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 
   it("renders invalid childless aggregates with a red border and Ungroup to clear emphasis", () => {
@@ -387,5 +392,61 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     render();
     expect(host.textContent ?? "").not.toMatch(/cost|margin|variance|supplier/i);
     expect(host.querySelector("[data-variance-badge]")).toBeNull();
+  });
+});
+
+// #747: the aggregate header's ⋯ is the shared row menu, so a split line or
+// aggregate that sits last in the document opens its menu above the page,
+// flipped upward, instead of in-flow where the page edge clips it.
+describe("PurchaseOrderAggregateHeader shared row menu (#747)", () => {
+  it("renders the menu in a portal on document.body, outside the header", () => {
+    render();
+    const menu = openMenu();
+    expect(host.contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.hasAttribute("data-row-menu")).toBe(true);
+  });
+
+  it("flips upward when the header sits at the bottom of the viewport", () => {
+    render();
+    vi.spyOn(menuTrigger(), "getBoundingClientRect").mockReturnValue({
+      top: 740, bottom: 772, left: 900, right: 932, width: 32, height: 32, x: 900, y: 740,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(90);
+    const menu = openMenu();
+    expect(menu.getAttribute("data-placement")).toBe("top");
+    expect(parseFloat(menu.style.top)).toBeLessThan(740);
+  });
+
+  it("focuses the first item once placed and closes on Esc wherever focus is", () => {
+    const realFocus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options?: FocusOptions
+    ) {
+      const menu = this.closest<HTMLElement>("[data-row-menu]");
+      if (menu !== null && menu.style.visibility === "hidden") return;
+      realFocus.call(this, options);
+    });
+    render();
+    const trigger = menuTrigger();
+    openMenu();
+    expect(document.activeElement).toBe(menuItems()[0]);
+    act(() => trigger.focus());
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("a scroll closes it, as every row menu does", () => {
+    render();
+    openMenu();
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 });
