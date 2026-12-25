@@ -223,10 +223,23 @@ export type NextUpAction =
 
 export type ChipTone = "danger" | "internal" | "neutral" | "success";
 
+/** The workspaces the dock names; Next up sources are registered per workspace. */
+export type WorkspaceId = "quotation" | "po" | "do" | "invoice";
+
+export type NextUpTier = "fix" | "deadline" | "ready" | "resume";
+
 export interface NextUpItem {
   key: string;
   /** 0 fix · 1 offer about to lapse · 2 ready to save · 3 your draft. */
   rank: 0 | 1 | 2 | 3;
+  /** The same ordering by name (issue #748); `rank` is kept for the existing tests. */
+  tier: NextUpTier;
+  /** The workspace that owns the row. */
+  workspace: WorkspaceId;
+  /** Why the row is here; rows of one workspace and reason can collapse into a group. */
+  reason: string;
+  /** What tells this row apart from its neighbours (customer, quote, date, edit time). */
+  detail: string;
   kind: "po" | "quotation";
   /** A quote number shown in tabular figures before the title, if any. */
   titleNumber?: string;
@@ -262,16 +275,24 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
+const TIERS = ["fix", "deadline", "ready", "resume"] as const;
+
 function poItem(po: HomePODraft): NextUpItem {
   const blockers = poDraftBlockers(po);
   const title = po.poNumber.trim() !== "" ? po.poNumber : "No PO number yet";
   const blocked = blockers.length > 0;
   const verb = blocked ? "Fix" : "Final Save";
   // The quote number leads the customer so truncation eats a name, not the number.
-  const meta = ["PO draft", po.quoteNumber, po.customerName].filter((part) => part.trim() !== "").join(" · ");
+  const received = po.receivedDate.trim() === "" ? "" : `received ${shortDate(po.receivedDate)}`;
+  const meta = ["PO draft", po.quoteNumber, po.customerName, received].filter((part) => part.trim() !== "").join(" · ");
+  const rank = blocked ? 0 : 2;
   return {
     key: `po-${po.id}`,
-    rank: blocked ? 0 : 2,
+    rank,
+    tier: TIERS[rank],
+    workspace: "po",
+    reason: blocked ? (po.sourceState !== "live" ? "po-no-quotation" : "po-no-category") : "po-ready",
+    detail: [po.quoteNumber, po.customerName, received].filter((part) => part.trim() !== "").join(" · "),
     kind: "po",
     title,
     meta,
@@ -295,6 +316,10 @@ function lapsingItem(row: HomeAwaiting, today: string): NextUpItem | null {
   return {
     key: `q-${row.id}`,
     rank: 1,
+    tier: "deadline",
+    workspace: lapsed ? "quotation" : "po",
+    reason: lapsed ? "offer-lapsed" : "offer-lapsing",
+    detail: `${row.customerName} · no PO yet`,
     kind: "quotation",
     titleNumber: row.quoteNumber,
     title: row.subject,
@@ -316,6 +341,10 @@ function draftItem(draft: HomeDraft, asOf: string): NextUpItem {
   return {
     key: `d-${draft.id}`,
     rank: 3,
+    tier: "resume",
+    workspace: "quotation",
+    reason: "quotation-draft",
+    detail: meta,
     kind: "quotation",
     title,
     meta,
@@ -340,26 +369,41 @@ export interface NextUpInput {
   awaiting: HomeAwaiting[];
 }
 
-/**
- * The Next up order: what blocks a Final Save, then offers about to lapse,
- * then POs ready to save, then your drafts by their newest edit. PO drafts
- * keep the server's order (newest received first). Every row the inputs earn
- * is returned; the page decides how many to show.
- */
-export function rankNextUp({ today, drafts, poDrafts, awaiting }: NextUpInput): NextUpItem[] {
-  const asOf = today.length === 10 ? `${today}T12:00:00+07:00` : today;
-  const lapsing = [...awaiting]
+function asOfOf(today: string): string {
+  return today.length === 10 ? `${today}T12:00:00+07:00` : today;
+}
+
+/** PO drafts as candidates: blocked ones (tier fix) and ready ones, server order. */
+export function poDraftCandidates(poDrafts: HomePODraft[]): NextUpItem[] {
+  return poDrafts.map(poItem);
+}
+
+/** Offers about to lapse or lapsed, in the order they need attention. */
+export function lapsingCandidates(awaiting: HomeAwaiting[], today: string): NextUpItem[] {
+  return [...awaiting]
     .sort(compareLapsing)
     .map((row) => lapsingItem(row, today))
     .filter((item): item is NextUpItem => item !== null);
-  const ownDrafts = [...drafts]
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-    .map((row) => draftItem(row, asOf));
-  const pos = poDrafts.map(poItem);
+}
+
+/** Your quotation drafts, newest edit first. */
+export function draftCandidates(drafts: HomeDraft[], today: string): NextUpItem[] {
+  const asOf = asOfOf(today);
+  return [...drafts].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).map((row) => draftItem(row, asOf));
+}
+
+/**
+ * Every row the inputs earn, in tier order: what blocks a Final Save, then
+ * offers about to lapse, then POs ready to save, then your drafts by newest
+ * edit. PO drafts keep the server's order. The page decides how many to show
+ * and how fairly (`nextUp/rank.ts`).
+ */
+export function rankNextUp({ today, drafts, poDrafts, awaiting }: NextUpInput): NextUpItem[] {
+  const pos = poDraftCandidates(poDrafts);
   return [
     ...pos.filter((item) => item.rank === 0),
-    ...lapsing,
+    ...lapsingCandidates(awaiting, today),
     ...pos.filter((item) => item.rank === 2),
-    ...ownDrafts,
+    ...draftCandidates(drafts, today),
   ];
 }
