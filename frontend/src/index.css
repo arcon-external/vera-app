@@ -118,6 +118,16 @@
     cursor: grabbing;
   }
 
+  /* #746: while a row drags, the page does not select text and the row
+     being moved fades; the drop line shows where it lands. */
+  :where(body[data-dragging]) {
+    user-select: none;
+  }
+
+  :where([data-drag-source]) {
+    opacity: 0.55;
+  }
+
   /* A region running a blocking request. Controls inside keep their own role. */
   :where([aria-busy="true"]:not(input, textarea, select, button)) {
     cursor: progress;

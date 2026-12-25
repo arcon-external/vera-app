@@ -2,6 +2,7 @@
 // timing setting and the canonical menu order.
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  dragTarget,
   HOLD_DURATIONS,
   ROW_ACTIONS_STORAGE_KEY,
   RING_ORDER,
@@ -183,5 +184,26 @@ describe("rowMenuItems", () => {
     // Shortcuts are shown beside the actions that have one.
     expect(items[0].shortcut).toBeTruthy();
     expect(items[4].shortcut).toBeUndefined();
+  });
+});
+
+describe("dragTarget (#746)", () => {
+  const rows = [
+    { top: 0, bottom: 40 },
+    { top: 40, bottom: 80 },
+    { top: 80, bottom: 120 },
+    { top: 120, bottom: 160 },
+  ];
+  it("stays put until the pointer passes a neighbour's middle", () => {
+    // Zero steps: the line would sit on the row itself, and the UI hides it.
+    expect(dragTarget(rows, 1, 50)).toEqual({ index: 1, steps: 0, lineY: 60 });
+    expect(dragTarget(rows, 1, 99)).toEqual({ index: 1, steps: 0, lineY: 60 });
+  });
+  it("passing two rows down is two steps, the line below the second", () => {
+    expect(dragTarget(rows, 0, 150)).toEqual({ index: 3, steps: 3, lineY: 160 });
+    expect(dragTarget(rows, 0, 105)).toEqual({ index: 2, steps: 2, lineY: 120 });
+  });
+  it("above the first row is the top, the line on its top edge", () => {
+    expect(dragTarget(rows, 3, -20)).toEqual({ index: 0, steps: -3, lineY: 0 });
   });
 });

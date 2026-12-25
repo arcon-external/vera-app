@@ -840,6 +840,11 @@ export function PurchaseOrderEditorView({
   // Every edit maps back onto the rows that own the value; the parent row of a
   // split line is a presentation, never a row of its own.
   const groups = useMemo(() => groupPurchaseOrderLines(state.lines), [state.lines]);
+  // #746: the lines as of the last dispatched move. A drag's drop runs
+  // several one-place moves in one event, before the next render; each must
+  // start from the previous one's result, not from this render's lines.
+  const latestLines = useRef(state.lines);
+  latestLines.current = state.lines;
   const plainGroupCount = groups.filter((group) => group.groupKey === "").length;
   const subItemCount = state.lines.length - plainGroupCount;
   const editorItems = useMemo(
@@ -1397,7 +1402,7 @@ export function PurchaseOrderEditorView({
         collapsed={collapsed}
         onToggleCollapsed={() => toggleCollapsedAggregate(key)}
         onMove={(direction) => {
-          const moved = movePoUnit(state.lines, { kind: "aggregate", key: numeric }, direction);
+          const moved = movePoUnit(latestLines.current, { kind: "aggregate", key: numeric }, direction);
           if (moved !== null) replaceLines(moved);
         }}
         canMoveUp={canMovePoUnit(state.lines, { kind: "aggregate", key: numeric }, -1)}
@@ -1933,8 +1938,10 @@ export function PurchaseOrderEditorView({
     setInlineOriginalFields((current) => new Set(current).add(key));
     inlineOriginalValues.current[key] = value;
   };
-  const replaceLines = (lines: PurchaseOrderLine[]) =>
+  const replaceLines = (lines: PurchaseOrderLine[]) => {
+    latestLines.current = lines;
     dispatch({ type: "linesReplaced", lines });
+  };
   // #654: a removal that goes through `linesReplaced` (the standalone view's
   // remove control and a sub-row removal) must also drop a header left with no
   // children. The page's own remove path dispatches `lineRemoved`, which
@@ -2128,7 +2135,7 @@ export function PurchaseOrderEditorView({
   // #746: a top-level line (or a line inside an aggregate, among that
   // aggregate's lines) moves one place; a whole aggregate counts as one.
   const moveItem = (key: number, direction: -1 | 1) => {
-    const moved = movePoUnit(state.lines, { kind: "line", key }, direction);
+    const moved = movePoUnit(latestLines.current, { kind: "line", key }, direction);
     if (moved !== null) replaceLines(moved);
   };
   const canMoveItem = (key: number, direction: -1 | 1) =>
@@ -2137,7 +2144,7 @@ export function PurchaseOrderEditorView({
   const moveSubRow = (key: number, subId: number, direction: -1 | 1) => {
     const group = groupForItem(key);
     if (group === undefined) return;
-    replaceLines(moveSubLine(state.lines, group.groupKey, subId, direction));
+    replaceLines(moveSubLine(latestLines.current, group.groupKey, subId, direction));
   };
 
   const addSubBullet = (_key: number, subId: number) => {

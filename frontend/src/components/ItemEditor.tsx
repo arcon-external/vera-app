@@ -752,6 +752,7 @@ export function ItemEditor({
           itemTone={itemTone}
           fieldError={fieldError}
           inAggregate={inAggregate}
+          siblingGroup={inAggregate ? `aggregate:${aggregateKeyOf?.(item) ?? ""}` : "lines"}
           boughtQuantityScaled={boughtFor(item.no)}
           boughtFor={boughtFor}
           renderSubItemMeta={renderSubItemMeta}
@@ -883,6 +884,8 @@ export function ItemEditor({
         <div
           key={`aggregate:${run.key}:${occurrence}`}
           data-aggregate-key={run.key}
+          data-row-block=""
+          data-row-sibling="lines"
           data-collapsed={collapsed ? "true" : undefined}
           role="group"
           aria-labelledby={`po-aggregate-title-${run.key}`}
@@ -1868,6 +1871,7 @@ function LeadCell({
 const PoLineRow = memo(function PoLineRow({
   item,
   index,
+  siblingGroup = "lines",
   canRemove,
   isFirst = index === 0,
   isLast = false,
@@ -1944,6 +1948,8 @@ const PoLineRow = memo(function PoLineRow({
   itemTone?: (item: EditorItem) => ItemTone | undefined;
   fieldError?: ItemFieldError;
   inAggregate?: boolean;
+  /** #746: the rows this line drags among: the top level, or its aggregate. */
+  siblingGroup?: string;
   allowMergeSubItems: boolean;
   onLineFieldFocus?: (
     itemKey: number,
@@ -2099,7 +2105,7 @@ const PoLineRow = memo(function PoLineRow({
     },
     },
   });
-  const actions = useRowActions(lineRowKey(item.key), actionSet);
+  const actions = useRowActions(lineRowKey(item.key), actionSet, undefined, siblingGroup);
 
   const detailCount = item.bullets.length;
   const hasBought =
@@ -2584,7 +2590,7 @@ function PoSubRow({
     removeTitle,
     onRemove,
   });
-  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet);
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet, undefined, `subs:${itemKey}`);
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
   const hasMeta =
@@ -3185,7 +3191,8 @@ const ItemRow = memo(function ItemRow({
   const actions = useRowActions(
     lineRowKey(item.key),
     actionSet,
-    hasSubItems ? undefined : rowRef
+    hasSubItems ? undefined : rowRef,
+    "lines"
   );
 
   const {
@@ -3732,7 +3739,7 @@ function SubRow({
     removeTitle,
     onRemove,
   });
-  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet);
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet, undefined, `subs:${itemKey}`);
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
 

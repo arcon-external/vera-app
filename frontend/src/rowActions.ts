@@ -300,3 +300,30 @@ export function saveRowActionSettings(
 ): void {
   storage?.setItem(ROW_ACTIONS_STORAGE_KEY, JSON.stringify(settings));
 }
+
+/** #746: a press on the grip that moves this far becomes a drag. */
+export const DRAG_THRESHOLD = 5;
+
+/**
+ * #746: where a dragged row would land. `rects` are the siblings at the
+ * row's level, top to bottom, the dragged one included at `from`. The answer
+ * is the index the row ends at and the y of the drop line between rows;
+ * `steps` is the signed number of one-place moves that gets it there.
+ */
+export function dragTarget(
+  rects: ReadonlyArray<{ top: number; bottom: number }>,
+  from: number,
+  y: number
+): { index: number; steps: number; lineY: number } {
+  const others = rects.filter((_, index) => index !== from);
+  let index = 0;
+  for (const rect of others) {
+    if (y > (rect.top + rect.bottom) / 2) index += 1;
+  }
+  let lineY: number;
+  if (others.length === 0) lineY = rects[from]?.top ?? y;
+  else if (index === 0) lineY = others[0].top;
+  else if (index >= others.length) lineY = others[others.length - 1].bottom;
+  else lineY = (others[index - 1].bottom + others[index].top) / 2;
+  return { index, steps: index - from, lineY };
+}

@@ -15,6 +15,8 @@ import {
   HOLD_DURATIONS,
   HOLD_PROGRESS_DELAY,
   HOLD_SLOP,
+  DRAG_THRESHOLD,
+  dragTarget,
   RING_DEAD_ZONE,
   loadRowActionSettings,
   ringLayout,
@@ -28,7 +30,7 @@ import {
 import { formatBinding, isTypingTarget, loadBindings, matchShortcut } from "../shortcuts";
 import type { RowSelectionState } from "../selectionTree";
 import { RowMenuPopup, type RowMenuAnchor } from "./RowMenu";
-import { HoldProgress, RowRing, SlotIcon, type HoldPhase } from "./RowRing";
+import { HoldProgress, RowRing, SlotIcon, TopLayer, type HoldPhase } from "./RowRing";
 
 // #746: row actions (Directions E + F). Every line and sub-item row offers
 // one action set (rowActions.ts) through four doors:
@@ -143,6 +145,7 @@ export function RowActionsProvider({
   const [aim, setAim] = useState<RingSlotId | null>(null);
   const [list, setList] = useState<ListState | null>(null);
   const [progress, setProgress] = useState<ProgressState | null>(null);
+  const [drop, setDrop] = useState<{ y: number; left: number; width: number } | null>(null);
   const ringRef = useRef<RingState | null>(null);
   ringRef.current = ring;
   const aimRef = useRef<RingSlotId | null>(null);
@@ -332,6 +335,80 @@ export function RowActionsProvider({
     );
   }, []);
 
+  /**
+   * #746: a grip press that moved past the threshold drags its row among the
+   * rows at its level (same `data-row-sibling`). The drop runs the row's own
+   * one-place moves, so a drag obeys exactly the rules Move up/down do. Esc
+   * cancels; the click that follows the release is spent.
+   */
+  const startDrag = useCallback(
+    (row: RowHandle, pointerId: number): ((y: number) => void) | null => {
+      // An aggregate header drags its whole block (the wrapper joins the
+      // top-level lines); every other row drags itself.
+      const own = row.el();
+      const el = row.rowKey.startsWith("aggregate:")
+        ? (own?.closest<HTMLElement>("[data-row-block]") ?? null)
+        : own;
+      const group = el?.dataset.rowSibling;
+      if (el === null || el === undefined || group === undefined) return null;
+      const siblings = Array.from(
+        document.querySelectorAll<HTMLElement>(`[data-row-sibling="${group}"]`)
+      );
+      const from = siblings.indexOf(el);
+      if (from === -1 || siblings.length < 2) return null;
+      const rects = siblings.map((node) => node.getBoundingClientRect());
+      const box = rects[from];
+      let steps = 0;
+      document.body.setAttribute("data-dragging", "");
+      el.setAttribute("data-drag-source", "");
+      const update = (y: number) => {
+        const target = dragTarget(rects, from, y);
+        steps = target.steps;
+        setDrop(target.steps === 0 ? null : { y: target.lineY, left: box.left, width: box.width });
+      };
+      const finish = (commit: boolean) => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onUp, true);
+        window.removeEventListener("pointercancel", onCancel, true);
+        window.removeEventListener("keydown", onKey, true);
+        document.body.removeAttribute("data-dragging");
+        el.removeAttribute("data-drag-source");
+        setDrop(null);
+        swallowGripClick.current = true;
+        if (!commit || steps === 0) return;
+        const set = row.set();
+        const action = steps < 0 ? set.moveUp : set.moveDown;
+        if (action === undefined) return;
+        for (let index = 0; index < Math.abs(steps); index += 1) action.run();
+      };
+      const onMove = (move: PointerEvent) => {
+        if (move.pointerId !== pointerId) return;
+        move.preventDefault();
+        update(move.clientY);
+      };
+      const onUp = (up: PointerEvent) => {
+        if (up.pointerId !== pointerId) return;
+        update(up.clientY);
+        finish(true);
+      };
+      const onCancel = (cancelEvent: PointerEvent) => {
+        if (cancelEvent.pointerId === pointerId) finish(false);
+      };
+      const onKey = (keyEvent: KeyboardEvent) => {
+        if (keyEvent.key !== "Escape") return;
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
+        finish(false);
+      };
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+      window.addEventListener("keydown", onKey, true);
+      return update;
+    },
+    []
+  );
+
   const pointerDown = useCallback(
     (event: React.PointerEvent<HTMLElement>, row: RowHandle, fromGrip = false) => {
       const target = event.target as HTMLElement | null;
@@ -446,7 +523,18 @@ export function RowActionsProvider({
         if (move.pointerId !== event.pointerId) return;
         last = { x: move.clientX, y: move.clientY };
         if (!opened) {
-          if (Math.hypot(move.clientX - startX, move.clientY - startY) > HOLD_SLOP) cancel();
+          const moved = Math.hypot(move.clientX - startX, move.clientY - startY);
+          if (fromGrip && moved > DRAG_THRESHOLD) {
+            // A grip press that moves is a drag, never a hold.
+            cancel();
+            const update = startDrag(row, event.pointerId);
+            if (update !== null) {
+              move.preventDefault();
+              update(move.clientY);
+            }
+            return;
+          }
+          if (moved > HOLD_SLOP) cancel();
           return;
         }
         const open = ringRef.current;
@@ -483,7 +571,7 @@ export function RowActionsProvider({
       window.addEventListener("pointercancel", onCancel, true);
       cleanup.current = stop;
     },
-    [effective, fadeProgress, openAt, runAction, runSlot, swallowNextClick]
+    [effective, fadeProgress, openAt, runAction, runSlot, startDrag, swallowNextClick]
   );
 
   const contextMenu = useCallback(
@@ -595,6 +683,16 @@ export function RowActionsProvider({
           phase={progress.phase}
         />
       )}
+      {drop === null ? null : (
+        <TopLayer dataAttr="data-row-drop-layer" interactive={false}>
+          <div
+            data-row-drop-line=""
+            aria-hidden="true"
+            className="pointer-events-none absolute h-0.5 rounded-full bg-accent-600 shadow-[0_0_0_2px_rgba(255,255,255,0.9)] before:absolute before:-left-1 before:-top-[3px] before:size-2 before:rounded-full before:border-2 before:border-accent-600 before:bg-white"
+            style={{ top: `${drop.y - 1}px`, left: `${drop.left}px`, width: `${drop.width}px` }}
+          />
+        </TopLayer>
+      )}
       {ring === null ? null : (
         <RowRing
           layout={ring.layout}
@@ -637,7 +735,9 @@ export function RowActionsProvider({
 export function useRowActions(
   rowKey: string,
   set: RowActionSet,
-  externalRef?: React.MutableRefObject<HTMLDivElement | null>
+  externalRef?: React.MutableRefObject<HTMLDivElement | null>,
+  /** #746: the rows a drag of this row moves among ("lines", "subs:3"…). */
+  sibling?: string
 ) {
   const host = useContext(RowActionsContext);
   const rowRef = useRef<HTMLElement | null>(null);
@@ -656,6 +756,7 @@ export function useRowActions(
       ? {}
       : {
           "data-row-actions": "",
+          "data-row-sibling": sibling,
           ref: (node: HTMLDivElement | null) => {
             rowRef.current = node;
             if (externalRef !== undefined) externalRef.current = node;

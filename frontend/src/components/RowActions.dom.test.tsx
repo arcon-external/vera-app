@@ -580,3 +580,66 @@ describe("F: click-and-hold", () => {
     expect(document.querySelector("[data-row-menu]")).toBeNull();
   });
 });
+
+describe("E: drag to reorder (#746)", () => {
+  function layoutLines() {
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () =>
+        ({ top: index * 40, bottom: index * 40 + 40, left: 0, right: 800, width: 800, height: 40, x: 0, y: index * 40 }) as DOMRect;
+    });
+    return rows;
+  }
+
+  it("rows declare their level; a press that moves under 5px is not a drag", () => {
+    mount({ onMoveItem: noop });
+    expect(layoutLines()).toHaveLength(3);
+    const grip = byLabel<HTMLButtonElement>("Actions for line 1");
+    pointer("pointerdown", grip, { x: 10, y: 20 });
+    pointer("pointermove", window, { x: 10, y: 25 });
+    expect(document.querySelector("[data-row-drop-line]")).toBeNull();
+    expect(document.body.hasAttribute("data-dragging")).toBe(false);
+    pointer("pointerup", window, { x: 10, y: 25 });
+  });
+
+  it("dragging the grip past two rows moves the line two places, and the click is spent", () => {
+    const onMoveItem = vi.fn();
+    mount({ onMoveItem });
+    layoutLines();
+    const grip = byLabel<HTMLButtonElement>("Actions for line 1");
+    pointer("pointerdown", grip, { x: 10, y: 20 });
+    pointer("pointermove", window, { x: 10, y: 60 });
+    expect(document.body.hasAttribute("data-dragging")).toBe(true);
+    expect(rowOf(field(1)).hasAttribute("data-drag-source")).toBe(true);
+    pointer("pointermove", window, { x: 10, y: 110 });
+    const line = document.querySelector<HTMLElement>("[data-row-drop-line]");
+    expect(line?.style.top).toBe("119px");
+    pointer("pointerup", window, { x: 10, y: 110 });
+    expect(onMoveItem.mock.calls).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
+    act(() => grip.click());
+    expect(document.querySelector("[data-row-menu]")).toBeNull();
+    expect(document.body.hasAttribute("data-dragging")).toBe(false);
+    expect(document.querySelector("[data-row-drop-line]")).toBeNull();
+  });
+
+  it("Esc cancels a drag: nothing moves", () => {
+    const onMoveItem = vi.fn();
+    mount({ onMoveItem });
+    layoutLines();
+    pointer("pointerdown", byLabel("Actions for line 3"), { x: 10, y: 100 });
+    pointer("pointermove", window, { x: 10, y: 10 });
+    expect(document.querySelector("[data-row-drop-line]")).not.toBeNull();
+    key(document.body, { key: "Escape" });
+    expect(document.querySelector("[data-row-drop-line]")).toBeNull();
+    pointer("pointerup", window, { x: 10, y: 10 });
+    expect(onMoveItem).not.toHaveBeenCalled();
+  });
+
+  it("sub-items drag among their own line's sub-items only", () => {
+    mount();
+    expect(document.querySelectorAll('[data-row-sibling="subs:1"]')).toHaveLength(2);
+  });
+});

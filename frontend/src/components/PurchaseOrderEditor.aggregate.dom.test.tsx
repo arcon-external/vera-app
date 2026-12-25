@@ -1195,3 +1195,56 @@ describe("PO editor row actions (#746)", () => {
     expect(container.contains(ring)).toBe(false);
   });
 });
+
+describe("PO editor drag (#746)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root.render(
+        <ViewHarness
+          order={aggregateOrder({
+            Items: [1, 2, 3].map((id) =>
+              aggregateDtoItem({ ID: id, LineNumber: id, Description: `Row ${id}`, QuotationItemNo: null })
+            ),
+          })}
+        />
+      )
+    );
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    document.body.innerHTML = "";
+  });
+
+  it("a drop two rows down applies both steps", () => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
+    expect(rows).toHaveLength(3);
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () =>
+        ({ top: index * 40, bottom: index * 40 + 40, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    });
+    const grip = container.querySelector<HTMLButtonElement>('button[aria-label="Actions for line 1"]');
+    const fire = (type: string, target: EventTarget, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1 });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      Object.defineProperty(event, "isPrimary", { value: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+    };
+    fire("pointerdown", grip as HTMLElement, 20);
+    fire("pointermove", window, 110);
+    fire("pointerup", window, 110);
+    const order = Array.from(
+      container.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Description for line"]')
+    ).map((field) => field.value);
+    expect(order).toEqual(["Row 2", "Row 3", "Row 1"]);
+  });
+});
