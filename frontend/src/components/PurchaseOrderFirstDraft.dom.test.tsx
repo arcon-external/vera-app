@@ -276,16 +276,22 @@ describe("blank-first PO editor (rc3 C1)", () => {
 
   it("blocks Final Save on a blank draft, names the link and focuses Link quotation", async () => {
     await render();
+    // #749: a blocked click opens the checklist; its first item jumps to the link.
     await act(async () => {
       button("Final Save").click();
+    });
+    await flush();
+    const item = document.querySelector<HTMLButtonElement>(
+      '[data-final-save-item="open"]'
+    );
+    expect(item?.textContent).toBe("Link a quotation");
+    await act(async () => {
+      item!.click();
     });
     await flush();
     await flush();
     expect(createMock).not.toHaveBeenCalled();
     expect(updateMock).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(
-      "Link a quotation before Final Save."
-    );
     expect(document.activeElement).toBe(button("Link quotation"));
   });
 
