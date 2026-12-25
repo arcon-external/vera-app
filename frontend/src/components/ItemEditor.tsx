@@ -1333,10 +1333,19 @@ function RowMenu({
     if (open) place();
   }, [open, place]);
 
+  // Focus the first item only once the menu is placed: until then it is
+  // visibility:hidden, and a browser refuses focus inside a hidden subtree.
+  const placed = position !== null;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !placed) return;
     const first = items.findIndex((item) => !item.disabled);
     if (first >= 0) itemRefs.current[first]?.focus({ preventScroll: true });
+    // Focus moves once, when the menu becomes visible.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, placed]);
+
+  useEffect(() => {
+    if (!open) return;
     const inside = (target: EventTarget | null) =>
       target instanceof Node &&
       ((rootRef.current?.contains(target) ?? false) ||
@@ -1352,15 +1361,24 @@ function RowMenu({
       const focusInside = inside(document.activeElement);
       closeMenu(focusInside);
     };
+    // Esc closes the menu wherever focus is (it can still be on ⋯ after a
+    // touch or a click that the browser did not let move focus).
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeMenu(true);
+    };
     document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("scroll", onMove, true);
     window.addEventListener("resize", onMove);
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("scroll", onMove, true);
       window.removeEventListener("resize", onMove);
     };
-    // Focus moves when the menu opens; item identity is rebuilt every render.
+    // Item identity is rebuilt every render; the listeners only need `open`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -1640,12 +1658,15 @@ function DetailLinesToggle({
   count,
   expanded,
   onToggle,
-  noun = " detail",
+  noun = " description line",
 }: {
   count: number;
   expanded: boolean;
   onToggle: () => void;
-  /** What the lines are called: PO "detail", quotation "description". */
+  /**
+   * #747: what the lines are called, singular: a line's own "description
+   * line"s, a sub-item's "sub-sub-item"s -- the menu's words, in both editors.
+   */
   noun?: string;
 }) {
   return (
@@ -1671,7 +1692,7 @@ function DetailLinesToggle({
       </svg>
       <span className="tnum tabular-nums">{count}</span>
       {noun}
-      {count === 1 ? " line" : " lines"}
+      {count === 1 ? "" : "s"}
     </button>
   );
 }
@@ -2923,6 +2944,7 @@ function PoSubRow({
           {hasDetails ? (
             <DetailLinesToggle
               count={sub.bullets.length}
+              noun=" sub-sub-item"
               expanded={detailsOpen}
               onToggle={() => setDetailsOpen((open) => !open)}
             />
@@ -3422,7 +3444,6 @@ const ItemRow = memo(function ItemRow({
         {!hasSubItems && item.bullets.length > 0 ? (
           <DetailLinesToggle
             count={item.bullets.length}
-            noun=" description"
             expanded={showPanel}
             onToggle={togglePanel}
           />

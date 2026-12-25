@@ -213,6 +213,37 @@ describe.each<Mode>(["quotation", "purchase-order"])("%s row menus", (mode) => {
     expect(document.activeElement).toBe(trigger("line 1"));
   });
 
+  it("focus lands in the menu once it is placed (a browser cannot focus a hidden menu)", () => {
+    // Real Chrome refuses focus inside a visibility:hidden subtree; jsdom
+    // does not, so model the browser: found in Chrome, where a mouse-opened
+    // menu kept focus on ⋯ and Esc did nothing.
+    const realFocus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options?: FocusOptions
+    ) {
+      const menu = this.closest<HTMLElement>("[data-row-menu]");
+      if (menu !== null && menu.style.visibility === "hidden") return;
+      realFocus.call(this, options);
+    });
+    mount(mode);
+    const menu = openMenu("line 1");
+    expect(menu.contains(document.activeElement)).toBe(true);
+  });
+
+  it("Esc closes it even while focus is still on the ⋯ button", () => {
+    mount(mode);
+    openMenu("line 1");
+    act(() => trigger("line 1").focus());
+    act(() => {
+      trigger("line 1").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger("line 1"));
+  });
+
   it("an outside click, a scroll or a resize closes it", () => {
     mount(mode);
     openMenu("line 1");
