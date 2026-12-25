@@ -4,7 +4,8 @@
 // FROZEN INTERFACE — implemented by ticket 718-line-match; wired by
 // 718-editor-integration. Do not change the props without the lead.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { MatchCandidate } from "../poSourceMatch";
 import { HighlightMatches, matchesSearch } from "./search/match";
 import { SearchField } from "./search/SearchField";
@@ -43,6 +44,40 @@ export interface PurchaseOrderLineMatchProps {
   onAcceptSuggestion?: () => void;
   onDismissSuggestion?: () => void;
   onUndoAutoMatch?: () => void;
+}
+
+const PICKER_WIDTH = 360;
+const PICKER_GAP = 4;
+const PICKER_EDGE = 8;
+
+/**
+ * Where the open picker sits (#747): under its trigger, left edges aligned,
+ * at least as wide as the trigger; above it when there is no room below.
+ * Pure, so the flip is testable.
+ */
+export function pickerPlacement(
+  trigger: { top: number; bottom: number; left: number; width: number },
+  pickerHeight: number,
+  viewport: { width: number; height: number }
+): {
+  top: number;
+  left: number;
+  width: number;
+  placement: "top" | "bottom";
+} {
+  const maxWidth = Math.max(0, viewport.width - 2 * PICKER_EDGE);
+  const width = Math.min(Math.max(PICKER_WIDTH, trigger.width), maxWidth);
+  const left = Math.max(
+    PICKER_EDGE,
+    Math.min(trigger.left, viewport.width - width - PICKER_EDGE)
+  );
+  const below = trigger.bottom + PICKER_GAP;
+  const fitsBelow = below + pickerHeight <= viewport.height - PICKER_EDGE;
+  const above = trigger.top - PICKER_GAP - pickerHeight;
+  if (!fitsBelow && above >= PICKER_EDGE) {
+    return { top: above, left, width, placement: "top" };
+  }
+  return { top: below, left, width, placement: "bottom" };
 }
 
 interface PickerOption {
@@ -109,7 +144,15 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
   const [restrictTo, setRestrictTo] = useState<string[] | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const [position, setPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    placement: "top" | "bottom";
+  } | null>(null);
+
   const rootRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -169,6 +212,7 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
 
   const closeMenu = (refocus = true) => {
     setOpen(false);
+    setPosition(null);
     setQuery("");
     setRestrictTo(null);
     if (refocus) triggerRef.current?.focus();
@@ -192,24 +236,56 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     closeMenu();
   };
 
+  const place = () => {
+    const trigger = triggerRef.current;
+    const popover = popoverRef.current;
+    if (trigger === null || popover === null) return;
+    setPosition(
+      pickerPlacement(trigger.getBoundingClientRect(), popover.offsetHeight, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+    );
+  };
+
+  // The filtered list changes the popover's height, so it is placed again.
+  useLayoutEffect(() => {
+    if (open) place();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, query, restrictTo]);
+
+  // Focus moves only once the popover is placed: until then it is
+  // visibility:hidden and a browser refuses focus inside a hidden subtree.
+  const placed = position !== null;
   useEffect(() => {
-    if (!open) return;
-    if (showSearch) searchRef.current?.focus();
-    else listRef.current?.focus();
-  }, [open, showSearch]);
+    if (!open || !placed) return;
+    if (showSearch) searchRef.current?.focus({ preventScroll: true });
+    else listRef.current?.focus({ preventScroll: true });
+  }, [open, placed, showSearch]);
 
   useEffect(() => {
     if (!open) return;
+    const inside = (target: EventTarget | null) =>
+      target instanceof Node &&
+      ((rootRef.current?.contains(target) ?? false) ||
+        (popoverRef.current?.contains(target) ?? false));
     const onMouseDown = (event: MouseEvent) => {
-      if (
-        rootRef.current !== null &&
-        !rootRef.current.contains(event.target as Node)
-      ) {
-        closeMenu(false);
-      }
+      if (!inside(event.target)) closeMenu(false);
+    };
+    // Anything that moves the trigger would leave the popover floating in
+    // the wrong place, so it closes (the list's own scroll does not).
+    const onMove = (event: Event) => {
+      if (event.type === "scroll" && inside(event.target)) return;
+      closeMenu(inside(document.activeElement));
     };
     document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
   }, [open]);
 
   const onTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -407,10 +483,20 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
       {chipInteractive ? (
         <div className="relative">
           {statusChip}
-          {open ? (
+          {open && typeof document !== "undefined"
+            ? createPortal(
             <div
+              ref={popoverRef}
+              data-line-match-popover=""
+              data-placement={position?.placement ?? "bottom"}
               onKeyDown={onMenuKeyDown}
-              className="absolute left-0 top-full z-50 mt-1 w-[360px] max-w-[calc(100vw-24px)] rounded-lg border border-rule bg-white py-1 shadow-pop"
+              style={{
+                top: position?.top ?? 0,
+                left: position?.left ?? 0,
+                width: position?.width ?? PICKER_WIDTH,
+                visibility: position === null ? "hidden" : undefined,
+              }}
+              className="fixed z-50 rounded-lg border border-rule bg-white py-1 shadow-pop"
             >
               {showSearch ? (
                 <div className="border-b border-rule px-2 py-2">
@@ -486,8 +572,10 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
                   </p>
                 ) : null}
               </div>
-            </div>
-          ) : null}
+            </div>,
+            document.body
+          )
+            : null}
         </div>
       ) : (
         statusChip
