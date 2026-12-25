@@ -314,7 +314,7 @@ function button(label: string): HTMLButtonElement {
 
 function openRowMenu(label: string): HTMLElement {
   const trigger = document.querySelector<HTMLButtonElement>(
-    `button[aria-label="More actions for ${label}"]`
+    `button[aria-label="Actions for ${label}"]`
   );
   if (trigger === null) throw new Error(`no row menu for ${label}`);
   act(() => trigger.click());

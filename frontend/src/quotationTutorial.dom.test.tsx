@@ -736,9 +736,10 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
         '[data-tutorial="quotation-line-split"]'
       );
       if (splitMenu === null) throw new Error("no first-line row menu");
-      const trigger = splitMenu.querySelector<HTMLButtonElement>(
-        'button[aria-haspopup="menu"]'
-      );
+      // #746: the anchor is the grip itself.
+      const trigger = splitMenu.matches('button[aria-haspopup="menu"]')
+        ? (splitMenu as HTMLButtonElement)
+        : splitMenu.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
       if (trigger === null) throw new Error("no row menu trigger");
       act(() => trigger.click());
       await waitFor(650);

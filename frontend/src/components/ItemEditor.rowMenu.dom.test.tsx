@@ -100,7 +100,7 @@ function mount(
 
 function trigger(label: string): HTMLButtonElement {
   const found = document.querySelector<HTMLButtonElement>(
-    `button[aria-label="More actions for ${label}"]`
+    `button[aria-label="Actions for ${label}"]`
   );
   if (found === null) throw new Error(`no menu trigger for ${label}`);
   return found;

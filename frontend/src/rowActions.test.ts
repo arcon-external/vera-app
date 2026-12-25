@@ -172,8 +172,8 @@ describe("rowMenuItems", () => {
     expect(items.map((item) => item.label)).toEqual([
       "Move up",
       "Move down",
-      "Add sub-item",
       "Add description line",
+      "Add sub-item",
       "Split into sub-items",
       "Delete",
     ]);

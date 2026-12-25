@@ -149,7 +149,8 @@ export const QUOTATION_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     title: "Split a line into priced parts",
     body: (
       <p>
-        Open the line&rsquo;s <strong>⋯</strong> menu and choose{" "}
+        Open the line&rsquo;s <strong>⠿</strong> menu, left of its number,
+        and choose{" "}
         <strong>Split into sub-items</strong> to turn it into a package. Each
         part gets its own cost, margin and discount, and the line becomes
         their sum at quantity 1. Press <strong>Next</strong> when you are done.

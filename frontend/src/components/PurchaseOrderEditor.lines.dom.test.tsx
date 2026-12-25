@@ -284,7 +284,7 @@ function button(label: string): HTMLButtonElement {
 
 function openRowMenu(label: string): HTMLElement {
   const trigger = document.querySelector<HTMLButtonElement>(
-    `button[aria-label="More actions for ${label}"]`
+    `button[aria-label="Actions for ${label}"]`
   );
   if (trigger === null) throw new Error(`no row menu for ${label}`);
   act(() => trigger.click());
@@ -775,10 +775,10 @@ describe("split lines in the PO editor (#573)", () => {
     expect(input("Description for sub-item 2 of line 1").value).toBe("");
 
     expect(
-      document.querySelector('button[aria-label="More actions for sub-item 1 of line 1"]')
+      document.querySelector('button[aria-label="Actions for sub-item 1 of line 1"]')
     ).not.toBeNull();
     expect(
-      document.querySelector('button[aria-label="More actions for sub-item 2 of line 1"]')
+      document.querySelector('button[aria-label="Actions for sub-item 2 of line 1"]')
     ).not.toBeNull();
     openRowMenu("sub-item 1 of line 1");
     expect(menuItemText("Add sub-sub-item")).toBeTruthy();

@@ -1,5 +1,13 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { RowMenu, type RowMenuItem } from "./RowMenu";
+import type { RowMenuItem } from "./RowMenu";
+import {
+  QuickAdd,
+  RowActionsProvider,
+  RowGrip,
+  useRowActions,
+  type SelectionRowActions,
+} from "./RowActions";
+import type { RowActionSet } from "../rowActions";
 import { loadBindings, matchShortcut } from "../shortcuts";
 import { isEditableTarget } from "../selectionKeys";
 import { Button } from "./ui";
@@ -421,6 +429,16 @@ interface ItemEditorProps {
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
+  /**
+   * #746: moves a top-level line one place. Absent, lines offer no Move up /
+   * Move down (sub-items always can, within their line).
+   */
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
+  /**
+   * #746: the selection's batch actions. A ring, a shortcut or the list on a
+   * selected row acts on the whole selection when more than one row is in it.
+   */
+  selectionActions?: SelectionRowActions;
   /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
   onPasteSubRows?: (
     key: number,
@@ -497,6 +515,8 @@ export function ItemEditor({
   onRemoveSubRow,
   onPatchSubRow,
   onMoveSubRow,
+  onMoveItem,
+  selectionActions,
   onPasteSubRows,
   onAddSubBullet,
   onRemoveSubBullet,
@@ -710,6 +730,8 @@ export function ItemEditor({
           item={item}
           index={index}
           canRemove={allowEmpty || items.length > 1}
+          isLast={index === items.length - 1}
+          onMoveItem={onMoveItem}
           currency={currency}
           uomOptions={uomOptions}
           uomPendingLabel={uomPendingLabel}
@@ -757,6 +779,8 @@ export function ItemEditor({
           item={item}
           index={index}
           canRemove={allowEmpty || items.length > 1}
+          isLast={index === items.length - 1}
+          onMoveItem={onMoveItem}
           currency={currency}
           uomOptions={uomOptions}
           uomPendingLabel={uomPendingLabel}
@@ -896,6 +920,7 @@ export function ItemEditor({
 
   if (purchaseOrder) {
     return (
+      <RowActionsProvider rowSelection={rowSelection} selection={selectionActions}>
       <div
         data-po-line-editor=""
         className="@container rounded-xl border border-rule bg-white shadow-card"
@@ -968,10 +993,12 @@ export function ItemEditor({
           ) : null}
         </div>
       </div>
+      </RowActionsProvider>
     );
   }
 
   return (
+    <RowActionsProvider rowSelection={rowSelection} selection={selectionActions}>
     <div
       data-quote-line-editor=""
       className="@container rounded-xl border border-rule bg-white shadow-card"
@@ -1035,6 +1062,7 @@ export function ItemEditor({
         </p>
       </div>
     </div>
+    </RowActionsProvider>
   );
 }
 
@@ -1194,56 +1222,130 @@ function UoMSelect({
 }
 
 /**
- * #747: the line menu's actions, one list for both editors so the labels,
- * their order and their position cannot drift apart. Delete is appended by
- * the caller (it carries the row's own name and bought warning).
+ * #747/#746: a line's actions, one set for both editors so the labels, their
+ * order and their position cannot drift apart. A split line adds sub-items; a
+ * plain line adds description lines and splits (its "add a child" action).
  */
-function lineMenuItems({
+function lineActionSet({
+  number,
+  index,
+  isLast,
   hasSubItems,
   allowMerge,
+  onMoveItem,
+  itemKey,
   onAddSubItem,
   onAddDescriptionLine,
   onSplit,
   onMerge,
+  remove,
 }: {
+  number: number;
+  index: number;
+  isLast: boolean;
   hasSubItems: boolean;
   allowMerge: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
+  itemKey: number;
   onAddSubItem: () => void;
   onAddDescriptionLine: () => void;
   onSplit: () => void;
   onMerge: () => void;
-}): RowMenuItem[] {
-  if (hasSubItems) {
-    const out: RowMenuItem[] = [
-      { id: "add-sub-item", label: "Add sub-item", onSelect: onAddSubItem },
-    ];
-    if (allowMerge) {
-      out.push({
-        id: "merge",
-        label: "Convert back to a plain line",
-        title:
-          "The sub-item descriptions return as description lines; quantities, costs and margins are discarded.",
-        onSelect: onMerge,
-      });
-    }
-    return out;
-  }
-  return [
-    {
-      id: "add-description-line",
-      label: "Add description line",
-      onSelect: onAddDescriptionLine,
-    },
-    {
-      id: "split",
-      label: "Split into sub-items",
-      title:
-        "Each sub-item is priced on its own; the line becomes their sum and always quantity 1.",
-      onSelect: onSplit,
-    },
-  ];
+  remove: RowActionSet["remove"];
+}): RowActionSet {
+  const what = `line ${number}`;
+  return {
+    label: what,
+    moveUp:
+      onMoveItem === undefined
+        ? undefined
+        : {
+            label: "Move up",
+            ariaLabel: `Move ${what} up`,
+            disabled: index === 0,
+            run: () => onMoveItem(itemKey, -1),
+          },
+    moveDown:
+      onMoveItem === undefined
+        ? undefined
+        : {
+            label: "Move down",
+            ariaLabel: `Move ${what} down`,
+            disabled: isLast,
+            run: () => onMoveItem(itemKey, 1),
+          },
+    addChild: hasSubItems
+      ? { label: "Add sub-item", ariaLabel: `Add sub-item to ${what}`, run: onAddSubItem }
+      : {
+          label: "Split into sub-items",
+          ariaLabel: `Split ${what} into sub-items`,
+          title:
+            "Each sub-item is priced on its own; the line becomes their sum and always quantity 1.",
+          run: onSplit,
+        },
+    addDescription: hasSubItems
+      ? undefined
+      : {
+          label: "Add description line",
+          ariaLabel: `Add description line to ${what}`,
+          run: onAddDescriptionLine,
+        },
+    extras:
+      hasSubItems && allowMerge
+        ? [
+            {
+              id: "merge",
+              label: "Convert back to a plain line",
+              title:
+                "The sub-item descriptions return as description lines; quantities, costs and margins are discarded.",
+              onSelect: onMerge,
+            },
+          ]
+        : [],
+    remove,
+  };
 }
 
+/** A sub-item's actions: moves within its line, a sub-sub-item, Delete. */
+function subActionSet({
+  label,
+  canMoveUp,
+  canMoveDown,
+  onMove,
+  onAddSubSub,
+  removeTitle,
+  onRemove,
+}: {
+  label: string;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (direction: -1 | 1) => void;
+  onAddSubSub: () => void;
+  removeTitle: string;
+  onRemove: () => void;
+}): RowActionSet {
+  return {
+    label,
+    moveUp: {
+      label: "Move up",
+      ariaLabel: `Move ${label} up`,
+      disabled: !canMoveUp,
+      run: () => onMove(-1),
+    },
+    moveDown: {
+      label: "Move down",
+      ariaLabel: `Move ${label} down`,
+      disabled: !canMoveDown,
+      run: () => onMove(1),
+    },
+    addChild: {
+      label: "Add sub-sub-item",
+      ariaLabel: `Add sub-sub-item to ${label}`,
+      run: onAddSubSub,
+    },
+    remove: { label: "Delete", ariaLabel: `Delete ${label}`, title: removeTitle, run: onRemove },
+  };
+}
 
 /** One captioned line-grid field; below @3xl the caption is visible, at grid
  *  widths it is visually hidden under the shared column header. */
@@ -1707,11 +1809,14 @@ function LeadCell({
   number,
   selection,
   height = "h-9",
+  grip,
 }: {
   number: string;
   selection?: LeadSelection;
   /** A sub-sub-item row is one caption line tall. */
   height?: string;
+  /** #746: the row's grip, in the 16px gutter left of the number. */
+  grip?: React.ReactNode;
 }) {
   const shown = selection?.state !== undefined;
   return (
@@ -1719,6 +1824,9 @@ function LeadCell({
       data-selection-rail={selection === undefined ? undefined : ""}
       className={`relative flex ${height} min-w-6 shrink-0 items-center @3xl:col-start-1 @3xl:row-start-1 @3xl:justify-end`}
     >
+      {grip === undefined || grip === null ? null : (
+        <div className="absolute -left-4 top-0">{grip}</div>
+      )}
       {selection === undefined ? null : (
         <SelectionCheckbox
           selection={selection}
@@ -1752,6 +1860,8 @@ const PoLineRow = memo(function PoLineRow({
   item,
   index,
   canRemove,
+  isLast = false,
+  onMoveItem,
   currency,
   uomOptions,
   uomPendingLabel,
@@ -1793,6 +1903,9 @@ const PoLineRow = memo(function PoLineRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
+  /** #746: the last line cannot move down. */
+  isLast?: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
@@ -1933,9 +2046,14 @@ const PoLineRow = memo(function PoLineRow({
   );
   const selected = selectionState === "checked";
 
-  const menuItems: RowMenuItem[] = lineMenuItems({
+  const actionSet = lineActionSet({
+    number: index + 1,
+    index,
+    isLast,
     hasSubItems,
     allowMerge: allowMergeSubItems,
+    onMoveItem,
+    itemKey: item.key,
     onAddSubItem: () => onAddSubRow(item.key),
     onAddDescriptionLine: () => {
       if (!showPanel) onTogglePanel(item.key, item.bullets.length > 0);
@@ -1943,17 +2061,14 @@ const PoLineRow = memo(function PoLineRow({
     },
     onSplit: () => onEnableSubItems(item.key),
     onMerge: () => onDisableSubItems(item.key),
-  });
-  menuItems.push({
-    id: "delete",
+    remove: {
     label: "Delete",
     ariaLabel: removeLineLabel,
     title: removeLineTitleWithBought,
     disabled: !canRemove,
-    tone: "danger",
-    onSelect: () => {
-      // Removing a row through a menu unmounts the menu item; hand focus to
-      // the next line's description first, as the old inline button did.
+    run: () => {
+      // Removing a row unmounts the control that ran it; hand focus to the
+      // next line's description first, as the old inline button did.
       if (typeof document !== "undefined") {
         const rows = Array.from(
           document.querySelectorAll<HTMLElement>("[data-item-key]")
@@ -1970,7 +2085,9 @@ const PoLineRow = memo(function PoLineRow({
       }
       onRemoveItem(item.key);
     },
+    },
   });
+  const actions = useRowActions(lineRowKey(item.key), actionSet);
 
   const detailCount = item.bullets.length;
   const hasBought =
@@ -2000,10 +2117,11 @@ const PoLineRow = memo(function PoLineRow({
     rowClassName += " first:rounded-t-[11px]";
   }
   if (tone === "error") rowClassName += " ring-1 ring-inset ring-danger-300";
-  if (selectionEnabled) rowClassName += " group/row";
+  rowClassName += " group/row";
 
   return (
     <div
+      {...actions.rowProps}
       className={rowClassName}
       data-item-key={item.key}
       data-row-select={selectionEnabled ? "" : undefined}
@@ -2046,6 +2164,7 @@ const PoLineRow = memo(function PoLineRow({
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell
           number={String(index + 1)}
+          grip={<RowGrip label={actionSet.label} set={actionSet} handle={actions.handle} />}
           selection={
             selectionEnabled
               ? {
@@ -2078,7 +2197,11 @@ const PoLineRow = memo(function PoLineRow({
           />
         </div>
         <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
-          <RowMenu label={`line ${index + 1}`} items={menuItems} />
+          <QuickAdd
+            label={actionSet.label}
+            action={hasSubItems ? actionSet.addChild : actionSet.addDescription}
+            kind={hasSubItems ? "addChild" : "addDescription"}
+          />
         </div>
       </div>
 
@@ -2440,35 +2563,16 @@ function PoSubRow({
     onAddBullet();
     setFocusTick((tick) => tick + 1);
   };
-  const menuItems: RowMenuItem[] = [
-    {
-      id: "move-up",
-      label: "Move up",
-      ariaLabel: `Move ${label} up`,
-      disabled: !canMoveUp,
-      onSelect: () => onMove(-1),
-    },
-    {
-      id: "move-down",
-      label: "Move down",
-      ariaLabel: `Move ${label} down`,
-      disabled: !canMoveDown,
-      onSelect: () => onMove(1),
-    },
-    {
-      id: "add-sub-sub-item",
-      label: "Add sub-sub-item",
-      onSelect: addDetailLine,
-    },
-    {
-      id: "delete",
-      label: "Delete",
-      ariaLabel: `Delete ${label}`,
-      title: removeTitle,
-      tone: "danger",
-      onSelect: onRemove,
-    },
-  ];
+  const actionSet = subActionSet({
+    label,
+    canMoveUp,
+    canMoveDown,
+    onMove,
+    onAddSubSub: addDetailLine,
+    removeTitle,
+    onRemove,
+  });
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet);
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
   const hasMeta =
@@ -2500,9 +2604,8 @@ function PoSubRow({
   const selected = selection?.state === "checked";
   return (
     <div
-      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 transition-colors duration-150 @3xl:-mx-4 @3xl:gap-y-2 @3xl:border-l-0 @3xl:px-4 @3xl:py-2.5 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-4 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID}${
-        lead === undefined ? "" : " group/row"
-      }${selected ? " bg-accent-50" : ""}`}
+      {...actions.rowProps}
+      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 transition-colors duration-150 @3xl:-mx-4 @3xl:gap-y-2 @3xl:border-l-0 @3xl:px-4 @3xl:py-2.5 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-4 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID} group/row${selected ? " bg-accent-50" : ""}`}
       data-po-sub-row=""
       data-row-select={lead === undefined ? undefined : ""}
       data-selected={selected ? "true" : undefined}
@@ -2520,7 +2623,11 @@ function PoSubRow({
           description takes the full card width under them (as the quotation
           rows do). Visual order only; DOM and Tab order are unchanged. */}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
-        <LeadCell number={`${index + 1}.${subIndex + 1}`} selection={lead} />
+        <LeadCell
+          number={`${index + 1}.${subIndex + 1}`}
+          selection={lead}
+          grip={<RowGrip label={label} set={actionSet} handle={actions.handle} />}
+        />
         <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
@@ -2538,7 +2645,7 @@ function PoSubRow({
           />
         </div>
         <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
-          <RowMenu label={label} items={menuItems} />
+          <QuickAdd label={label} action={actionSet.addChild} kind="addChild" />
         </div>
       </div>
 
@@ -2844,6 +2951,8 @@ const ItemRow = memo(function ItemRow({
   item,
   index,
   canRemove,
+  isLast = false,
+  onMoveItem,
   currency,
   uomOptions,
   uomPendingLabel,
@@ -2883,6 +2992,9 @@ const ItemRow = memo(function ItemRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
+  /** #746: the last line cannot move down. */
+  isLast?: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
@@ -3019,9 +3131,14 @@ const ItemRow = memo(function ItemRow({
   const togglePanel = () =>
     onTogglePanel(item.key, item.subItems.length > 0 || item.bullets.length > 0);
 
-  const menuItems: RowMenuItem[] = lineMenuItems({
+  const actionSet = lineActionSet({
+    number,
+    index,
+    isLast,
     hasSubItems,
     allowMerge: allowMergeSubItems,
+    onMoveItem,
+    itemKey: item.key,
     onAddSubItem: () => {
       if (!showPanel) togglePanel();
       onAddSubRow(item.key);
@@ -3032,15 +3149,12 @@ const ItemRow = memo(function ItemRow({
     },
     onSplit: () => onEnableSubItems(item.key),
     onMerge: () => onDisableSubItems(item.key),
-  });
-  menuItems.push({
-    id: "delete",
+    remove: {
     label: "Delete",
     ariaLabel: removeLineLabel,
     title: removeLineTitleWithBought,
     disabled: !canRemove,
-    tone: "danger",
-    onSelect: () => {
+    run: () => {
       // The menu item unmounts with the row; hand focus to the neighbouring
       // line's description first, as the old inline button's removal did.
       const row = rowRef.current;
@@ -3051,7 +3165,13 @@ const ItemRow = memo(function ItemRow({
         ?.focus();
       onRemoveItem(item.key);
     },
+    },
   });
+  const actions = useRowActions(
+    lineRowKey(item.key),
+    actionSet,
+    hasSubItems ? undefined : rowRef
+  );
 
   const {
     onClick: handleRowClick,
@@ -3080,6 +3200,14 @@ const ItemRow = memo(function ItemRow({
     <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
       <LeadCell
         number={String(number)}
+        grip={
+          <RowGrip
+            label={actionSet.label}
+            set={actionSet}
+            handle={actions.handle}
+            tutorialAnchor={tourLine ? "quotation-line-split" : undefined}
+          />
+        }
         selection={
           selectionEnabled
             ? {
@@ -3110,10 +3238,10 @@ const ItemRow = memo(function ItemRow({
         />
       </div>
       <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
-        <RowMenu
-          label={`line ${number}`}
-          items={menuItems}
-          tutorialAnchor={tourLine ? "quotation-line-split" : undefined}
+        <QuickAdd
+          label={actionSet.label}
+          action={hasSubItems ? actionSet.addChild : actionSet.addDescription}
+          kind={hasSubItems ? "addChild" : "addDescription"}
         />
       </div>
     </div>
@@ -3152,9 +3280,10 @@ const ItemRow = memo(function ItemRow({
         className="animate-item-in "
       >
         <div
-          className={`${quoteRowGrid}${
+          {...actions.rowProps}
+          className={`${quoteRowGrid} group/row${
             selectionEnabled
-              ? ` group/row transition-colors duration-150 ${
+              ? ` transition-colors duration-150 ${
                   selected ? "bg-accent-50" : "hover:bg-paper-subtle/40"
                 }`
               : ""
@@ -3302,7 +3431,8 @@ const ItemRow = memo(function ItemRow({
 
   return (
     <div
-      ref={rowRef}
+      {...actions.rowProps}
+      ref={actions.host === null ? rowRef : actions.rowProps.ref}
       data-quote-line={item.key}
       data-below-cost={loss ? "" : undefined}
       data-selected={selected ? "true" : undefined}
@@ -3313,7 +3443,7 @@ const ItemRow = memo(function ItemRow({
           : loss
             ? "bg-danger-50/50"
             : "hover:bg-paper-subtle/40"
-      }${selectionEnabled ? " group/row" : ""}`}
+      } group/row`}
       data-row-select={selectionEnabled ? "" : undefined}
       onClick={selectionEnabled ? handleRowClick : undefined}
       onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
@@ -3575,38 +3705,19 @@ function SubRow({
       rowErrors.push({ invalidField: subInvalidField(field), message });
     }
   }
-  const menuItems: RowMenuItem[] = [
-    {
-      id: "move-up",
-      label: "Move up",
-      ariaLabel: `Move ${label} up`,
-      disabled: !canMoveUp,
-      onSelect: () => onMove(-1),
+  const actionSet = subActionSet({
+    label,
+    canMoveUp,
+    canMoveDown,
+    onMove,
+    onAddSubSub: () => {
+      onAddBullet();
+      setFocusTick((tick) => tick + 1);
     },
-    {
-      id: "move-down",
-      label: "Move down",
-      ariaLabel: `Move ${label} down`,
-      disabled: !canMoveDown,
-      onSelect: () => onMove(1),
-    },
-    {
-      id: "add-sub-sub-item",
-      label: "Add sub-sub-item",
-      onSelect: () => {
-        onAddBullet();
-        setFocusTick((tick) => tick + 1);
-      },
-    },
-    {
-      id: "delete",
-      label: "Delete",
-      ariaLabel: `Delete ${label}`,
-      title: removeTitle,
-      tone: "danger",
-      onSelect: onRemove,
-    },
-  ];
+    removeTitle,
+    onRemove,
+  });
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet);
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
 
@@ -3618,6 +3729,7 @@ function SubRow({
   const selected = selection?.state === "checked";
   return (
     <div
+      {...actions.rowProps}
       data-quote-sub-row=""
       data-below-cost={loss ? "" : undefined}
       data-row-select={lead === undefined ? undefined : ""}
@@ -3626,7 +3738,7 @@ function SubRow({
       onMouseDown={lead?.onRowMouseDown}
       className={`${quoteRowGrid} before:pointer-events-none before:absolute before:inset-x-4 before:top-0 before:border-t before:border-dashed before:border-rule ${
         selected ? "bg-accent-50" : loss ? "bg-danger-50/50" : ""
-      }${lead === undefined ? "" : " group/row transition-colors duration-150"}`}
+      } group/row${lead === undefined ? "" : " transition-colors duration-150"}`}
     >
       {selected ? (
         <span
@@ -3636,7 +3748,11 @@ function SubRow({
         />
       ) : null}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
-        <LeadCell number={`${index + 1}.${subIndex + 1}`} selection={lead} />
+        <LeadCell
+          number={`${index + 1}.${subIndex + 1}`}
+          selection={lead}
+          grip={<RowGrip label={label} set={actionSet} handle={actions.handle} />}
+        />
         <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
           <DescriptionField
             aria-label={`Description for ${label}`}
@@ -3654,7 +3770,7 @@ function SubRow({
           />
         </div>
         <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
-          <RowMenu label={label} items={menuItems} />
+          <QuickAdd label={label} action={actionSet.addChild} kind="addChild" />
         </div>
       </div>
       <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">

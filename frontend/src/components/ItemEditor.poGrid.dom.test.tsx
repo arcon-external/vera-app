@@ -138,7 +138,7 @@ function menuItemText(text: string): HTMLButtonElement {
 }
 
 function openRowMenu(rowLabel: string): HTMLElement {
-  const trigger = button(`More actions for ${rowLabel}`);
+  const trigger = button(`Actions for ${rowLabel}`);
   act(() => trigger.click());
   const menu = document.querySelector<HTMLElement>('[role="menu"]');
   if (menu === null) throw new Error(`no menu for ${rowLabel}`);
@@ -253,7 +253,7 @@ describe("PO line row menu", () => {
     const onEnableSubItems = vi.fn();
     const onRemoveItem = vi.fn();
     mount({ onEnableSubItems, onRemoveItem, allowEmpty: true });
-    const trigger = button("More actions for line 1");
+    const trigger = button("Actions for line 1");
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
 
@@ -293,7 +293,7 @@ describe("PO line row menu", () => {
 
   it("opens on Enter, moves with arrow keys, and Escape closes and refocuses the trigger", () => {
     mount();
-    const trigger = button("More actions for line 1");
+    const trigger = button("Actions for line 1");
     trigger.focus();
     keyDown(trigger, "Enter");
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
@@ -350,9 +350,9 @@ describe("PO split line and sub-item grid rows", () => {
       onMoveSubRow,
       onRemoveSubRow,
     });
-    expect(button("More actions for line 1")).toBeTruthy();
-    expect(button("More actions for sub-item 1 of line 1")).toBeTruthy();
-    expect(button("More actions for sub-item 2 of line 1")).toBeTruthy();
+    expect(button("Actions for line 1")).toBeTruthy();
+    expect(button("Actions for sub-item 1 of line 1")).toBeTruthy();
+    expect(button("Actions for sub-item 2 of line 1")).toBeTruthy();
     expect(
       host.querySelector('[aria-label="Description for sub-item 1 of line 1"]')
     ).not.toBeNull();

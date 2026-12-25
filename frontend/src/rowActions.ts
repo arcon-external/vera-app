@@ -80,15 +80,16 @@ function toItem(id: RingSlotId, action: RowAction): RowMenuItem {
   };
 }
 
-/** The canonical list: moves, adds, the list-only extras, then Delete. */
+/** The canonical list: moves, the adds, the list-only extras, then Delete. */
 export function rowMenuItems(set: RowActionSet): RowMenuItem[] {
   const out: RowMenuItem[] = [];
   if (set.moveUp !== undefined) out.push(toItem("moveUp", set.moveUp));
   if (set.moveDown !== undefined) out.push(toItem("moveDown", set.moveDown));
-  if (set.addChild !== undefined) out.push(toItem("addChild", set.addChild));
+  // #747's order: a plain line lists Add description line before Split.
   if (set.addDescription !== undefined) {
     out.push(toItem("addDescription", set.addDescription));
   }
+  if (set.addChild !== undefined) out.push(toItem("addChild", set.addChild));
   out.push(...(set.extras ?? []));
   if (set.remove !== undefined) out.push(toItem("remove", set.remove));
   return out;

@@ -100,6 +100,16 @@ function auditInPage() {
       if (el.matches("[data-chart-surface], svg")) verify(el, "chart plot", ["crosshair"]);
       continue;
     }
+    // #746: the row grip is a drag handle (grab); during a drag the dragged
+    // row and everything inside it show grabbing.
+    if (el.closest("[data-dragging]")) {
+      verify(el, "dragging", ["grabbing"]);
+      continue;
+    }
+    if (el.matches("[data-drag-handle]") && !isDisabled(el)) {
+      verify(el, "drag handle", ["grab"]);
+      continue;
+    }
     if (el.matches('button[aria-busy="true"]:disabled')) {
       verify(el, "busy control", ["progress"]);
       continue;

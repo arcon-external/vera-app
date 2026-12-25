@@ -112,7 +112,7 @@ function labelled<T extends HTMLElement = HTMLElement>(label: string): T {
 }
 
 function openMenu(rowLabel: string): HTMLElement {
-  act(() => labelled<HTMLButtonElement>(`More actions for ${rowLabel}`).click());
+  act(() => labelled<HTMLButtonElement>(`Actions for ${rowLabel}`).click());
   const menu = document.querySelector<HTMLElement>('[role="menu"]');
   if (menu === null) throw new Error("menu did not open");
   return menu;
@@ -208,7 +208,7 @@ describe("quotation line grid (#735)", () => {
 
   it("opens the menu from the keyboard and Escape returns to the trigger", () => {
     mount();
-    const trigger = labelled<HTMLButtonElement>("More actions for line 1");
+    const trigger = labelled<HTMLButtonElement>("Actions for line 1");
     act(() => trigger.focus());
     act(() => {
       trigger.dispatchEvent(
