@@ -277,3 +277,21 @@ export const HOME_DATA_MANY_FIXES: HomeData = {
   drafts: ready({ rows: HOME_FIXTURE_DRAFTS.slice(0, 2), total: 2 }),
 };
 export const HOME_DATA_MANY_FIXES_STAFF: HomeData = { ...HOME_DATA_MANY_FIXES, month: null, summary: HOME_DATA_STAFF.summary };
+
+/** Ten distinct offers about to lapse (Purchase Order work, never grouped) plus quotation drafts: more than a page. */
+export const HOME_DATA_MANY_OFFERS: HomeData = {
+  ...HOME_DATA_ADMIN,
+  poDrafts: ready({ rows: [], total: 0 }),
+  drafts: ready({ rows: HOME_FIXTURE_DRAFTS.slice(0, 2), total: 2 }),
+  awaiting: ready({
+    rows: Array.from({ length: 10 }, (_, index) => ({
+      ...HOME_FIXTURE_AWAITING[1],
+      id: 500 + index,
+      quoteNumber: `15032601${10 + index}`,
+      subject: `Penawaran paket ${index + 1}`,
+      validUntil: "2026-12-27",
+      expiredUnclosed: false,
+    })),
+    total: 10,
+  }),
+};

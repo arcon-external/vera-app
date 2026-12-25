@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOME_IDR, HomeDashboard, HomePage, type HomeNavigation } from "./HomePage";
-import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
+import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_MANY_OFFERS, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
 import { createHomeSource } from "../../homeSource";
 import type { HomeData } from "../../useHomeData";
 import { purchaseOrderReportMonthFixture } from "../../poReportFixtures";
@@ -256,43 +256,117 @@ describe("HomePage routes every action (issue #741)", () => {
     act(() => button("Re-issue quotation 1506260019, PT McDermott Indonesia").click());
     act(() => button("Create a purchase order from quotation 1503260097, PT Schneider Electric Manufacturing Batam").click());
     act(() => button("Final Save purchase order draft 4500218837, PT Infineon Technologies Batam").click());
-    // Issue #748: three quotation drafts collapse into one group row; Review
-    // opens the drafts list, and View all expands to the single Resume rows.
+    // Issue #748: three quotation drafts collapse into one group row on page 2;
+    // Review opens the drafts list.
+    act(() => button("Next page of Next up").click());
     act(() => button("Review: 3 quotation drafts in progress").click());
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all") || entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
-    act(() => button("Resume draft Penggantian lampu LED high-bay area produksi, PT Panasonic Industrial Devices Batam").click());
     expect(nav.onViewDrafts).toHaveBeenCalledTimes(1);
     expect(nav.onAction.mock.calls.map(([action]) => action)).toEqual([
       { kind: "fix-po", poId: 88 },
       { kind: "reissue", quotationId: 301 },
       { kind: "create-po", quotationId: 318, revision: 1 },
       { kind: "final-save", poId: 91 },
-      { kind: "resume", draftId: 409 },
     ]);
   });
 
-  it("View all expands the full list in place and filters it by workspace chips from the registry (issue #748)", () => {
+  it("pages over the grouped rows: a pager only when rows exceed the page, no expand controls (issue #748)", () => {
     renderPage(HOME_DATA_ADMIN, true);
     const rows = () => container.querySelectorAll("[data-next-up]").length;
-    expect(rows()).toBe(6);
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all") || entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
-    expect(rows()).toBe(8);
-    const chips = [...container.querySelectorAll("[data-next-up-filter]")].map((chip) => chip.getAttribute("data-next-up-filter"));
-    expect(chips).toEqual(["all", "quotation", "po"]);
-    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="quotation"]')!.click());
-    expect([...container.querySelectorAll("[data-next-up]")].map((row) => row.getAttribute("data-next-up"))).toEqual(["reissue", "resume", "resume", "resume"]);
-    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
-    expect(rows()).toBe(4);
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent === "Show fewer") as HTMLButtonElement).click());
-    expect(rows()).toBe(6);
+    const range = () => container.querySelector('nav[aria-label="Next up pages"] [aria-live]')?.textContent;
+    expect(rows()).toBe(5);
+    expect(range()).toBe("1–5 of 6");
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("View all");
+    expect(text).not.toContain("Show all");
+    expect(text).not.toContain("Show fewer");
+    act(() => button("Next page of Next up").click());
+    expect(rows()).toBe(1);
+    expect(range()).toBe("6 of 6");
+    expect(button("Next page of Next up").getAttribute("aria-disabled")).toBe("true");
+    act(() => button("Previous page of Next up").click());
+    expect(rows()).toBe(5);
+    expect(range()).toBe("1–5 of 6");
+    expect(button("Previous page of Next up").getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("header links follow what is on screen, not a fixed pair (issue #748)", () => {
+  it("page 1 keeps a place for every workspace: ten PO offers do not push the quotation drafts to page 2 (issue #748)", () => {
+    renderPage(HOME_DATA_MANY_OFFERS, true);
+    const kinds = () => [...container.querySelectorAll("[data-next-up]")].map((row) => row.getAttribute("data-next-up"));
+    expect(kinds()).toHaveLength(5);
+    expect(kinds()).toContain("resume");
+    expect(container.querySelector('nav[aria-label="Next up pages"] [aria-live]')?.textContent).toBe("1–5 of 12");
+    act(() => button("Next page of Next up").click());
+    expect(kinds()).toHaveLength(5);
+    // Chip: one workspace, plain rank order.
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
+    expect(kinds()).toEqual(Array(5).fill("create-po"));
+  });
+
+  it("keeps focus on the pager button that was pressed, even when it becomes inactive (issue #748)", () => {
+    renderPage(HOME_DATA_ADMIN, true);
+    const next = button("Next page of Next up");
+    next.focus();
+    act(() => next.click());
+    expect(document.activeElement).toBe(button("Next page of Next up"));
+    expect(button("Next page of Next up").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("no pager when every row fits on one page", () => {
+    const fewer: HomeData = { ...HOME_DATA_STAFF, drafts: { status: "ready", data: { rows: [], total: 0 } } };
+    renderPage(fewer, false);
+    expect(container.querySelectorAll("[data-next-up]").length).toBe(5);
+    expect(container.querySelector('nav[aria-label="Next up pages"]')).toBeNull();
+  });
+
+  it("workspace chips come from the registry, only with two or more workspaces, and a filter resets to page 1 (issue #748)", () => {
+    renderPage(HOME_DATA_ADMIN, true);
+    const chips = () => [...container.querySelectorAll("[data-next-up-filter]")].map((chip) => chip.getAttribute("data-next-up-filter"));
+    expect(chips()).toEqual(["all", "quotation", "po"]);
+    act(() => button("Next page of Next up").click());
+    expect(container.querySelectorAll("[data-next-up]").length).toBe(1);
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="quotation"]')!.click());
+    expect([...container.querySelectorAll("[data-next-up]")].map((row) => row.getAttribute("data-next-up"))).toEqual(["reissue", "group"]);
+    expect(container.querySelector('nav[aria-label="Next up pages"]')).toBeNull();
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
+    expect(container.querySelectorAll("[data-next-up]").length).toBe(4);
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="all"]')!.click());
+    expect(container.querySelectorAll("[data-next-up]").length).toBe(5);
+    const onlyPO: HomeData = { ...HOME_DATA_ADMIN, drafts: { status: "ready", data: { rows: [], total: 0 } }, awaiting: { status: "ready", data: { rows: [], total: 0 } } };
+    renderPage(onlyPO, true);
+    expect(chips()).toEqual([]);
+  });
+
+  it("side by side, rows per page follow the measured list height and a resize keeps the first row on screen (issue #748)", () => {
+    let listHeight = 76 * 3;
+    const callbacks: (() => void)[] = [];
+    const heightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => listHeight);
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { callbacks.push(cb); } observe() {} disconnect() {} });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }));
+    try {
+      renderPage(HOME_DATA_ADMIN, true);
+      const range = () => container.querySelector('nav[aria-label="Next up pages"] [aria-live]')?.textContent;
+      expect(range()).toBe("1–3 of 6");
+      act(() => button("Next page of Next up").click());
+      expect(range()).toBe("4–6 of 6");
+      listHeight = 76 * 4;
+      act(() => callbacks.forEach((cb) => cb()));
+      // Row 4 (the first on screen) stays on screen: it is now the last row of page 1 of 2.
+      expect(range()).toBe("1–4 of 6");
+      expect(container.querySelectorAll("[data-next-up]").length).toBe(4);
+      listHeight = 76 * 8;
+      act(() => callbacks.forEach((cb) => cb()));
+      expect(container.querySelector('nav[aria-label="Next up pages"]')).toBeNull();
+      expect(container.querySelectorAll("[data-next-up]").length).toBe(6);
+    } finally {
+      heightSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("header links follow the filter, not a fixed pair (issue #748)", () => {
     const links = () => [...container.querySelectorAll("[data-next-up-link]")].map((link) => link.getAttribute("aria-label"));
     const chip = (id: string) => act(() => container.querySelector<HTMLButtonElement>(`[data-next-up-filter="${id}"]`)!.click());
     renderPage(HOME_DATA_ADMIN, true);
-    expect(links()).toEqual(["Open quotation drafts", "Open purchase order drafts"]);
-    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("Show all")) as HTMLButtonElement).click());
     expect(links()).toEqual(["Open quotation drafts", "Open purchase order drafts"]);
     chip("quotation");
     expect(links()).toEqual(["Open quotation drafts"]);
