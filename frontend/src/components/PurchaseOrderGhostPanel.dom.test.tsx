@@ -576,7 +576,8 @@ describe("PurchaseOrderSelectionBar", () => {
     expect(bar.getAttribute("role")).toBe("toolbar");
     expect(bar.getAttribute("aria-label")).toBe("Selection actions");
     expect(bar.className).toContain("sticky");
-    expect(bar.className).toContain("top-2");
+    // #746: below the measured shell header, never under it (was top-2).
+    expect(bar.className).toContain("top-[calc(var(--shell-header-h,64px)+0.5rem)]");
     expect(bar.className).toContain("z-20");
     expect(bar.className).toContain("rounded-xl");
     expect(bar.className).toContain("bg-accent-700");
