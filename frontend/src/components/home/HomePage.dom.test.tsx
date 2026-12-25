@@ -256,7 +256,12 @@ describe("HomePage routes every action (issue #741)", () => {
     act(() => button("Re-issue quotation 1506260019, PT McDermott Indonesia").click());
     act(() => button("Create a purchase order from quotation 1503260097, PT Schneider Electric Manufacturing Batam").click());
     act(() => button("Final Save purchase order draft 4500218837, PT Infineon Technologies Batam").click());
+    // Issue #748: three quotation drafts collapse into one group row; Review
+    // opens the drafts list, and View all expands to the single Resume rows.
+    act(() => button("Review: 3 quotation drafts in progress").click());
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
     act(() => button("Resume draft Penggantian lampu LED high-bay area produksi, PT Panasonic Industrial Devices Batam").click());
+    expect(nav.onViewDrafts).toHaveBeenCalledTimes(1);
     expect(nav.onAction.mock.calls.map(([action]) => action)).toEqual([
       { kind: "fix-po", poId: 88 },
       { kind: "reissue", quotationId: 301 },
@@ -264,6 +269,28 @@ describe("HomePage routes every action (issue #741)", () => {
       { kind: "final-save", poId: 91 },
       { kind: "resume", draftId: 409 },
     ]);
+  });
+
+  it("View all expands the full list in place and filters it by workspace chips from the registry (issue #748)", () => {
+    renderPage(HOME_DATA_ADMIN, true);
+    const rows = () => container.querySelectorAll("[data-next-up]").length;
+    expect(rows()).toBe(6);
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent?.startsWith("View all")) as HTMLButtonElement).click());
+    expect(rows()).toBe(8);
+    const chips = [...container.querySelectorAll("[data-next-up-filter]")].map((chip) => chip.getAttribute("data-next-up-filter"));
+    expect(chips).toEqual(["all", "quotation", "po"]);
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="quotation"]')!.click());
+    expect([...container.querySelectorAll("[data-next-up]")].map((row) => row.getAttribute("data-next-up"))).toEqual(["reissue", "resume", "resume", "resume"]);
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
+    expect(rows()).toBe(4);
+    act(() => ([...container.querySelectorAll("button")].find((entry) => entry.textContent === "Show fewer") as HTMLButtonElement).click());
+    expect(rows()).toBe(6);
+  });
+
+  it("header links come from the registry (issue #748)", () => {
+    renderPage(HOME_DATA_ADMIN, true);
+    expect(container.querySelector('button[aria-label="View all quotation drafts"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="View all purchase order drafts"]')).not.toBeNull();
   });
 
   it("keeps every workspace one click away, Reports and Admin for an admin only", () => {

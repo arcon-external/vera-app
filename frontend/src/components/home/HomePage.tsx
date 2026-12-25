@@ -7,7 +7,6 @@ import {
   longToday,
   monthRange,
   poDraftBlockers,
-  rankNextUp,
   shortDate,
   type ChipTone,
   type HomeSummary,
@@ -15,7 +14,9 @@ import {
   type NextUpAction,
   type NextUpItem,
   type Section,
+  type WorkspaceId,
 } from "../../home";
+import { NEXT_UP_SOURCES, rankCandidates, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
 import type { HomeSource } from "../../homeSource";
 import { formatReportBps } from "../../poReportPage";
 import { compactChartMoney } from "../../poReportChart";
@@ -41,7 +42,7 @@ export const HOME_IDR: CurrencyInfo = {
   symbolSpaced: false,
 };
 
-/** At most this many rows in Next up; the rest wait behind "View all". */
+/** At most this many rows in Next up; the rest wait behind "View all", which expands the full list in place. */
 export const NEXT_UP_LIMIT = 7;
 
 export interface HomeNavigation {
@@ -343,44 +344,81 @@ function NextUpRow({ item, onAction }: { item: NextUpItem; onAction: (action: Ne
   );
 }
 
+function WorkspaceIcon({ workspace }: { workspace: WorkspaceId }) {
+  return workspace === "po" ? <PurchaseOrderIcon /> : workspace === "do" ? <DeliveryOrderIcon /> : workspace === "invoice" ? <InvoiceIcon /> : <QuotationIcon />;
+}
+
+/** A group row: three or more rows of one workspace and reason, one Review button. */
+function NextUpGroupRow({ row, onReview }: { row: Extract<NextUpRowModel, { type: "group" }>; onReview: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        aria-label={`Review: ${row.title}`}
+        data-next-up="group"
+        data-row-open=""
+        onClick={onReview}
+        className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-6 py-4 text-left transition-colors duration-150 hover:bg-paper-subtle focus-visible:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 @sm:grid-cols-[auto_minmax(0,1fr)_auto] @2xl:grid-cols-[auto_minmax(0,1fr)_11rem_6.5rem]"
+      >
+        <span
+          aria-hidden="true"
+          className={`hidden h-9 w-9 items-center justify-center rounded-lg @sm:row-span-2 @sm:flex @2xl:row-span-1 ${
+            row.workspace === "po" ? "bg-paper-muted text-ink-700" : "bg-accent-50 text-accent-700"
+          }`}
+        >
+          <WorkspaceIcon workspace={row.workspace} />
+        </span>
+        <span className="min-w-0">
+          <span className="line-clamp-2 text-body font-medium text-ink-900 @2xl:line-clamp-1">{row.title}</span>
+          <span className="block truncate text-small text-ink-500">Open the list to work through them</span>
+        </span>
+        <span className="col-start-1 row-start-2 min-w-0 @sm:col-start-2 @2xl:col-start-auto @2xl:row-start-auto">
+          <Chip tone={row.tier === "fix" ? "internal" : row.tier === "ready" ? "success" : "neutral"}>
+            {row.count} {row.tier === "fix" ? "to fix" : row.tier === "ready" ? "ready" : "open"}
+          </Chip>
+        </span>
+        <span className="col-start-2 row-span-2 row-start-1 inline-flex @sm:col-start-3 items-center justify-end gap-1 whitespace-nowrap text-small font-medium text-accent-700 group-hover:text-accent-800 @2xl:col-start-auto @2xl:row-span-1 @2xl:row-start-auto">
+          <span className="hidden @2xl:inline">Review</span>
+          <ChevronIcon />
+        </span>
+      </button>
+    </li>
+  );
+}
+
 function NextUp({
   data,
   asOf,
   onAction,
   onRetry,
-  onViewDrafts,
-  onViewPODrafts,
+  onViewList,
 }: {
   data: HomeData;
   asOf: string;
   onAction: (action: NextUpAction) => void;
   onRetry: (key: HomeSectionKey) => void;
-  onViewDrafts: () => void;
-  onViewPODrafts: () => void;
+  onViewList: (list: NextUpListId) => void;
 }) {
-  const sources: { key: HomeSectionKey; section: Section<unknown> }[] = [
-    { key: "poDrafts", section: data.poDrafts },
-    { key: "awaiting", section: data.awaiting },
-    { key: "drafts", section: data.drafts },
-  ];
+  const [expanded, setExpanded] = useState(false);
+  const [filter, setFilter] = useState<WorkspaceId | "all">("all");
+  const sectionKeys = [...new Set(NEXT_UP_SOURCES.flatMap((source) => source.sections))];
+  const sources: { key: HomeSectionKey; section: Section<unknown> }[] = sectionKeys.map((key) => ({ key, section: data[key] as Section<unknown> }));
   const failed = sources.filter(
     (entry): entry is { key: HomeSectionKey; section: { status: "error"; message: string } } =>
       entry.section.status === "error"
   );
   const pending = sources.some((entry) => entry.section.status === "loading");
   const allPending = sources.every((entry) => entry.section.status === "loading");
-  const items = useMemo(
-    () =>
-      rankNextUp({
-        today: asOf,
-        drafts: data.drafts.status === "ready" ? data.drafts.data.rows : [],
-        poDrafts: data.poDrafts.status === "ready" ? data.poDrafts.data.rows : [],
-        awaiting: data.awaiting.status === "ready" ? data.awaiting.data.rows : [],
-      }),
-    [asOf, data.drafts, data.poDrafts, data.awaiting]
+  const candidates = useMemo(
+    () => NEXT_UP_SOURCES.flatMap((source) => source.candidates({ today: asOf, data })),
+    [asOf, data]
   );
-  const shown = items.slice(0, NEXT_UP_LIMIT);
-  const more = items.length - shown.length;
+  const selection = useMemo(() => selectNextUp(candidates, NEXT_UP_SOURCES, NEXT_UP_LIMIT), [candidates]);
+  const everything = useMemo(() => rankCandidates(candidates), [candidates]);
+  const links = NEXT_UP_SOURCES.flatMap((source) => source.links);
+  const listOf = (row: Extract<NextUpRowModel, { type: "group" }>) => () => onViewList(row.list);
+  const visible = expanded ? everything.filter((item) => filter === "all" || item.workspace === filter) : null;
+  const total = everything.length;
 
   return (
     <SectionCard
@@ -388,18 +426,17 @@ function NextUp({
       className="h-full"
       action={
         <>
-          <LinkButton label="View all quotation drafts" onClick={onViewDrafts}>
-            Drafts
-          </LinkButton>
-          <LinkButton label="View all purchase order drafts" onClick={onViewPODrafts}>
-            PO drafts
-          </LinkButton>
+          {links.map((link) => (
+            <LinkButton key={link.id} label={link.ariaLabel} onClick={() => onViewList(link.id)}>
+              {link.label}
+            </LinkButton>
+          ))}
         </>
       }
     >
       {allPending ? (
         <SkeletonRows rows={5} />
-      ) : shown.length === 0 && failed.length === 0 && !pending ? (
+      ) : total === 0 && failed.length === 0 && !pending ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
           <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-success-50 text-success-600">
             <CheckIcon />
@@ -417,17 +454,73 @@ function NextUp({
               onRetry={() => onRetry(entry.key)}
             />
           ))}
-          {shown.length > 0 ? (
+          {expanded ? (
+            <div role="group" aria-label="Filter by workspace" className="flex flex-wrap gap-2 border-b border-rule px-6 py-3">
+              {[{ id: "all" as const, label: "All" }, ...NEXT_UP_SOURCES.map((source) => ({ id: source.workspace, label: source.label }))].map((chip) => {
+                const count = chip.id === "all" ? total : everything.filter((item) => item.workspace === chip.id).length;
+                const active = filter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-next-up-filter={chip.id}
+                    onClick={() => setFilter(chip.id)}
+                    className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                      active ? "border-accent-300 bg-accent-50 text-accent-800" : "border-rule bg-white text-ink-600 hover:bg-paper-subtle"
+                    }`}
+                  >
+                    {chip.label}
+                    <span className="tnum text-caption text-ink-500">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {visible !== null ? (
+            visible.length > 0 ? (
+              <ul className="divide-y divide-rule">
+                {visible.map((item) => (
+                  <NextUpRow key={item.key} item={item} onAction={onAction} />
+                ))}
+              </ul>
+            ) : (
+              <p className="px-6 py-6 text-body text-ink-500">Nothing waiting in this workspace.</p>
+            )
+          ) : selection.rows.length > 0 ? (
             <ul className="divide-y divide-rule">
-              {shown.map((item) => (
-                <NextUpRow key={item.key} item={item} onAction={onAction} />
-              ))}
+              {selection.rows.map((row) =>
+                row.type === "item" ? (
+                  <NextUpRow key={row.item.key} item={row.item} onAction={onAction} />
+                ) : (
+                  <NextUpGroupRow key={row.key} row={row} onReview={listOf(row)} />
+                )
+              )}
             </ul>
           ) : null}
           {pending ? <SkeletonRows rows={2} /> : null}
           <p className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-rule px-6 py-3 text-caption text-ink-500">
-            <span>Fixes first, then offers about to lapse, then your drafts.</span>
-            {more > 0 ? <span className="tnum">{more} more under View all</span> : null}
+            <span>Fixes first; every workspace keeps a place.</span>
+            {expanded ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false);
+                  setFilter("all");
+                }}
+                className="min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              >
+                Show fewer
+              </button>
+            ) : selection.hidden > 0 || selection.rows.some((row) => row.type === "group") ? (
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                className="tnum min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              >
+                View all {total}
+              </button>
+            ) : null}
           </p>
         </>
       )}
@@ -802,8 +895,7 @@ export function HomePage(props: HomePageProps) {
           asOf={asOf}
           onAction={props.onAction}
           onRetry={onRetry}
-          onViewDrafts={props.onViewDrafts}
-          onViewPODrafts={props.onViewPODrafts}
+          onViewList={(list) => (list === "po-drafts" ? props.onViewPODrafts() : props.onViewDrafts())}
         />
         <div className="flex min-w-0 flex-col gap-6">
           {data.month !== null ? (
