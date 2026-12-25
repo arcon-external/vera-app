@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { draftCandidates, poDraftCandidates, lapsingCandidates, type HomeAwaiting, type HomeDraft, type HomePODraft } from "../home";
-import { GROUP_THRESHOLD, rankCandidates, selectNextUp } from "./rank";
+import { GROUP_THRESHOLD, arrangeForPages, rankCandidates, selectNextUp } from "./rank";
 import { NEXT_UP_SOURCES } from "./sources";
 
 const TODAY = "2026-12-24T14:00:00+07:00";
@@ -95,5 +95,61 @@ describe("selectNextUp (issue #748)", () => {
     const titles = rows.map((row) => (row.type === "item" ? `${row.item.titleNumber} ${row.item.title}` : ""));
     expect(new Set(titles).size).toBe(2);
     expect(titles[0]).not.toContain("No PO number");
+  });
+});
+
+describe("arrangeForPages: every workspace keeps a place on page 1 (issue #748)", () => {
+  const keyOf = (row: ReturnType<typeof arrangeForPages>[number]) => (row.type === "item" ? row.item.key : row.key);
+  // Ten distinct PO-workspace rows (offers about to lapse never group) plus one quotation draft.
+  const tenFixes = () => lapsingCandidates([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => quote(id)), TODAY);
+  const mixed = () => [...tenFixes(), ...draftCandidates([draft(1)], TODAY)];
+  const ranked = (candidates: ReturnType<typeof mixed>) => select(candidates);
+  const workspaceOf = (row: ReturnType<typeof arrangeForPages>[number]) => (row.type === "item" ? row.item.workspace : row.workspace);
+
+  it("10 PO fixes + 1 quotation draft at 7 per page: the draft is on page 1, the displaced PO row leads page 2", () => {
+    const rows = ranked(mixed());
+    const plain = rows.map(keyOf);
+    const arranged = arrangeForPages(rows, 7);
+    const keys = arranged.map(keyOf);
+    expect(arranged).toHaveLength(rows.length);
+    expect(keys.slice(0, 7)).toContain("d-1");
+    expect(keys.slice(0, 7)).toEqual([...plain.slice(0, 6), "d-1"]);
+    expect(keys[7]).toBe(plain[6]);
+    expect(keys.slice(8)).toEqual(plain.slice(7, 10));
+    expect([...keys].sort()).toEqual([...plain].sort());
+  });
+
+  it("everything fits on one page: plain rank order, no promotion", () => {
+    const rows = ranked(mixed());
+    expect(arrangeForPages(rows, 11).map(keyOf)).toEqual(rows.map(keyOf));
+    expect(arrangeForPages(rows, 50).map(keyOf)).toEqual(rows.map(keyOf));
+  });
+
+  it("a workspace chip is plain rank order", () => {
+    const rows = ranked(tenFixes());
+    expect(arrangeForPages(rows, 7).map(keyOf)).toEqual(rows.map(keyOf));
+  });
+
+  it("a workspace already on page 1 is not promoted, and every workspace is on page 1 otherwise", () => {
+    const rows = ranked([...draftCandidates([draft(1)], TODAY), ...tenFixes()]);
+    // The best quotation row (the draft) ranks 11th, so it is promoted; with a quotation row inside page 1 nothing moves.
+    const withOffer = ranked([...lapsingCandidates([quote(20, { validUntil: "2026-12-20", expiredUnclosed: true })], TODAY), ...tenFixes()]);
+    expect(arrangeForPages(withOffer, 7).map(keyOf)).toEqual(withOffer.map(keyOf));
+    expect(new Set(arrangeForPages(rows, 7).slice(0, 7).map(workspaceOf))).toEqual(new Set(rows.map(workspaceOf)));
+  });
+
+  it("resizing between 3 and 7 rows per page keeps the guarantee", () => {
+    const rows = ranked(mixed());
+    for (const per of [3, 4, 5, 6, 7, 8, 10]) {
+      const arranged = arrangeForPages(rows, per);
+      expect(arranged, `per ${per}`).toHaveLength(rows.length);
+      if (rows.length > per) expect(arranged.slice(0, per).map(keyOf), `per ${per}`).toContain("d-1");
+      // Within each page, rank order (original index order) is kept.
+      const index = new Map(rows.map((row, i) => [keyOf(row), i]));
+      for (let start = 0; start < arranged.length; start += per) {
+        const page = arranged.slice(start, start + per).map((row) => index.get(keyOf(row))!);
+        expect(page, `per ${per}`).toEqual([...page].sort((a, b) => a - b));
+      }
+    }
   });
 });

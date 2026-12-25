@@ -78,3 +78,33 @@ export function selectNextUp(candidates: NextUpCandidate[], sources: NextUpSourc
 }
 
 export type { NextUpItem };
+
+const workspaceOfRow = (row: NextUpRowModel) => (row.type === "item" ? row.item.workspace : row.workspace);
+
+/**
+ * Page 1 must carry each workspace's best-ranked row ("every workspace keeps a
+ * place"). One page: plain rank order. Several: a workspace whose best row
+ * would fall past page 1 takes the last slot(s) of page 1 that no workspace's
+ * best row needs; the displaced rows lead page 2. Within a page, rank order.
+ * The row count is unchanged, and it recomputes with `perPage`.
+ */
+export function arrangeForPages(rows: NextUpRowModel[], perPage: number): NextUpRowModel[] {
+  if (perPage < 1 || rows.length <= perPage) return rows;
+  const bestIndex = new Map<string, number>();
+  rows.forEach((row, index) => {
+    const workspace = workspaceOfRow(row);
+    if (!bestIndex.has(workspace)) bestIndex.set(workspace, index);
+  });
+  const best = new Set(bestIndex.values());
+  const pending = [...best].filter((index) => index >= perPage).sort((a, b) => a - b);
+  const slots: number[] = [];
+  for (let index = perPage - 1; index >= 0 && slots.length < pending.length; index--) {
+    if (!best.has(index)) slots.push(index);
+  }
+  const promoted = pending.slice(0, slots.length);
+  const displaced = new Set(slots);
+  const first = [...Array.from({ length: perPage }, (_, index) => index).filter((index) => !displaced.has(index)), ...promoted].sort((a, b) => a - b);
+  const taken = new Set(first);
+  const rest = rows.map((_, index) => index).filter((index) => !taken.has(index));
+  return [...first, ...rest].map((index) => rows[index]);
+}

@@ -16,7 +16,7 @@ import {
   type Section,
   type WorkspaceId,
 } from "../../home";
-import { NEXT_UP_SOURCES, pageCount, pageOf, pageRange, pageStart, rowsPerPage, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
+import { NEXT_UP_SOURCES, arrangeForPages, pageCount, pageOf, pageRange, pageStart, rowsPerPage, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
 import type { HomeSource } from "../../homeSource";
 import { formatReportBps } from "../../poReportPage";
 import { compactChartMoney } from "../../poReportChart";
@@ -528,7 +528,7 @@ function NextUp({
   const showChips = chips.length >= 2;
   const filter = showChips && chips.some((chip) => chip.id === filterChoice) ? filterChoice : "all";
   const inScope = useMemo(() => (filter === "all" ? candidates : candidates.filter((item) => item.workspace === filter)), [candidates, filter]);
-  const rows = useMemo(() => selectNextUp(inScope, NEXT_UP_SOURCES), [inScope]);
+  const ranked = useMemo(() => selectNextUp(inScope, NEXT_UP_SOURCES), [inScope]);
   // The header links follow the filter: one per workspace that has rows in scope.
   const inView = new Set<WorkspaceId>(inScope.map((item) => item.workspace));
   const links = NEXT_UP_SOURCES.filter((source) => inView.has(source.workspace)).flatMap((source) => source.links);
@@ -538,6 +538,8 @@ function NextUp({
   const listRef = useRef<HTMLDivElement>(null);
   const showingList = !allPending && total > 0;
   const perPage = useRowsPerPage(listRef, sideBySide, showingList);
+  // Page 1 carries each workspace's best row; a chip (one workspace) is plain rank order.
+  const rows = useMemo(() => arrangeForPages(ranked, perPage), [ranked, perPage]);
   const pages = pageCount(rows.length, perPage);
   const page = pageOf(start, perPage, rows.length);
   const range = pageRange(page, perPage, rows.length);

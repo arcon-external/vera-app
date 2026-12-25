@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOME_IDR, HomeDashboard, HomePage, type HomeNavigation } from "./HomePage";
-import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
+import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_MANY_OFFERS, HOME_DATA_STAFF, HOME_FIXTURE_AS_OF, homePartial } from "./homeFixtures";
 import { createHomeSource } from "../../homeSource";
 import type { HomeData } from "../../useHomeData";
 import { purchaseOrderReportMonthFixture } from "../../poReportFixtures";
@@ -287,6 +287,19 @@ describe("HomePage routes every action (issue #741)", () => {
     expect(rows()).toBe(5);
     expect(range()).toBe("1–5 of 6");
     expect(button("Previous page of Next up").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("page 1 keeps a place for every workspace: ten PO offers do not push the quotation drafts to page 2 (issue #748)", () => {
+    renderPage(HOME_DATA_MANY_OFFERS, true);
+    const kinds = () => [...container.querySelectorAll("[data-next-up]")].map((row) => row.getAttribute("data-next-up"));
+    expect(kinds()).toHaveLength(5);
+    expect(kinds()).toContain("resume");
+    expect(container.querySelector('nav[aria-label="Next up pages"] [aria-live]')?.textContent).toBe("1–5 of 12");
+    act(() => button("Next page of Next up").click());
+    expect(kinds()).toHaveLength(5);
+    // Chip: one workspace, plain rank order.
+    act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
+    expect(kinds()).toEqual(Array(5).fill("create-po"));
   });
 
   it("keeps focus on the pager button that was pressed, even when it becomes inactive (issue #748)", () => {
