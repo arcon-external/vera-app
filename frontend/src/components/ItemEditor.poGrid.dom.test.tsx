@@ -220,7 +220,9 @@ describe("PO line grid header", () => {
     expect(header.getAttribute("role")).toBeNull();
     expect(header.className).toContain("@3xl:grid");
     expect(header.textContent).toContain("#");
-    expect(header.textContent).toContain("Description");
+    // #747: tier 1 is the full-width description, so (as in the quotation)
+    // the header labels only the tier-2 columns.
+    expect(header.textContent).not.toContain("Description");
     expect(header.textContent).toContain("UoM");
     expect(header.textContent).toContain("Qty");
     expect(header.textContent).toContain("Unit price");
@@ -247,7 +249,7 @@ describe("PO line grid header", () => {
 });
 
 describe("PO line row menu", () => {
-  it("opens from a click and exposes Description lines, Split and Remove with the old callback names", () => {
+  it("opens from a click and exposes Add description line, Split and Delete with the old callback names", () => {
     const onEnableSubItems = vi.fn();
     const onRemoveItem = vi.fn();
     mount({ onEnableSubItems, onRemoveItem, allowEmpty: true });
@@ -258,40 +260,35 @@ describe("PO line row menu", () => {
     const menu = openRowMenu("line 1");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
-    expect(menuItemText("Description lines")).toBeTruthy();
-    expect(button("Remove line 1")).toBeTruthy();
+    expect(menuItemText("Add description line")).toBeTruthy();
+    expect(button("Delete line 1")).toBeTruthy();
 
     act(() => menuItemText("Split into sub-items").click());
     expect(onEnableSubItems).toHaveBeenCalledWith(0);
     expect(document.querySelector('[role="menu"]')).toBeNull();
 
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     expect(onRemoveItem).toHaveBeenCalledWith(0);
   });
 
-  it("keeps the split line's Remove split line accessible name in the row menu", () => {
+  it("keeps the split line's Delete split line accessible name in the row menu", () => {
     mount({ items: [splitItem()] });
     openRowMenu("line 1");
-    expect(button("Remove split line 1")).toBeTruthy();
+    expect(button("Delete split line 1")).toBeTruthy();
     expect(
-      document.querySelector('button[aria-label="Remove line 1"]')
+      document.querySelector('button[aria-label="Delete line 1"]')
     ).toBeNull();
   });
 
-  it("toggles the description lines panel from the Description lines menu item", () => {
+  it("#747: Add description line opens the panel and adds a line", () => {
     const onAddBullet = vi.fn();
-    mount({
-      items: [editorItem({ bullets: ["Existing detail"] })],
-      onAddBullet,
-    });
-    expect(host.querySelector('textarea[aria-label^="Description line"]')).not.toBeNull();
+    mount({ items: [editorItem()], onAddBullet });
+    expect(host.querySelector("[data-po-detail-lines]")).toBeNull();
     openRowMenu("line 1");
-    act(() => menuItemText("Description lines").click());
-    expect(host.querySelector('textarea[aria-label^="Description line"]')).toBeNull();
-    openRowMenu("line 1");
-    act(() => menuItemText("Description lines").click());
-    expect(host.querySelector('textarea[aria-label^="Description line"]')).not.toBeNull();
+    act(() => menuItemText("Add description line").click());
+    expect(onAddBullet).toHaveBeenCalledWith(0);
+    expect(host.querySelector("[data-po-detail-lines]")).not.toBeNull();
   });
 
   it("opens on Enter, moves with arrow keys, and Escape closes and refocuses the trigger", () => {
@@ -302,7 +299,7 @@ describe("PO line row menu", () => {
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     const first = document.activeElement as HTMLElement;
     expect(first.getAttribute("role")).toBe("menuitem");
-    expect(first.textContent?.trim()).toBe("Description lines");
+    expect(first.textContent?.trim()).toBe("Add description line");
 
     keyDown(first, "ArrowDown");
     expect((document.activeElement as HTMLElement).textContent?.trim()).toBe(
@@ -310,7 +307,7 @@ describe("PO line row menu", () => {
     );
     keyDown(document.activeElement as Element, "ArrowUp");
     expect((document.activeElement as HTMLElement).textContent?.trim()).toBe(
-      "Description lines"
+      "Add description line"
     );
     keyDown(document.activeElement as Element, "Escape");
     expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -331,15 +328,15 @@ describe("PO line row menu", () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it("keeps the bought warning on the Remove menu item in PO mode", () => {
+  it("keeps the bought warning on the Delete menu item in PO mode", () => {
     mount({
       items: [editorItem()],
       boughtQuantities: new Map([["1:0", 20000]]),
       allowEmpty: true,
     });
     openRowMenu("line 1");
-    const remove = button("Remove line 1");
-    expect(remove.title).toContain("Remove line 1 — Bought 2");
+    const remove = button("Delete line 1");
+    expect(remove.title).toContain("Delete line 1 — Bought 2");
     expect(remove.title).toContain("keeps its number");
   });
 });
@@ -383,11 +380,11 @@ describe("PO split line and sub-item grid rows", () => {
     expect(onMoveSubRow).toHaveBeenCalledWith(1, 12, -1);
 
     openRowMenu("sub-item 1 of line 1");
-    act(() => button("Remove sub-item 1 of line 1").click());
+    act(() => button("Delete sub-item 1 of line 1").click());
     expect(onRemoveSubRow).toHaveBeenCalledWith(1, 11);
   });
 
-  it("Add detail line adds a bullet and focuses the new detail input", () => {
+  it("Add sub-sub-item adds a bullet and focuses the new input", () => {
     function Harness() {
       const [items, setItems] = useState<EditorItem[]>([splitItem()]);
       const addBullet = (key: number, subId: number) =>
@@ -430,7 +427,7 @@ describe("PO split line and sub-item grid rows", () => {
     }
     act(() => root.render(<Harness />));
     openRowMenu("sub-item 2 of line 1");
-    act(() => menuItemText("Add detail line").click());
+    act(() => menuItemText("Add sub-sub-item").click());
     expect(
       document.activeElement?.getAttribute("aria-label")
     ).toBe("Sub-sub-item 3 for sub-item 2 of line 1");
@@ -578,7 +575,7 @@ describe("PO line grid composition (#722 rc4)", () => {
     const list = host.querySelector<HTMLElement>("[data-po-detail-lines]");
     if (list === null) throw new Error("no detail list");
     const remove = list.querySelector<HTMLButtonElement>(
-      'button[aria-label="Remove Sub-sub-item 1 for sub-item 2 of line 1"]'
+      'button[aria-label="Delete sub-sub-item 1 for sub-item 2 of line 1"]'
     );
     expect(remove?.className).toContain("opacity-0");
     expect(remove?.className).toContain("group-hover/detail:opacity-100");

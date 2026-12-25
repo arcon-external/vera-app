@@ -309,7 +309,8 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     expect(unitPrice?.textContent).toBe("$140.00");
     expect(host.textContent).toContain("2 items");
     openMoreActions("Combined items");
-    expect(host.textContent).toContain("Ungroup");
+    // #747: the menu renders in a portal on document.body.
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Ungroup");
   });
 
   it("edits the header through onChange and ungroups explicitly", () => {
@@ -332,7 +333,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     expect(onChange).toHaveBeenLastCalledWith({ showChildrenToCustomer: true });
 
     openMoreActions("Combined items");
-    const ungroup = Array.from(host.querySelectorAll("button")).find(
+    const ungroup = Array.from(document.querySelectorAll("button")).find(
       (candidate) => candidate.getAttribute("aria-label") === "Ungroup Combined items"
     );
     if (ungroup === undefined) throw new Error("no ungroup button");
@@ -358,7 +359,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     renderHeader({ group: { ...GROUP, title: "" } });
     openMoreActions("aggregate line 1");
     expect(
-      Array.from(host.querySelectorAll("button")).some(
+      Array.from(document.querySelectorAll("button")).some(
         (candidate) =>
           candidate.getAttribute("aria-label") === "Ungroup aggregate line 1"
       )
@@ -938,14 +939,14 @@ describe("PO editor aggregate mode (#654)", () => {
       "Mounting and cable termination"
     );
     openRowMenu("line 2");
-    expect(button("Remove split line 2")).toBeTruthy();
+    expect(button("Delete split line 2")).toBeTruthy();
   });
 
   it("prunes the header when its last child is removed", () => {
     render(MIXED_DEPTH_ORDER);
 
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     expect(headerTotal("0")).toBe("$80.00");
     expect(document.body.textContent).toContain("1 item");
 
@@ -954,7 +955,7 @@ describe("PO editor aggregate mode (#654)", () => {
       document.querySelectorAll<HTMLButtonElement>("button")
     ).find((candidate) =>
       (candidate.getAttribute("aria-label") ?? "").startsWith(
-        "Remove split line"
+        "Delete split line"
       )
     );
     if (removeSplit === undefined) throw new Error("no remove split control");

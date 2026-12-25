@@ -105,14 +105,15 @@ function mount(props: Props = {}): void {
 }
 
 function labelled<T extends HTMLElement = HTMLElement>(label: string): T {
-  const found = host.querySelector<T>(`[aria-label="${label}"]`);
+  // #747: the row menu renders in a portal on document.body.
+  const found = document.querySelector<T>(`[aria-label="${label}"]`);
   if (found === null) throw new Error(`no control labelled ${label}`);
   return found;
 }
 
 function openMenu(rowLabel: string): HTMLElement {
   act(() => labelled<HTMLButtonElement>(`More actions for ${rowLabel}`).click());
-  const menu = host.querySelector<HTMLElement>('[role="menu"]');
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
   if (menu === null) throw new Error("menu did not open");
   return menu;
 }
@@ -214,19 +215,19 @@ describe("quotation line grid (#735)", () => {
         new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
       );
     });
-    const menu = host.querySelector<HTMLElement>('[role="menu"]');
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
     expect(menu).not.toBeNull();
-    expect(document.activeElement?.textContent).toBe("Description lines");
+    expect(document.activeElement?.textContent).toBe("Add description line");
     act(() => {
       (document.activeElement as HTMLElement).dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
       );
     });
-    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("warns on the remove item before a bought line is removed", () => {
+  it("warns on the Delete item before a bought line is deleted", () => {
     const onRemoveItem = vi.fn();
     mount({
       items: [line(), line({ key: 1, no: 2 })],
@@ -234,9 +235,9 @@ describe("quotation line grid (#735)", () => {
       onRemoveItem,
     });
     const menu = openMenu("line 1");
-    const remove = labelled<HTMLButtonElement>("Remove line 1");
+    const remove = labelled<HTMLButtonElement>("Delete line 1");
     expect(menu.contains(remove)).toBe(true);
-    expect(remove.getAttribute("title")).toContain("Remove line 1 — Bought 2");
+    expect(remove.getAttribute("title")).toContain("Delete line 1 — Bought 2");
     expect(remove.getAttribute("title")).toContain("keeps its number");
     act(() => remove.click());
     expect(onRemoveItem).toHaveBeenCalledWith(0);
@@ -259,28 +260,32 @@ describe("quotation line grid (#735)", () => {
     }
   });
 
-  it("lifts the row with an open menu above the next row", () => {
+  it("#747: renders the open menu on document.body, so no later row can paint over it", () => {
     // Rows keep the entry animation's transform, so each is its own
-    // stacking context and the next row would paint over the menu.
+    // stacking context; a menu inside a row would sit under the next row.
     mount({ items: [line(), line({ key: 1, no: 2 })] });
     const row = rowOf("Description for line 1");
-    expect(row.className).toContain("has-[[role=menu]]:z-10");
-    openMenu("line 1");
-    expect(row.querySelector('[role="menu"]')).not.toBeNull();
+    const menu = openMenu("line 1");
+    expect(row.contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.className).toContain("fixed");
+    expect(menu.className).toContain("z-50");
   });
 
   it("cannot remove the only line", () => {
     mount();
     openMenu("line 1");
-    expect(labelled<HTMLButtonElement>("Remove line 1").disabled).toBe(true);
+    expect(labelled<HTMLButtonElement>("Delete line 1").disabled).toBe(true);
   });
 
-  it("toggles description lines from the menu and adds one from the panel", () => {
+  it("adds a description line from the menu, opening the panel, and from the panel", () => {
     const onAddBullet = vi.fn();
     mount({ onAddBullet });
     expect(host.textContent).not.toContain("Add description line");
     const menu = openMenu("line 1");
-    act(() => menuItem(menu, "Description lines").click());
+    act(() => menuItem(menu, "Add description line").click());
+    expect(onAddBullet).toHaveBeenCalledWith(0);
+    onAddBullet.mockClear();
     const add = Array.from(host.querySelectorAll("button")).find(
       (button) => button.textContent?.trim() === "Add description line"
     );
@@ -294,7 +299,7 @@ describe("quotation line grid (#735)", () => {
     expect(
       labelled<HTMLTextAreaElement>("Description line 1 for line 1").value
     ).toBe("Site survey");
-    expect(labelled("Remove Description line 1 for line 1")).toBeTruthy();
+    expect(labelled("Delete description line 1 for line 1")).toBeTruthy();
   });
 
   it("still pastes multiple Excel lines through the description", () => {
@@ -442,7 +447,7 @@ describe("quotation split line on the grid (#735)", () => {
     expect(host.querySelector('[aria-label="Description for sub-item 1 of line 1"]')).toBeNull();
   });
 
-  it("moves, adds sub-sub-items to and removes a sub-item from its menu", () => {
+  it("moves, adds sub-sub-items to and deletes a sub-item from its menu", () => {
     const onMoveSubRow = vi.fn();
     const onAddSubBullet = vi.fn();
     const onRemoveSubRow = vi.fn();
@@ -455,16 +460,16 @@ describe("quotation split line on the grid (#735)", () => {
     act(() => menuItem(subMenu, "Add sub-sub-item").click());
     expect(onAddSubBullet).toHaveBeenCalledWith(3, 1);
     openMenu("sub-item 1 of line 1");
-    act(() => labelled<HTMLButtonElement>("Remove sub-item 1 of line 1").click());
+    act(() => labelled<HTMLButtonElement>("Delete sub-item 1 of line 1").click());
     expect(onRemoveSubRow).toHaveBeenCalledWith(3, 1);
   });
 
-  it("converts back and removes the split line from its menu", () => {
+  it("converts back and deletes the split line from its menu", () => {
     const onDisableSubItems = vi.fn();
     mount({ items: [split(), line({ key: 5, no: 6 })], onDisableSubItems });
     const menu = openMenu("line 1");
-    expect(labelled("Remove split line 1").getAttribute("title")).toBe(
-      "Remove split line 1 and all its sub-items"
+    expect(labelled("Delete split line 1").getAttribute("title")).toBe(
+      "Delete split line 1 and all its sub-items"
     );
     act(() => menuItem(menu, "Convert back to a plain line").click());
     expect(onDisableSubItems).toHaveBeenCalledWith(3);

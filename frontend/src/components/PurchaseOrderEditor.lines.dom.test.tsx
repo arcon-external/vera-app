@@ -482,7 +482,7 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
     typeInto(input("Description for line 2"), "Extra line");
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     await flush();
 
     // The removed row is gone; the extra line moved up into its place.
@@ -747,7 +747,7 @@ describe("line identity and match control (U1)", () => {
     expect(document.body.textContent).toContain("Extra line");
 
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     await flush();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Description for line 1");
     expect(document.body.textContent).toContain("Line 1 removed.");
@@ -781,7 +781,7 @@ describe("split lines in the PO editor (#573)", () => {
       document.querySelector('button[aria-label="More actions for sub-item 2 of line 1"]')
     ).not.toBeNull();
     openRowMenu("sub-item 1 of line 1");
-    expect(menuItemText("Add detail line")).toBeTruthy();
+    expect(menuItemText("Add sub-sub-item")).toBeTruthy();
     expect(document.body.textContent).toContain("1 line · 2 sub-items");
   });
 });
@@ -902,7 +902,7 @@ describe("PO workspace header and line controls (#580)", () => {
     await renderEditor(fakeTransport(null));
 
     openRowMenu("line 1");
-    const remove = button("Remove line 1");
+    const remove = button("Delete line 1");
     // A visible, enabled control: the last line is no longer protected.
     expect(remove.disabled).toBe(false);
     act(() => remove.click());
@@ -965,7 +965,7 @@ describe("PO workspace header and line controls (#580)", () => {
     await flush();
 
     openRowMenu("line 1");
-    const remove = button("Remove split line 1");
+    const remove = button("Delete split line 1");
     expect(remove.disabled).toBe(false);
 
     act(() => remove.click());
@@ -991,11 +991,11 @@ describe("PO workspace header and line controls (#580)", () => {
 
     // The sub-item controls stay distinct in their own row menus.
     openRowMenu("sub-item 1 of line 1");
-    expect(button("Remove sub-item 1 of line 1")).toBeTruthy();
-    act(() => button("Remove sub-item 1 of line 1").click());
+    expect(button("Delete sub-item 1 of line 1")).toBeTruthy();
+    act(() => button("Delete sub-item 1 of line 1").click());
     openRowMenu("sub-item 1 of line 1");
-    expect(button("Remove sub-item 1 of line 1")).toBeTruthy();
-    act(() => button("Remove sub-item 1 of line 1").click());
+    expect(button("Delete sub-item 1 of line 1")).toBeTruthy();
+    act(() => button("Delete sub-item 1 of line 1").click());
     await flush();
     expect(document.body.textContent).toContain(
       "No lines yet. Add the customer's first line."

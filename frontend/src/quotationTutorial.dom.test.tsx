@@ -743,8 +743,9 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       act(() => trigger.click());
       await waitFor(650);
       expect(tutorialStep()).toBe("quotation-line-split");
+      // #747: the open menu renders in a portal on document.body.
       const split = Array.from(
-        splitMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+        document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
       ).find((item) => item.textContent?.trim() === "Split into sub-items");
       if (split === undefined) throw new Error("no Split menu item");
       act(() => split.click());

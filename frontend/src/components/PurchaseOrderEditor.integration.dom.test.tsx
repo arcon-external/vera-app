@@ -340,7 +340,7 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
     expect(input("Unit price for sub-item 1 of line 1").value).toBe("Rp9.000");
 
     openRowMenu("line 1");
-    act(() => button("Remove split line 1").click());
+    act(() => button("Delete split line 1").click());
     expect(ghostRefs()).toEqual(["3"]);
     expect(document.body.textContent).toContain(
       "Quotation items not on this order · 1"
@@ -640,7 +640,7 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
     expect(orderRef.current.lines[1].quotationItemNo).toBe(2);
     openRowMenu("line 1");
-    act(() => button("Remove line 1").click());
+    act(() => button("Delete line 1").click());
     expect(orderRef.current.lines).toHaveLength(1);
     expect(orderRef.current.lines[0].description).toBe("Cable gland");
 
@@ -853,7 +853,8 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
 
     act(() => checkbox("Select line 1").click());
     const bar = document.querySelector<HTMLElement>("[data-po-selection-bar]");
-    expect(bar?.textContent).toContain("1 selected");
+    // #747: the bar names what is selected.
+    expect(bar?.textContent).toContain("1 line selected");
     expect(
       Array.from(bar?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
         (entry) => entry.textContent === "Aggregate"
@@ -861,7 +862,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
     ).toBe(true);
 
     act(() => checkbox("Select quotation item 2").click());
-    expect(bar?.textContent).toContain("2 selected");
+    expect(bar?.textContent).toContain("1 line · 1 quotation item selected");
     expect(
       Array.from(bar?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
         (entry) => entry.textContent === "Aggregate"
@@ -1105,7 +1106,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
     });
     // Range anchor line 1 through line 3 made the shift click select all three.
     expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
-      "3 selected"
+      "3 lines selected"
     );
 
     act(() => {
@@ -1114,7 +1115,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       );
     });
     expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
-      "2 selected"
+      "2 lines selected"
     );
 
     // Shift-click a ghost card replaces the selection with the range from the
@@ -1130,7 +1131,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       );
     });
     expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
-      "4 selected"
+      "2 lines · 2 quotation items selected"
     );
 
     // Escape inside a text input never clears the selection.
@@ -1142,7 +1143,7 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       );
     });
     expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
-      "4 selected"
+      "2 lines · 2 quotation items selected"
     );
 
     // Escape on a button clears it.
