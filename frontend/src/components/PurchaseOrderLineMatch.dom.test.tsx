@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MatchCandidate } from "../poSourceMatch";
 import {
   PurchaseOrderLineMatch,
+  pickerPlacement,
   type LineMatchOption,
   type PurchaseOrderLineMatchProps,
 } from "./PurchaseOrderLineMatch";
@@ -237,7 +238,7 @@ describe("PurchaseOrderLineMatch picker", () => {
 
     act(() => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    const options = Array.from(host.querySelectorAll('[role="option"]'));
+    const options = Array.from(document.querySelectorAll('[role="option"]'));
     expect(options.map((option) => option.textContent?.trim())).toEqual([
       "Extra line (no quotation match)",
       "3.1 — Cable tray",
@@ -259,13 +260,13 @@ describe("PurchaseOrderLineMatch picker", () => {
       onChoose,
     });
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    const leaf = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+    const leaf = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
       (option) => (option.textContent ?? "").includes("4 — Panel")
     );
     expect(leaf).toBeDefined();
     act(() => leaf?.click());
     expect(onChoose).toHaveBeenCalledWith("4");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 
   it("chooses the extra line option and calls onChoose(null)", () => {
@@ -277,7 +278,7 @@ describe("PurchaseOrderLineMatch picker", () => {
       onChoose,
     });
     act(() => buttonByLabel("Quotation match for Sub-item 2 of line 3").click());
-    const extra = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))[0];
+    const extra = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))[0];
     expect(extra.getAttribute("aria-selected")).toBe("true");
     act(() => extra.click());
     expect(onChoose).toHaveBeenCalledWith(null);
@@ -292,13 +293,13 @@ describe("PurchaseOrderLineMatch picker", () => {
     });
     const trigger = buttonByLabel("Quotation match for Line 3");
     act(() => trigger.click());
-    const options = Array.from(host.querySelectorAll('[role="option"]'));
+    const options = Array.from(document.querySelectorAll('[role="option"]'));
     const selected = options.find(
       (option) => option.getAttribute("aria-selected") === "true"
     );
     expect(selected?.textContent).toContain("4 — Panel");
-    dispatchKey(host.querySelector('[role="listbox"]') ?? trigger, "Escape");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    dispatchKey(document.querySelector('[role="listbox"]') ?? trigger, "Escape");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 });
 
@@ -321,7 +322,7 @@ function typeInto(input: HTMLInputElement, value: string): void {
 }
 
 function optionsText(): string[] {
-  return Array.from(host.querySelectorAll('[role="option"]')).map(
+  return Array.from(document.querySelectorAll('[role="option"]')).map(
     (option) => (option.textContent ?? "").trim()
   );
 }
@@ -334,9 +335,9 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       options: MANY_OPTIONS,
       onChoose: vi.fn(),
     });
-    expect(host.querySelector("input")).toBeNull();
+    expect(document.querySelector("input")).toBeNull();
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    const input = host.querySelector<HTMLInputElement>(
+    const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Filter quotation matches for Line 3"]'
     );
     expect(input).not.toBeNull();
@@ -362,7 +363,7 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       onChoose: vi.fn(),
     });
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    const input = host.querySelector<HTMLInputElement>(
+    const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Filter quotation matches for Line 3"]'
     );
     if (input === null) throw new Error("no search input");
@@ -371,7 +372,7 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     const texts = optionsText();
     expect(texts).toContain("3 — Item 3 cable");
     expect(texts).not.toContain("4 — Item 4 panel");
-    expect(host.querySelector("mark[data-search-match]")).not.toBeNull();
+    expect(document.querySelector("mark[data-search-match]")).not.toBeNull();
   });
 
   it("shows a compact no-match line, not buttons, for a miss (#733)", () => {
@@ -382,13 +383,13 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       onChoose: vi.fn(),
     });
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    const input = host.querySelector<HTMLInputElement>(
+    const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Filter quotation matches for Line 3"]'
     );
     if (input === null) throw new Error("no search input");
     typeInto(input, "zzz");
-    expect(host.textContent).toContain("No matches for “zzz”.");
-    expect(host.querySelector("[data-search-empty]")).toBeNull();
+    expect(document.body.textContent).toContain("No matches for “zzz”.");
+    expect(document.querySelector("[data-search-empty]")).toBeNull();
   });
 
   it("Esc clears a typed filter first, and closes the menu when the field is empty (#733)", () => {
@@ -399,18 +400,18 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       onChoose: vi.fn(),
     });
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    const input = host.querySelector<HTMLInputElement>(
+    const input = document.querySelector<HTMLInputElement>(
       'input[aria-label="Filter quotation matches for Line 3"]'
     );
     if (input === null) throw new Error("no search input");
     typeInto(input, "panel");
     dispatchKey(input, "Escape");
     expect(input.value).toBe("");
-    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
     expect(optionsText().length).toBeGreaterThan(5);
 
     dispatchKey(input, "Escape");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 
   it("does not show a search input at 8 options or fewer", () => {
@@ -421,7 +422,7 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       onChoose: vi.fn(),
     });
     act(() => buttonByLabel("Quotation match for Line 3").click());
-    expect(host.querySelector("input")).toBeNull();
+    expect(document.querySelector("input")).toBeNull();
   });
 
   it("opens with Enter and Space, moves with arrows skipping disabled, and commits with Enter", () => {
@@ -434,14 +435,14 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     });
     const trigger = buttonByLabel("Quotation match for Line 3");
     dispatchKey(trigger, "Enter");
-    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
-    expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
-    dispatchKey(host.querySelector('[role="listbox"]') ?? trigger, "Escape");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('[role="listbox"]'));
+    dispatchKey(document.querySelector('[role="listbox"]') ?? trigger, "Escape");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
 
     dispatchKey(trigger, " ");
-    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
-    const listbox = host.querySelector('[role="listbox"]') ?? trigger;
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    const listbox = document.querySelector('[role="listbox"]') ?? trigger;
     // Selected 3.1 (index 1) is active; ArrowDown skips disabled 3.2.
     expect(listbox.getAttribute("aria-activedescendant")).toBe(
       `${listbox.id}-opt-1`
@@ -461,7 +462,7 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     dispatchKey(listbox, "ArrowDown");
     dispatchKey(listbox, "Enter");
     expect(onChoose).toHaveBeenCalledWith("3.1");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -474,12 +475,12 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     });
     const trigger = buttonByLabel("Quotation match for Line 3");
     act(() => trigger.click());
-    dispatchKey(host.querySelector('[role="listbox"]') ?? trigger, "Escape");
-    expect(host.querySelector('[role="listbox"]')).toBeNull();
+    dispatchKey(document.querySelector('[role="listbox"]') ?? trigger, "Escape");
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("anchors a 360px popover to the chip and keeps the auto marker inside the trigger", () => {
+  it("keeps the auto marker inside the trigger", () => {
     render({
       lineLabel: "Line 3",
       state: { kind: "matched", ref: "3.1", origin: "auto" },
@@ -496,11 +497,11 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     expect(trigger.textContent).toContain("auto");
     expect(trigger.className).toContain("bg-success-50");
     act(() => trigger.click());
-    expect(trigger.parentElement?.className).toContain("relative");
-    const popover = trigger.nextElementSibling as HTMLElement | null;
-    expect(popover?.className).toContain("w-[360px]");
-    expect(popover?.className).toContain("absolute");
-    expect(popover?.className).toContain("top-full");
+    const popover = document.querySelector<HTMLElement>(
+      "[data-line-match-popover]"
+    );
+    expect(popover).not.toBeNull();
+    expect(popover?.className).toContain("fixed");
     expect(popover?.querySelector('[role="listbox"]')).not.toBeNull();
   });
 
@@ -526,6 +527,127 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
       "Quotation 3.1 · also on line 4"
     );
     expect(duplicateTrigger.className).toContain("bg-danger-50");
+  });
+});
+
+describe("PurchaseOrderLineMatch picker placement (#747)", () => {
+  function openPicker(): HTMLButtonElement {
+    render({
+      lineLabel: "Line 3",
+      state: { kind: "matched", ref: "3.1", origin: "manual" },
+      options: OPTIONS,
+      onChoose: vi.fn(),
+    });
+    const trigger = buttonByLabel("Quotation match for Line 3");
+    act(() => trigger.click());
+    return trigger;
+  }
+
+  it("renders the picker on document.body, not inside the line", () => {
+    openPicker();
+    const popover = document.querySelector<HTMLElement>(
+      "[data-line-match-popover]"
+    );
+    expect(popover).not.toBeNull();
+    expect(popover?.parentElement).toBe(document.body);
+    expect(host.contains(popover)).toBe(false);
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+  });
+
+  it("flips upward when the trigger sits at the bottom of the screen", () => {
+    const innerHeight = window.innerHeight;
+    const rect = {
+      top: innerHeight - 40,
+      bottom: innerHeight - 16,
+      left: 20,
+      right: 120,
+      width: 100,
+      height: 24,
+      x: 20,
+      y: innerHeight - 40,
+      toJSON: () => ({}),
+    } as DOMRect;
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(rect);
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(200);
+    try {
+      openPicker();
+      const popover = document.querySelector<HTMLElement>(
+        "[data-line-match-popover]"
+      );
+      expect(popover?.getAttribute("data-placement")).toBe("top");
+      expect(popover?.style.top).toBe(`${innerHeight - 40 - 4 - 200}px`);
+    } finally {
+      spy.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("pickerPlacement flips only when there is no room below and room above", () => {
+    const viewport = { width: 1280, height: 800 };
+    const low = { top: 760, bottom: 784, left: 40, width: 120 };
+    expect(pickerPlacement(low, 300, viewport)).toMatchObject({
+      placement: "top",
+      top: 760 - 4 - 300,
+      left: 40,
+      width: 360,
+    });
+    const high = { top: 100, bottom: 124, left: 40, width: 120 };
+    expect(pickerPlacement(high, 300, viewport).placement).toBe("bottom");
+    const phone = pickerPlacement(
+      { top: 100, bottom: 124, left: 300, width: 120 },
+      300,
+      { width: 360, height: 800 }
+    );
+    expect(phone.width).toBe(344);
+    expect(phone.left).toBe(8);
+  });
+
+  it("is at least as wide as a wide trigger", () => {
+    expect(
+      pickerPlacement({ top: 0, bottom: 20, left: 10, width: 500 }, 100, {
+        width: 1280,
+        height: 800,
+      }).width
+    ).toBe(500);
+  });
+
+  it("closes on Escape and returns focus to the trigger", () => {
+    const trigger = openPicker();
+    dispatchKey(document.querySelector('[role="listbox"]') ?? trigger, "Escape");
+    expect(document.querySelector("[data-line-match-popover]")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("closes on an outside click, but not on a click inside the popover", () => {
+    openPicker();
+    const popover = document.querySelector<HTMLElement>(
+      "[data-line-match-popover]"
+    );
+    act(() => {
+      popover?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(document.querySelector("[data-line-match-popover]")).not.toBeNull();
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(document.querySelector("[data-line-match-popover]")).toBeNull();
+  });
+
+  it("closes on a page scroll or a resize", () => {
+    openPicker();
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(document.querySelector("[data-line-match-popover]")).toBeNull();
+    openPicker();
+    act(() => {
+      document.dispatchEvent(new Event("scroll"));
+    });
+    expect(document.querySelector("[data-line-match-popover]")).toBeNull();
   });
 });
 
