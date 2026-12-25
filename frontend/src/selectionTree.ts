@@ -346,3 +346,92 @@ export function planTreeDelete<
   }
   return { remaining, removed, keptLineKeys };
 }
+
+function moveBlock<T>(list: readonly T[], from: number, to: number, direction: -1 | 1): T[] | null {
+  const start = direction < 0 ? from - 1 : from;
+  const end = direction < 0 ? to : to + 1;
+  if (start < 0 || end >= list.length) return null;
+  const next = [...list];
+  if (direction < 0) {
+    const [above] = next.splice(from - 1, 1);
+    next.splice(to, 0, above);
+  } else {
+    const [below] = next.splice(to + 1, 1);
+    next.splice(from, 0, below);
+  }
+  return next;
+}
+
+/**
+ * #746: moves a selected block one place up or down among its siblings. The
+ * block must be one level under one parent and contiguous; otherwise (or at
+ * an edge) there is nothing to do and the answer is null. Line and sub-item
+ * keys are stable; sub-sub-item keys carry their position, so the returned
+ * roots are the moved rows' new keys for the selection to follow.
+ */
+export function planBlockMove<
+  S extends { id: number; bullets: string[] },
+  T extends { key: number; subItems: S[] },
+>(
+  items: readonly T[],
+  roots: readonly string[],
+  direction: -1 | 1
+): { items: T[]; roots: string[] } | null {
+  const parsed = roots.map(parseRowKey);
+  if (parsed.length === 0 || parsed.some((row) => row === null)) return null;
+  const rows = parsed as NonNullable<ReturnType<typeof parseRowKey>>[];
+  const kind = rows[0].kind;
+  const sameParent = rows.every(
+    (row) =>
+      row.kind === kind &&
+      (kind === "line" ||
+        (row.itemKey === rows[0].itemKey &&
+          (kind === "subItem" || row.subId === rows[0].subId)))
+  );
+  if (!sameParent) return null;
+  const contiguous = (indexes: number[]): [number, number] | null => {
+    const sorted = [...indexes].sort((a, b) => a - b);
+    if (sorted[0] < 0) return null;
+    for (let i = 1; i < sorted.length; i += 1) {
+      if (sorted[i] !== sorted[i - 1] + 1) return null;
+    }
+    return [sorted[0], sorted[sorted.length - 1]];
+  };
+
+  if (kind === "line") {
+    const span = contiguous(rows.map((row) => items.findIndex((item) => item.key === row.itemKey)));
+    if (span === null) return null;
+    const next = moveBlock(items, span[0], span[1], direction);
+    return next === null ? null : { items: next, roots: [...roots] };
+  }
+  const owner = items.findIndex((item) => item.key === rows[0].itemKey);
+  if (owner < 0) return null;
+  const line = items[owner];
+  if (kind === "subItem") {
+    const span = contiguous(rows.map((row) => line.subItems.findIndex((sub) => sub.id === row.subId)));
+    if (span === null) return null;
+    const subs = moveBlock(line.subItems, span[0], span[1], direction);
+    if (subs === null) return null;
+    const next = [...items];
+    next[owner] = { ...line, subItems: subs };
+    return { items: next, roots: [...roots] };
+  }
+  if (kind !== "subSubItem") return null;
+  const subAt = line.subItems.findIndex((sub) => sub.id === rows[0].subId);
+  if (subAt < 0) return null;
+  const sub = line.subItems[subAt];
+  const span = contiguous(rows.map((row) => row.index as number));
+  if (span === null) return null;
+  const bullets = moveBlock(sub.bullets, span[0], span[1], direction);
+  if (bullets === null) return null;
+  const subs = [...line.subItems];
+  subs[subAt] = { ...sub, bullets };
+  const next = [...items];
+  next[owner] = { ...line, subItems: subs };
+  return {
+    items: next,
+    roots: rows.map((row) =>
+      subSubRowKey(row.itemKey, row.subId as number, (row.index as number) + direction)
+    ),
+  };
+}

@@ -4,6 +4,7 @@ import {
   buildSelectionTree,
   describeSelection,
   lineRowKey,
+  planBlockMove,
   planTreeDelete,
   pruneTreeSelection,
   rowSelectionStates,
@@ -208,5 +209,52 @@ describe("planTreeDelete", () => {
       { allowEmpty: true }
     );
     expect(plan.remaining).toEqual([]);
+  });
+});
+
+// #746: the selection bar's Move up / Move down for a contiguous block.
+describe("planBlockMove", () => {
+  const rows = [
+    { key: 1, subItems: [] as Array<{ id: number; bullets: string[] }> },
+    {
+      key: 2,
+      subItems: [
+        { id: 10, bullets: ["a", "b", "c"] },
+        { id: 11, bullets: [] },
+        { id: 12, bullets: [] },
+      ],
+    },
+    { key: 3, subItems: [] },
+    { key: 4, subItems: [] },
+  ];
+
+  it("moves a contiguous block of lines up by one, keeping their order", () => {
+    const plan = planBlockMove(rows, [lineRowKey(3), lineRowKey(4)], -1);
+    expect(plan?.items.map((row) => row.key)).toEqual([1, 3, 4, 2]);
+    expect(plan?.roots).toEqual([lineRowKey(3), lineRowKey(4)]);
+  });
+
+  it("moves sub-items within their own line only", () => {
+    const plan = planBlockMove(rows, [subRowKey(2, 10), subRowKey(2, 11)], 1);
+    expect(plan?.items[1].subItems.map((sub) => sub.id)).toEqual([12, 10, 11]);
+    expect(planBlockMove(rows, [subRowKey(2, 11), subRowKey(2, 12)], 1)).toBeNull();
+  });
+
+  it("moves sub-sub-items and re-keys the selection to follow them", () => {
+    const plan = planBlockMove(
+      rows,
+      [subSubRowKey(2, 10, 1), subSubRowKey(2, 10, 2)],
+      -1
+    );
+    expect(plan?.items[1].subItems[0].bullets).toEqual(["b", "c", "a"]);
+    expect(plan?.roots).toEqual([subSubRowKey(2, 10, 0), subSubRowKey(2, 10, 1)]);
+  });
+
+  it("refuses a block that is not contiguous, mixes levels or parents, or hits the edge", () => {
+    expect(planBlockMove(rows, [lineRowKey(1), lineRowKey(3)], 1)).toBeNull();
+    expect(planBlockMove(rows, [lineRowKey(1), subRowKey(2, 10)], 1)).toBeNull();
+    expect(planBlockMove(rows, [lineRowKey(1)], -1)).toBeNull();
+    expect(planBlockMove(rows, [lineRowKey(4)], 1)).toBeNull();
+    expect(planBlockMove(rows, [], 1)).toBeNull();
   });
 });

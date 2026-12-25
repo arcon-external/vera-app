@@ -13,6 +13,8 @@ export interface RowMenuItem {
   title?: string;
   disabled?: boolean;
   tone?: "danger";
+  /** #746: the item's shortcut, shown right-aligned ("Alt+↑"). */
+  shortcut?: string;
   /** An item that opens a disclosure elsewhere reports it (aria-expanded). */
   expanded?: boolean;
   /** The id of the region the item controls (aria-controls). */
