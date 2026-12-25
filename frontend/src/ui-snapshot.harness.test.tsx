@@ -32,6 +32,7 @@ import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { ItemEditor } from "./components/ItemEditor";
 import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
 import { PurchaseOrderSelectionBar } from "./components/PurchaseOrderGhostPanel";
+import { buildSelectionTree, rowSelectionStates } from "./selectionTree";
 import { fitDescriptionHeight } from "./components/DescriptionField";
 import { SummaryRail } from "./components/SummaryRail";
 import { SectionHeading } from "./components/ui";
@@ -3136,6 +3137,75 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin]) 
   ),
 }));
 
+// #747: sub-item selection in both editors -- a selected parent (every
+// descendant checked) and children only (the parent mixed). Static pages show
+// the checked state; the live menu proof is shot from a real browser session.
+function snapshotSelSub(id: number, description: string, bullets: string[] = []): EditorSubItem {
+  return {
+    id,
+    no: id,
+    description,
+    qty: "2",
+    uom: "Pc",
+    unitCost: "1250000",
+    marginEnabled: true,
+    marginPercent: "15",
+    discountEnabled: false,
+    discountPercent: "0",
+    bullets,
+  };
+}
+const SNAPSHOT_SEL_ITEMS: EditorItem[] = [
+  snapshotPoLine(0, { description: "Supply and install of 3-phase distribution panel", uom: "Lot", unitPrice: "4500000" }),
+  snapshotPoLine(1, {
+    description: "Panel accessories",
+    unitPrice: "",
+    subItems: [
+      snapshotSelSub(10, "Molded case circuit breaker 250A", ["Shunt trip coil", "Auxiliary contact"]),
+      snapshotSelSub(11, "Copper busbar 40x5 mm"),
+      snapshotSelSub(12, "Powder-coated enclosure"),
+    ],
+  }),
+  snapshotPoLine(2, { description: "Testing and commissioning", uom: "Lot", unitPrice: "4500000" }),
+];
+function snapshotSelectionElement(
+  mode: "quotation" | "purchase-order",
+  keys: string[],
+  summary: string
+): ReactElement {
+  const states = rowSelectionStates(new Set(keys), buildSelectionTree(SNAPSHOT_SEL_ITEMS));
+  const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+  void _legacy;
+  return (
+    <div className="@container mx-auto flex w-full max-w-[1216px] flex-col gap-3">
+      {mode === "quotation" ? (
+        <LineSelectionBar count={keys.length} summary={summary} onDelete={() => undefined} onClear={() => undefined} />
+      ) : (
+        <PurchaseOrderSelectionBar
+          count={keys.length}
+          summary={summary}
+          canAggregate={false}
+          aggregateDisabledReason="Aggregate combines whole lines; clear the sub-item selection"
+          matchedCount={0}
+          ghostCount={0}
+          onAggregate={() => undefined}
+          onDelete={() => undefined}
+          onClear={() => undefined}
+        />
+      )}
+      <ItemEditor
+        items={SNAPSHOT_SEL_ITEMS}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        currency={PO_EDITOR_IDR}
+        mode={mode}
+        rowSelection={states}
+        onRowSelect={() => undefined}
+        {...noops}
+      />
+    </div>
+  );
+}
+
 const CASES: SnapshotCase[] = [
   {
     // #743: cursor states the cursor audit reads and no other page renders —
@@ -6100,6 +6170,22 @@ const CASES: SnapshotCase[] = [
         onClear={() => undefined}
       />
     ),
+  },
+  {
+    name: "o747-quotation-parent-selected",
+    element: snapshotSelectionElement("quotation", ["item:1", "sub:1:10", "sub:1:11", "sub:1:12", "subsub:1:10:0", "subsub:1:10:1"], "1 line"),
+  },
+  {
+    name: "o747-quotation-children-mixed",
+    element: snapshotSelectionElement("quotation", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
+  },
+  {
+    name: "o747-po-parent-selected",
+    element: snapshotSelectionElement("purchase-order", ["item:1", "sub:1:10", "sub:1:11", "sub:1:12", "subsub:1:10:0", "subsub:1:10:1"], "1 line"),
+  },
+  {
+    name: "o747-po-children-mixed",
+    element: snapshotSelectionElement("purchase-order", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
   },
 ];
 
