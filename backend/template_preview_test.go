@@ -119,8 +119,8 @@ func TestPreviewTemplateDocumentIsStateless(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render after preview: %v", err)
 	}
-	if !reflect.DeepEqual(after, before) {
-		t.Errorf("RenderPDF after preview differs from before (%d vs %d bytes): the export would print the mock", len(after), len(before))
+	if !reflect.DeepEqual(normalizePDFTimestamps(after), normalizePDFTimestamps(before)) {
+		t.Errorf("RenderPDF after preview differs from before (%d vs %d bytes, ignoring PDF timestamps): the export would print the mock", len(after), len(before))
 	}
 }
 
@@ -135,7 +135,7 @@ func TestPreviewTemplateDocumentAppliesDraftWording(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reworded preview: %v", err)
 	}
-	if reflect.DeepEqual(plain, reworded) {
+	if reflect.DeepEqual(normalizePDFTimestamps(plain), normalizePDFTimestamps(reworded)) {
 		t.Errorf("a reworded title produced identical bytes: the preview ignores the draft")
 	}
 	// Clearing a label restores the built-in default: an entry cleared back
@@ -145,7 +145,7 @@ func TestPreviewTemplateDocumentAppliesDraftWording(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleared preview: %v", err)
 	}
-	if !reflect.DeepEqual(plain, cleared) {
+	if !reflect.DeepEqual(normalizePDFTimestamps(plain), normalizePDFTimestamps(cleared)) {
 		t.Errorf("a cleared label did not fall back to the built-in default")
 	}
 }
@@ -417,8 +417,8 @@ func TestPreviewTemplateHTMLIsStateless(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render after preview: %v", err)
 	}
-	if !reflect.DeepEqual(after, before) {
-		t.Errorf("RenderPDF after preview differs from before (%d vs %d bytes): the export would print the mock",
+	if !reflect.DeepEqual(normalizePDFTimestamps(after), normalizePDFTimestamps(before)) {
+		t.Errorf("RenderPDF after preview differs from before (%d vs %d bytes, ignoring PDF timestamps): the export would print the mock",
 			len(after), len(before))
 	}
 }
