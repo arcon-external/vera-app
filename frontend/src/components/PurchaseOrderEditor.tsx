@@ -164,6 +164,7 @@ import {
   TextAreaField,
   fieldClass,
 } from "./ui";
+import { FinalSaveButton } from "./FinalSaveButton";
 import { LineDeleteNotice, useDeleteNotice } from "./LineSelectionBar";
 import { useSelectionKeys } from "../useSelectionKeys";
 import type {
@@ -773,45 +774,6 @@ function newGroupKey(): string {
       ? cryptoObject.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   return `g:${uuid}`;
-}
-
-/**
- * One line's entry controls: the customer's description, quantity, UoM and
- * unit price, then the row's own discount and the exact line total it
- * produces. Exported so the snapshot harness can show this row at 360/1280 --
- * the full editor page pushes it below the fold.
- */
-export function FinalSaveBlockerSummary({
-  blockers,
-}: {
-  blockers: FinalSaveBlockerLink[];
-}) {
-  if (blockers.length === 0) return null;
-  return (
-    <div
-      role="group"
-      aria-label="Final Save blockers"
-      className="rounded-xl border border-rule bg-paper-subtle/70 px-4 py-3"
-    >
-      <p className="text-small font-medium text-ink-900">
-        {blockers.length} {blockers.length === 1 ? "thing" : "things"} to fix
-        before Final Save
-      </p>
-      <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-        {blockers.map((entry) => (
-          <li key={entry.key}>
-            <button
-              type="button"
-              onClick={entry.onFocus}
-              className="text-left text-small text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-            >
-              {entry.message}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 }
 
 export function PurchaseOrderEditorView({
@@ -2941,15 +2903,9 @@ export function PurchaseOrderEditorView({
       
             {actionsInShell ? null : (
             <>
-            <FinalSaveBlockerSummary blockers={finalSaveBlockers} />
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
               <span className="text-caption text-ink-500">
-                {dirty ? "Unsaved changes" : "All changes saved"} ·{" "}
-                {correcting
-                  ? "Saving keeps the replaced values and reason in the correction history."
-                  : sourceLess
-                    ? "Link a quotation before Final Save; this draft stays editable and keeps its values."
-                    : "Final Save confirms the values shown here; the quotation values are already inline."}
+                {dirty ? "Unsaved changes" : "All changes saved"}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 {actionsInShell ? null : (
@@ -2970,26 +2926,13 @@ export function PurchaseOrderEditorView({
                           : "Save draft"}
                     </Button>
                     {correcting ? null : (
-                      <Button
-                        variant="primary"
-                        aria-label="Final Save"
-                        aria-disabled={gateUnresolvedCount > 0 ? true : undefined}
+                      <FinalSaveButton
+                        blockers={finalSaveBlockers}
                         busy={finalSaving}
+                        busyLabel="Preparing…"
                         disabled={state.saving}
-                        title={
-                          gateUnresolvedCount > 0
-                            ? gateBlockedMessage ?? undefined
-                            : sourceLess
-                              ? "Link a quotation before Final Save."
-                              : undefined
-                        }
-                        onClick={() => {
-                          if (gateUnresolvedCount > 0) onBlockedActivate?.();
-                          else onFinalSave();
-                        }}
-                      >
-                        {finalSaving ? "Preparing…" : "Final Save"}
-                      </Button>
+                        onFinalSave={onFinalSave}
+                      />
                     )}
                   </>
                 )}
