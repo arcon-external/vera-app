@@ -3140,7 +3140,7 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, s
           displayName={isAdmin ? "Tristan" : "Rina"}
           isAdmin={isAdmin}
           currency={HOME_IDR}
-          startExpanded={startExpanded}
+          startPage={startExpanded ? 6 : undefined}
           startFilter={startFilter}
         />
       </AppShell>

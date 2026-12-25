@@ -1,12 +1,10 @@
-import type { NextUpItem, WorkspaceId } from "../home";
+import type { NextUpItem } from "../home";
 import type { NextUpCandidate, NextUpRowModel, NextUpSource } from "./types";
 
 // Issue #748: the fair Next up ranking, pure.
 //
-// Order is fix, deadline, ready, resume. A workspace with candidates always
-// gets its best one into the visible slots, so a pile of PO fixes cannot push
-// every quotation out; the remaining slots go by rank. Three or more rows of
-// one workspace and reason collapse into one group row.
+// Order is fix, deadline, ready, resume. Three or more rows of one workspace
+// and reason collapse into one group row; the card pages over those rows.
 
 export const GROUP_THRESHOLD = 3;
 
@@ -74,55 +72,9 @@ export function collapseGroups(ranked: NextUpCandidate[], sources: NextUpSource[
   return rows;
 }
 
-const workspaceOf = (row: NextUpRowModel): WorkspaceId => (row.type === "item" ? row.item.workspace : row.workspace);
-
-export interface NextUpSelection {
-  /** The visible rows, in rank order. */
-  rows: NextUpRowModel[];
-  /** True when any visible row is a collapsed group. */
-  hasGroups: boolean;
-  /** Candidates not visible (every member of a hidden group counts). */
-  hidden: number;
-}
-
-const weight = (row: NextUpRowModel) => (row.type === "item" ? 1 : row.count);
-
-/**
- * Picks the `limit` visible rows: first each workspace's best row (by rank),
- * then the best of the rest. If there are more workspaces than slots, the
- * best-ranked workspaces win. The result keeps rank order.
- */
-export function selectNextUp(
-  candidates: NextUpCandidate[],
-  sources: NextUpSource[],
-  limit: number
-): NextUpSelection {
-  const rows = collapseGroups(rankCandidates(candidates), sources);
-  const chosen = new Set<number>();
-  const seen = new Set<WorkspaceId>();
-  rows.forEach((row, index) => {
-    const workspace = workspaceOf(row);
-    if (seen.has(workspace) || chosen.size >= limit) return;
-    seen.add(workspace);
-    chosen.add(index);
-  });
-  rows.forEach((_, index) => {
-    if (chosen.size < limit) chosen.add(index);
-  });
-  const visible = rows.filter((_, index) => chosen.has(index));
-  const hidden = rows.reduce((sum, row, index) => (chosen.has(index) ? sum : sum + weight(row)), 0);
-  return { rows: visible, hidden, hasGroups: visible.some((row) => row.type === "group") };
+/** Every row in display order: rank order over the grouped rows. Pages and the workspace chips reach all of them. */
+export function selectNextUp(candidates: NextUpCandidate[], sources: NextUpSource[]): NextUpRowModel[] {
+  return collapseGroups(rankCandidates(candidates), sources);
 }
 
 export type { NextUpItem };
-
-/**
- * The control under the list: "View all N" only when rows are hidden past the
- * visible slots; "Show all N individually" when the only difference is
- * collapsed groups; nothing when there is nothing more to show.
- */
-export function expandControl(selection: NextUpSelection, total: number): { label: string } | null {
-  if (selection.hidden > 0) return { label: `View all ${total}` };
-  if (selection.hasGroups) return { label: `Show all ${total} individually` };
-  return null;
-}

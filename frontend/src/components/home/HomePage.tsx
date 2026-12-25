@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { CurrencyInfo } from "../../format";
 import { formatMoney } from "../../format";
 import {
@@ -16,7 +16,7 @@ import {
   type Section,
   type WorkspaceId,
 } from "../../home";
-import { NEXT_UP_SOURCES, rankCandidates, expandControl, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
+import { NEXT_UP_SOURCES, pageCount, pageOf, pageRange, pageStart, rowsPerPage, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
 import type { HomeSource } from "../../homeSource";
 import { formatReportBps } from "../../poReportPage";
 import { compactChartMoney } from "../../poReportChart";
@@ -41,9 +41,6 @@ export const HOME_IDR: CurrencyInfo = {
   decimalSep: ",",
   symbolSpaced: false,
 };
-
-/** At most this many rows in Next up; the rest wait behind "View all", which expands the full list in place. */
-export const NEXT_UP_LIMIT = 7;
 
 export interface HomeNavigation {
   /** Run a Next up row: Fix, Final Save, Re-issue, Create PO or Resume. */
@@ -70,9 +67,9 @@ export interface HomePageProps extends HomeNavigation {
   /** The report currency for the admin month card; null when unknown. */
   currency: CurrencyInfo | null;
   onRetry: (key: HomeSectionKey) => void;
-  /** Start with View all open (the snapshot harness; the page itself starts collapsed). */
-  startExpanded?: boolean;
-  /** With startExpanded: the workspace chip that starts active (harness only). */
+  /** The index of the first row Next up starts on (the snapshot harness; the page starts at 0). */
+  startPage?: number;
+  /** The workspace chip that starts active (harness only). */
   startFilter?: WorkspaceId;
 }
 
@@ -331,9 +328,19 @@ export function homeStatusLine(data: HomeData): string | null {
 
 // ── Next up ─────────────────────────────────────────────────────────────────
 
-function NextUpRow({ item, onAction }: { item: NextUpItem; onAction: (action: NextUpAction) => void }) {
+function NextUpRow({
+  item,
+  onAction,
+  style,
+  flexClass,
+}: {
+  item: NextUpItem;
+  onAction: (action: NextUpAction) => void;
+  style?: CSSProperties;
+  flexClass: string;
+}) {
   return (
-    <li>
+    <li className={flexClass} style={style}>
       <button
         type="button"
         aria-label={item.ariaLabel}
@@ -379,9 +386,19 @@ function WorkspaceIcon({ workspace }: { workspace: WorkspaceId }) {
 }
 
 /** A group row: three or more rows of one workspace and reason, one Review button. */
-function NextUpGroupRow({ row, onReview }: { row: Extract<NextUpRowModel, { type: "group" }>; onReview: () => void }) {
+function NextUpGroupRow({
+  row,
+  onReview,
+  style,
+  flexClass,
+}: {
+  row: Extract<NextUpRowModel, { type: "group" }>;
+  onReview: () => void;
+  style?: CSSProperties;
+  flexClass: string;
+}) {
   return (
-    <li>
+    <li className={flexClass} style={style}>
       <button
         type="button"
         aria-label={`Review: ${row.title}`}
@@ -416,13 +433,66 @@ function NextUpGroupRow({ row, onReview }: { row: Extract<NextUpRowModel, { type
   );
 }
 
+/** A side-by-side Next up row is exactly this tall; the page size is the list height over it (#748). */
+export const NEXT_UP_ROW_PX = 76;
+/** Tailwind `xl`: where Next up and the right column sit side by side. */
+const SIDE_BY_SIDE_QUERY = "(min-width: 80rem)";
+
+function useSideBySide(): boolean {
+  const query = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(SIDE_BY_SIDE_QUERY) : null;
+  const [matches, setMatches] = useState(query?.matches ?? false);
+  useEffect(() => {
+    if (query === null) return;
+    const update = () => setMatches(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+/** Rows that fit in the list; measured on the list itself and re-measured on resize. */
+function useRowsPerPage(listRef: RefObject<HTMLElement | null>, sideBySide: boolean, measuring: boolean): number {
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const node = listRef.current;
+    if (!sideBySide || !measuring || node === null) return;
+    setHeight(node.clientHeight);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [listRef, sideBySide, measuring]);
+  return rowsPerPage({ sideBySide, listHeight: height, rowHeight: NEXT_UP_ROW_PX });
+}
+
+function PagerButton({ label, direction, disabled, onClick }: { label: string; direction: "prev" | "next"; disabled: boolean; onClick: () => void }) {
+  // aria-disabled, not disabled: focus stays on the button just pressed, even on the last page.
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-disabled={disabled}
+      data-next-up-pager={direction}
+      onClick={() => {
+        if (!disabled) onClick();
+      }}
+      className={`inline-flex h-8 w-8 items-center justify-center rounded-md text-lead leading-none transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+        disabled ? "text-ink-300" : "text-ink-700 hover:bg-paper-subtle"
+      }`}
+    >
+      <span aria-hidden="true">{direction === "prev" ? "‹" : "›"}</span>
+    </button>
+  );
+}
+
 function NextUp({
   data,
   asOf,
   onAction,
   onRetry,
   onViewList,
-  startExpanded = false,
+  startPage = 0,
   startFilter,
 }: {
   data: HomeData;
@@ -430,11 +500,12 @@ function NextUp({
   onAction: (action: NextUpAction) => void;
   onRetry: (key: HomeSectionKey) => void;
   onViewList: (list: NextUpListId) => void;
-  startExpanded?: boolean;
+  startPage?: number;
   startFilter?: WorkspaceId;
 }) {
-  const [expanded, setExpanded] = useState(startExpanded);
-  const [filter, setFilter] = useState<WorkspaceId | "all">(startFilter ?? "all");
+  const [filterChoice, setFilter] = useState<WorkspaceId | "all">(startFilter ?? "all");
+  // The page is kept as the index of its first row, so a resize keeps that row on screen.
+  const [start, setStart] = useState(startPage);
   const sectionKeys = [...new Set(NEXT_UP_SOURCES.flatMap((source) => source.sections))];
   const sources: { key: HomeSectionKey; section: Section<unknown> }[] = sectionKeys.map((key) => ({ key, section: data[key] as Section<unknown> }));
   const failed = sources.filter(
@@ -447,24 +518,46 @@ function NextUp({
     () => NEXT_UP_SOURCES.flatMap((source) => source.candidates({ today: asOf, data })),
     [asOf, data]
   );
-  const selection = useMemo(() => selectNextUp(candidates, NEXT_UP_SOURCES, NEXT_UP_LIMIT), [candidates]);
-  const everything = useMemo(() => rankCandidates(candidates), [candidates]);
-  // The header links follow what is on screen: one per workspace that has
-  // rows in the current view (the active chip when expanded, else the visible rows).
-  const inView = new Set<WorkspaceId>(
-    expanded
-      ? everything.filter((item) => filter === "all" || item.workspace === filter).map((item) => item.workspace)
-      : selection.rows.map((row) => (row.type === "item" ? row.item.workspace : row.workspace))
-  );
+  const total = candidates.length;
+  // Chips: only workspaces that have work, and only when two or more do.
+  const chips = NEXT_UP_SOURCES.map((source) => ({
+    id: source.workspace,
+    label: source.label,
+    count: candidates.filter((item) => item.workspace === source.workspace).length,
+  })).filter((chip) => chip.count > 0);
+  const showChips = chips.length >= 2;
+  const filter = showChips && chips.some((chip) => chip.id === filterChoice) ? filterChoice : "all";
+  const inScope = useMemo(() => (filter === "all" ? candidates : candidates.filter((item) => item.workspace === filter)), [candidates, filter]);
+  const rows = useMemo(() => selectNextUp(inScope, NEXT_UP_SOURCES), [inScope]);
+  // The header links follow the filter: one per workspace that has rows in scope.
+  const inView = new Set<WorkspaceId>(inScope.map((item) => item.workspace));
   const links = NEXT_UP_SOURCES.filter((source) => inView.has(source.workspace)).flatMap((source) => source.links);
   const listOf = (row: Extract<NextUpRowModel, { type: "group" }>) => () => onViewList(row.list);
-  const visible = expanded ? everything.filter((item) => filter === "all" || item.workspace === filter) : null;
-  const total = everything.length;
-  const control = expandControl(selection, total);
+
+  const sideBySide = useSideBySide();
+  const listRef = useRef<HTMLDivElement>(null);
+  const showingList = !allPending && total > 0;
+  const perPage = useRowsPerPage(listRef, sideBySide, showingList);
+  const pages = pageCount(rows.length, perPage);
+  const page = pageOf(start, perPage, rows.length);
+  const range = pageRange(page, perPage, rows.length);
+  const pageRows = rows.slice(page * perPage, (page + 1) * perPage);
+  const lastPage = page === pages - 1;
+  // Non-last pages share the slack between their rows so there is no gap; the
+  // last page keeps natural rows at the top with blank space beneath.
+  const fill = sideBySide && !lastPage && !pending;
+  const go = (target: number) => setStart(pageStart(Math.min(pages - 1, Math.max(0, target)), perPage));
+  const choose = (next: WorkspaceId | "all") => {
+    setFilter(next);
+    setStart(0);
+  };
+  const rowStyle = sideBySide ? { minHeight: NEXT_UP_ROW_PX, height: fill ? undefined : NEXT_UP_ROW_PX } : undefined;
+  const rowFlex = sideBySide ? (fill ? "flex flex-1 basis-0" : "flex flex-none") : "";
 
   return (
     <SectionCard
       title="Next up"
+      className="xl:self-stretch"
       action={
         links.length > 0 ? (
           <>
@@ -477,96 +570,80 @@ function NextUp({
         ) : undefined
       }
     >
-      {allPending ? (
-        <SkeletonRows rows={5} />
-      ) : total === 0 && failed.length === 0 && !pending ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
-          <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-success-50 text-success-600">
-            <CheckIcon />
-          </span>
-          <p className="text-lead font-medium text-ink-900">Nothing in progress</p>
-          <p className="max-w-sm text-small text-ink-500">Drafts, POs to finish and offers about to lapse line up here.</p>
+      {failed.map((entry) => (
+        <RetryLine
+          key={entry.key}
+          message={entry.section.message}
+          note="The list may be incomplete."
+          onRetry={() => onRetry(entry.key)}
+        />
+      ))}
+      {showChips && !allPending ? (
+        <div role="group" aria-label="Filter by workspace" className="flex flex-wrap gap-2 border-b border-rule px-6 py-2.5">
+          {[{ id: "all" as const, label: "All", count: total }, ...chips].map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={active}
+                data-next-up-filter={chip.id}
+                onClick={() => choose(chip.id)}
+                className={`inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-caption font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                  active ? "border-accent-300 bg-accent-50 text-accent-800" : "border-rule bg-white text-ink-600 hover:bg-paper-subtle"
+                }`}
+              >
+                {chip.label}
+                <span className="tnum text-ink-500">{chip.count}</span>
+              </button>
+            );
+          })}
         </div>
-      ) : (
-        <>
-          {failed.map((entry) => (
-            <RetryLine
-              key={entry.key}
-              message={entry.section.message}
-              note="The list may be incomplete."
-              onRetry={() => onRetry(entry.key)}
-            />
-          ))}
-          {expanded ? (
-            <div role="group" aria-label="Filter by workspace" className="flex flex-wrap gap-2 border-b border-rule px-6 py-3">
-              {[{ id: "all" as const, label: "All" }, ...NEXT_UP_SOURCES.map((source) => ({ id: source.workspace, label: source.label }))].map((chip) => {
-                const count = chip.id === "all" ? total : everything.filter((item) => item.workspace === chip.id).length;
-                const active = filter === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    aria-pressed={active}
-                    data-next-up-filter={chip.id}
-                    onClick={() => setFilter(chip.id)}
-                    className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
-                      active ? "border-accent-300 bg-accent-50 text-accent-800" : "border-rule bg-white text-ink-600 hover:bg-paper-subtle"
-                    }`}
-                  >
-                    {chip.label}
-                    <span className="tnum text-caption text-ink-500">{count}</span>
-                  </button>
-                );
-              })}
+      ) : null}
+      <div className="relative flex-1 xl:min-h-57">
+        <div ref={listRef} className="xl:absolute xl:inset-0 xl:flex xl:flex-col xl:overflow-hidden">
+          {allPending ? (
+            <SkeletonRows rows={5} />
+          ) : total === 0 && failed.length === 0 && !pending ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+              <span aria-hidden="true" className="flex h-12 w-12 items-center justify-center rounded-full bg-success-50 text-success-600">
+                <CheckIcon />
+              </span>
+              <p className="text-lead font-medium text-ink-900">Nothing in progress</p>
+              <p className="max-w-sm text-small text-ink-500">Drafts, POs to finish and offers about to lapse line up here.</p>
             </div>
+          ) : (
+            <>
+              {pageRows.length > 0 ? (
+                <ul className="divide-y divide-rule xl:flex xl:min-h-0 xl:flex-1 xl:flex-col">
+                  {pageRows.map((row) =>
+                    row.type === "item" ? (
+                      <NextUpRow key={row.item.key} item={row.item} onAction={onAction} style={rowStyle} flexClass={rowFlex} />
+                    ) : (
+                      <NextUpGroupRow key={row.key} row={row} onReview={listOf(row)} style={rowStyle} flexClass={rowFlex} />
+                    )
+                  )}
+                </ul>
+              ) : null}
+              {pending ? <SkeletonRows rows={2} /> : null}
+            </>
+          )}
+        </div>
+      </div>
+      {!allPending && (total > 0 || failed.length > 0 || pending) ? (
+        <div className="flex items-center justify-between gap-x-4 border-t border-rule px-6 py-2 text-caption text-ink-500">
+          <span className="min-w-0 truncate">Fixes first; every workspace keeps a place.</span>
+          {pages > 1 ? (
+            <nav aria-label="Next up pages" className="-mr-2 flex shrink-0 items-center gap-1">
+              <span aria-live="polite" className="tnum whitespace-nowrap px-1 text-small text-ink-600">
+                {range.from}–{range.to} of {range.total}
+              </span>
+              <PagerButton label="Previous page of Next up" direction="prev" disabled={page === 0} onClick={() => go(page - 1)} />
+              <PagerButton label="Next page of Next up" direction="next" disabled={lastPage} onClick={() => go(page + 1)} />
+            </nav>
           ) : null}
-          {visible !== null ? (
-            visible.length > 0 ? (
-              <ul className="divide-y divide-rule">
-                {visible.map((item) => (
-                  <NextUpRow key={item.key} item={item} onAction={onAction} />
-                ))}
-              </ul>
-            ) : (
-              <p className="px-6 py-6 text-body text-ink-500">Nothing waiting in this workspace.</p>
-            )
-          ) : selection.rows.length > 0 ? (
-            <ul className="divide-y divide-rule">
-              {selection.rows.map((row) =>
-                row.type === "item" ? (
-                  <NextUpRow key={row.item.key} item={row.item} onAction={onAction} />
-                ) : (
-                  <NextUpGroupRow key={row.key} row={row} onReview={listOf(row)} />
-                )
-              )}
-            </ul>
-          ) : null}
-          {pending ? <SkeletonRows rows={2} /> : null}
-          <p className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-rule px-6 py-3 text-caption text-ink-500">
-            <span>Fixes first; every workspace keeps a place.</span>
-            {expanded ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setExpanded(false);
-                  setFilter("all");
-                }}
-                className="-ml-2 min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 @sm:ml-0 @sm:-mr-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-              >
-                Show fewer
-              </button>
-            ) : control !== null ? (
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                className="tnum -ml-2 min-h-8 rounded-md px-2 text-small font-medium text-accent-700 hover:bg-accent-50 @sm:ml-0 @sm:-mr-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-              >
-                {control.label}
-              </button>
-            ) : null}
-          </p>
-        </>
-      )}
+        </div>
+      ) : null}
     </SectionCard>
   );
 }
@@ -938,7 +1015,7 @@ export function HomePage(props: HomePageProps) {
           asOf={asOf}
           onAction={props.onAction}
           onRetry={onRetry}
-          startExpanded={props.startExpanded}
+          startPage={props.startPage}
           startFilter={props.startFilter}
           onViewList={(list) => (list === "po-drafts" ? props.onViewPODrafts() : props.onViewDrafts())}
         />
