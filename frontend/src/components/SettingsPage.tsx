@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RowActionsSettings } from "./RowActionsSettings";
 import { ChangePassword, LogoutEverywhere, MyEmailChangeRequests, RequestDeletion, RequestEmailChange, UpdateProfile } from "@backend/backend/AuthAPI";
 import { backend } from "@backend/models";
 import {
@@ -1595,6 +1596,8 @@ export function KeyboardCard() {
     { title: "Editor", ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack", "selectionDelete"] },
     { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "focusSearch", "toggleHelp"] },
     { title: "Archive", ids: ["archiveUp", "archiveDown", "archiveOpen"] },
+    // #746: the row actions, from any field in a line or sub-item row.
+    { title: "Rows", ids: ["rowMoveUp", "rowMoveDown", "rowAddChild", "rowAddDescription", "rowDelete", "rowActions"] },
   ];
 
   return (
@@ -1658,6 +1661,7 @@ export function KeyboardCard() {
           </div>
         ))}
       </div>
+      <RowActionsSettings />
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" onClick={resetAll}>
           Reset all to defaults
