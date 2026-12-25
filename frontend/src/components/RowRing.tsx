@@ -7,8 +7,12 @@ import {
   type RingSlotId,
   type RowAction,
   type RowActionSet,
-  ringLabelPlacement,
-  ringLabelWidth,
+  type RingLabelBox,
+  type RingLabelText,
+  HUB_RADIUS,
+  hubFace,
+  ringBandWidth,
+  ringLabelBoxes,
 } from "../rowActions";
 import { formatBinding, loadBindings } from "../shortcuts";
 
@@ -234,48 +238,35 @@ function nearestOnBorder(
   return toTop <= toBottom ? { x: point.x, y: rect.top } : { x: point.x, y: rect.bottom };
 }
 
-/** The elevated surface the slots sit on: a half disc, or a quarter one. */
-function discStyle(layout: RingLayout): React.CSSProperties {
-  const pad = layout.slotSize / 2 + 12;
-  const r = layout.radius + pad;
+/**
+ * The surface the slots sit on: an annulus arc centred on the hub, through
+ * every slot, with round ends -- a half ring, or a quarter one in a corner.
+ * Drawn as one wide round-capped stroke over a hairline one, so the shape is
+ * exact at any size.
+ */
+function bandPath(layout: RingLayout): string {
+  const first = layout.slots[0];
+  const last = layout.slots[layout.slots.length - 1];
   const { x, y } = layout.hub;
-  const small = 18;
-  if (layout.shape === "half") {
-    const width = r + pad;
-    return layout.side === 1
-      ? {
-          left: x - pad,
-          top: y - r,
-          width,
-          height: 2 * r,
-          borderRadius: `${small}px ${r}px ${r}px ${small}px`,
-        }
-      : {
-          left: x - r,
-          top: y - r,
-          width,
-          height: 2 * r,
-          borderRadius: `${r}px ${small}px ${small}px ${r}px`,
-        };
-  }
-  const down = layout.vertical === "down";
-  const right = layout.side === 1;
-  const size = r + pad;
-  const corner = (wantRound: boolean) => (wantRound ? `${r}px` : `${small}px`);
-  // The round corner is the one diagonal from the hub.
-  return {
-    left: right ? x - pad : x - r,
-    top: down ? y - pad : y - r,
-    width: size,
-    height: size,
-    borderRadius: [
-      corner(!down && !right),
-      corner(!down && right),
-      corner(down && right),
-      corner(down && !right),
-    ].join(" "),
-  };
+  const sweep = layout.side === 1 ? (first.angle > last.angle ? 1 : 0) : first.angle > last.angle ? 0 : 1;
+  const large = Math.abs(first.angle - last.angle) > 180 ? 1 : 0;
+  return `M ${x + first.x} ${y + first.y} A ${layout.radius} ${layout.radius} 0 ${large} ${sweep} ${x + last.x} ${y + last.y}`;
 }
+
+/** Every slot's label text and shortcut, as the ring will render them. */
+export function ringLabelTexts(set: RowActionSet): Record<RingSlotId, RingLabelText> {
+  const bindings = loadBindings();
+  const out = {} as Record<RingSlotId, RingLabelText>;
+  for (const id of RING_ORDER) {
+    const action = SLOT_SHORTCUT[id];
+    out[id] = {
+      text: slotAction(set, id)?.label ?? SLOT_FALLBACK[id],
+      ...(action === undefined || id === "more" ? {} : { shortcut: formatBinding(bindings[action]) }),
+    };
+  }
+  return out;
+}
+
 
 export function RowRing({
   layout,
@@ -376,13 +367,30 @@ export function RowRing({
   const hub = layout.hub;
   const anchor = nearestOnBorder(hub, target.rect);
   const half = layout.slotSize / 2;
-  const bindings = loadBindings();
-  const label = (id: RingSlotId) => slotAction(set, id)?.label ?? SLOT_FALLBACK[id];
-  const shortcutOf = (id: RingSlotId) => {
-    const action = SLOT_SHORTCUT[id];
-    return action === undefined ? undefined : formatBinding(bindings[action]);
-  };
-  const viewportWidth = typeof window === "undefined" ? 1280 : window.innerWidth;
+  const texts = ringLabelTexts(set);
+  const label = (id: RingSlotId) => texts[id].text;
+  const viewport =
+    typeof window === "undefined"
+      ? { width: 1280, height: 800 }
+      : { width: window.innerWidth, height: window.innerHeight };
+  const boxes = ringLabelBoxes(layout, texts, viewport);
+  const face = hubFace(hubLabel);
+  const band = ringBandWidth(layout);
+  // The connector runs from the hub's rim to the row, only when the hub had
+  // to shift off the row it acts on.
+  const toRow = Math.hypot(anchor.x - hub.x, anchor.y - hub.y);
+  const onRow =
+    hub.x >= target.rect.left &&
+    hub.x <= target.rect.right &&
+    hub.y >= target.rect.top &&
+    hub.y <= target.rect.bottom;
+  const connector =
+    !onRow && toRow > HUB_RADIUS + 4
+      ? {
+          x1: hub.x + ((anchor.x - hub.x) / toRow) * HUB_RADIUS,
+          y1: hub.y + ((anchor.y - hub.y) / toRow) * HUB_RADIUS,
+        }
+      : null;
 
   return (
     <TopLayer dataAttr="data-row-ring-layer" label={`Actions for ${hubLabel}`}>
@@ -423,23 +431,42 @@ export function RowRing({
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
         >
-          <line
-            data-row-ring-connector=""
-            x1={hub.x}
-            y1={hub.y}
-            x2={anchor.x}
-            y2={anchor.y}
-            strokeWidth="2"
-            strokeLinecap="round"
-            className="stroke-accent-500"
-          />
-          <circle cx={anchor.x} cy={anchor.y} r="3.5" className="fill-accent-500" />
+          {connector === null ? null : (
+            <>
+              <line
+                data-row-ring-connector=""
+                x1={connector.x1}
+                y1={connector.y1}
+                x2={anchor.x}
+                y2={anchor.y}
+                strokeWidth="2"
+                strokeLinecap="round"
+                className="stroke-accent-500"
+              />
+              <circle cx={anchor.x} cy={anchor.y} r="3.5" className="fill-accent-500" />
+            </>
+          )}
+          <g
+            data-row-ring-band=""
+            style={{ transformOrigin: `${hub.x}px ${hub.y}px` }}
+            className="drop-shadow-[0_10px_24px_rgba(50,44,30,0.18)] motion-safe:animate-[row-ring-disc-in_140ms_ease-out_both]"
+          >
+            <path
+              d={bandPath(layout)}
+              fill="none"
+              strokeWidth={band + 2}
+              strokeLinecap="round"
+              className="stroke-ink-900/10"
+            />
+            <path
+              d={bandPath(layout)}
+              fill="none"
+              strokeWidth={band}
+              strokeLinecap="round"
+              className="stroke-white"
+            />
+          </g>
         </svg>
-        <div
-          aria-hidden="true"
-          style={discStyle(layout)}
-          className="pointer-events-none absolute border border-rule bg-white shadow-pop ring-1 ring-ink-950/5 motion-safe:animate-[row-ring-disc-in_120ms_ease-out_both]"
-        />
 
         <div
           ref={menuRef}
@@ -483,9 +510,11 @@ export function RowRing({
                     height: layout.slotSize,
                     "--ring-from-x": `${-slot.x}px`,
                     "--ring-from-y": `${-slot.y}px`,
+                    // The bloom runs outward from the hub, slot by slot.
+                    animationDelay: `${40 + index * 14}ms`,
                   } as React.CSSProperties
                 }
-                className={`group/slot absolute flex items-center justify-center rounded-full border outline-hidden transition-[transform,box-shadow,background-color,color] duration-100 ease-out motion-safe:animate-[row-ring-slot-in_120ms_ease-out_both] focus-visible:outline-hidden ${
+                className={`group/slot absolute flex items-center justify-center rounded-full border outline-hidden transition-[transform,box-shadow,background-color,color] duration-100 ease-out motion-safe:animate-[row-ring-slot-in_140ms_cubic-bezier(0.2,0.9,0.3,1.15)_both] focus-visible:outline-hidden ${
                   disabled
                     ? "border-rule bg-paper-subtle text-ink-300 shadow-card"
                     : aimed
@@ -499,14 +528,16 @@ export function RowRing({
               >
                 <SlotIcon id={id} />
                 <SlotLabel
-                  text={label(id)}
-                  shortcut={id === "more" ? undefined : shortcutOf(id)}
-                  slot={slot}
-                  layout={layout}
+                  box={boxes[index]}
+                  text={texts[id].text}
+                  shortcut={texts[id].shortcut}
+                  originX={cx - half}
+                  originY={cy - half}
+                  centreX={cx}
+                  half={half}
                   always={layout.labels}
                   disabled={disabled}
-                  centreX={cx}
-                  viewportWidth={viewportWidth}
+                  danger={danger}
                 />
               </button>
             );
@@ -515,10 +546,33 @@ export function RowRing({
         <div
           data-row-ring-hub=""
           aria-hidden="true"
-          style={{ left: hub.x, top: hub.y }}
-          className="pointer-events-none absolute flex h-7 min-w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap rounded-full border border-rule-strong bg-paper-subtle px-2 text-caption font-medium tabular-nums text-ink-700 shadow-card motion-safe:animate-[row-ring-hub-in_120ms_ease-out_both]"
+          style={
+            {
+              left: hub.x - HUB_RADIUS,
+              top: hub.y - HUB_RADIUS,
+              width: HUB_RADIUS * 2,
+              height: HUB_RADIUS * 2,
+              "--ring-from-x": `${layout.point.x - hub.x}px`,
+              "--ring-from-y": `${layout.point.y - hub.y}px`,
+            } as React.CSSProperties
+          }
+          className="pointer-events-none absolute flex flex-col items-center justify-center rounded-full border-2 border-accent-600 bg-white text-center shadow-[0_2px_4px_rgba(50,44,30,0.10),0_8px_20px_rgba(50,44,30,0.16)] motion-safe:animate-[row-ring-hub-in_140ms_ease-out_both]"
         >
-          {hubLabel}
+          {face.value === null ? (
+            <span className="line-clamp-2 max-w-[52px] text-xs/[14px] font-medium text-ink-800">
+              {face.caption}
+            </span>
+          ) : /^\d/.test(hubLabel) ? (
+            <>
+              <span className="text-body/5 font-semibold tabular-nums text-ink-900">{face.value}</span>{" "}
+              <span className="text-xs/3.5 text-ink-500">{face.caption}</span>
+            </>
+          ) : (
+            <>
+              <span className="text-xs/3.5 text-ink-500">{face.caption}</span>{" "}
+              <span className="text-body/5 font-semibold tabular-nums text-ink-900">{face.value}</span>
+            </>
+          )}
         </div>
       </div>
     </TopLayer>
@@ -526,61 +580,53 @@ export function RowRing({
 }
 
 /**
- * A slot's label: a solid pill with a shadow, never bare text over the row.
- * Every slot shows one when the open side has room; otherwise only the aimed
- * or focused slot does (the pill is the slot's tooltip).
+ * A slot's label: a solid pill with a shadow, never bare text over the row,
+ * at the box `ringLabelBoxes` chose (so it never covers the hub, a slot or
+ * another label). Every slot shows one on a labelled half ring; otherwise
+ * only the aimed or focused slot does (the pill is the slot's tooltip).
  */
 function SlotLabel({
+  box,
   text,
   shortcut,
-  slot,
-  layout,
+  originX,
+  originY,
+  centreX,
+  half,
   always,
   disabled,
-  centreX,
-  viewportWidth,
+  danger,
 }: {
+  box: RingLabelBox;
   text: string;
   shortcut?: string;
-  slot: { id: RingSlotId; x: number; y: number };
-  layout: RingLayout;
+  /** The slot button's top-left, in viewport px: the label is its child. */
+  originX: number;
+  originY: number;
+  centreX: number;
+  half: number;
   always: boolean;
   disabled: boolean;
-  centreX: number;
-  viewportWidth: number;
+  danger: boolean;
 }) {
-  const half = layout.slotSize / 2;
-  const vertical = layout.shape === "half" && (slot.id === "moveUp" || slot.id === "moveDown");
-  const place = ringLabelPlacement({
-    side: layout.side,
-    centreX,
-    half,
-    full: ringLabelWidth(text, shortcut),
-    short: ringLabelWidth(text),
-    viewportWidth,
-    vertical,
-  });
-  const showShortcut = shortcut !== undefined && place.shortcut;
+  // Anchor the edge nearest the slot, so a slightly wider rendered label
+  // grows away from the ring rather than back over it.
+  const top = box.top - originY;
   let style: React.CSSProperties;
-  if (place.side === "centre") {
-    const x = `calc(-50% + ${place.shift}px)`;
-    style =
-      slot.id === "moveUp"
-        ? { left: "50%", bottom: "calc(100% + 6px)", transform: `translateX(${x})` }
-        : { left: "50%", top: "calc(100% + 6px)", transform: `translateX(${x})` };
+  if (box.left >= centreX + half) {
+    style = { left: box.left - originX, top };
+  } else if (box.left + box.width <= centreX - half) {
+    style = { right: originX + 2 * half - (box.left + box.width), top };
   } else {
-    style =
-      place.side === "right"
-        ? { left: "calc(100% + 6px)", top: "50%", transform: "translateY(-50%)" }
-        : { right: "calc(100% + 6px)", top: "50%", transform: "translateY(-50%)" };
+    style = { left: box.left + box.width / 2 - originX, top, transform: "translateX(-50%)" };
   }
   return (
     <span
       data-ring-label=""
       aria-hidden="true"
       style={style}
-      className={`pointer-events-none absolute z-10 flex items-center gap-1.5 whitespace-nowrap rounded-full border border-rule bg-white px-2 py-0.5 text-caption font-medium shadow-[0_1px_2px_rgba(60,52,34,0.08),0_2px_6px_rgba(50,44,30,0.10)] ${
-        disabled ? "text-ink-300" : slot.id === "remove" ? "text-danger-700" : "text-ink-800"
+      className={`pointer-events-none absolute z-10 flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full border border-rule bg-white px-2.5 text-xs font-medium shadow-[0_1px_2px_rgba(60,52,34,0.08),0_2px_6px_rgba(50,44,30,0.10)] ${
+        disabled ? "text-ink-400" : danger ? "text-danger-700" : "text-ink-800"
       } ${
         always
           ? ""
@@ -588,8 +634,8 @@ function SlotLabel({
       }`}
     >
       {text}
-      {showShortcut ? (
-        <span className="font-normal tabular-nums text-ink-400">{shortcut}</span>
+      {box.shortcut && shortcut !== undefined ? (
+        <span className="font-normal tabular-nums text-ink-500">{shortcut}</span>
       ) : null}
     </span>
   );

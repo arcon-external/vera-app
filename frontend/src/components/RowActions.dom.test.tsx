@@ -543,14 +543,41 @@ describe("F: click-and-hold", () => {
     pointer("pointerdown", numberOf(2), { x: 300, y: 300 });
     act(() => vi.advanceTimersByTime(400));
     const hub = document.querySelector<HTMLElement>("[data-row-ring-hub]");
-    const hubX = Number.parseFloat(hub?.style.left ?? "0");
-    const hubY = Number.parseFloat(hub?.style.top ?? "0");
+    // The hub is a 60px circle: its box's corner plus its radius.
+    const hubX = Number.parseFloat(hub?.style.left ?? "0") + 30;
+    const hubY = Number.parseFloat(hub?.style.top ?? "0") + 30;
     // Straight down from the hub is Move down.
     pointer("pointermove", window, { x: hubX, y: hubY + 70 });
     expect(slot("moveDown").hasAttribute("data-aimed")).toBe(true);
     pointer("pointerup", window, { x: hubX, y: hubY + 70 });
     expect(onMoveItem).toHaveBeenCalledWith(1, 1);
     expect(ring()).toBeNull();
+  });
+
+  it("the hub is the ring's centre, on the press point, with the row inside it (#746 review)", () => {
+    vi.useFakeTimers();
+    mount();
+    const row = numberOf(2).closest<HTMLElement>("[data-row-actions]") as HTMLElement;
+    row.getBoundingClientRect = () =>
+      ({ left: 0, right: 800, top: 260, bottom: 340, width: 800, height: 80 }) as DOMRect;
+    pointer("pointerdown", numberOf(2), { x: 300, y: 300 });
+    act(() => vi.advanceTimersByTime(400));
+    const hub = document.querySelector<HTMLElement>("[data-row-ring-hub]");
+    expect(hub?.style.left).toBe("270px");
+    expect(hub?.style.top).toBe("270px");
+    expect(hub?.style.width).toBe("60px");
+    expect(hub?.className).toContain("rounded-full");
+    expect(hub?.textContent).toBe("Line 2");
+    // The hub is on its row: no connector is needed.
+    expect(document.querySelector("[data-row-ring-connector]")).toBeNull();
+    // The band is drawn as an arc centred on the hub.
+    const band = document.querySelector("[data-row-ring-band] path")?.getAttribute("d") ?? "";
+    expect(band).toMatch(/^M 300 212 A 88 88 0 0 1 300 388$/);
+    // Labels at 12px, the shortcut muted.
+    const label = slot("moveDown").querySelector<HTMLElement>("[data-ring-label]");
+    expect(label?.className).toContain("text-xs");
+    expect(label?.querySelector("span")?.className).toContain("text-ink-500");
+    pointer("pointerup", window, { x: 300, y: 300 });
   });
 
   it("the release after the ring opens does not toggle the row's selection", () => {

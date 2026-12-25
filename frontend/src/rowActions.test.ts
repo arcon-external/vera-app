@@ -3,7 +3,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   dragTarget,
-  ringLabelPlacement,
+  HUB_RADIUS,
+  hubFace,
+  ringBounds,
+  ringLabelBoxes,
+  type RingLabelText,
+  type RingLayout,
   HOLD_DURATIONS,
   ROW_ACTIONS_STORAGE_KEY,
   RING_ORDER,
@@ -209,26 +214,170 @@ describe("dragTarget (#746)", () => {
   });
 });
 
-describe("ringLabelPlacement (#746)", () => {
-  // A slot 36px wide; labels of 120px with the shortcut, 70px without.
-  const base = { half: 18, full: 120, short: 70, viewportWidth: 360 };
-  it("keeps the open side when the full label fits", () => {
-    expect(ringLabelPlacement({ ...base, side: 1, centreX: 100, vertical: false })).toEqual({ side: "right", shortcut: true, shift: 0 });
-    expect(ringLabelPlacement({ ...base, side: -1, centreX: 300, vertical: false })).toEqual({ side: "left", shortcut: true, shift: 0 });
+// ------------------------------------------------- #746 ring design review
+
+// The longest real labels and shortcuts, so every case is the worst case.
+const LABELS: Record<(typeof RING_ORDER)[number], RingLabelText> = {
+  moveUp: { text: "Move up", shortcut: "Alt+↑" },
+  addChild: { text: "Split into sub-items", shortcut: "Ctrl+⇧+Enter" },
+  addDescription: { text: "Add description line", shortcut: "Alt+⇧+Enter" },
+  more: { text: "More…" },
+  remove: { text: "Delete", shortcut: "Ctrl+⇧+⌫" },
+  moveDown: { text: "Move down", shortcut: "Alt+↓" },
+};
+
+const VIEWPORTS = [
+  { width: 1280, height: 800 },
+  { width: 1600, height: 900 },
+  { width: 360, height: 740 },
+];
+
+/** Presses across each viewport: typical spots, every edge, every corner. */
+function presses(view: { width: number; height: number }) {
+  const out: { x: number; y: number }[] = [];
+  for (const fx of [0, 0.02, 0.05, 0.4, 0.6, 0.95, 0.98, 1]) {
+    for (const fy of [0, 0.03, 0.1, 0.5, 0.9, 0.97, 1]) {
+      out.push({ x: Math.round(view.width * fx), y: Math.round(view.height * fy) });
+    }
+  }
+  return out;
+}
+
+function everyLayout(): { layout: RingLayout; view: { width: number; height: number }; touch: boolean }[] {
+  const out: { layout: RingLayout; view: { width: number; height: number }; touch: boolean }[] = [];
+  for (const view of VIEWPORTS) {
+    for (const touch of [false, true]) {
+      for (const point of presses(view)) {
+        out.push({ layout: ringLayout(point, view, { touch, labels: LABELS }), view, touch });
+      }
+    }
+  }
+  return out;
+}
+
+type Box = { left: number; top: number; right: number; bottom: number };
+const overlaps = (a: Box, b: Box) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+const slotBox = (layout: RingLayout, index: number): Box => {
+  const slot = layout.slots[index];
+  const half = layout.slotSize / 2;
+  const x = layout.hub.x + slot.x;
+  const y = layout.hub.y + slot.y;
+  return { left: x - half, top: y - half, right: x + half, bottom: y + half };
+};
+const hubBox = (layout: RingLayout): Box => ({
+  left: layout.hub.x - HUB_RADIUS,
+  top: layout.hub.y - HUB_RADIUS,
+  right: layout.hub.x + HUB_RADIUS,
+  bottom: layout.hub.y + HUB_RADIUS,
+});
+
+describe("ring design (#746 review)", () => {
+  it("every shape covered by the sweep", () => {
+    const shapes = new Set(
+      everyLayout().map(({ layout }) => `${layout.shape}:${layout.side}:${layout.vertical ?? ""}`)
+    );
+    expect([...shapes].sort()).toEqual(
+      ["half:-1:", "half:1:", "quarter:-1:down", "quarter:-1:up", "quarter:1:down", "quarter:1:up"].sort()
+    );
   });
-  it("flips only to a side with more room, never into less", () => {
-    // Opening left at x=150: 122px on the left, 186px on the right.
-    expect(ringLabelPlacement({ ...base, side: -1, centreX: 150, vertical: false }).side).toBe("left");
-    // Opening left at x=120: 92px left, 216px right: the full label fits right.
-    expect(ringLabelPlacement({ ...base, side: -1, centreX: 120, vertical: false })).toEqual({ side: "right", shortcut: true, shift: 0 });
+
+  it("slot centres are at least 44px apart, 8px between targets, in every shape", () => {
+    for (const { layout } of everyLayout()) {
+      const need = Math.max(44, layout.slotSize + 8);
+      for (let i = 0; i < layout.slots.length; i++) {
+        for (let j = i + 1; j < layout.slots.length; j++) {
+          const a = layout.slots[i];
+          const b = layout.slots[j];
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(need);
+        }
+        // And 8px clear of the hub.
+        expect(Math.hypot(layout.slots[i].x, layout.slots[i].y)).toBeGreaterThanOrEqual(
+          HUB_RADIUS + layout.slotSize / 2 + 8
+        );
+      }
+    }
   });
-  it("drops the shortcut when neither side fits the full label", () => {
-    // 300px on a 360 screen at x=180: 152px each side; a 170px label does not fit.
-    expect(ringLabelPlacement({ ...base, full: 170, side: 1, centreX: 180, vertical: false })).toEqual({ side: "right", shortcut: false, shift: 0 });
+
+  it("the hub sits on the pointer at typical positions", () => {
+    for (const view of VIEWPORTS) {
+      for (const fx of [0.4, 0.6]) {
+        const point = { x: Math.round(view.width * fx), y: Math.round(view.height * 0.5) };
+        const layout = ringLayout(point, view, { labels: LABELS });
+        expect(layout.shape).toBe("half");
+        expect(layout.hub).toEqual(point);
+      }
+    }
   });
-  it("clamps a label above or below its slot inside the viewport", () => {
-    // Centred on x=330, a 120px label would end at 390: shifted 34px left.
-    expect(ringLabelPlacement({ ...base, side: -1, centreX: 330, vertical: true })).toEqual({ side: "centre", shortcut: true, shift: -34 });
-    expect(ringLabelPlacement({ ...base, side: 1, centreX: 20, vertical: true })).toEqual({ side: "centre", shortcut: true, shift: 44 });
+
+  it("the whole surface stays on screen: the ring shifts inward instead of being cut", () => {
+    for (const { layout, view } of everyLayout()) {
+      const box = ringBounds(layout);
+      expect(box.left).toBeGreaterThanOrEqual(8 - 0.5);
+      expect(box.top).toBeGreaterThanOrEqual(8 - 0.5);
+      expect(box.right).toBeLessThanOrEqual(view.width - 8 + 0.5);
+      expect(box.bottom).toBeLessThanOrEqual(view.height - 8 + 0.5);
+    }
+  });
+
+  it("labels never overlap each other, the hub or any slot, and stay on screen", () => {
+    for (const { layout, view } of everyLayout()) {
+      const boxes = ringLabelBoxes(layout, LABELS, view);
+      expect(boxes.map((box) => box.id)).toEqual(RING_ORDER);
+      for (const box of boxes) {
+        const b = { left: box.left, top: box.top, right: box.left + box.width, bottom: box.top + box.height };
+        expect(b.left).toBeGreaterThanOrEqual(4 - 0.5);
+        expect(b.right).toBeLessThanOrEqual(view.width - 4 + 0.5);
+        expect(b.top).toBeGreaterThanOrEqual(4 - 0.5);
+        expect(b.bottom).toBeLessThanOrEqual(view.height - 4 + 0.5);
+        expect(overlaps(b, hubBox(layout))).toBe(false);
+        layout.slots.forEach((_, index) => expect(overlaps(b, slotBox(layout, index))).toBe(false));
+      }
+      // Labels shown together (the labelled half ring) never touch each other.
+      if (layout.labels) {
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const c = boxes[j];
+            expect(
+              overlaps(
+                { left: a.left, top: a.top, right: a.left + a.width, bottom: a.top + a.height },
+                { left: c.left, top: c.top, right: c.left + c.width, bottom: c.top + c.height }
+              )
+            ).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it("a quarter ring shows labels one at a time (icon-only otherwise)", () => {
+    for (const { layout } of everyLayout()) {
+      if (layout.shape === "quarter") expect(layout.labels).toBe(false);
+    }
+  });
+
+  it("labels at 1280 and 1600 show their shortcuts on a typical half ring", () => {
+    for (const view of VIEWPORTS.slice(0, 2)) {
+      const layout = ringLayout({ x: view.width * 0.4, y: view.height / 2 }, view, { labels: LABELS });
+      expect(layout.labels).toBe(true);
+      for (const box of ringLabelBoxes(layout, LABELS, view)) {
+        expect(box.shortcut).toBe(LABELS[box.id].shortcut !== undefined);
+      }
+    }
+  });
+});
+
+describe("hubFace", () => {
+  it("puts the number large and the kind small", () => {
+    expect(hubFace("Line 12")).toEqual({ caption: "Line", value: "12" });
+    expect(hubFace("line 3")).toEqual({ caption: "Line", value: "3" });
+    expect(hubFace("Sub-item 2 of line 4")).toEqual({ caption: "Sub-item", value: "4.2" });
+    expect(hubFace("sub-sub-item 1 of sub-item 2 of line 3")).toEqual({ caption: "Sub-item", value: "3.2.1" });
+    expect(hubFace("2 lines")).toEqual({ caption: "lines", value: "2" });
+    expect(hubFace("3 sub-items")).toEqual({ caption: "sub-items", value: "3" });
+  });
+  it("keeps any other title as the caption", () => {
+    expect(hubFace("Combined items")).toEqual({ caption: "Combined items", value: null });
   });
 });

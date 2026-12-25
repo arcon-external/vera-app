@@ -30,7 +30,7 @@ import {
 import { formatBinding, isTypingTarget, loadBindings, matchShortcut } from "../shortcuts";
 import type { RowSelectionState } from "../selectionTree";
 import { RowMenuPopup, type RowMenuAnchor } from "./RowMenu";
-import { HoldProgress, RowRing, SlotIcon, TopLayer, type HoldPhase } from "./RowRing";
+import { HoldProgress, RowRing, SlotIcon, TopLayer, ringLabelTexts, type HoldPhase } from "./RowRing";
 
 // #746: row actions (Directions E + F). Every line and sub-item row offers
 // one action set (rowActions.ts) through four doors:
@@ -190,7 +190,7 @@ export function RowActionsProvider({
         },
       };
     }
-    return { set: own, hub: capitalise(own.label.replace(/ of line \d+$/, "")) };
+    return { set: own, hub: capitalise(own.label) };
   }, []);
 
   const refocus = useCallback((element: HTMLElement | null, label: string | null) => {
@@ -270,6 +270,7 @@ export function RowActionsProvider({
       setRing({
         layout: ringLayout(point, { width: window.innerWidth, height: window.innerHeight }, {
           touch: options.touch,
+          labels: ringLabelTexts(set),
         }),
         set,
         hubLabel: hub,
@@ -433,12 +434,13 @@ export function RowActionsProvider({
       const startY = event.clientY;
       const startedAt = Date.now();
 
-      // Right button: a flick (≥28px, released within 400ms) runs the slot it
+      // Right button: a flick (≥36px, released within 400ms) runs the slot it
       // points at without the ring ever drawing.
       if (event.button === 2 && event.pointerType === "mouse") {
         const layout = ringLayout(
           { x: startX, y: startY },
-          { width: window.innerWidth, height: window.innerHeight }
+          { width: window.innerWidth, height: window.innerHeight },
+          { labels: ringLabelTexts(effective(row).set) }
         );
         const onUp = (up: PointerEvent) => {
           if (up.button !== 2) return;

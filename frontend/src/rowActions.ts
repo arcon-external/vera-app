@@ -107,7 +107,10 @@ export interface RingSlotPlacement {
 }
 
 export interface RingLayout {
+  /** The ring's centre: where the hold happened, unless it had to shift. */
   hub: { x: number; y: number };
+  /** Where the hold happened (the progress cue grows into the hub from here). */
+  point: { x: number; y: number };
   shape: "half" | "quarter";
   /** 1 opens to the right, -1 (mirrored) to the left. */
   side: 1 | -1;
@@ -120,17 +123,35 @@ export interface RingLayout {
   slots: RingSlotPlacement[];
 }
 
-const HALF_RADIUS = 82;
-const QUARTER_RADIUS = 118;
+/** The hub: a circle centred where the hold happened. */
+export const HUB_RADIUS = 30;
+/** Below this distance from the hub nothing is aimed: the hub itself. */
+export const RING_DEAD_ZONE = HUB_RADIUS;
+/** The band's margin around its slots. */
+const BAND_PAD = 10;
 const EDGE = 8;
-const LABEL_ROOM = 280;
-const LABEL_STACK = 6 + 24;
-/** Below this distance from the hub nothing is aimed. */
-export const RING_DEAD_ZONE = 18;
+const LABEL_GAP = 6;
+export const RING_LABEL_HEIGHT = 24;
+const LABEL_MARGIN = 4;
 
 const HALF_ANGLES = [90, 54, 18, -18, -54, -90];
 const QUARTER_DOWN = [0, -18, -36, -54, -72, -90];
 const QUARTER_UP = [90, 72, 54, 36, 18, 0];
+
+/**
+ * Slot radii. Six slots 36 degrees apart on a half ring, 18 apart on a
+ * quarter: the chord between neighbours (2r sin(step/2)) must leave 8px
+ * between targets, so a quarter ring needs a much larger radius.
+ */
+function radiusFor(shape: "half" | "quarter", slotSize: number): number {
+  if (shape === "half") return slotSize > 36 ? 100 : 88;
+  return slotSize > 36 ? 172 : 150;
+}
+
+/** The band's width: the slots plus their margin. */
+export function ringBandWidth(layout: Pick<RingLayout, "slotSize">): number {
+  return layout.slotSize + 2 * BAND_PAD;
+}
 
 function clamp(value: number, low: number, high: number): number {
   if (high < low) return (low + high) / 2;
@@ -145,66 +166,220 @@ function place(angles: number[], radius: number, side: 1 | -1): RingSlotPlacemen
   });
 }
 
+/** A box relative to the hub (or absolute, once the hub is added). */
+interface Extent {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /**
- * Where the ring draws for a pointer (or a focused row's lead). The half ring
- * is canonical and opens away from the nearer side edge; near the top or the
- * bottom edge it folds to a quarter ring with the same top-to-bottom order.
- * The hub moves off the point only when even the folded ring would not fit.
+ * The band (an annulus arc with round ends, centred on the hub) plus the
+ * hub, as a box relative to the hub.
+ */
+function surfaceExtent(slots: RingSlotPlacement[], radius: number, slotSize: number): Extent {
+  const band = slotSize + 2 * BAND_PAD;
+  const outer = radius + band / 2;
+  const ext: Extent = { left: -HUB_RADIUS, top: -HUB_RADIUS, right: HUB_RADIUS, bottom: HUB_RADIUS };
+  const grow = (x: number, y: number) => {
+    ext.left = Math.min(ext.left, x);
+    ext.right = Math.max(ext.right, x);
+    ext.top = Math.min(ext.top, y);
+    ext.bottom = Math.max(ext.bottom, y);
+  };
+  const first = slots[0];
+  const last = slots[slots.length - 1];
+  // The outer arc between the end slots, sampled by the degree.
+  const side = Math.sign(first.x + last.x + slots[2].x) || 1;
+  const lo = Math.min(first.angle, last.angle);
+  const hi = Math.max(first.angle, last.angle);
+  for (let deg = lo; deg <= hi; deg += 1) {
+    const rad = (deg * Math.PI) / 180;
+    grow(side * Math.cos(rad) * outer, -Math.sin(rad) * outer);
+  }
+  // The round end caps.
+  for (const end of [first, last]) {
+    grow(end.x - band / 2, end.y - band / 2);
+    grow(end.x + band / 2, end.y + band / 2);
+  }
+  return ext;
+}
+
+/** #746: a slot label's text and shortcut, for sizing before it renders. */
+export interface RingLabelText {
+  text: string;
+  shortcut?: string;
+}
+
+const WORST_LABELS: Record<RingSlotId, RingLabelText> = {
+  moveUp: { text: "Move up", shortcut: "Alt+↑" },
+  addChild: { text: "Split into sub-items", shortcut: "Ctrl+⇧+Enter" },
+  addDescription: { text: "Add description line", shortcut: "Alt+⇧+Enter" },
+  more: { text: "More…" },
+  remove: { text: "Delete", shortcut: "Ctrl+⇧+⌫" },
+  moveDown: { text: "Move down", shortcut: "Alt+↓" },
+};
+
+/** Labels beside a labelled half ring, relative to the hub. */
+function sideLabelExtent(
+  slots: RingSlotPlacement[],
+  slotSize: number,
+  side: 1 | -1,
+  labels: Record<RingSlotId, RingLabelText>
+): Extent {
+  const half = slotSize / 2;
+  const ext: Extent = { left: 0, top: 0, right: 0, bottom: 0 };
+  for (const slot of slots) {
+    const width = ringLabelWidth(labels[slot.id].text, labels[slot.id].shortcut);
+    if (slot.angle === 90 || slot.angle === -90) {
+      const top = slot.angle === 90 ? slot.y - half - LABEL_GAP - RING_LABEL_HEIGHT : slot.y + half + LABEL_GAP;
+      ext.top = Math.min(ext.top, top);
+      ext.bottom = Math.max(ext.bottom, top + RING_LABEL_HEIGHT);
+      continue;
+    }
+    const near = slot.x + side * (half + LABEL_GAP);
+    const far = near + side * width;
+    ext.left = Math.min(ext.left, near, far);
+    ext.right = Math.max(ext.right, near, far);
+  }
+  return ext;
+}
+
+const unite = (a: Extent, b: Extent): Extent => ({
+  left: Math.min(a.left, b.left),
+  top: Math.min(a.top, b.top),
+  right: Math.max(a.right, b.right),
+  bottom: Math.max(a.bottom, b.bottom),
+});
+
+/** Whether a box relative to `at` fits the viewport, EDGE in from each side. */
+function fitsX(ext: Extent, x: number, width: number): boolean {
+  return x + ext.left >= EDGE && x + ext.right <= width - EDGE;
+}
+function fitsY(ext: Extent, y: number, height: number): boolean {
+  return y + ext.top >= EDGE && y + ext.bottom <= height - EDGE;
+}
+
+/**
+ * Where the ring draws for a pointer (or a focused row's lead). The hub is
+ * the ring's centre and sits where the hold happened. The canonical shape is
+ * a half annulus opening right, with every label beside its slot; it opens
+ * left when the right has no room, and loses its labels (each shows on aim)
+ * when neither side has room for them. Near the top or the bottom edge it
+ * folds to a quarter annulus with the same top-to-bottom order. If even that
+ * would be cut by the viewport, the whole ring shifts inward -- the shape is
+ * never cropped -- and the connector still points back at the row.
  */
 export function ringLayout(
   point: { x: number; y: number },
   viewport: { width: number; height: number },
-  options: { touch?: boolean } = {}
+  options: { touch?: boolean; labels?: Record<RingSlotId, RingLabelText> } = {}
 ): RingLayout {
   const slotSize = options.touch ? 44 : 36;
-  const half = slotSize / 2;
-  const roomRight = viewport.width - point.x;
-  const roomLeft = point.x;
-  const side: 1 | -1 = roomRight >= Math.min(LABEL_ROOM, roomLeft) || roomRight >= roomLeft ? 1 : -1;
-  const sideRoom = side === 1 ? roomRight : roomLeft;
-  const labels = sideRoom >= LABEL_ROOM;
-  const vertical = HALF_RADIUS + half + (labels ? LABEL_STACK : 0) + EDGE;
-  const fitsHalf =
-    point.y - vertical >= 0 && point.y + vertical <= viewport.height;
+  const labels = options.labels ?? WORST_LABELS;
+  const halfRadius = radiusFor("half", slotSize);
+  const halfOf = (side: 1 | -1) => {
+    const slots = place(HALF_ANGLES, halfRadius, side);
+    const surface = surfaceExtent(slots, halfRadius, slotSize);
+    return { slots, surface, labelled: unite(surface, sideLabelExtent(slots, slotSize, side, labels)) };
+  };
+  const right = halfOf(1);
+  const left = halfOf(-1);
 
-  if (fitsHalf || viewport.height < 2 * (QUARTER_RADIUS + half + EDGE)) {
-    const reach = labels ? LABEL_ROOM : HALF_RADIUS + half + EDGE;
-    const x =
-      side === 1
-        ? clamp(point.x, EDGE + half, viewport.width - reach)
-        : clamp(point.x, reach, viewport.width - EDGE - half);
-    const needV = HALF_RADIUS + half + (labels ? LABEL_STACK : 0) + EDGE;
-    const y = clamp(point.y, needV, viewport.height - needV);
-    return {
-      hub: { x, y },
-      shape: "half",
-      side,
-      radius: HALF_RADIUS,
-      slotSize,
-      labels,
-      slots: place(HALF_ANGLES, HALF_RADIUS, side),
-    };
+  const finish = (
+    shape: "half" | "quarter",
+    side: 1 | -1,
+    slots: RingSlotPlacement[],
+    ext: Extent,
+    radius: number,
+    withLabels: boolean,
+    vertical?: "down" | "up"
+  ): RingLayout => ({
+    hub: {
+      x: clamp(point.x, EDGE - ext.left, viewport.width - EDGE - ext.right),
+      y: clamp(point.y, EDGE - ext.top, viewport.height - EDGE - ext.bottom),
+    },
+    point: { x: point.x, y: point.y },
+    shape,
+    side,
+    ...(vertical === undefined ? {} : { vertical }),
+    radius,
+    slotSize,
+    labels: withLabels,
+    slots,
+  });
+
+  // A labelled half ring, opening right if it fits there, else left.
+  for (const [side, half] of [
+    [1, right],
+    [-1, left],
+  ] as const) {
+    if (fitsX(half.labelled, point.x, viewport.width) && fitsY(half.labelled, point.y, viewport.height)) {
+      return finish("half", side, half.slots, half.labelled, halfRadius, true);
+    }
+  }
+  // Labels only on aim from here. The side with room for the band, else the
+  // roomier one (the ring then shifts inward).
+  const roomRight = viewport.width - point.x;
+  const side: 1 | -1 = fitsX(right.surface, point.x, viewport.width)
+    ? 1
+    : fitsX(left.surface, point.x, viewport.width)
+      ? -1
+      : roomRight >= point.x
+        ? 1
+        : -1;
+  const half = side === 1 ? right : left;
+  if (fitsY(half.surface, point.y, viewport.height)) {
+    return finish("half", side, half.slots, half.surface, halfRadius, false);
   }
 
   const down = point.y < viewport.height / 2;
-  const reach = QUARTER_RADIUS + half + EDGE;
-  const x =
-    side === 1
-      ? clamp(point.x, EDGE + half, viewport.width - reach)
-      : clamp(point.x, reach, viewport.width - EDGE - half);
-  const y = down
-    ? clamp(point.y, EDGE + half, viewport.height - reach)
-    : clamp(point.y, reach, viewport.height - EDGE - half);
-  return {
-    hub: { x, y },
-    shape: "quarter",
-    side,
-    vertical: down ? "down" : "up",
-    radius: QUARTER_RADIUS,
-    slotSize,
-    labels: false,
-    slots: place(down ? QUARTER_DOWN : QUARTER_UP, QUARTER_RADIUS, side),
+  const radius = radiusFor("quarter", slotSize);
+  const quarterOf = (s: 1 | -1) => {
+    const slots = place(down ? QUARTER_DOWN : QUARTER_UP, radius, s);
+    return { slots, surface: surfaceExtent(slots, radius, slotSize) };
   };
+  const qRight = quarterOf(1);
+  const qLeft = quarterOf(-1);
+  const qSide: 1 | -1 = fitsX(qRight.surface, point.x, viewport.width)
+    ? 1
+    : fitsX(qLeft.surface, point.x, viewport.width)
+      ? -1
+      : roomRight >= point.x
+        ? 1
+        : -1;
+  const quarter = qSide === 1 ? qRight : qLeft;
+  return finish("quarter", qSide, quarter.slots, quarter.surface, radius, false, down ? "down" : "up");
+}
+
+/** #746: the ring's drawn surface (band and hub) in viewport px. */
+export function ringBounds(layout: RingLayout): Extent {
+  const ext = surfaceExtent(layout.slots, layout.radius, layout.slotSize);
+  return {
+    left: layout.hub.x + ext.left,
+    top: layout.hub.y + ext.top,
+    right: layout.hub.x + ext.right,
+    bottom: layout.hub.y + ext.bottom,
+  };
+}
+
+/** #746: what the hub says. The number large, the kind of row small. */
+export function hubFace(label: string): { caption: string; value: string | null } {
+  const count = /^(\d+)\s+(.+)$/.exec(label);
+  if (count !== null) return { caption: count[2], value: count[1] };
+  const parts = label.split(/\s+of\s+/i).map((part) => /^(.*?)\s+(\d+)$/.exec(part.trim()));
+  if (parts.length > 0 && parts.every((part) => part !== null)) {
+    const kinds = parts.map((part) => (part as RegExpExecArray)[1].toLowerCase());
+    const numbers = parts.map((part) => (part as RegExpExecArray)[2]).reverse();
+    const caption = kinds[0] === "line" ? "Line" : kinds[0].includes("sub") ? "Sub-item" : capitaliseWord(kinds[0]);
+    return { caption, value: numbers.join(".") };
+  }
+  return { caption: label, value: null };
+}
+
+function capitaliseWord(text: string): string {
+  return text.length === 0 ? text : text[0].toUpperCase() + text.slice(1);
 }
 
 /**
@@ -252,7 +427,7 @@ export const HOLD_PROGRESS_DELAY = 150;
 /** Movement beyond this before the threshold cancels the hold for good. */
 export const HOLD_SLOP = 5;
 /** A right-button flick: at least this far, released within FLICK_MAX_MS. */
-export const FLICK_MIN_DISTANCE = 28;
+export const FLICK_MIN_DISTANCE = 36;
 export const FLICK_MAX_MS = 400;
 
 // ----------------------------------------------------------------- settings
@@ -328,54 +503,136 @@ export function dragTarget(
   return { index, steps: index - from, lineY };
 }
 
-/** #746: a ring label's rough width at the caption size (no layout pass). */
+/** #746: a ring label's rough width at 12px (no layout pass), padding included. */
 export function ringLabelWidth(text: string, shortcut?: string): number {
-  return Math.ceil(text.length * 6.6 + (shortcut === undefined ? 0 : shortcut.length * 6.6 + 6) + 18);
+  return Math.ceil(text.length * 7 + (shortcut === undefined ? 0 : shortcut.length * 7 + 6) + 22);
+}
+
+export interface RingLabelBox {
+  id: RingSlotId;
+  /** Viewport px. */
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** False when the shortcut was dropped for room. */
+  shortcut: boolean;
 }
 
 /**
- * #746: where a slot's label goes, kept inside the viewport. Beside the slot
- * on the ring's open side when the full label fits there; else on the other
- * side if it fits there; else on whichever side has more room, without its
- * shortcut. A label above or below a slot (Move up / Move down on a half
- * ring) is centred and shifted back inside the viewport. 4px margins.
+ * #746: where each slot's label goes, in viewport px. On a labelled half ring
+ * every label sits beside its slot on the open side (Move up above, Move down
+ * below, shifted inside the screen). Otherwise a label shows only for the
+ * aimed slot and sits just past the band's outer edge in that slot's
+ * direction, sliding along the band (never back over it) to stay on screen.
+ * Either way no label covers the hub, a slot or another shown label.
  */
-export function ringLabelPlacement({
-  side,
-  centreX,
-  half,
-  full,
-  short,
-  viewportWidth,
-  vertical,
-}: {
-  side: 1 | -1;
-  centreX: number;
-  half: number;
-  full: number;
-  short: number;
-  viewportWidth: number;
-  vertical: boolean;
-}): { side: "left" | "right" | "centre"; shortcut: boolean; shift: number } {
-  const margin = 4;
-  if (vertical) {
-    const shortcut = full <= viewportWidth - margin * 2;
-    const width = shortcut ? full : short;
-    const left = centreX - width / 2;
-    const right = centreX + width / 2;
-    let shift = 0;
-    if (left < margin) shift = margin - left;
-    else if (right > viewportWidth - margin) shift = viewportWidth - margin - right;
-    return { side: "centre", shortcut, shift: Math.round(shift) };
-  }
-  const room = {
-    right: viewportWidth - (centreX + half + 6) - margin,
-    left: centreX - half - 6 - margin,
-  };
-  const preferred = side === 1 ? "right" : "left";
-  const other = side === 1 ? "left" : "right";
-  if (room[preferred] >= full) return { side: preferred, shortcut: true, shift: 0 };
-  if (room[other] >= full) return { side: other, shortcut: true, shift: 0 };
-  const roomier = room[other] > room[preferred] ? other : preferred;
-  return { side: roomier, shortcut: false, shift: 0 };
+export function ringLabelBoxes(
+  layout: RingLayout,
+  labels: Record<RingSlotId, RingLabelText>,
+  viewport: { width: number; height: number }
+): RingLabelBox[] {
+  const half = layout.slotSize / 2;
+  const h = RING_LABEL_HEIGHT;
+  // The hub and every slot: what a label may never cover.
+  const blocked = [
+    {
+      left: layout.hub.x - HUB_RADIUS,
+      top: layout.hub.y - HUB_RADIUS,
+      right: layout.hub.x + HUB_RADIUS,
+      bottom: layout.hub.y + HUB_RADIUS,
+    },
+    ...layout.slots.map((slot) => ({
+      left: layout.hub.x + slot.x - half,
+      top: layout.hub.y + slot.y - half,
+      right: layout.hub.x + slot.x + half,
+      bottom: layout.hub.y + slot.y + half,
+    })),
+  ];
+  const inside = (left: number, top: number, width: number) =>
+    left >= LABEL_MARGIN &&
+    top >= LABEL_MARGIN &&
+    left + width <= viewport.width - LABEL_MARGIN &&
+    top + h <= viewport.height - LABEL_MARGIN;
+  return layout.slots.map((slot) => {
+    const { text, shortcut } = labels[slot.id];
+    const full = ringLabelWidth(text, shortcut);
+    const short = ringLabelWidth(text);
+    const cx = layout.hub.x + slot.x;
+    const cy = layout.hub.y + slot.y;
+    if (layout.labels) {
+      if (slot.angle === 90 || slot.angle === -90) {
+        const width = full <= viewport.width - 2 * LABEL_MARGIN ? full : short;
+        const left = clamp(cx - width / 2, LABEL_MARGIN, viewport.width - LABEL_MARGIN - width);
+        const top = slot.angle === 90 ? cy - half - LABEL_GAP - h : cy + half + LABEL_GAP;
+        return { id: slot.id, left, top, width, height: h, shortcut: width === full && shortcut !== undefined };
+      }
+      const room =
+        layout.side === 1
+          ? viewport.width - LABEL_MARGIN - (cx + half + LABEL_GAP)
+          : cx - half - LABEL_GAP - LABEL_MARGIN;
+      const width = full <= room ? full : short;
+      const left = layout.side === 1 ? cx + half + LABEL_GAP : cx - half - LABEL_GAP - width;
+      return { id: slot.id, left, top: cy - h / 2, width, height: h, shortcut: width === full && shortcut !== undefined };
+    }
+    // On aim: past the band's outer edge, in the slot's direction. The box
+    // stays beyond the band's tangent there, so sliding it along that tangent
+    // can never bring it back over the band, the slots or the hub.
+    const rad = (slot.angle * Math.PI) / 180;
+    const dx = layout.side * Math.cos(rad);
+    const dy = -Math.sin(rad);
+    const reach = layout.radius + ringBandWidth(layout) / 2 + LABEL_GAP;
+    const clear = (x: number, y: number, width: number) =>
+      inside(x, y, width) &&
+      !blocked.some((b) => x < b.right && b.left < x + width && y < b.bottom && b.top < y + h);
+    const box = (x: number, y: number, width: number): RingLabelBox => ({
+      id: slot.id,
+      left: x,
+      top: y,
+      width,
+      height: h,
+      shortcut: width === full && shortcut !== undefined,
+    });
+    const widths = shortcut === undefined ? [full] : [full, short];
+    for (const width of widths) {
+      const support = (Math.abs(dx) * width) / 2 + (Math.abs(dy) * h) / 2;
+      for (let push = 0; push <= 160; push += 8) {
+        const ox = layout.hub.x + dx * (reach + support + push);
+        const oy = layout.hub.y + dy * (reach + support + push);
+        for (let step = 0; step <= 400; step += 2) {
+          for (const sign of step === 0 ? [1] : [1, -1]) {
+            const x = ox - dy * step * sign - width / 2;
+            const y = oy + dx * step * sign - h / 2;
+            if (inside(x, y, width)) return box(x, y, width);
+          }
+        }
+      }
+    }
+    // No room past the band (a ring pressed against a narrow screen): beside
+    // the slot itself, anywhere clear of the hub and every slot.
+    for (const width of widths) {
+      const spots: Array<[number, number]> = [
+        [cx + half + LABEL_GAP, cy - h / 2],
+        [cx - half - LABEL_GAP - width, cy - h / 2],
+        [cx - width / 2, cy - half - LABEL_GAP - h],
+        [cx - width / 2, cy + half + LABEL_GAP],
+      ];
+      for (const [x0, y0] of spots) {
+        for (let step = 0; step <= 200; step += 2) {
+          for (const sign of step === 0 ? [1] : [1, -1]) {
+            const horizontal = y0 !== cy - h / 2;
+            const x = horizontal ? x0 + step * sign : x0;
+            const y = horizontal ? y0 : y0 + step * sign;
+            if (clear(x, y, width)) return box(x, y, width);
+          }
+        }
+      }
+    }
+    const width = short;
+    return box(
+      clamp(cx - width / 2, LABEL_MARGIN, viewport.width - LABEL_MARGIN - width),
+      clamp(cy + half + LABEL_GAP, LABEL_MARGIN, viewport.height - LABEL_MARGIN - h),
+      width
+    );
+  });
 }

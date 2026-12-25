@@ -357,10 +357,11 @@
   }
 }
 
+/* The cue grows to the hub's size (32px to 60px) as the hub takes over. */
 @keyframes row-hold-morph {
   to {
     opacity: 0;
-    transform: scale(1.6);
+    transform: scale(1.875);
   }
 }
 
@@ -384,14 +385,14 @@
   }
 }
 
+/* The hub starts as the hold cue (32 of its 60px, at the press point) and
+   grows into the ring's centre. */
 @keyframes row-ring-hub-in {
   from {
-    opacity: 0.6;
-    transform: translate(-50%, -50%) scale(0.6);
+    transform: translate(var(--ring-from-x), var(--ring-from-y)) scale(0.533);
   }
   to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: none;
   }
 }
 
