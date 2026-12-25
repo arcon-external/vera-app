@@ -631,12 +631,12 @@ function NextUp({
         </div>
       </div>
       {!allPending && (total > 0 || failed.length > 0 || pending) ? (
-        <div className="flex items-center justify-between gap-x-4 border-t border-rule px-6 py-2 text-caption text-ink-500">
-          <span className="min-w-0 truncate">Fixes first; every workspace keeps a place.</span>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-rule px-6 py-2 text-caption text-ink-500">
+          <span>Fixes first; every workspace keeps a place.</span>
           {pages > 1 ? (
             <nav aria-label="Next up pages" className="-mr-2 flex shrink-0 items-center gap-1">
               <span aria-live="polite" className="tnum whitespace-nowrap px-1 text-small text-ink-600">
-                {range.from}–{range.to} of {range.total}
+                {range.from === range.to ? range.from : `${range.from}–${range.to}`} of {range.total}
               </span>
               <PagerButton label="Previous page of Next up" direction="prev" disabled={page === 0} onClick={() => go(page - 1)} />
               <PagerButton label="Next page of Next up" direction="next" disabled={lastPage} onClick={() => go(page + 1)} />

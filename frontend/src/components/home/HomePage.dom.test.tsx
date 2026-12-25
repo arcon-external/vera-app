@@ -281,7 +281,7 @@ describe("HomePage routes every action (issue #741)", () => {
     expect(text).not.toContain("Show fewer");
     act(() => button("Next page of Next up").click());
     expect(rows()).toBe(1);
-    expect(range()).toBe("6–6 of 6");
+    expect(range()).toBe("6 of 6");
     expect(button("Next page of Next up").getAttribute("aria-disabled")).toBe("true");
     act(() => button("Previous page of Next up").click());
     expect(rows()).toBe(5);
