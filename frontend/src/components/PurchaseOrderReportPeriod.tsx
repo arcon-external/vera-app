@@ -6,6 +6,7 @@
 // "Custom range" leaves the mode, reveals the date controls and draws no ghost.
 
 import type { ReportPeriodMode } from "../poReportPage";
+import { Button } from "./ui";
 
 export interface PurchaseOrderReportPeriodToggleProps {
   period: ReportPeriodMode | null;
@@ -26,43 +27,35 @@ export function PurchaseOrderReportPeriodToggle({
       role="group"
       aria-label="Report period"
       data-report-period-toggle=""
-      className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-rule bg-paper-subtle p-1"
+      className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-rule bg-paper-subtle p-1"
     >
       {OPTIONS.map((option) => {
         const active = period === option.value;
         return (
-          <button
+          <Button
             key={option.value}
-            type="button"
+            size="xs"
+            variant={active ? "dark" : "ghost"}
             aria-label={option.aria}
             aria-pressed={active}
             data-report-period={option.value}
             onClick={() => onPeriodChange(option.value)}
-            className={`inline-flex min-h-8 cursor-pointer items-center rounded-md px-3 text-small font-medium transition-colors ${
-              active
-                ? "bg-white text-ink-950 shadow-sm ring-1 ring-rule-strong"
-                : "text-ink-600 hover:text-ink-900"
-            }`}
           >
             {option.label}
-          </button>
+          </Button>
         );
       })}
-      <button
-        type="button"
+      <Button
+        size="xs"
+        variant={period === null ? "dark" : "ghost"}
         aria-label="Custom date range"
         aria-pressed={period === null}
         data-report-period="custom"
         data-report-period-custom={period === null ? "true" : "false"}
         onClick={() => onPeriodChange(null)}
-        className={`inline-flex min-h-8 cursor-pointer items-center rounded-md px-3 text-small font-medium transition-colors ${
-          period === null
-            ? "bg-white text-ink-950 shadow-sm ring-1 ring-rule-strong"
-            : "text-ink-600 hover:text-ink-900"
-        }`}
       >
-        Custom range
-      </button>
+        Custom
+      </Button>
     </div>
   );
 }

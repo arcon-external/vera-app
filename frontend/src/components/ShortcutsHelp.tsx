@@ -10,15 +10,20 @@ import { Button } from "./ui";
 const GROUPS: { title: string; ids: ActionId[] }[] = [
   {
     title: "Editor",
-    ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack"],
+    ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack", "selectionDelete"],
   },
   {
     title: "Pages",
-    ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp"],
+    ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp", "focusSearch"],
   },
   {
     title: "Archive",
     ids: ["archiveUp", "archiveDown", "archiveOpen"],
+  },
+  // #746: row actions from any line or sub-item field.
+  {
+    title: "Rows",
+    ids: ["rowMoveUp", "rowMoveDown", "rowAddChild", "rowAddDescription", "rowDelete", "rowActions"],
   },
 ];
 

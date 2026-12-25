@@ -23,6 +23,13 @@ const (
 	MaxViewMonthSpan     = 120
 	ViewLayoutAggregate  = "aggregate"
 	ViewLayoutIndividual = "individual"
+
+	// ViewPeriodsScopeOverview prints the report's own visible periods (the
+	// overview's rows trimmed at the as-of boundary). ViewPeriodsScopeSelection
+	// prints the explicit month selection. An absent scope is an old payload
+	// and keeps the selection behaviour.
+	ViewPeriodsScopeOverview  = "overview"
+	ViewPeriodsScopeSelection = "selection"
 )
 
 // EnvelopeVersion is the exact JSON integer 1. It is a named type so a string,
@@ -58,6 +65,10 @@ type ViewEnvelope struct {
 // full-current-month/day snapshot whose server monthSummary owns the current
 // month, when one is used.
 type ViewPeriods struct {
+	// Scope is "overview" for the report's visible periods, "selection" for an
+	// explicit month selection, or empty for an old payload (treated as
+	// selection). Overview requires empty months, sources and currentMonthSource.
+	Scope              string   `json:"scope,omitempty"`
 	Sources            []int    `json:"sources"`
 	Months             []string `json:"months"`
 	Layout             string   `json:"layout"`
@@ -273,6 +284,9 @@ type resolvedView struct {
 	// re-orders them.
 	ResolvedCategories []resolvedCategory
 	Aggregate          *resolvedAggregate
+	// PeriodsScope is the resolved overview or selection scope. Both the PDF
+	// and the workbook branch their period section on it, never on view != nil.
+	PeriodsScope string
 }
 
 func (resolved resolvedView) currentMonthKey() string {
@@ -296,6 +310,19 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 	if len(view.Periods.Months) > MaxViewMonths {
 		return resolvedView{}, fmt.Errorf("purchase order report view: %d months; the cap is %d",
 			len(view.Periods.Months), MaxViewMonths)
+	}
+	periodsScope := ViewPeriodsScopeSelection
+	switch view.Periods.Scope {
+	case "", ViewPeriodsScopeSelection:
+	case ViewPeriodsScopeOverview:
+		if len(view.Periods.Months) != 0 || len(view.Periods.Sources) != 0 ||
+			view.Periods.CurrentMonthSource != nil {
+			return resolvedView{}, fmt.Errorf("purchase order report view: overview scope requires empty months, sources and currentMonthSource")
+		}
+		periodsScope = ViewPeriodsScopeOverview
+	default:
+		return resolvedView{}, fmt.Errorf("purchase order report view: periods scope %q is not overview or selection",
+			view.Periods.Scope)
 	}
 	if len(view.Periods.Months) == 0 && view.Periods.CurrentMonthSource != nil {
 		return resolvedView{}, fmt.Errorf("purchase order report view: an empty selection cannot set currentMonthSource")
@@ -375,58 +402,60 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 
 	var resolved []resolvedMonth
 	var aggregate *resolvedAggregate
-	switch {
-	case len(view.Periods.Months) == 0:
-		// An explicit empty selection prints an explicit empty section. It has
-		// no financial total and requires no period source.
-	case view.Periods.Layout == ViewLayoutAggregate:
-		found, err := resolveAggregateMonths(view, currentKey)
-		if err != nil {
-			return resolvedView{}, err
-		}
-		aggregate = found
-	default:
-		resolved = make([]resolvedMonth, 0, len(view.Periods.Months))
-		for _, month := range view.Periods.Months {
-			isCurrent := month == currentKey
-			isFuture := month > currentKey
-			var sourceIndex int
-			var periodRow *poreport.Period
-			var summary *poreport.MonthSummary
+	if periodsScope == ViewPeriodsScopeSelection {
+		switch {
+		case len(view.Periods.Months) == 0:
+			// An explicit empty selection prints an explicit empty section. It has
+			// no financial total and requires no period source.
+		case view.Periods.Layout == ViewLayoutAggregate:
+			found, err := resolveAggregateMonths(view, currentKey)
+			if err != nil {
+				return resolvedView{}, err
+			}
+			aggregate = found
+		default:
+			resolved = make([]resolvedMonth, 0, len(view.Periods.Months))
+			for _, month := range view.Periods.Months {
+				isCurrent := month == currentKey
+				isFuture := month > currentKey
+				var sourceIndex int
+				var periodRow *poreport.Period
+				var summary *poreport.MonthSummary
 
-			switch {
-			case isCurrent && currentMonthSource != nil:
-				sourceIndex = *view.Periods.CurrentMonthSource
-				summary = currentMonthSource.MonthSummary
-			default:
-				found, err := resolveAnnualMonth(view, month, refs)
-				if err != nil {
-					return resolvedView{}, err
+				switch {
+				case isCurrent && currentMonthSource != nil:
+					sourceIndex = *view.Periods.CurrentMonthSource
+					summary = currentMonthSource.MonthSummary
+				default:
+					found, err := resolveAnnualMonth(view, month, refs)
+					if err != nil {
+						return resolvedView{}, err
+					}
+					sourceIndex = found.sourceIndex
+					periodRow = found.period
+					if isCurrent && view.Sources[sourceIndex].MonthSummary != nil {
+						summary = view.Sources[sourceIndex].MonthSummary
+					}
 				}
-				sourceIndex = found.sourceIndex
-				periodRow = found.period
-				if isCurrent && view.Sources[sourceIndex].MonthSummary != nil {
-					summary = view.Sources[sourceIndex].MonthSummary
-				}
-			}
 
-			source := view.Sources[sourceIndex]
-			if summary != nil && summary.Month != month {
-				return resolvedView{}, fmt.Errorf("purchase order report view: month %s resolved to a monthSummary for %s",
-					month, summary.Month)
+				source := view.Sources[sourceIndex]
+				if summary != nil && summary.Month != month {
+					return resolvedView{}, fmt.Errorf("purchase order report view: month %s resolved to a monthSummary for %s",
+						month, summary.Month)
+				}
+				if isCurrent && summary == nil {
+					return resolvedView{}, fmt.Errorf("purchase order report view: current month %s has no server monthSummary", month)
+				}
+				resolved = append(resolved, resolvedMonth{
+					Month:       month,
+					SourceIndex: sourceIndex,
+					Source:      source,
+					Period:      periodRow,
+					Summary:     summary,
+					IsCurrent:   isCurrent,
+					IsFuture:    isFuture,
+				})
 			}
-			if isCurrent && summary == nil {
-				return resolvedView{}, fmt.Errorf("purchase order report view: current month %s has no server monthSummary", month)
-			}
-			resolved = append(resolved, resolvedMonth{
-				Month:       month,
-				SourceIndex: sourceIndex,
-				Source:      source,
-				Period:      periodRow,
-				Summary:     summary,
-				IsCurrent:   isCurrent,
-				IsFuture:    isFuture,
-			})
 		}
 	}
 
@@ -528,6 +557,7 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 		Categories:         categories,
 		ResolvedCategories: selected,
 		Aggregate:          aggregate,
+		PeriodsScope:       periodsScope,
 	}, nil
 }
 

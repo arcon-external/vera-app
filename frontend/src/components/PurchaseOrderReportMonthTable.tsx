@@ -6,7 +6,6 @@
 // table instead of introducing a parallel per-month implementation.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
 import {
   monthLabel,
   monthUnavailableLabel,
@@ -14,13 +13,13 @@ import {
   type PurchaseOrderMonthReadout,
 } from "../poReportComparison";
 import {
-  formatReportBps,
   formatReportCount,
   formatReportDate,
   projectionSourceLabel,
   reportCategoryLabel,
 } from "../poReportPage";
 import type { PurchaseOrderReportMetrics } from "../poReport";
+import { reportBps, reportMoney } from "../poReportSigned";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 import { PurchaseOrderReportMetricTable } from "./PurchaseOrderReportMetricTable";
 
@@ -43,7 +42,7 @@ export interface PurchaseOrderReportMonthCardProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function EvidenceGrid({
@@ -65,7 +64,7 @@ function EvidenceGrid({
       value: money(entry, metrics.marginMinor),
       negative: metrics.marginMinor < 0,
     },
-    { label: "PO margin %", value: formatReportBps(metrics.marginBps) },
+    { label: "PO margin %", value: reportBps(metrics.marginBps) },
   ];
   return (
     <dl
@@ -127,7 +126,7 @@ function EstimateBlock({
       value: money(entry, estimate.margin),
       negative: estimate.margin < 0,
     },
-    { label: "PO margin %", value: formatReportBps(estimate.marginBps) },
+    { label: "PO margin %", value: reportBps(estimate.marginBps) },
   ];
   return (
     <div
@@ -437,7 +436,7 @@ export function PurchaseOrderReportMonthCard({
   const heading = readout.month === "" ? "By period" : monthLabel(readout.month);
   return (
     <Card
-      className={`min-w-0 ${
+      className={`flex h-full min-w-0 flex-col ${
         active ? "ring-2 ring-accent-400/70 ring-offset-2 ring-offset-paper" : ""
       }`}
       data-month-card=""
@@ -452,7 +451,7 @@ export function PurchaseOrderReportMonthCard({
           {heading}
         </h3>
       </div>
-      <div className="px-4 pb-4">
+      <div className="flex flex-1 flex-col px-4 pb-4">
         <MonthScope readout={readout} />
         <div className="mt-3">
           <MonthReadoutBody

@@ -1,8 +1,9 @@
-// Issue #467: the PO source selector's decisions, separated from its markup.
+// Issue #467, revised for rc3 C2: the PO source selector's decisions,
+// separated from its markup.
 //
-// Both PO entry paths (the document home's Purchase Order surface and, later,
-// an "Add Purchase Order from a Quotation" action) use this same three-step
-// machine: choose a Quotation, choose one of its issued revisions, confirm.
+// Both PO entry paths (the document home's Purchase Order surface and the
+// quotation detail create link) use this same two-step machine: choose a
+// Quotation, choose one of its issued revisions, then link that exact pair.
 // Keeping the transitions pure is what lets the state machine be tested
 // without a DOM, and it is the contract #468 resumes work against.
 
@@ -97,16 +98,6 @@ export function availabilityLeafKey(item: {
     : `${item.quotationItemNo}.${item.quotationSubNo}`;
 }
 
-/** Leaves the workspace may order: remaining quantity only. */
-export function selectableAvailabilityItems(
-  availability: POSourceAvailability | null
-): POSourceAvailabilityItem[] {
-  if (availability === null) return [];
-  return availability.items.filter(
-    (item) => item.remainingQuantityScaled > 0
-  );
-}
-
 /** One page of the first step. PageSize is the server's fixed 15. */
 export interface POSourcePage {
   quotations: POSourceQuotation[];
@@ -146,7 +137,7 @@ export interface POSourceQuery {
   excludePOID?: number;
 }
 
-export type POSourceStep = 1 | 2 | 3;
+export type POSourceStep = 1 | 2;
 
 export interface POSourceSelectorState {
   step: POSourceStep;
@@ -164,11 +155,8 @@ export interface POSourceSelectorState {
   revisionsLoading: boolean;
   revisionsError: string | null;
   selectedRevision: number | null;
+  /** View-only availability fallback; the modal loads availability itself. */
   availability: POSourceAvailability | null;
-  availabilityLoading: boolean;
-  availabilityError: string | null;
-  /** Leaf keys the new draft will contain; defaults to every remaining leaf. */
-  selectedLeaves: string[];
   confirming: boolean;
   confirmError: string | null;
 }
@@ -190,9 +178,6 @@ export const initialPOSourceSelectorState: POSourceSelectorState = {
   revisionsError: null,
   selectedRevision: null,
   availability: null,
-  availabilityLoading: false,
-  availabilityError: null,
-  selectedLeaves: [],
   confirming: false,
   confirmError: null,
 };
@@ -219,22 +204,12 @@ export type POSourceSelectorAction =
   | { type: "revisionsLoaded"; quotationId: number; revisions: POSourceRevision[] }
   | { type: "revisionsFailed"; quotationId: number; error: string }
   | { type: "revisionSelected"; revision: number }
-  | { type: "availabilityLoading" }
-  | {
-      type: "availabilityLoaded";
-      quotationId: number;
-      revision: number;
-      availability: POSourceAvailability;
-    }
-  | { type: "availabilityFailed"; quotationId: number; error: string }
-  | { type: "leafToggled"; key: string }
-  | { type: "continue" }
   | { type: "back" }
   | { type: "confirmStarted" }
   | { type: "confirmFailed"; error: string }
   | { type: "reset" };
 
-/** Whether step 2 may advance to confirmation. */
+/** Whether step 2 has a complete pair ready to link. */
 export function canContinue(state: POSourceSelectorState): boolean {
   return (
     state.step === 2 &&
@@ -245,52 +220,20 @@ export function canContinue(state: POSourceSelectorState): boolean {
 }
 
 /**
- * Whether the confirm button may run. Step 3 alone is not enough: an
- * incomplete pair must never become a committed link. In the ordinary entry
- * flow the availability read must also have answered with at least one leaf
- * selected; repair and link modes keep their existing pair-only rule.
+ * Whether the step-2 primary action may start linking. A complete pair is
+ * required: step 2 alone must never commit a link, and an in-flight confirm
+ * cannot start twice. Availability/closure gating stays with the caller's
+ * revisionAvailability read (POQuotationSelector's canLinkRevision).
  */
-export function canConfirm(
-  state: POSourceSelectorState,
-  requireAvailability = false
-): boolean {
-  if (
-    state.step !== 3 ||
-    state.selected === null ||
-    state.selectedRevision === null ||
-    state.confirming
-  ) {
-    return false;
-  }
-  if (!requireAvailability) return true;
-  return (
-    !state.availabilityLoading &&
-    state.availabilityError === null &&
-    state.availability !== null &&
-    !state.availability.closed &&
-    state.selectedLeaves.length > 0
-  );
-}
-
-/** The leaves the confirmed draft will contain, or null before they load. */
-export function selectionItemsOf(
-  state: POSourceSelectorState
-): POSourceSelectionItem[] | null {
-  if (state.availability === null) return null;
-  const selected = new Set(state.selectedLeaves);
-  return selectableAvailabilityItems(state.availability)
-    .filter((item) => selected.has(availabilityLeafKey(item)))
-    .map((item) => ({
-      quotationItemNo: item.quotationItemNo,
-      quotationSubNo: item.quotationSubNo,
-    }));
+export function canConfirm(state: POSourceSelectorState): boolean {
+  return canContinue(state) && !state.confirming;
 }
 
 /** The exact payload the caller receives, or null while incomplete. */
 export function selectionOf(
   state: POSourceSelectorState
 ): POSourceSelection | null {
-  if (state.step < 2 || state.selected === null || state.selectedRevision === null) {
+  if (state.step !== 2 || state.selected === null || state.selectedRevision === null) {
     return null;
   }
   return {
@@ -413,9 +356,7 @@ export function poSourceSelectorReducer(
         revisionsError: null,
         selectedRevision: null,
         availability: null,
-        availabilityLoading: false,
-        availabilityError: null,
-        selectedLeaves: [],
+        confirming: false,
         confirmError: null,
       };
     case "revisionsLoading":
@@ -455,101 +396,28 @@ export function poSourceSelectorReducer(
         ...state,
         selectedRevision: action.revision,
         availability: null,
-        availabilityLoading: false,
-        availabilityError: null,
-        selectedLeaves: [],
-      };
-    case "availabilityLoading":
-      return {
-        ...state,
-        availabilityLoading: true,
-        availabilityError: null,
-      };
-    case "availabilityLoaded":
-      if (
-        state.selected === null ||
-        state.selected.id !== action.quotationId ||
-        state.selectedRevision !== action.revision
-      ) {
-        return state;
-      }
-      return {
-        ...state,
-        availability: action.availability,
-        availabilityLoading: false,
-        availabilityError: null,
-        selectedLeaves: selectableAvailabilityItems(action.availability).map(
-          availabilityLeafKey
-        ),
-      };
-    case "availabilityFailed":
-      if (state.selected === null || state.selected.id !== action.quotationId) {
-        return state;
-      }
-      return {
-        ...state,
-        availability: null,
-        availabilityLoading: false,
-        availabilityError: action.error,
-        selectedLeaves: [],
-      };
-    case "leafToggled": {
-      const available = new Set(
-        selectableAvailabilityItems(state.availability).map(availabilityLeafKey)
-      );
-      if (!available.has(action.key)) return state;
-      const selected = new Set(state.selectedLeaves);
-      if (selected.has(action.key)) {
-        selected.delete(action.key);
-      } else {
-        selected.add(action.key);
-      }
-      return { ...state, selectedLeaves: Array.from(selected) };
-    }
-    case "continue":
-      if (!canContinue(state)) return state;
-      return {
-        ...state,
-        step: 3,
-        availability: null,
-        availabilityLoading: false,
-        availabilityError: null,
-        selectedLeaves: [],
+        confirming: false,
         confirmError: null,
       };
     case "back":
-      if (state.step === 3) {
-        return {
-          ...state,
-          step: 2,
-          availability: null,
-          availabilityLoading: false,
-          availabilityError: null,
-          selectedLeaves: [],
-          confirmError: null,
-        };
-      }
-      if (state.step === 2) {
-        return {
-          ...state,
-          step: 1,
-          selected: null,
-          revisions: [],
-          revisionsLoading: false,
-          revisionsError: null,
-          selectedRevision: null,
-          availability: null,
-          availabilityLoading: false,
-          availabilityError: null,
-          selectedLeaves: [],
-          confirmError: null,
-        };
-      }
-      return state;
+      if (state.step !== 2) return state;
+      return {
+        ...state,
+        step: 1,
+        selected: null,
+        revisions: [],
+        revisionsLoading: false,
+        revisionsError: null,
+        selectedRevision: null,
+        availability: null,
+        confirming: false,
+        confirmError: null,
+      };
     case "confirmStarted":
       if (!canConfirm(state)) return state;
       return { ...state, confirming: true, confirmError: null };
     case "confirmFailed":
+      if (state.step !== 2) return state;
       return { ...state, confirming: false, confirmError: action.error };
     default:
       return state;

@@ -205,6 +205,79 @@ func (s *Store) ListDrafts(ctx context.Context, userID int64) ([]DraftSummary, e
 	return drafts, nil
 }
 
+// DraftListPage is one page of the caller's drafts plus the matching count.
+// A page past the end carries no rows and still reports the true Total.
+type DraftListPage struct {
+	Drafts     []DraftSummary
+	Page       int
+	PageSize   int
+	Total      int
+	TotalPages int
+}
+
+// ListDraftsPage returns one page of the caller's own drafts, most recently
+// changed first, optionally narrowed by a whitespace-tokenized search. Tokens
+// are case-insensitive and ANDed; each token matches the draft's label,
+// customer name or subject. Ownership stays in the WHERE clause, so another
+// account's drafts are neither returned nor counted.
+func (s *Store) ListDraftsPage(ctx context.Context, userID int64, query ListQuery) (DraftListPage, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return DraftListPage{}, err
+	}
+	page, pageSize, offset, err := normalizeListQuery(query)
+	if err != nil {
+		return DraftListPage{}, err
+	}
+	args := make([]any, 0, 1+5+2)
+	args = append(args, userID)
+	searchClause, err := listSearchClause(query.Search,
+		[]string{"label", "customer_name", "subject"}, &args)
+	if err != nil {
+		return DraftListPage{}, err
+	}
+	where := " WHERE user_id = $1" + searchClause
+	schema := s.configSchema()
+
+	var total int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM "+schema+".quotation_drafts"+where, args...).
+		Scan(&total); err != nil {
+		return DraftListPage{}, fmt.Errorf("count drafts: %w", err)
+	}
+
+	rows, err := pool.Query(ctx, fmt.Sprintf(`
+		SELECT id, label, subject, customer_name, item_count, updated_at
+		FROM %s.quotation_drafts%s
+		ORDER BY updated_at DESC, id DESC
+		LIMIT $%d OFFSET $%d`, schema, where, len(args)+1, len(args)+2),
+		append(args, pageSize, offset)...)
+	if err != nil {
+		return DraftListPage{}, fmt.Errorf("list drafts page: %w", err)
+	}
+	defer rows.Close()
+
+	drafts := make([]DraftSummary, 0, pageSize)
+	for rows.Next() {
+		var draft DraftSummary
+		if err := rows.Scan(&draft.ID, &draft.Label, &draft.Subject,
+			&draft.CustomerName, &draft.ItemCount, &draft.UpdatedAt); err != nil {
+			return DraftListPage{}, fmt.Errorf("scan draft summary page: %w", err)
+		}
+		drafts = append(drafts, draft)
+	}
+	if err := rows.Err(); err != nil {
+		return DraftListPage{}, fmt.Errorf("iterate draft summaries page: %w", err)
+	}
+	return DraftListPage{
+		Drafts:     drafts,
+		Page:       page,
+		PageSize:   pageSize,
+		Total:      total,
+		TotalPages: listTotalPages(total, pageSize),
+	}, nil
+}
+
 // GetDraft returns one draft the caller owns, payload included.
 func (s *Store) GetDraft(ctx context.Context, draftID, userID int64) (Draft, error) {
 	pool, err := s.poolOrError()

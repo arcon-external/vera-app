@@ -19,6 +19,7 @@ export type ActionId =
   | "gotoAdmin"
   | "gotoSettings"
   | "toggleHelp"
+  | "focusSearch"
   | "gridUp"
   | "gridDown"
   | "gridLeft"
@@ -27,7 +28,14 @@ export type ActionId =
   | "gridEnterBack"
   | "archiveUp"
   | "archiveDown"
-  | "archiveOpen";
+  | "archiveOpen"
+  | "selectionDelete"
+  | "rowMoveUp"
+  | "rowMoveDown"
+  | "rowAddChild"
+  | "rowAddDescription"
+  | "rowDelete"
+  | "rowActions";
 
 export interface Binding {
   /** Command on macOS, Control on Windows/Linux. */
@@ -58,6 +66,8 @@ export const SHORTCUT_ACTIONS: ActionDef[] = [
   { id: "gotoAdmin", label: "Go to Admin Dashboard", hint: "Admins only", default: { mod: false, ctrl: false, shift: false, alt: true, key: "5" } },
   { id: "gotoSettings", label: "Go to Account settings", hint: "", default: { mod: false, ctrl: false, shift: false, alt: true, key: "6" } },
   { id: "toggleHelp", label: "Shortcuts overlay", hint: "Also closes it", default: { mod: false, ctrl: false, shift: false, alt: false, key: "?" } },
+  // rc5 (#733): focus the visible page's primary search (lists and pickers).
+  { id: "focusSearch", label: "Focus search", hint: "Lists and pickers", default: { mod: false, ctrl: false, shift: false, alt: false, key: "/" } },
   { id: "gridUp", label: "Grid: move up", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowUp" } },
   { id: "gridDown", label: "Grid: move down", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowDown" } },
   { id: "gridLeft", label: "Grid: move left", hint: "Editor cells", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowLeft" } },
@@ -67,13 +77,25 @@ export const SHORTCUT_ACTIONS: ActionDef[] = [
   { id: "archiveUp", label: "Archive: previous", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowUp" } },
   { id: "archiveDown", label: "Archive: next", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "ArrowDown" } },
   { id: "archiveOpen", label: "Archive: open", hint: "Quotation list", default: { mod: false, ctrl: false, shift: false, alt: false, key: "Enter" } },
+  // #740: removes the selected lines in both editors. Mac also accepts Backspace
+  // while this keeps its default key (see selectionKeys.ts).
+  { id: "selectionDelete", label: "Delete selected lines", hint: "Quotation and PO lines; Mac also accepts Backspace", default: { mod: false, ctrl: false, shift: false, alt: false, key: "Delete" } },
+  // #746: row actions, from any field in a line or sub-item row. With rows
+  // selected, the moves and Delete act on the selection.
+  { id: "rowMoveUp", label: "Move row up", hint: "Line or sub-item; a selected block moves together", default: { mod: false, ctrl: false, shift: false, alt: true, key: "ArrowUp" } },
+  { id: "rowMoveDown", label: "Move row down", hint: "Line or sub-item; a selected block moves together", default: { mod: false, ctrl: false, shift: false, alt: true, key: "ArrowDown" } },
+  { id: "rowAddChild", label: "Add sub-item", hint: "Add sub-sub-item on a sub-item; splits a plain line", default: { mod: true, ctrl: false, shift: true, alt: false, key: "Enter" } },
+  { id: "rowAddDescription", label: "Add description line", hint: "Plain lines", default: { mod: false, ctrl: false, shift: true, alt: true, key: "Enter" } },
+  // Not Mod+Backspace: in a text field that deletes the previous word.
+  { id: "rowDelete", label: "Delete row", hint: "The focused line or sub-item", default: { mod: true, ctrl: false, shift: true, alt: false, key: "Backspace" } },
+  { id: "rowActions", label: "Row actions", hint: "Also Shift+F10 and the Menu key", default: { mod: true, ctrl: false, shift: false, alt: false, key: "." } },
 ];
 
 export const SHORTCUT_STORAGE_KEY = "vera-shortcuts";
 
 export type BindingMap = Partial<Record<ActionId, Binding>>;
 
-function isMac(): boolean {
+export function isMac(): boolean {
   try {
     return /mac/i.test(window.navigator.platform);
   } catch {
@@ -155,7 +177,7 @@ function eventMatches(event: KeyboardEvent, binding: Binding): boolean {
 export function matchShortcut(
   event: KeyboardEvent,
   bindings: Record<ActionId, Binding>,
-  scope: "global" | "grid" | "archive"
+  scope: "global" | "grid" | "archive" | "selection" | "row"
 ): ActionId | null {
   const typing = scope === "global" && isTypingTarget(event.target);
   const pool =
@@ -163,7 +185,17 @@ export function matchShortcut(
       ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("grid"))
       : scope === "archive"
         ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("archive"))
-        : SHORTCUT_ACTIONS.filter((a) => !a.id.startsWith("grid") && !a.id.startsWith("archive"));
+        : scope === "selection"
+          ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("selection"))
+          : scope === "row"
+            ? SHORTCUT_ACTIONS.filter((a) => a.id.startsWith("row"))
+            : SHORTCUT_ACTIONS.filter(
+                (a) =>
+                  !a.id.startsWith("grid") &&
+                  !a.id.startsWith("archive") &&
+                  !a.id.startsWith("selection") &&
+                  !a.id.startsWith("row")
+              );
   for (const action of pool) {
     if (typing) {
       const binding = bindings[action.id];
@@ -183,7 +215,15 @@ export function formatBinding(binding: Binding): string {
   if (binding.alt) parts.push(isMac() ? "⌥" : "Alt");
   if (binding.shift) parts.push("⇧");
   let key = binding.key;
+  const arrows: Record<string, string> = {
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    ArrowLeft: "←",
+    ArrowRight: "→",
+    Backspace: "⌫",
+  };
   if (key === " ") key = "Space";
+  else if (arrows[key] !== undefined) key = arrows[key];
   else if (key.length === 1) key = key.toUpperCase();
   parts.push(key);
   return parts.join(isMac() ? "" : "+");

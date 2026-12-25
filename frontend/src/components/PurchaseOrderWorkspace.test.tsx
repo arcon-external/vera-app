@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PurchaseOrderWorkspacePage } from "./PurchaseOrderWorkspace";
 import type { PurchaseOrderWorkspace } from "../poWorkspace";
 import type { CurrencyInfo } from "../format";
+import { blankPurchaseOrderDraft } from "../purchaseOrder";
 
 // Issue #491: the PO workspace's Editor tab is the entry surface, while Drafts
 // and Archive are the same list pinned to one stored state. The suite runs on
@@ -46,6 +47,14 @@ function render(tab: "editor" | "drafts" | "archive"): string {
       uomOptions={[]}
       incotermOptions={[]}
       tab={tab}
+      blankDraft={blankPurchaseOrderDraft({
+        currency: "USD",
+        taxZone: "FTZ",
+        taxType: "Goods",
+        serviceCategory: "",
+        receivedDate: "2026-10-22",
+      })}
+      currencyOptions={[USD]}
       onAdd={() => undefined}
       isAdmin={false}
       onRepairSource={() => undefined}
@@ -58,10 +67,18 @@ function render(tab: "editor" | "drafts" | "archive"): string {
 }
 
 describe("PurchaseOrderWorkspacePage tabs (issue #491)", () => {
-  it("Editor shows the PO entry, not a record list", () => {
+  it("Editor opens the full blank editor, not an entry card or record list", () => {
     const html = render("editor");
-    expect(html).toContain(">New purchase order<");
-    expect(html).toContain('aria-label="Add Purchase Order from a Quotation"');
+    // The header and empty line editor render immediately; opening creates
+    // nothing until Save draft or Link quotation.
+    expect(html).toContain('input');
+    expect(html).toContain('aria-label="Customer PO number"');
+    expect(html).toContain('data-tutorial="po-link"');
+    expect(html).toContain("Not linked");
+    expect(html).toContain("Link a quotation before Final Save.");
+    expect(html).toContain('aria-label="Link quotation"');
+    expect(html).not.toContain("Add Purchase Order from a Quotation");
+    expect(html).not.toContain("PurchaseOrderEntryPage");
     expect(html).not.toContain(">Draft purchase orders<");
     expect(html).not.toContain(">Purchase order archive<");
   });

@@ -515,7 +515,7 @@ func TestRenderViewPrintsAPastMonthsSixRecordedMetrics(t *testing.T) {
 		fmt.Sprintf("Costed amount %s", formatMoney("IDR", row.CostedMinor)),
 		fmt.Sprintf("Capital %s", formatMoney("IDR", row.CapitalMinor)),
 		fmt.Sprintf("PO margin %s", formatSignedMoney("IDR", row.MarginMinor)),
-		fmt.Sprintf("PO margin %% %s", formatPct(row.MarginBps)),
+		fmt.Sprintf("PO margin %% %s", formatSignedPct(row.MarginBps)),
 	)
 	requireNoText(t, "past month section", section, "Estimated", "Forecast unavailable")
 }
@@ -841,7 +841,7 @@ func TestRenderViewCurrentMonthFromAnAnnualMonthSummary(t *testing.T) {
 		formatMoney("IDR", actual.CostedMinor),
 		formatMoney("IDR", actual.CapitalMinor),
 		formatSignedMoney("IDR", actual.MarginMinor),
-		formatPct(actual.MarginBps),
+		formatSignedPct(actual.MarginBps),
 		"Estimated (not actual) — Estimated remainder",
 		fmt.Sprintf("PO amount %s (%s – %s)",
 			formatMoney("IDR", remainder.BaseMinor),
@@ -1506,7 +1506,7 @@ func TestRenderViewPrintsOneIndividualCategoryCard(t *testing.T) {
 		"Costed amount", formatMoney("IDR", row.CostedMinor),
 		"Capital", formatMoney("IDR", row.CapitalMinor),
 		"PO margin", formatSignedMoney("IDR", row.MarginMinor),
-		"PO margin %", formatPct(row.MarginBps),
+		"PO margin %", formatSignedPct(row.MarginBps),
 		"Uncosted "+formatMoney("IDR", row.UncostedMinor)+" is not counted as profit",
 		"2026-01-01 → 2027-01-01 (exclusive)",
 		"As of 2026-11-19",

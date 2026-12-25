@@ -2,7 +2,6 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { ListPurchaseOrders } from "@backend/backend/Quotation";
 import { errorMessage } from "../errors";
 import {
-  activeFilterCount,
   buildPOListQuery,
   canOpenRow,
   customerCellLabel,
@@ -26,8 +25,18 @@ import {
   type POListStateFilter,
 } from "../poList";
 import { DeletionDialog } from "./DeletionDialog";
+import { Pager } from "./Pager";
 import { Select } from "./Select";
-import { Badge, Button, Card, fieldClass } from "./ui";
+import { Badge, Button, Card } from "./ui";
+import { DateRangeField } from "./search/DateRangeField";
+import { FacetChecklist } from "./search/FacetChecklist";
+import { FilterChips, type FilterChip } from "./search/FilterChips";
+import { FilterField, FiltersPopover } from "./search/FiltersPopover";
+import { ListToolbar } from "./search/ListToolbar";
+import { HighlightMatches } from "./search/match";
+import { SearchEmptyState } from "./search/SearchEmptyState";
+import { SearchField } from "./search/SearchField";
+import { useSearchShortcut } from "./search/useSearchShortcut";
 import {
   PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS,
   purchaseOrderBusinessCategoryLabel,
@@ -68,6 +77,11 @@ export interface PurchaseOrderListPageProps {
    * evidence, so a deleted draft stays silent.
    */
   onDeleted?: () => void;
+  /**
+   * rc4 (#725): the account chose a new rows-per-page. The list returns to
+   * page 1 itself; the caller persists the choice as the workspace preference.
+   */
+  onPageSizeChange?: (pageSize: number) => void;
 }
 
 export interface PurchaseOrderListViewProps {
@@ -85,7 +99,13 @@ export interface PurchaseOrderListViewProps {
   mode?: POListMode;
   /** Present only for an admin; absent renders no ⋯ menu column at all. */
   onDelete?: (row: POListRowDTO) => void;
+  /** Called after a rows-per-page change, to remember the choice. */
+  onPageSizeChange?: (pageSize: number) => void;
+  /** Static snapshots only: render the Filters panel open. */
+  filtersDefaultOpen?: boolean;
 }
+
+const PO_NOUN = { one: "purchase order", other: "purchase orders" };
 
 const STATE_OPTIONS = [
   { value: "", label: "All states" },
@@ -112,9 +132,24 @@ const CATEGORY_OPTIONS = [
   ),
 ];
 
+/**
+ * rc5 (#733): a received-date range for its chip, without repeating what both
+ * ends share: "1–30 Sep 2026", "1 Sep–15 Oct 2026", "1 Dec 2026–5 Jan 2027".
+ */
+export function formatReceivedRange(from: string, to: string): string {
+  const start = formatReceivedDate(from).split(" ");
+  const end = formatReceivedDate(to).split(" ");
+  if (start.length !== 3 || end.length !== 3) {
+    return `${formatReceivedDate(from)}–${formatReceivedDate(to)}`;
+  }
+  if (start[2] !== end[2]) return `${start.join(" ")}–${end.join(" ")}`;
+  if (start[1] !== end[1]) return `${start[0]} ${start[1]}–${end.join(" ")}`;
+  return `${start[0]}–${end.join(" ")}`;
+}
+
 function SourceMissingBadge() {
   return (
-    <span className="inline-flex items-center rounded-md border border-danger-200 bg-danger-50 px-2 py-0.5 text-micro font-medium uppercase text-danger-700">
+    <span className="inline-flex items-center whitespace-nowrap rounded-md border border-danger-200 bg-danger-50 px-2 py-0.5 text-micro font-medium uppercase text-danger-700">
       Source missing
     </span>
   );
@@ -202,16 +237,95 @@ export function PurchaseOrderListView({
   onRetry,
   mode,
   onDelete,
+  onPageSizeChange,
+  filtersDefaultOpen = false,
 }: PurchaseOrderListViewProps) {
   const pinnedState = mode === undefined ? null : modeState(mode);
-  const filterCount =
-    activeFilterCount(state.filters) -
-    (pinnedState !== null && state.filters.state !== "" ? 1 : 0);
-  const filtered = filterCount > 0;
-  // Ticket 03: the filter panel collapses below 1024. Its open state is local
-  // UI state, so the keep-alive from ticket 02 restores it (with the chips)
-  // exactly after a settings round-trip.
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const { filters } = state;
+  const searchText = filters.search.trim();
+  const receivedFrom = filters.receivedFrom.trim();
+  const receivedTo = filters.receivedTo.trim();
+  const patch = (next: Partial<POListFilters>) =>
+    dispatch({ type: "filtersChanged", patch: next });
+  // rc5 (#733): the filter dimensions behind the Filters button. The search
+  // text is never one of them (the field shows it), a date range is one
+  // dimension, and the tab's pinned state is the tab, never a filter.
+  const chips: FilterChip[] = [];
+  if (pinnedState === null && filters.state !== "") {
+    chips.push({
+      key: "state",
+      label: filters.state === "draft" ? "Draft" : "Saved",
+      onRemove: () => patch({ state: "" }),
+    });
+  }
+  if (receivedFrom !== "" || receivedTo !== "") {
+    chips.push({
+      key: "received",
+      label:
+        receivedFrom !== "" && receivedTo !== ""
+          ? `Received ${formatReceivedRange(receivedFrom, receivedTo)}`
+          : receivedFrom !== ""
+            ? `Received from ${formatReceivedDate(receivedFrom)}`
+            : `Received to ${formatReceivedDate(receivedTo)}`,
+      onRemove: () => patch({ receivedFrom: "", receivedTo: "" }),
+    });
+  }
+  if (filters.category !== "") {
+    chips.push({
+      key: "category",
+      label: `Category: ${purchaseOrderBusinessCategoryLabel(filters.category)}`,
+      onRemove: () => patch({ category: "" }),
+    });
+  }
+  if (filters.sourceMissing !== "any") {
+    chips.push({
+      key: "source",
+      label:
+        filters.sourceMissing === "only"
+          ? "Source missing only"
+          : "Source present only",
+      onRemove: () => patch({ sourceMissing: "any" }),
+    });
+  }
+  for (const customerId of filters.customerIds) {
+    const customer = state.customers.find((entry) => entry.ID === customerId);
+    chips.push({
+      key: `customer-${customerId}`,
+      label: `Customer: ${customer?.Name ?? `#${customerId}`}`,
+      onRemove: () =>
+        patch({
+          customerIds: filters.customerIds.filter((id) => id !== customerId),
+        }),
+    });
+  }
+  const dimensionCount =
+    (pinnedState === null && filters.state !== "" ? 1 : 0) +
+    (receivedFrom !== "" || receivedTo !== "" ? 1 : 0) +
+    (filters.category !== "" ? 1 : 0) +
+    (filters.sourceMissing !== "any" ? 1 : 0) +
+    (filters.customerIds.length > 0 ? 1 : 0);
+  const filtersActive = dimensionCount > 0;
+  // Clear filters keeps the search text and the tab's pinned state.
+  const clearFilters = () =>
+    patch({
+      customerIds: [],
+      receivedFrom: "",
+      receivedTo: "",
+      state: pinnedState ?? "",
+      sourceMissing: "any",
+      category: "",
+    });
+  const clearSearch = () => patch({ search: "" });
+  const searchRef = useRef<HTMLInputElement>(null);
+  const shortcutHint = useSearchShortcut(searchRef);
+  // Highlight only what the rows on screen were searched for.
+  const highlight = state.loading ? "" : searchText;
+  const status =
+    state.loading || state.error !== null
+      ? ""
+      : `${state.total} ${state.total === 1 ? PO_NOUN.one : PO_NOUN.other}${
+          searchText !== "" ? ` match “${searchText}”` : ""
+        }`;
   // One row opening at a time. Set on activation, cleared when the open
   // settles; a rejection re-enables the button and the caller toasts.
   const [openingId, setOpeningId] = useState<number | null>(null);
@@ -243,95 +357,22 @@ export function PurchaseOrderListView({
         : "Purchase orders";
   const description =
     mode === "drafts"
-      ? "Purchase orders that are still being entered. Open one to continue entry."
+      ? "Purchase orders still being entered."
       : mode === "archive"
-        ? "Saved purchase orders, read-only in this release. Find one by its customer PO number, quotation number, or customer."
-        : "Find a purchase order by its customer PO number, quotation number, or customer. Open a draft to continue entry, or a saved record to read it. Saved records are read-only in this release.";
-  const emptyTitle = filtered
-    ? "No purchase order matches these filters"
-    : mode === "drafts"
-      ? "No draft purchase orders"
+        ? "Saved purchase orders, read-only in this release."
+        : "Open a draft to continue entry, or a saved record to read it.";
+  const emptyTitle =
+    mode === "drafts"
+      ? "No drafts yet"
       : mode === "archive"
         ? "No saved purchase orders yet"
         : "No purchase orders yet";
-  const emptyBody = filtered
-    ? "Clear the filters to see the whole archive."
-    : mode === "drafts"
-      ? "Start one from an issued quotation revision."
+  const emptyBody =
+    mode === "drafts"
+      ? "Start a new purchase order and link its quotation when you're ready."
       : mode === "archive"
         ? "Saved records appear here after a draft is finalized."
-        : "Start one from an issued quotation revision.";
-
-  // Ticket 03: removable chips under search below 1024. The pinned tab state
-  // is the tab, never a chip.
-  const chips: { key: string; label: string; clear: () => void }[] = [];
-  const searchText = state.filters.search.trim();
-  if (searchText !== "") {
-    chips.push({
-      key: "search",
-      label: searchText,
-      clear: () => dispatch({ type: "filtersChanged", patch: { search: "" } }),
-    });
-  }
-  const receivedFrom = state.filters.receivedFrom.trim();
-  const receivedTo = state.filters.receivedTo.trim();
-  if (receivedFrom !== "" || receivedTo !== "") {
-    chips.push({
-      key: "received",
-      label:
-        receivedFrom !== "" && receivedTo !== ""
-          ? `Received ${formatReceivedDate(receivedFrom)}–${formatReceivedDate(receivedTo)}`
-          : receivedFrom !== ""
-            ? `Received from ${formatReceivedDate(receivedFrom)}`
-            : `Received to ${formatReceivedDate(receivedTo)}`,
-      clear: () =>
-        dispatch({
-          type: "filtersChanged",
-          patch: { receivedFrom: "", receivedTo: "" },
-        }),
-    });
-  }
-  if (state.filters.sourceMissing !== "any") {
-    chips.push({
-      key: "source",
-      label:
-        state.filters.sourceMissing === "only"
-          ? "Source missing only"
-          : "Source present only",
-      clear: () =>
-        dispatch({
-          type: "filtersChanged",
-          patch: { sourceMissing: "any" },
-        }),
-    });
-  }
-  if (state.filters.category !== "") {
-    chips.push({
-      key: "category",
-      label: `Category: ${purchaseOrderBusinessCategoryLabel(state.filters.category)}`,
-      clear: () =>
-        dispatch({
-          type: "filtersChanged",
-          patch: { category: "" },
-        }),
-    });
-  }
-  for (const customerId of state.filters.customerIds) {
-    const customer = state.customers.find((entry) => entry.ID === customerId);
-    chips.push({
-      key: `customer-${customerId}`,
-      label: `Customer: ${customer?.Name ?? `#${customerId}`}`,
-      clear: () =>
-        dispatch({
-          type: "filtersChanged",
-          patch: {
-            customerIds: state.filters.customerIds.filter(
-              (id) => id !== customerId
-            ),
-          },
-        }),
-    });
-  }
+        : "Start a new purchase order and link its quotation when you're ready.";
 
   return (
     <section aria-labelledby="po-list-heading" className="flex flex-col gap-5">
@@ -347,235 +388,14 @@ export function PurchaseOrderListView({
         </div>
         <Button
           variant="primary"
-          aria-label="Add Purchase Order from a Quotation"
+          aria-label="New purchase order"
           onClick={onAdd}
         >
-          Add Purchase Order from a Quotation
+          New purchase order
         </Button>
       </header>
 
-      <Card className="p-4">
-        <div className="flex items-end gap-3">
-          <label className="grid min-w-0 flex-1 gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Search purchase orders
-            </span>
-            <input
-              type="search"
-              aria-label="Search purchase orders"
-              className={fieldClass}
-              value={state.filters.search}
-              placeholder="PO number, quotation number, or customer"
-              onChange={(event) =>
-                dispatch({
-                  type: "filtersChanged",
-                  patch: { search: event.target.value },
-                })
-              }
-            />
-          </label>
-          <Button
-            aria-label={filtersOpen ? "Hide filters" : "Show filters"}
-            aria-expanded={filtersOpen}
-            aria-controls="po-list-filters"
-            onClick={() => setFiltersOpen((current) => !current)}
-            className="shrink-0 lg:hidden"
-          >
-            Filters
-            {filterCount > 0 ? (
-              <span
-                className="tnum flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent-100 px-1 text-[11px] font-semibold leading-none text-accent-800"
-                aria-label={`${filterCount} active`}
-              >
-                {filterCount > 99 ? "99+" : filterCount}
-              </span>
-            ) : null}
-          </Button>
-        </div>
-        {chips.length > 0 ? (
-          <ul
-            aria-label="Active filters"
-            className="mt-3 flex flex-wrap gap-2 lg:hidden"
-          >
-            {chips.map((chip) => (
-              <li key={chip.key}>
-                <button
-                  type="button"
-                  aria-label={`Remove ${chip.label} filter`}
-                  onClick={chip.clear}
-                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-rule bg-white px-3 text-small text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-                >
-                  <span className="max-w-44 truncate">{chip.label}</span>
-                  <span aria-hidden="true" className="text-ink-400">
-                    ×
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-
-        <div
-          id="po-list-filters"
-          className={filtersOpen ? "lg:block" : "hidden lg:block"}
-        >
-          <div
-            className={`mt-4 grid gap-4 sm:grid-cols-2 ${
-              pinnedState === null ? "xl:grid-cols-5" : "xl:grid-cols-4"
-            }`}
-          >
-          {pinnedState === null ? (
-            <div className="grid gap-1.5">
-              <span className="text-small font-medium text-ink-700">State</span>
-              <Select
-                ariaLabel="State"
-                value={state.filters.state}
-                options={STATE_OPTIONS}
-                onChange={(value) =>
-                  dispatch({
-                    type: "filtersChanged",
-                    patch: { state: value as POListStateFilter },
-                  })
-                }
-              />
-            </div>
-          ) : null}
-          <label className="grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Received from
-            </span>
-            <input
-              type="date"
-              aria-label="Received from"
-              className={fieldClass}
-              value={state.filters.receivedFrom}
-              onChange={(event) =>
-                dispatch({
-                  type: "filtersChanged",
-                  patch: { receivedFrom: event.target.value },
-                })
-              }
-            />
-          </label>
-          <label className="grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Received to
-            </span>
-            <input
-              type="date"
-              aria-label="Received to"
-              className={fieldClass}
-              value={state.filters.receivedTo}
-              onChange={(event) =>
-                dispatch({
-                  type: "filtersChanged",
-                  patch: { receivedTo: event.target.value },
-                })
-              }
-            />
-          </label>
-        </div>
-
-        <fieldset className="mt-4 grid gap-2">
-          <legend className="text-small font-medium text-ink-700">
-            Customers
-          </legend>
-          {state.customers.length === 0 ? (
-            <p className="text-caption text-ink-400">
-              No customer has a purchase order yet.
-            </p>
-          ) : (
-            <div className="grid max-h-40 gap-1 overflow-y-auto rounded-md border border-rule bg-paper-subtle/40 p-3 sm:grid-cols-2">
-              {state.customers.map((customer) => (
-                <label
-                  key={customer.ID}
-                  className="inline-flex cursor-pointer items-center gap-2 text-small text-ink-700"
-                >
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 cursor-pointer rounded border-rule accent-accent-700"
-                    checked={state.filters.customerIds.includes(customer.ID)}
-                    aria-label={`Customer ${customer.Name}`}
-                    onChange={() =>
-                      dispatch({
-                        type: "filtersChanged",
-                        patch: {
-                          customerIds: toggleCustomerFilter(
-                            state.filters,
-                            customer.ID
-                          ).customerIds,
-                        },
-                      })
-                    }
-                  />
-                  {customer.Name}
-                </label>
-              ))}
-            </div>
-          )}
-        </fieldset>
-
-        <div className="mt-4 flex flex-wrap items-start justify-between gap-3 border-t border-rule pt-3">
-          <div className="flex flex-wrap items-start gap-4">
-            <div className="grid min-w-44 gap-1.5">
-              <span className="text-small font-medium text-ink-700">
-                Business category
-              </span>
-              <Select
-                ariaLabel="Business category"
-                value={state.filters.category}
-                options={CATEGORY_OPTIONS}
-                onChange={(value) =>
-                  dispatch({
-                    type: "filtersChanged",
-                    patch: { category: value as POListFilters["category"] },
-                  })
-                }
-              />
-            </div>
-            <div className="grid min-w-44 gap-1.5">
-              <span className="text-small font-medium text-ink-700">Source</span>
-              <Select
-                ariaLabel="Source"
-                value={state.filters.sourceMissing}
-                options={SOURCE_OPTIONS}
-                onChange={(value) =>
-                  dispatch({
-                    type: "filtersChanged",
-                    patch: { sourceMissing: value as POListSourceMissingFilter },
-                  })
-                }
-              />
-              <p className="max-w-xs text-caption text-ink-400">
-                Source missing is independent of Draft/Saved.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <span className="text-caption text-ink-500">
-              {filtered
-                ? `${filterCount} ${filterCount === 1 ? "filter" : "filters"} active`
-                : "No filters"}
-            </span>
-            <Button
-              aria-label="Reset filters"
-              disabled={!filtered}
-              onClick={() =>
-                dispatch({
-                  type: "resetFilters",
-                  state: pinnedState ?? undefined,
-                })
-              }
-            >
-              Reset filters
-            </Button>
-          </div>
-        </div>
-        </div>
-      </Card>
-
       <Card
-        className="overflow-hidden"
         data-tutorial={
           mode === "drafts"
             ? "po-drafts-list"
@@ -584,6 +404,95 @@ export function PurchaseOrderListView({
               : undefined
         }
       >
+        <ListToolbar
+          search={
+            <SearchField
+              label="Search purchase orders"
+              placeholder="PO, quotation, customer"
+              value={filters.search}
+              onChange={(value) => patch({ search: value })}
+              busy={state.loading && searchText !== ""}
+              shortcutHint={shortcutHint}
+              inputRef={searchRef}
+            />
+          }
+          filters={
+            <FiltersPopover
+              id="po-list-filters"
+              activeCount={dimensionCount}
+              onClear={clearFilters}
+              defaultOpen={filtersDefaultOpen}
+            >
+              {pinnedState === null ? (
+                <FilterField label="State" hint="Source missing is independent of Draft/Saved.">
+                  <Select
+                    ariaLabel="State"
+                    value={filters.state}
+                    options={STATE_OPTIONS}
+                    onChange={(value) =>
+                      patch({ state: value as POListStateFilter })
+                    }
+                  />
+                </FilterField>
+              ) : null}
+              <DateRangeField
+                label="Received"
+                fromLabel="Received from"
+                toLabel="Received to"
+                from={filters.receivedFrom}
+                to={filters.receivedTo}
+                onChange={({ from, to }) =>
+                  patch({ receivedFrom: from, receivedTo: to })
+                }
+              />
+              <FacetChecklist
+                label="Customers"
+                noun="customers"
+                options={state.customers.map((customer) => ({
+                  value: customer.ID,
+                  label: customer.Name,
+                }))}
+                selected={filters.customerIds}
+                optionAriaLabel={(option) => `Customer ${option.label}`}
+                emptyText="No customer has a purchase order yet."
+                searchPlaceholder="Customer name"
+                onToggle={(value) =>
+                  patch({
+                    customerIds: toggleCustomerFilter(filters, Number(value))
+                      .customerIds,
+                  })
+                }
+                onClear={() => patch({ customerIds: [] })}
+              />
+              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+                <FilterField label="Business category">
+                  <Select
+                    ariaLabel="Business category"
+                    value={filters.category}
+                    options={CATEGORY_OPTIONS}
+                    onChange={(value) =>
+                      patch({ category: value as POListFilters["category"] })
+                    }
+                  />
+                </FilterField>
+                <FilterField label="Source">
+                  <Select
+                    ariaLabel="Source"
+                    value={filters.sourceMissing}
+                    options={SOURCE_OPTIONS}
+                    onChange={(value) =>
+                      patch({
+                        sourceMissing: value as POListSourceMissingFilter,
+                      })
+                    }
+                  />
+                </FilterField>
+              </div>
+            </FiltersPopover>
+          }
+          chips={<FilterChips chips={chips} onClearAll={clearFilters} />}
+          status={status}
+        />
         {state.loading && state.rows.length === 0 ? (
           <>
             <div
@@ -616,31 +525,26 @@ export function PurchaseOrderListView({
             </p>
             <Button onClick={onRetry}>Try again</Button>
           </div>
+        ) : state.rows.length === 0 &&
+          (searchText !== "" || filtersActive) ? (
+          <SearchEmptyState
+            noun="purchase orders"
+            query={searchText}
+            onClearSearch={clearSearch}
+            filtersActive={filtersActive}
+            onClearFilters={clearFilters}
+          />
         ) : state.rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
             <p className="text-lead font-medium text-ink-900">{emptyTitle}</p>
             <p className="max-w-md text-body text-ink-500">{emptyBody}</p>
-            {filtered ? (
-              <Button
-                aria-label="Reset filters"
-                onClick={() =>
-                  dispatch({
-                    type: "resetFilters",
-                    state: pinnedState ?? undefined,
-                  })
-                }
-              >
-                Reset filters
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                aria-label="Add Purchase Order from a Quotation"
-                onClick={onAdd}
-              >
-                Add Purchase Order from a Quotation
-              </Button>
-            )}
+            <Button
+              variant="primary"
+              aria-label="New purchase order"
+              onClick={onAdd}
+            >
+              New purchase order
+            </Button>
           </div>
         ) : (
           <>
@@ -650,25 +554,31 @@ export function PurchaseOrderListView({
             >
               <table className="w-full table-fixed text-left text-body">
                 <caption className="sr-only">Purchase orders</caption>
+                <colgroup>
+                  <col className="w-[19%] xl:w-[16%]" />
+                  <col className="w-[18%] xl:w-[16%]" />
+                  <col />
+                  <col className="w-[18%] max-xl:hidden" />
+                  <col className="w-28" />
+                  <col className="w-24" />
+                  <col className="w-24" />
+                  {showAdmin ? <col className="w-14" /> : null}
+                </colgroup>
                 <thead>
                   <tr className="h-10 border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
-                    <th className="w-[22%] px-5 py-3 font-medium">
-                      Customer PO
+                    <th className="px-5 py-3 font-medium">Customer PO</th>
+                    <th className="px-4 py-3 font-medium">Quotation</th>
+                    <th className="px-4 py-3 font-medium">Customer</th>
+                    <th className="px-4 py-3 font-medium max-xl:hidden">Category</th>
+                    <th className="px-4 py-3 text-right font-medium">
+                      Received
                     </th>
-                    <th className="w-[23%] px-4 py-3 font-medium">
-                      Quotation
-                    </th>
-                    <th className="w-[17%] px-4 py-3 font-medium">Customer</th>
-                    <th className="w-[17%] px-4 py-3 font-medium">
-                      Category
-                    </th>
-                    <th className="w-[12%] px-4 py-3 font-medium">Received</th>
-                    <th className="w-[8%] px-4 py-3 font-medium">State</th>
-                    <th className="w-20 px-4 py-3">
+                    <th className="px-4 py-3 font-medium">State</th>
+                    <th className="px-4 py-3">
                       <span className="sr-only">Open</span>
                     </th>
                     {showAdmin ? (
-                      <th className="w-12 py-3 pl-0 pr-4">
+                      <th className="py-3 pl-0 pr-4">
                         <span className="sr-only">More actions</span>
                       </th>
                     ) : null}
@@ -691,7 +601,11 @@ export function PurchaseOrderListView({
                                 : "text-ink-900"
                             }`}
                           >
-                            {poNumberLabel(row)}
+                            {row.PONumber.trim() === "" ? (
+                              poNumberLabel(row)
+                            ) : (
+                              <HighlightMatches text={row.PONumber} query={highlight} />
+                            )}
                           </span>
                           <p className="mt-0.5 text-micro uppercase text-ink-400">
                             {row.Currency}
@@ -699,7 +613,7 @@ export function PurchaseOrderListView({
                         </td>
                         <td className="px-4 py-3 align-middle">
                           <span className="tnum block truncate text-body text-ink-700">
-                            {quotationCellLabel(row)}
+                            <HighlightMatches text={quotationCellLabel(row)} query={highlight} />
                           </span>
                           <p className="text-caption text-ink-400">
                             {sourceRevisionLabel(row)}
@@ -707,11 +621,19 @@ export function PurchaseOrderListView({
                           {row.SourceMissing ? <SourceMissingBadge /> : null}
                         </td>
                         <td className="px-4 py-3 align-middle text-body text-ink-700">
-                          <span className="block max-w-full truncate">
-                            {customerCellLabel(row)}
+                          <span
+                            className="block max-w-full truncate"
+                            title={customerCellLabel(row)}
+                          >
+                            <HighlightMatches text={customerCellLabel(row)} query={highlight} />
+                          </span>
+                          <span className="block truncate text-caption text-ink-400 xl:hidden">
+                            {purchaseOrderBusinessCategoryLabel(
+                              row.BusinessCategory
+                            )}
                           </span>
                         </td>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-4 py-3 align-middle max-xl:hidden">
                           <span
                             title={purchaseOrderBusinessCategoryLabel(
                               row.BusinessCategory
@@ -728,7 +650,7 @@ export function PurchaseOrderListView({
                             )}
                           </span>
                         </td>
-                        <td className="tnum whitespace-nowrap px-4 py-3 align-middle text-body text-ink-700">
+                        <td className="tnum whitespace-nowrap px-4 py-3 text-right align-middle text-body text-ink-700">
                           {formatReceivedDate(row.ReceivedDate)}
                         </td>
                         <td className="px-4 py-3 align-middle">
@@ -738,12 +660,13 @@ export function PurchaseOrderListView({
                             {row.State === "draft" ? "Draft" : "Saved"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 align-middle">
+                        <td className="px-4 py-3 text-right align-middle">
                           <Button
                             size="xs"
                             className="h-8 w-16 px-0"
                             aria-label={`Open purchase order ${poNumberLabel(row)}`}
-                            disabled={!openable || opening}
+                            busy={opening}
+                            disabled={!openable}
                             title={
                               row.State === "draft"
                                 ? "Open this draft"
@@ -839,7 +762,8 @@ export function PurchaseOrderListView({
                       <Button
                         variant="secondary"
                         aria-label={`Open purchase order ${poNumberLabel(row)}`}
-                        disabled={!openable || opening}
+                        busy={opening}
+                            disabled={!openable}
                         title={
                           row.State === "draft"
                             ? "Open this draft"
@@ -859,34 +783,20 @@ export function PurchaseOrderListView({
         )}
       </Card>
 
-      {state.rows.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-caption text-ink-500">
-            {state.total} purchase{" "}
-            {state.total === 1 ? "order" : "orders"} · page {state.page} of{" "}
-            {state.totalPages}
-          </p>
-          <div className="flex items-center gap-2 [&_button]:max-lg:min-h-11">
-            <Button
-              aria-label="Previous page"
-              disabled={state.loading || state.page <= 1}
-              onClick={() =>
-                dispatch({ type: "pageChanged", page: state.page - 1 })
-              }
-            >
-              Previous
-            </Button>
-            <Button
-              aria-label="Next page"
-              disabled={state.loading || state.page >= state.totalPages}
-              onClick={() =>
-                dispatch({ type: "pageChanged", page: state.page + 1 })
-              }
-            >
-              Next
-            </Button>
-          </div>
-        </div>
+      {state.total > 0 || state.rows.length > 0 ? (
+        <Pager
+          ariaLabel="Purchase order pages"
+          noun={PO_NOUN}
+          page={state.page}
+          pageSize={state.pageSize}
+          total={state.total}
+          busy={state.loading}
+          onPageChange={(page) => dispatch({ type: "pageChanged", page })}
+          onPageSizeChange={(size) => {
+            dispatch({ type: "pageSizeChanged", pageSize: size });
+            onPageSizeChange?.(size);
+          }}
+        />
       ) : null}
     </section>
   );
@@ -899,6 +809,7 @@ export function PurchaseOrderListPage({
   mode,
   pageSize,
   onDeleted,
+  onPageSizeChange,
 }: PurchaseOrderListPageProps) {
   const [state, dispatch] = useReducer(poListReducer, undefined, () =>
     mode === undefined
@@ -972,6 +883,7 @@ export function PurchaseOrderListPage({
         onOpen={onOpen}
         onAdd={onAdd}
         mode={mode}
+        onPageSizeChange={onPageSizeChange}
         onRetry={() => setReload((current) => current + 1)}
         onDelete={
           isAdmin

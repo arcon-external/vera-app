@@ -138,7 +138,7 @@ describe("embedded Purchase order performance chart (issue #644)", () => {
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
     expect(details?.querySelector("summary")?.textContent).toContain(
-      "Method and chart details"
+      "How to read this chart"
     );
     const link = container.querySelector<HTMLAnchorElement>(
       'a[href="#report-period-table"]'
@@ -220,8 +220,10 @@ describe("embedded Purchase order performance chart (issue #644)", () => {
     expect(text).toContain("never enter the KPIs");
     expect(text).toContain("Rest of this month");
     expect(text).toContain("Per remaining month");
-    expect(text).toContain("The hatch inside an amount column is uncosted");
-    expect(text).toContain("A dot under the axis");
+    // Issue #724: a note explains only what the chart draws. This year
+    // fixture has no uncosted amount, so the hatch note is absent.
+    expect(text).not.toContain("The hatch inside an amount column is uncosted");
+    expect(text).toContain("A period marked “to date” is partial or in progress");
     expect(text).toContain("category margin lines are omitted");
     expect(svg().querySelector("[data-chart-marks]")).toBe(marks);
 
@@ -263,7 +265,7 @@ describe("embedded Purchase order performance chart (issue #644)", () => {
     expect(tooltip?.textContent).toContain("Jan 2026");
     expect(tooltip?.textContent).toContain("PO count");
     expect(tooltip?.textContent).toContain("Amount");
-    expect(tooltip?.textContent).toContain("Margin %");
+    expect(tooltip?.textContent).toContain("PO margin %");
 
     act(() => {
       svg().focus();

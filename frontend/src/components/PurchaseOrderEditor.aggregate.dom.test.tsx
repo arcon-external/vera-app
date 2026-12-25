@@ -110,6 +110,9 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     ];
     const host = inDom(
       renderEditor({
+        // #735: aggregates are a PO presentation; the quotation editor never
+        // groups, so the segmentation is exercised in PO mode.
+        mode: "purchase-order",
         items,
         aggregateKeyOf: (item) => (item.key < 2 ? "a" : ""),
         renderAggregateHeader: (key, groupItems) => (
@@ -125,13 +128,13 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     expect(wrappers[0]?.textContent).toContain("2 children");
     const descriptions = Array.from(
       wrappers[0]?.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+        '[aria-label^="Description for line"]'
       ) ?? []
     ).map((input) => input.value);
     expect(descriptions).toEqual(["First", "Second"]);
     const loose = Array.from(
       host.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for line"]'
+        '[aria-label^="Description for line"]'
       )
     ).map((input) => input.value);
     expect(loose).toContain("Loose");
@@ -162,6 +165,7 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
       root.render(
         <div onKeyDown={bubbled}>
           <ItemEditor
+            mode="purchase-order"
             items={[editorItem({ description: "First" })]}
             uomOptions={[{ value: "Pc", label: "Pc" }]}
             aggregateKeyOf={() => "a"}
@@ -204,7 +208,7 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     // A child row's input still bubbles, so the assertion above is measuring
     // the header guard rather than a broken test harness.
     const description = container.querySelector<HTMLInputElement>(
-      'input[aria-label="Description for line 1"]'
+      '[aria-label="Description for line 1"]'
     );
     if (description === null) throw new Error("no line description input");
     act(() => {
@@ -263,24 +267,33 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
   }
 
   function box(label: string): HTMLInputElement {
-    const found = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    const found = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
     if (found === null) throw new Error(`no input labelled ${label}`);
     return found;
   }
 
-  function select(label: string): HTMLSelectElement {
-    const found = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-    if (found === null) throw new Error(`no select labelled ${label}`);
-    return found;
+  function openMoreActions(title: string): void {
+    const trigger = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="More actions for ${title}"]`
+    );
+    if (trigger === null) throw new Error(`no actions trigger for ${title}`);
+    act(() => trigger.click());
   }
 
   it("shows the title, display quantity/unit, print toggle and derived figures", () => {
     renderHeader();
 
     expect(box("Aggregate line 1 title").value).toBe("Combined items");
+    expect(host.textContent).not.toContain("14/500");
+    const title = box("Aggregate line 1 title");
+    act(() => title.focus());
     expect(host.textContent).toContain("14/500");
+    act(() => title.blur());
     expect(box("Aggregate line 1 display quantity").value).toBe("2");
-    expect(select("Aggregate line 1 display unit").value).toBe("Lot");
+    expect(
+      host.querySelector('button[aria-label="Aggregate line 1 display unit"]')
+        ?.textContent
+    ).toContain("Lot");
     expect(
       box("Show children to the customer for aggregate line 1").checked
     ).toBe(false);
@@ -295,7 +308,9 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     const unitPrice = host.querySelector('[data-aggregate-unit-price="0"]');
     expect(unitPrice?.textContent).toBe("$140.00");
     expect(host.textContent).toContain("2 items");
-    expect(host.textContent).toContain("Ungroup");
+    openMoreActions("Combined items");
+    // #747: the menu renders in a portal on document.body.
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Ungroup");
   });
 
   it("edits the header through onChange and ungroups explicitly", () => {
@@ -306,7 +321,7 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     act(() => {
       const title = box("Aggregate line 1 title");
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(title),
         "value"
       )?.set;
       setter?.call(title, "Site works");
@@ -317,7 +332,8 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     act(() => box("Show children to the customer for aggregate line 1").click());
     expect(onChange).toHaveBeenLastCalledWith({ showChildrenToCustomer: true });
 
-    const ungroup = Array.from(host.querySelectorAll("button")).find(
+    openMoreActions("Combined items");
+    const ungroup = Array.from(document.querySelectorAll("button")).find(
       (candidate) => candidate.getAttribute("aria-label") === "Ungroup Combined items"
     );
     if (ungroup === undefined) throw new Error("no ungroup button");
@@ -341,8 +357,9 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
 
   it("names an untitled aggregate honestly in the ungroup control", () => {
     renderHeader({ group: { ...GROUP, title: "" } });
+    openMoreActions("aggregate line 1");
     expect(
-      Array.from(host.querySelectorAll("button")).some(
+      Array.from(document.querySelectorAll("button")).some(
         (candidate) =>
           candidate.getAttribute("aria-label") === "Ungroup aggregate line 1"
       )
@@ -563,9 +580,20 @@ describe("PO editor aggregate mode (#654)", () => {
     return found;
   }
 
+  function openRowMenu(label: string): HTMLElement {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      `button[aria-label="Actions for ${label}"]`
+    );
+    if (trigger === null) throw new Error(`no row menu for ${label}`);
+    act(() => trigger.click());
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    if (menu === null) throw new Error(`no open row menu for ${label}`);
+    return menu;
+  }
+
   function lineInput(label: string): HTMLInputElement {
     const found = Array.from(
-      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
+      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)
     ).find((entry) => entry.closest("[data-quotation-ghost]") === null);
     if (found === undefined) throw new Error(`no line input labelled ${label}`);
     return found;
@@ -574,7 +602,7 @@ describe("PO editor aggregate mode (#654)", () => {
   function typeInto(element: HTMLInputElement, value: string): void {
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(element),
         "value"
       )?.set;
       setter?.call(element, value);
@@ -582,8 +610,12 @@ describe("PO editor aggregate mode (#654)", () => {
     });
   }
 
-  function toggleMode(): void {
-    act(() => checkbox("Aggregate mode").click());
+  function textButton(label: string): HTMLButtonElement {
+    const found = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (entry) => entry.textContent?.trim() === label
+    );
+    if (found === undefined) throw new Error(`no button saying ${label}`);
+    return found;
   }
 
   function headerTotal(key: string): string | null {
@@ -647,8 +679,9 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(lineInput("Description for line 2").value).toBe("Freight and handling");
 
     // Story 42: the group and its extra child carry no cost, margin, variance
-    // or supplier economics, and no "Extra Expense" classification label.
-    expect(document.body.textContent).not.toMatch(/extra expense/i);
+    // or supplier economics; the extra line's match control names it an extra
+    // expense (rc3 C8) without adding internal economics.
+    expect(document.body.textContent).toContain("Extra expense");
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(document.body.textContent).not.toMatch(/variance/i);
     expect(document.body.textContent).not.toMatch(/supplier/i);
@@ -680,24 +713,19 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    toggleMode();
-    const groupButton = button("Group selected items into an aggregate line");
-    expect(groupButton.disabled).toBe(true);
+    // No Aggregate mode control: selecting a row shows the contextual bar.
+    expect(document.querySelector('input[aria-label="Aggregate mode"]')).toBeNull();
+    act(() => checkbox("Select line 1").click());
+    expect(textButton("Aggregate").disabled).toBe(true);
+    act(() => checkbox("Select quotation item 2").click());
+    expect(textButton("Aggregate").disabled).toBe(false);
 
-    act(() => checkbox("Select line 1 for an aggregate line").click());
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      false
-    );
-
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => textButton("Aggregate").click());
 
     const wrappers = document.querySelectorAll("[data-aggregate-key]");
     expect(wrappers).toHaveLength(1);
     expect(headerTotal("0")).toBe("$350.00");
-    expect(document.body.textContent).toContain("2 items in this aggregate");
+    expect(document.body.textContent).toContain("2 items");
     expect(
       document.querySelector<HTMLInputElement>(
         'input[aria-label="Aggregate line 1 title"]'
@@ -709,22 +737,21 @@ describe("PO editor aggregate mode (#654)", () => {
       )?.value
     ).toBe("1");
     expect(
-      document.querySelector<HTMLSelectElement>(
-        'select[aria-label="Aggregate line 1 display unit"]'
-      )?.value
-    ).toBe("Lot");
+      document
+        .querySelector('button[aria-label="Aggregate line 1 display unit"]')
+        ?.textContent
+    ).toContain("Lot");
     expect(
       checkbox("Show children to the customer for aggregate line 1").checked
     ).toBe(false);
     expect(lineInput("Description for line 1").value).toBe("Spare parts");
     expect(lineInput("Description for line 2").value).toBe("Steel plate");
     // The title is focused for immediate renaming, the selection clears, and
-    // aggregate mode stays on for the next group.
+    // the contextual bar goes away.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Aggregate line 1 title"
     );
-    expect(checkbox("Aggregate mode").checked).toBe(true);
-    expect(checkbox("Select line 1 for an aggregate line").checked).toBe(false);
+    expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 
   it("keeps a split package whole when a ghost is grouped", () => {
@@ -733,19 +760,17 @@ describe("PO editor aggregate mode (#654)", () => {
       sourceRow({ QuotationItemNo: 2, QuotationSubNo: 2, LineLabel: "2.2", Description: "Part B", QuantityScaled: 20000, UnitPriceMinor: 3000, ParentDescription: "" }),
     ]);
 
-    toggleMode();
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => checkbox("Select quotation item 2.1").click());
+    act(() => checkbox("Select quotation item 2.2").click());
+    act(() => textButton("Aggregate").click());
 
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
     if (wrapper === null) throw new Error("no aggregate wrapper");
-    expect(wrapper.textContent).toContain("1 item in this aggregate");
+    expect(wrapper.textContent).toContain("1 item");
     expect(headerTotal("0")).toBe("$110.00");
     const subDescriptions = Array.from(
       wrapper.querySelectorAll<HTMLInputElement>(
-        'input[aria-label^="Description for sub-item"]'
+        '[aria-label^="Description for sub-item"]'
       )
     ).map((input) => input.value);
     expect(subDescriptions).toEqual(["Part A", "Part B"]);
@@ -760,8 +785,8 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(
       document.querySelector('[data-aggregate-unit-price="0"]')?.textContent
     ).toBe("$140.00");
-    expect(wrapper.querySelector<HTMLInputElement>('input[aria-label="Description for line 1"]')?.value).toBe("Steel plate");
-    expect(wrapper.querySelector<HTMLInputElement>('input[aria-label="Description for line 2"]')?.value).toBe("Mounting package");
+    expect(wrapper.querySelector<HTMLInputElement>('[aria-label="Description for line 1"]')?.value).toBe("Steel plate");
+    expect(wrapper.querySelector<HTMLInputElement>('[aria-label="Description for line 2"]')?.value).toBe("Mounting package");
     const bullets = Array.from(
       wrapper.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Sub-sub-item"]')
     ).map((textarea) => textarea.value);
@@ -881,10 +906,9 @@ describe("PO editor aggregate mode (#654)", () => {
       })
     );
 
-    toggleMode();
-    act(() => checkbox("Select line 1 for an aggregate line").click());
-    act(() => checkbox("Select line 2 for an aggregate line").click());
-    act(() => button("Group selected items into an aggregate line").click());
+    act(() => checkbox("Select line 1").click());
+    act(() => checkbox("Select line 2").click());
+    act(() => textButton("Aggregate").click());
 
     const keys = Array.from(
       document.querySelectorAll("[data-aggregate-key]")
@@ -895,7 +919,7 @@ describe("PO editor aggregate mode (#654)", () => {
     ).toHaveLength(0);
     const wrapper = document.querySelector('[data-aggregate-key="2"]');
     const descriptions = Array.from(
-      wrapper?.querySelectorAll<HTMLInputElement>('input[aria-label^="Description for line"]') ?? []
+      wrapper?.querySelectorAll<HTMLInputElement>('[aria-label^="Description for line"]') ?? []
     ).map((input) => input.value);
     expect(descriptions).toEqual(["Alpha", "Beta"]);
     expect(headerTotal("2")).toBe("$400.00");
@@ -905,6 +929,7 @@ describe("PO editor aggregate mode (#654)", () => {
 
   it("ungroups back to normal lines without deleting anything", () => {
     render(MIXED_DEPTH_ORDER);
+    act(() => button("Actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
 
     expect(document.querySelector("[data-aggregate-key]")).toBeNull();
@@ -913,23 +938,24 @@ describe("PO editor aggregate mode (#654)", () => {
     expect(lineInput("Description for sub-item 1 of line 2").value).toBe(
       "Mounting and cable termination"
     );
-    expect(
-      document.querySelector('[aria-label="Remove split line 2"]')
-    ).not.toBeNull();
+    openRowMenu("line 2");
+    expect(button("Delete split line 2")).toBeTruthy();
   });
 
   it("prunes the header when its last child is removed", () => {
     render(MIXED_DEPTH_ORDER);
 
-    act(() => button("Remove line 1").click());
+    openRowMenu("line 1");
+    act(() => button("Delete line 1").click());
     expect(headerTotal("0")).toBe("$80.00");
-    expect(document.body.textContent).toContain("1 item in this aggregate");
+    expect(document.body.textContent).toContain("1 item");
 
+    openRowMenu("line 1");
     const removeSplit = Array.from(
       document.querySelectorAll<HTMLButtonElement>("button")
     ).find((candidate) =>
       (candidate.getAttribute("aria-label") ?? "").startsWith(
-        "Remove split line"
+        "Delete split line"
       )
     );
     if (removeSplit === undefined) throw new Error("no remove split control");
@@ -942,7 +968,7 @@ describe("PO editor aggregate mode (#654)", () => {
     );
   });
 
-  it("keeps an aggregate when a reopened ghost replaces its display group", () => {
+  it("keeps an aggregate when its matched leaf has a different quantity (reference claim)", () => {
     render(
       aggregateOrder({
         Items: [
@@ -950,6 +976,8 @@ describe("PO editor aggregate mode (#654)", () => {
             ID: 1,
             AggregateGroupID: 1,
             Description: "Steel plate",
+            QuotationItemNo: 1,
+            QuotationSubNo: null,
             QuantityScaled: 20000,
             UnitPriceMinor: 10000,
           }),
@@ -980,38 +1008,34 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    // The line no longer matches the quotation (quantity 2 vs 3), so the ghost
-    // reopens under it; accepting the quotation replaces the display group.
+    // The line claims quotation 1 by reference; a quantity difference never
+    // re-opens a ghost, and the aggregate presentation stays intact.
     expect(headerTotal("0")).toBe("$200.00");
-    act(() => button("Use quotation 1").click());
-
+    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
     if (wrapper === null) throw new Error("aggregate membership was lost");
-    expect(lineInput("Quantity for line 1").value).toBe("3");
-    expect(headerTotal("0")).toBe("$300.00");
+    expect(lineInput("Quantity for line 1").value).toBe("2");
     expect(document.querySelector("[data-aggregate-header-card]")).not.toBeNull();
   });
 
-  it("drops a ghost from the selection when it is ignored", () => {
+  it("hides a selected ghost and clears the selection", () => {
     render(aggregateOrder({ Items: [] }), [sourceRow()]);
 
-    toggleMode();
-    act(() =>
-      checkbox("Select quotation item 2 for an aggregate line").click()
-    );
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      false
+    act(() => checkbox("Select quotation item 2").click());
+    expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
+      "Hide"
     );
 
-    act(() => button("Ignore quotation 2").click());
-    expect(button("Group selected items into an aggregate line").disabled).toBe(
-      true
-    );
+    act(() => textButton("Hide").click());
+    const panel = document.querySelector("[data-quotation-ghost-panel]");
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain("Quotation items not on this order · 0");
     expect(
-      document.querySelector(
-        'input[aria-label="Select quotation item 2 for an aggregate line"]'
+      panel?.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
       )
-    ).toBeNull();
+    ).not.toBeNull();
+    expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
   });
 
   it("still shows a saved aggregate with no children so it can be ungrouped", () => {
@@ -1035,9 +1059,11 @@ describe("PO editor aggregate mode (#654)", () => {
 
     const header = document.querySelector("[data-aggregate-header-card]");
     expect(header).not.toBeNull();
+    expect(header?.getAttribute("data-invalid")).toBe("true");
     expect(document.body.textContent).toContain(
       "This saved aggregate has no lines left. Ungroup it to clear it."
     );
+    act(() => button("Actions for Combined items").click());
     act(() => button("Ungroup Combined items").click());
     expect(document.querySelector("[data-aggregate-header-card]")).toBeNull();
     expect(document.body.textContent).not.toContain("This saved aggregate");
@@ -1049,5 +1075,176 @@ describe("PO editor aggregate mode (#654)", () => {
     if (header === null) throw new Error("no aggregate header");
     expect(header.textContent ?? "").not.toMatch(/cost|margin|variance|supplier/i);
     expect(header.querySelector("[data-variance-badge]")).toBeNull();
+  });
+});
+
+// #746: the PO editor's row actions. Lines move among their siblings (a
+// whole aggregate counts as one at the top level), the aggregate header
+// takes the grip and moves its block, the selection bar moves a contiguous
+// block, and the ring opens on PO rows.
+describe("PO editor row actions (#746)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const ORDER = aggregateOrder({
+    Items: [
+      aggregateDtoItem({ ID: 1, LineNumber: 1, Description: "Alpha", QuotationItemNo: null }),
+      aggregateDtoItem({ ID: 2, LineNumber: 2, Description: "Bravo", QuotationItemNo: null, AggregateGroupID: 1 }),
+      aggregateDtoItem({ ID: 3, LineNumber: 3, Description: "Charlie", QuotationItemNo: null, AggregateGroupID: 1 }),
+      aggregateDtoItem({ ID: 4, LineNumber: 4, Description: "Delta", QuotationItemNo: null }),
+    ],
+    AggregateGroups: [
+      {
+        ID: 1,
+        DisplayOrder: 1,
+        Title: "Combined items",
+        OrderedQuantityScaled: 10000,
+        OrderedUoM: "Lot",
+        ShowChildrenToCustomer: false,
+        TotalMinor: 40000,
+        DisplayUnitPriceMinor: 40000,
+      },
+    ],
+  });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    window.localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root.render(<ViewHarness order={ORDER} />));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    document.body.innerHTML = "";
+  });
+
+  const order = () =>
+    Array.from(
+      container.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Description for line"]')
+    ).map((field) => field.value);
+  const button = (label: string) => {
+    const found = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (found === null) throw new Error(`no button labelled ${label}`);
+    return found;
+  };
+  const check = (label: string) => {
+    const box = document.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${label}"]`);
+    if (box === null) throw new Error(`no checkbox ${label}`);
+    act(() => {
+      box.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+  };
+
+  it("a top-level line moves past a whole aggregate", () => {
+    expect(order()).toEqual(["Alpha", "Bravo", "Charlie", "Delta"]);
+    act(() => button("Actions for line 1").click());
+    expect(button("Move line 1 up").disabled).toBe(true);
+    act(() => button("Move line 1 down").click());
+    expect(order()).toEqual(["Bravo", "Charlie", "Alpha", "Delta"]);
+  });
+
+  it("a line inside an aggregate moves only among its lines", () => {
+    act(() => button("Actions for line 2").click());
+    expect(button("Move line 2 up").disabled).toBe(true);
+    act(() => button("Move line 2 down").click());
+    expect(order()).toEqual(["Alpha", "Charlie", "Bravo", "Delta"]);
+    act(() => button("Actions for line 3").click());
+    expect(button("Move line 3 down").disabled).toBe(true);
+  });
+
+  it("the aggregate header takes the grip, keeps its actions, and moves its block", () => {
+    expect(document.querySelector('[aria-label="More actions for Combined items"]')).toBeNull();
+    act(() => button("Actions for Combined items").click());
+    const items = Array.from(document.querySelectorAll("[data-row-menu] [role='menuitem']")).map(
+      (node) => node.textContent?.trim()
+    );
+    expect(items).toEqual(["Move up", "Move down", "Customer display…", "Ungroup"]);
+    act(() => button("Move Combined items up").click());
+    expect(order()).toEqual(["Bravo", "Charlie", "Alpha", "Delta"]);
+  });
+
+  it("the selection bar moves a contiguous block and refuses a broken one", () => {
+    check("Select line 1");
+    check("Select line 4");
+    expect(button("Move selection up").disabled).toBe(true);
+    check("Select line 1");
+    expect(button("Move selection up").disabled).toBe(false);
+    act(() => button("Move selection up").click());
+    expect(order()).toEqual(["Alpha", "Delta", "Bravo", "Charlie"]);
+    // The selection follows the moved line.
+    expect(
+      document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select line 2"]')?.checked
+    ).toBe(true);
+  });
+
+  it("Ctrl+. opens the ring on a PO row, outside the editor", () => {
+    const field = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label^="Description for line 4"]'
+    );
+    act(() => {
+      field?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: ".", ctrlKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    const ring = document.querySelector("[data-row-ring] [role='menu']");
+    expect(ring?.getAttribute("aria-label")).toBe("Actions for Line 4");
+    expect(container.contains(ring)).toBe(false);
+  });
+});
+
+describe("PO editor drag (#746)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root.render(
+        <ViewHarness
+          order={aggregateOrder({
+            Items: [1, 2, 3].map((id) =>
+              aggregateDtoItem({ ID: id, LineNumber: id, Description: `Row ${id}`, QuotationItemNo: null })
+            ),
+          })}
+        />
+      )
+    );
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    document.body.innerHTML = "";
+  });
+
+  it("a drop two rows down applies both steps", () => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
+    expect(rows).toHaveLength(3);
+    rows.forEach((row, index) => {
+      row.getBoundingClientRect = () =>
+        ({ top: index * 40, bottom: index * 40 + 40, left: 0, right: 800, width: 800, height: 40 }) as DOMRect;
+    });
+    const grip = container.querySelector<HTMLButtonElement>('button[aria-label="Actions for line 1"]');
+    const fire = (type: string, target: EventTarget, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1 });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      Object.defineProperty(event, "pointerType", { value: "mouse" });
+      Object.defineProperty(event, "isPrimary", { value: true });
+      act(() => {
+        target.dispatchEvent(event);
+      });
+    };
+    fire("pointerdown", grip as HTMLElement, 20);
+    fire("pointermove", window, 110);
+    fire("pointerup", window, 110);
+    const order = Array.from(
+      container.querySelectorAll<HTMLTextAreaElement>('textarea[aria-label^="Description for line"]')
+    ).map((field) => field.value);
+    expect(order).toEqual(["Row 2", "Row 3", "Row 1"]);
   });
 });

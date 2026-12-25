@@ -245,7 +245,7 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		DiscountPercent: input.DiscountPercent,
 		Lines:           lines,
 	})
-	if err := ValidatePurchaseOrderDecisions(
+	if err := validatePurchaseOrderDecisionsStrict(
 		comparison, input.Decisions, input.AcknowledgedMissing, input.AcknowledgedExtra); err != nil {
 		return PurchaseOrder{}, err
 	}

@@ -1217,35 +1217,43 @@ func TestPurchaseOrderFinalizeEnforcesTheReviewRules(t *testing.T) {
 		t.Errorf("blank number = %d %v; want 422 po_incomplete", code, response)
 	}
 
-	// A changed payment-term wording is a difference, and no decision blocks.
+	// A changed payment-term wording is advisory evidence: no decision blocks
+	// the save.
 	body = finalizeBody(draft, "PO-RULES")
 	body["paymentTerms"] = "30 days after delivery"
 	code, response = doJSON(t, server, http.MethodPost, path+"/finalize", token, body)
-	if code != http.StatusUnprocessableEntity ||
-		response["code"] != "po_differences_unresolved" ||
-		!strings.Contains(fmt.Sprint(response["error"]), "header:paymentTerms") {
-		t.Errorf("undecided = %d %v; want 422 naming header:paymentTerms", code, response)
-	}
-
-	// Claiming the quotation while sending a different value is refused too.
-	body["decisions"] = []map[string]any{
-		{"key": "header:paymentTerms", "choice": "quotation"},
-	}
-	code, response = doJSON(t, server, http.MethodPost, path+"/finalize", token, body)
-	if code != http.StatusUnprocessableEntity || response["code"] != "po_differences_unresolved" {
-		t.Errorf("lying quotation choice = %d %v; want 422", code, response)
-	}
-
-	// An explicit PO choice is enough; the wording change is saved.
-	body["decisions"] = []map[string]any{
-		{"key": "header:paymentTerms", "choice": "po"},
-	}
-	code, response = doJSON(t, server, http.MethodPost, path+"/finalize", token, body)
 	if code != http.StatusOK {
-		t.Fatalf("explicit choice = %d %v", code, response)
+		t.Fatalf("advisory difference finalize = %d %v; want 200", code, response)
 	}
 	if decodePurchaseOrder(t, response).PaymentTerms != "30 days after delivery" {
 		t.Errorf("saved terms = %q", decodePurchaseOrder(t, response).PaymentTerms)
+	}
+
+	// A malformed choice value is still refused.
+	secondQuotationID, _ := exportForSelector(t, server, token, quotationInput())
+	code, body = createPODraft(t, server, token, secondQuotationID, 0, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("second create = %d (%v)", code, body)
+	}
+	second := decodePurchaseOrder(t, body)
+	secondPath := "/v1/purchase-orders/" + strconv.FormatInt(second.ID, 10)
+	body = finalizeBody(second, "PO-RULES-BAD")
+	body["paymentTerms"] = "30 days after delivery"
+	body["decisions"] = []map[string]any{
+		{"key": "header:paymentTerms", "choice": "bogus"},
+	}
+	code, response = doJSON(t, server, http.MethodPost, secondPath+"/finalize", token, body)
+	if code != http.StatusUnprocessableEntity || response["code"] != "po_differences_unresolved" {
+		t.Errorf("malformed choice = %d %v; want 422 po_differences_unresolved", code, response)
+	}
+
+	// A valid legacy decision is accepted even when the value still differs.
+	body["decisions"] = []map[string]any{
+		{"key": "header:paymentTerms", "choice": "quotation"},
+	}
+	code, response = doJSON(t, server, http.MethodPost, secondPath+"/finalize", token, body)
+	if code != http.StatusOK {
+		t.Fatalf("legacy decision finalize = %d %v; want 200", code, response)
 	}
 }
 

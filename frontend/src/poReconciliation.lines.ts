@@ -559,16 +559,39 @@ export interface SessionBlocker {
 }
 
 /**
- * Everything that blocks Final Save, named. Unresolved items of any kind,
- * unacknowledged missing lines, unacknowledged plain extras, every duplicate
- * group and every unknown reference. An acknowledged unknown still blocks
- * (R-02): the acknowledgement records the decision but cannot clear a
+ * D4: whether an unresolved session item is an integrity blocker. Missing,
+ * extra and difference/tax-basis items are advisory evidence for reports;
+ * only a duplicate claim or an unknown reference stops Final Save. A plain
+ * extra line is `extra_line` with a null POValue; an unknown reference is an
+ * `extra_line` carrying the absent reference string.
+ */
+export function reconciliationItemBlocks(item: ReconciliationItem): boolean {
+  if (item.Status !== "unresolved") return false;
+  if (item.Kind === "duplicate_match") return true;
+  if (
+    item.Kind === "extra_line" &&
+    typeof item.POValue === "string" &&
+    item.POValue !== ""
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Everything that blocks Final Save, named. Under D4 only duplicate claims
+ * and unknown references block; unresolved differences, missing quotation
+ * lines, plain extra lines and tax-basis observations are advisory and are
+ * listed by the comparison panel instead. An acknowledged unknown still
+ * blocks (R-02): the acknowledgement records the decision but cannot clear a
  * reference the saved-reference validation will refuse.
  */
 export function sessionBlockers(input: SessionBlockerInput): SessionBlocker[] {
   const blockers: SessionBlocker[] = [];
   const unresolvedByKey = new Set(
-    input.items.filter((item) => item.Status === "unresolved").map((item) => item.Key)
+    input.items
+      .filter(reconciliationItemBlocks)
+      .map((item) => item.Key)
   );
   // F1: duplicates are per-claimant items, so the set entry is covered when
   // any unresolved duplicate_match item already contests the reference.
@@ -583,25 +606,14 @@ export function sessionBlockers(input: SessionBlockerInput): SessionBlocker[] {
       .map((item) => item.SourceLineRef as string)
   );
   for (const item of orderPaneItems(input.items, "all")) {
-    if (item.Status !== "unresolved") continue;
+    if (!reconciliationItemBlocks(item)) continue;
     blockers.push({ kind: "unresolved", label: item.Label });
   }
-  // A set entry already represented by an unresolved match item is covered:
-  // the item above names the blocker, so the entry adds nothing.
-  for (const missing of input.missing) {
-    if (missing.acknowledged) continue;
-    const reference = sourceLineRef(missing.quotationItemNo, missing.quotationSubNo);
-    if (unresolvedByKey.has(`source:${reference}:match`)) continue;
-    blockers.push({
-      kind: "missing",
-      label: `Quotation line ${reference} is not on this purchase order`,
-    });
-  }
-  for (const extra of input.extra) {
-    if (extra.acknowledged) continue;
-    if (unresolvedByKey.has(`line:${extra.sessionKey}:match`)) continue;
-    blockers.push({ kind: "extra", label: extra.label });
-  }
+  // Plain missing/extra lines and differences are advisory under D4 and never
+  // enter this list. The inputs stay for compatibility and the strict repair
+  // path, which has its own review gate.
+  void input.missing;
+  void input.extra;
   for (const duplicate of input.duplicates) {
     if (contestedRefs.has(duplicate.reference)) continue;
     blockers.push({

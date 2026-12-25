@@ -1018,6 +1018,45 @@ export namespace backend {
 	        this.ItemCount = source["ItemCount"];
 	    }
 	}
+	export class DraftListPage {
+	    Drafts: DraftSummaryDTO[];
+	    Page: number;
+	    PageSize: number;
+	    Total: number;
+	    TotalPages: number;
+
+	    static createFrom(source: any = {}) {
+	        return new DraftListPage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Drafts = this.convertValues(source["Drafts"], DraftSummaryDTO);
+	        this.Page = source["Page"];
+	        this.PageSize = source["PageSize"];
+	        this.Total = source["Total"];
+	        this.TotalPages = source["TotalPages"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class EmailChangeRequest {
 	    ProposedEmail: string;
 	    Status: string;
@@ -1072,6 +1111,32 @@ export namespace backend {
 	        this.RequestedAt = source["RequestedAt"];
 	        this.ID = source["ID"];
 	        this.UserID = source["UserID"];
+	    }
+	}
+	export class HomeSummaryDTO {
+	    month: string;
+	    asOf: string;
+	    currency: string;
+	    quotationsIssued: number;
+	    quotationsRevised: number;
+	    quotedAmountMinor: number;
+	    quotationsPerDay: number[];
+	    purchaseOrdersReceived: number;
+
+	    static createFrom(source: any = {}) {
+	        return new HomeSummaryDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.month = source["month"];
+	        this.asOf = source["asOf"];
+	        this.currency = source["currency"];
+	        this.quotationsIssued = source["quotationsIssued"];
+	        this.quotationsRevised = source["quotationsRevised"];
+	        this.quotedAmountMinor = source["quotedAmountMinor"];
+	        this.quotationsPerDay = source["quotationsPerDay"];
+	        this.purchaseOrdersReceived = source["purchaseOrdersReceived"];
 	    }
 	}
 	export class InternalPreviewSubItem {
@@ -1320,6 +1385,22 @@ export namespace backend {
 	}
 
 
+	export class ListPageQuery {
+	    Page: number;
+	    PageSize: number;
+	    Search: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ListPageQuery(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Page = source["Page"];
+	        this.PageSize = source["PageSize"];
+	        this.Search = source["Search"];
+	    }
+	}
 	export class ManagedClient {
 	    Name: string;
 	    PrimaryAddress: string;
@@ -1863,6 +1944,7 @@ export namespace backend {
 	    Search: string;
 	    Page: number;
 	    HideUsed: boolean;
+	    Queue: string;
 	    ExcludePOID: number;
 
 	    static createFrom(source: any = {}) {
@@ -1874,6 +1956,7 @@ export namespace backend {
 	        this.Search = source["Search"];
 	        this.Page = source["Page"];
 	        this.HideUsed = source["HideUsed"];
+	        this.Queue = source["Queue"];
 	        this.ExcludePOID = source["ExcludePOID"];
 	    }
 	}
@@ -3590,6 +3673,44 @@ export namespace backend {
 		}
 	}
 
+	export class QuotationListPage {
+	    Quotations: ArchivedQuotationSummary[];
+	    Page: number;
+	    PageSize: number;
+	    Total: number;
+	    TotalPages: number;
+
+	    static createFrom(source: any = {}) {
+	        return new QuotationListPage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Quotations = this.convertValues(source["Quotations"], ArchivedQuotationSummary);
+	        this.Page = source["Page"];
+	        this.PageSize = source["PageSize"];
+	        this.Total = source["Total"];
+	        this.TotalPages = source["TotalPages"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 
 	export class RestoreResult {
@@ -4086,6 +4207,7 @@ export namespace poreport {
 	    quotationId: number;
 	    quoteNumber: string;
 	    customerName: string;
+	    subject: string;
 	    currency: string;
 	    latestRevision: number;
 	    issuedAt: string;
@@ -4103,6 +4225,7 @@ export namespace poreport {
 	        this.quotationId = source["quotationId"];
 	        this.quoteNumber = source["quoteNumber"];
 	        this.customerName = source["customerName"];
+	        this.subject = source["subject"];
 	        this.currency = source["currency"];
 	        this.latestRevision = source["latestRevision"];
 	        this.issuedAt = source["issuedAt"];

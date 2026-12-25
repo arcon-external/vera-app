@@ -206,6 +206,7 @@ export interface POListState {
 export type POListAction =
   | { type: "filtersChanged"; patch: Partial<POListFilters> }
   | { type: "pageChanged"; page: number }
+  | { type: "pageSizeChanged"; pageSize: number }
   | { type: "resetFilters"; state?: POListStateFilter }
   | { type: "queryStarted"; seq: number }
   | { type: "queryLoaded"; seq: number; page: POListPageDTO }
@@ -431,6 +432,19 @@ export function poListReducer(state: POListState, action: POListAction): POListS
       const page = Math.min(Math.max(action.page, 1), Math.max(state.totalPages, 1));
       if (page === state.page) return state;
       return { ...state, page };
+    }
+    case "pageSizeChanged": {
+      const size = action.pageSize;
+      if (
+        !Number.isInteger(size) ||
+        size < PO_LIST_MIN_PAGE_SIZE ||
+        size > PO_LIST_MAX_PAGE_SIZE ||
+        size === state.pageSize
+      ) {
+        return state;
+      }
+      // The old page number no longer points at the same rows.
+      return { ...state, pageSize: size, page: 1 };
     }
     case "resetFilters":
       return {

@@ -2,8 +2,10 @@ package report
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"vera-app/backend/poreport"
@@ -74,7 +76,7 @@ func TestMoneyFormattingFollowsTheFilterCurrency(t *testing.T) {
 	if got := formatMoney("IDR", 1_234_567_890); got != "Rp1.234.567.890" {
 		t.Errorf("IDR money = %q", got)
 	}
-	if got := formatSignedMoney("IDR", -20_000_000); got != "Rp-20.000.000" {
+	if got := formatSignedMoney("IDR", -20_000_000); got != "−Rp20.000.000" {
 		t.Errorf("negative IDR money = %q", got)
 	}
 	if got := formatMoney("USD", 123_456); got != "$1,234.56" {
@@ -86,7 +88,7 @@ func TestMoneyFormattingFollowsTheFilterCurrency(t *testing.T) {
 	if got := compactMoney("IDR", 150_000_000); got != "Rp150M" {
 		t.Errorf("compact money = %q", got)
 	}
-	if got := compactMoney("IDR", -150_000_000); got != "Rp-150M" {
+	if got := compactMoney("IDR", -150_000_000); got != "−Rp150M" {
 		t.Errorf("negative compact money = %q", got)
 	}
 	// A two-decimal currency arrives in minor units, exactly like the tables.
@@ -98,8 +100,8 @@ func TestMoneyFormattingFollowsTheFilterCurrency(t *testing.T) {
 	if got := compactMoney("USD", 12_345_600); got != "$123.5K" {
 		t.Errorf("USD compact money = %q; want $123.5K", got)
 	}
-	if got := compactMoney("USD", -12_345_600); got != "$-123.5K" {
-		t.Errorf("negative USD compact money = %q; want $-123.5K", got)
+	if got := compactMoney("USD", -12_345_600); got != "−$123.5K" {
+		t.Errorf("negative USD compact money = %q; want −$123.5K", got)
 	}
 	if got := compactMoney("EUR", 10_000); got != "100 €" {
 		t.Errorf("EUR compact money = %q; want 100 €", got)
@@ -116,8 +118,14 @@ func TestFormattingMatchesTheSharedCrossSurfaceFixture(t *testing.T) {
 			if got := formatMoney(tc.Code, tc.Minor); got != tc.Expected {
 				t.Errorf("formatMoney(%q, %d) = %q, want %q", tc.Code, tc.Minor, got, tc.Expected)
 			}
-			if got := formatSignedMoney(tc.Code, tc.Minor); got != tc.Expected {
-				t.Errorf("formatSignedMoney(%q, %d) = %q, want %q", tc.Code, tc.Minor, got, tc.Expected)
+			// The PDF prints the true minus before the symbol; magnitudes and
+			// currency affixes still come from the same shared fixture.
+			want := tc.Expected
+			if tc.Minor < 0 {
+				want = trueMinus + formatMoney(tc.Code, -tc.Minor)
+			}
+			if got := formatSignedMoney(tc.Code, tc.Minor); got != want {
+				t.Errorf("formatSignedMoney(%q, %d) = %q, want %q", tc.Code, tc.Minor, got, want)
 			}
 		})
 	}
@@ -156,8 +164,8 @@ func TestChartPercentTicksStayInsideTheAxis(t *testing.T) {
 	}{
 		{0, "0%"},
 		{12.5, "12.5%"},
-		{-28.57, "-28.57%"},
-		{-100000000000000, "-100T%"},
+		{-28.57, "−28.57%"},
+		{-100000000000000, "−100T%"},
 		{90071992547409.91, "90.1T%"},
 	} {
 		if got := percentTick(tc.value); got != tc.want {
@@ -215,5 +223,34 @@ func TestCurrentProjectionReasonLabelsCoverEveryStableCode(t *testing.T) {
 func TestGeneratedTimestampKeepsTheServerSecond(t *testing.T) {
 	if got := generatedLabel("2026-01-05T08:30:07Z"); got != "05 Jan 2026 08:30:07 UTC" {
 		t.Errorf("generated label = %q", got)
+	}
+}
+
+func TestSignedPercentPrintsTheTrueMinus(t *testing.T) {
+	if got := formatSignedPct(pointer(-2000)); got != "−20.00%" {
+		t.Errorf("negative percent = %q, want true minus", got)
+	}
+	if got := formatSignedPct(pointer(1235)); got != "12.35%" {
+		t.Errorf("positive percent = %q", got)
+	}
+	if got := formatSignedPct(nil); got != "-" {
+		t.Errorf("nil percent = %q", got)
+	}
+	if got := formatSignedMoney("IDR", math.MinInt64); !strings.HasPrefix(got, "−Rp9.223") {
+		t.Errorf("min int64 money = %q", got)
+	}
+}
+
+// The true minus is drawn from the embedded faces; a face without U+2212 would
+// print a blank where the sign belongs.
+func TestReportFacesCarryTheTrueMinusGlyph(t *testing.T) {
+	f, err := loadFaces(os.DirFS("../../assets"))
+	if err != nil {
+		t.Fatalf("load faces: %v", err)
+	}
+	for name, face := range map[string]interface{ GlyphID(rune) uint16 }{"regular": f.regular, "bold": f.bold} {
+		if face.GlyphID('−') == 0 {
+			t.Errorf("%s face has no glyph for U+2212", name)
+		}
 	}
 }

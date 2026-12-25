@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // encodeDecode round-trips a decoded JSON body into a typed struct, so each
@@ -627,6 +630,7 @@ func TestPOSourceEndpointsRequireASession(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/v1/po-sources"},
+		{http.MethodGet, "/v1/po-sources?queue=awaiting"},
 		{http.MethodGet, "/v1/po-sources/1/revisions"},
 		{http.MethodPost, "/v1/po-sources/validate"},
 	} {
@@ -702,5 +706,172 @@ func TestPOSourceOccupancyReportsTheOneActiveRecordOverHTTP(t *testing.T) {
 	if code, _ := doJSON(t, server, http.MethodGet,
 		"/v1/po-sources/not-a-number/occupancy", token, nil); code != http.StatusBadRequest {
 		t.Errorf("malformed quotation id occupancy = %d; want 400", code)
+	}
+}
+
+// setPOSourceRevisionIssue pins a quotation's revision 0 issue instant and
+// validity days, so the awaiting-queue ordering and expiry edges are exact
+// without waiting for a real calendar day.
+func setPOSourceRevisionIssue(
+	t *testing.T, identity string, quotationID int64, createdAt time.Time, validityDays int16,
+) {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), testDatabase(t, identity).DSN)
+	if err != nil {
+		t.Fatalf("connect for issue fixture: %v", err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+		UPDATE %s.quotation_revisions
+		SET created_at = $2, validity_days = $3
+		WHERE quotation_id = $1 AND revision_number = 0`, testSchemaIdent()),
+		quotationID, createdAt, validityDays); err != nil {
+		t.Fatalf("set issue of quotation %d: %v", quotationID, err)
+	}
+}
+
+func TestPOSourceAwaitingQueueFiltersAndOrders(t *testing.T) {
+	const identity = "vera_api_po_sources_queue"
+	server, token := testQuotationServer(t, identity)
+	wib := time.FixedZone("WIB", 7*60*60)
+	now := time.Now().In(wib)
+	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, wib)
+
+	// Closed: remaining leaves, no draft, but closure removes it from awaiting.
+	closedID, _ := exportForSelector(t, server, token, poSourceInput("Queue closed offer", "Item"))
+	code, body := doJSON(t, server, http.MethodPost,
+		"/v1/quotations/"+strconv.FormatInt(closedID, 10)+"/close", token,
+		map[string]any{"reason": "customer cancelled the remainder"})
+	if code != http.StatusOK {
+		t.Fatalf("close quotation = %d (%v); want 200", code, body)
+	}
+
+	// All bought: a saved PO consumes the only leaf.
+	allBoughtID, _ := exportForSelector(t, server, token, poSourceInput("Queue bought offer", "Item"))
+	code, body = createPODraft(t, server, token, allBoughtID, 0, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create all-bought draft = %d (%v); want 201", code, body)
+	}
+	allBoughtDraft := decodePurchaseOrder(t, body)
+	code, body = doJSON(t, server, http.MethodPost,
+		"/v1/purchase-orders/"+strconv.FormatInt(allBoughtDraft.ID, 10)+"/finalize", token,
+		finalizeBody(allBoughtDraft, "PO-QUEUE-BOUGHT"))
+	if code != http.StatusOK {
+		t.Fatalf("finalize all-bought draft = %d (%v); want 200", code, body)
+	}
+
+	// A draft PO reserves nothing but does mean someone is already preparing
+	// the order, so the queue excludes it.
+	draftID, _ := exportForSelector(t, server, token, poSourceInput("Queue draft hand", "Item"))
+	code, body = createPODraft(t, server, token, draftID, 0, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("create draft hand = %d (%v); want 201", code, body)
+	}
+
+	// Two lapsed offers: both stay in the queue, oldest validUntil first.
+	expiredOldID, _ := exportForSelector(t, server, token, poSourceInput("Queue expired oldest", "Item"))
+	setPOSourceRevisionIssue(t, identity, expiredOldID, noon.AddDate(0, 0, -60), 30)
+	expiredRecentID, _ := exportForSelector(t, server, token, poSourceInput("Queue expired recent", "Item"))
+	setPOSourceRevisionIssue(t, identity, expiredRecentID, noon.AddDate(0, 0, -40), 30)
+
+	// Live offers order by validUntil ascending; a tie orders newest issue
+	// first even when the newer issue has the smaller quotation id.
+	soonID, _ := exportForSelector(t, server, token, poSourceInput("Queue soon lapsing", "Item"))
+	setPOSourceRevisionIssue(t, identity, soonID, noon, 5)
+	laterID, _ := exportForSelector(t, server, token, poSourceInput("Queue later lapsing", "Item"))
+	setPOSourceRevisionIssue(t, identity, laterID, noon, 20)
+	tieOlderIssueID, _ := exportForSelector(t, server, token, poSourceInput("Queue tie older issue", "Item"))
+	setPOSourceRevisionIssue(t, identity, tieOlderIssueID, noon.AddDate(0, 0, -5), 25)
+
+	list := listPOSources(t, server, token, "?queue=awaiting")
+	wantOrder := []int64{expiredOldID, expiredRecentID, soonID, laterID, tieOlderIssueID}
+	if list.Total != len(wantOrder) {
+		t.Errorf("awaiting total = %d; want %d (%+v)", list.Total, len(wantOrder), list.Quotations)
+	}
+	if len(list.Quotations) != len(wantOrder) {
+		t.Fatalf("awaiting rows = %d; want %d (%+v)", len(list.Quotations), len(wantOrder), list.Quotations)
+	}
+	for index, wantID := range wantOrder {
+		if list.Quotations[index].ID != wantID {
+			t.Errorf("awaiting row %d id = %d; want %d (order %+v)",
+				index, list.Quotations[index].ID, wantID, list.Quotations)
+		}
+	}
+	if !list.Quotations[0].ExpiredUnclosed || !list.Quotations[1].ExpiredUnclosed {
+		t.Errorf("lapsed rows lost expiredUnclosed: %+v / %+v", list.Quotations[0], list.Quotations[1])
+	}
+	for _, row := range list.Quotations[2:] {
+		if row.ExpiredUnclosed {
+			t.Errorf("live row %d reported expiredUnclosed: %+v", row.ID, row)
+		}
+	}
+
+	// Search narrows the same waiting population and keeps its total.
+	searched := listPOSources(t, server, token, "?queue=awaiting&search=later%20lapsing")
+	if searched.Total != 1 || len(searched.Quotations) != 1 || searched.Quotations[0].ID != laterID {
+		t.Errorf("search awaiting = total %d rows %+v; want only quotation %d",
+			searched.Total, searched.Quotations, laterID)
+	}
+	excluded := listPOSources(t, server, token, "?queue=awaiting&search=draft%20hand")
+	if excluded.Total != 0 || len(excluded.Quotations) != 0 {
+		t.Errorf("search matched a quotation with a draft PO: total %d rows %+v",
+			excluded.Total, excluded.Quotations)
+	}
+}
+
+func TestPOSourceAwaitingQueuePagesAndCountsTheWholePopulation(t *testing.T) {
+	server, token := testQuotationServer(t, "vera_api_po_sources_queue_page")
+	for i := 1; i <= 16; i++ {
+		exportForSelector(t, server, token,
+			poSourceInput(fmt.Sprintf("Awaiting bulk %02d", i), "Awaiting item"))
+	}
+	// A closed quotation is the newest row in the ordinary list; the awaiting
+	// queue must still report only the sixteen waiting ones.
+	closedID, _ := exportForSelector(t, server, token,
+		poSourceInput("Awaiting closed extra", "Awaiting item"))
+	code, body := doJSON(t, server, http.MethodPost,
+		"/v1/quotations/"+strconv.FormatInt(closedID, 10)+"/close", token,
+		map[string]any{"reason": "customer cancelled the remainder"})
+	if code != http.StatusOK {
+		t.Fatalf("close extra quotation = %d (%v); want 200", code, body)
+	}
+	first := listPOSources(t, server, token, "?queue=awaiting&page=1")
+	if first.Total != 16 || first.TotalPages != 2 || first.PageSize != 15 {
+		t.Errorf("awaiting page 1 meta = total %d pages %d size %d; want 16/2/15",
+			first.Total, first.TotalPages, first.PageSize)
+	}
+	if len(first.Quotations) != 15 {
+		t.Fatalf("awaiting page 1 rows = %d; want 15", len(first.Quotations))
+	}
+	second := listPOSources(t, server, token, "?queue=awaiting&page=2")
+	if second.Total != 16 || len(second.Quotations) != 1 {
+		t.Fatalf("awaiting page 2 = total %d rows %d; want total 16 and one row",
+			second.Total, len(second.Quotations))
+	}
+	if second.Quotations[0].Subject != "Awaiting bulk 01" {
+		t.Errorf("awaiting page 2 subject = %q; want the oldest issue last",
+			second.Quotations[0].Subject)
+	}
+}
+
+func TestPOSourceAwaitingQueueRejectsInvalidQueries(t *testing.T) {
+	server, token := testQuotationServer(t, "vera_api_po_sources_queue_invalid")
+	queries := []string{
+		"?queue=awaiting&hideUsed=true",
+		"?queue=awaiting&hideUsed=false",
+		"?queue=awaiting&excludePOId=1",
+		"?queue=other",
+		"?queue=",
+	}
+	for _, query := range queries {
+		code, body := doJSON(t, server, http.MethodGet, "/v1/po-sources"+query, token, nil)
+		if code != http.StatusBadRequest {
+			t.Errorf("GET /v1/po-sources%s = %d (%v); want 400", query, code, body)
+			continue
+		}
+		if body["code"] != "invalid_query" {
+			t.Errorf("GET /v1/po-sources%s code = %v; want invalid_query (%v)",
+				query, body["code"], body)
+		}
 	}
 }

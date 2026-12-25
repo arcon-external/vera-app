@@ -644,6 +644,14 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(monthApi().readouts[0].status).toBe("ready");
     expect(monthApi().readouts[0].stale).toBe(false);
     expect(monthApi().canExport).toBe(true);
+    expect(monthApi().explicitMonths).toBeNull();
+    // rc3: the default view exports the report's overview scope, ignoring the
+    // annual month source the comparison cards read.
+    expect(monthApi().exportSelection).toEqual({
+      scope: "overview",
+      months: [],
+      layout: "individual",
+    });
     const primary = monthApi().readouts[0].primary;
     expect(primary).not.toBeNull();
 
@@ -656,7 +664,14 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(monthApi().readouts[0].stale).toBe(true);
     expect(monthApi().readouts[0].refreshing).toBe(true);
     expect(monthApi().readouts[0].primary).toEqual(primary);
-    expect(monthApi().canExport).toBe(false);
+    // Overview scope stays exportable because the overview snapshot itself is
+    // ready; an annual readout refresh cannot block the default export.
+    expect(monthApi().canExport).toBe(true);
+    expect(monthApi().exportSelection).toEqual({
+      scope: "overview",
+      months: [],
+      layout: "individual",
+    });
 
     await act(async () => {
       pending.reject(new Error("The monthly API is unreachable."));
@@ -669,7 +684,17 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
       "The monthly API is unreachable."
     );
     expect(monthApi().readouts[0].primary).toEqual(primary);
+    expect(monthApi().canExport).toBe(true);
+
+    // An explicit month selection overrides the overview scope and is gated by
+    // the stale/error annual evidence again.
+    act(() => {
+      monthApi().toggleMonth("2026-10");
+    });
+    await flush();
+    expect(monthApi().explicitMonths).not.toBeNull();
     expect(monthApi().canExport).toBe(false);
+    expect(monthApi().exportSelection).toBeNull();
   });
 
   it("rejects a stale aggregate from export", async () => {
@@ -739,6 +764,14 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(api().readout.stale).toBe(false);
     expect(api().readout.supplied.length).toBeGreaterThan(0);
     expect(api().canExport).toBe(true);
+    // rc3: untouched categories default to the overview's own categories, so
+    // the default export does not read the all-category comparison source.
+    const defaultSelection = api().exportSelection;
+    expect(defaultSelection?.layout).toBe("aggregate");
+    expect(defaultSelection?.codes).toEqual(
+      api().readout.supplied.map((item) => item.code)
+    );
+    expect(defaultSelection?.source.filter.category).toBe("all");
 
     const pending = deferred<PurchaseOrderReportData>();
     reportMock.mockImplementationOnce(() => pending.promise);
@@ -749,7 +782,8 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(api().readout.stale).toBe(true);
     expect(api().readout.refreshing).toBe(true);
     expect(api().readout.supplied.length).toBeGreaterThan(0);
-    expect(api().canExport).toBe(false);
+    expect(api().canExport).toBe(true);
+    expect(api().exportSelection?.codes).toEqual(defaultSelection?.codes);
 
     await act(async () => {
       pending.reject(new Error("The all-category API is unreachable."));
@@ -762,7 +796,17 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
       "The all-category API is unreachable."
     );
     expect(api().readout.supplied.length).toBeGreaterThan(0);
+    expect(api().canExport).toBe(true);
+
+    // An explicit category choice overrides the overview default and is gated
+    // by the stale/error all-category evidence again.
+    const firstCode = api().readout.supplied[0].code;
+    act(() => {
+      api().toggleCategory(firstCode);
+    });
+    await flush();
     expect(api().canExport).toBe(false);
+    expect(api().exportSelection).toBeNull();
   });
 });
 

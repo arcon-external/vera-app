@@ -17,7 +17,8 @@ import {
   type PurchaseOrderCategoryReadout,
   type ReportComparisonLayout,
 } from "../poReportComparison";
-import { formatReportBps, formatReportCount, formatReportDate } from "../poReportPage";
+import { formatReportCount, formatReportDate } from "../poReportPage";
+import { reportBps, reportMoney } from "../poReportSigned";
 import type { PurchaseOrderReportMetrics } from "../poReport";
 import { PurchaseOrderReportComparisonGrid } from "./PurchaseOrderReportComparisonGrid";
 import { PurchaseOrderReportMetricTable } from "./PurchaseOrderReportMetricTable";
@@ -39,7 +40,7 @@ export interface PurchaseOrderReportCategoryBrowserProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function scopeLabel(readout: PurchaseOrderCategoryReadout): string {
@@ -69,7 +70,7 @@ export function PurchaseOrderReportCategoryCard({
 }): JSX.Element {
   return (
     <Card
-      className={`min-w-0 ${
+      className={`flex h-full min-w-0 flex-col ${
         active ? "ring-2 ring-accent-400/70 ring-offset-2 ring-offset-paper" : ""
       }`}
       data-category-card=""
@@ -84,7 +85,7 @@ export function PurchaseOrderReportCategoryCard({
           {item.label}
         </h3>
       </div>
-      <div className="px-4 pb-4">
+      <div className="flex flex-1 flex-col px-4 pb-4">
         <p className="mt-1 text-small leading-relaxed text-ink-500">
           {scopeLabel(readout)}
           {readout.asOf === ""
@@ -102,7 +103,7 @@ export function PurchaseOrderReportCategoryCard({
         {item.metrics.uncostedMinor > 0 ? (
           <p
             data-category-uncosted=""
-            className="mt-3 text-small leading-relaxed text-ink-600"
+            className="mt-auto pt-3 text-small leading-relaxed text-ink-600"
           >
             {entry === null ? (
               "Part of this category's amount is not costed."
@@ -131,7 +132,7 @@ function totalMetricCells(
       value: money(entry, metrics.marginMinor),
       negative: metrics.marginMinor < 0,
     },
-    { label: "Margin %", value: formatReportBps(metrics.marginBps) },
+    { label: "Margin %", value: reportBps(metrics.marginBps) },
   ];
 }
 
@@ -218,7 +219,7 @@ export function PurchaseOrderReportCategoryAggregate({
                         {money(entry, item.metrics.marginMinor)}
                       </td>
                       <td className="tnum whitespace-nowrap py-3 pr-5 text-right align-middle text-ink-700">
-                        {formatReportBps(item.metrics.marginBps)}
+                        {reportBps(item.metrics.marginBps)}
                       </td>
                     </tr>
                   ))}
@@ -520,7 +521,7 @@ export function PurchaseOrderReportCategoryBrowser({
                       ref={(node) => {
                         cardRefs.current.set(code, node);
                       }}
-                      className="min-w-0"
+                      className="h-full min-w-0"
                     >
                       <PurchaseOrderReportCategoryCard
                         item={item}

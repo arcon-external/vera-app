@@ -10,10 +10,7 @@
 import { useState } from "react";
 import type { CompanyUnitOption } from "../companyUnits";
 import type { CurrencyInfo } from "../format";
-import {
-  PURCHASE_ORDER_SOURCE_REQUIRED_COPY,
-  type PurchaseOrderDTO,
-} from "../purchaseOrder";
+import type { PurchaseOrderDTO } from "../purchaseOrder";
 import type { POSourceAvailability } from "../poSelector";
 import type { PurchaseOrderReviewDTO } from "../poFinalize";
 import { canRepairSource } from "../poRepair";
@@ -23,7 +20,7 @@ import type { ReconciliationTransport } from "../poReconciliationAdapter";
 import { PurchaseOrderSavedView, type RepairReturn } from "./PurchaseOrderFinalize";
 import { PurchaseOrderListPage } from "./PurchaseOrderListPage";
 import { PurchaseOrderRepairPage } from "./PurchaseOrderRepair";
-import { Button, Card, SectionHeading, StatusBanner } from "./ui";
+import { StatusBanner } from "./ui";
 
 /** Which tab of the PO workspace a page belongs to (issue #491). */
 export type PurchaseOrderTab = "editor" | "drafts" | "archive";
@@ -36,6 +33,11 @@ export interface PurchaseOrderWorkspacePageProps {
   incotermOptions: { value: string; label: string }[];
   /** Issue #491: the active workspace tab when no record is open. */
   tab: PurchaseOrderTab;
+  /**
+   * The transient blank draft the Editor tab opens immediately. Opening it
+   * creates nothing; the first save or link persists it once.
+   */
+  blankDraft?: PurchaseOrderDTO | null;
   /** The loaded currency catalogue, for editing the basis before linking. */
   currencyOptions?: CurrencyInfo[];
   /** #497: opens the shared selector for this draft's source link. */
@@ -54,12 +56,24 @@ export interface PurchaseOrderWorkspacePageProps {
   onLinkTargetHandled?: () => void;
   /** #497: the link committed; App words its success message. */
   onLinked?: (order: PurchaseOrderDTO) => void;
+  /** rc3 wave-2 placeholder: called after a link commits, before matching lands. */
+  onLinkedAutoMatch?: () => void;
+  onLinkResult?: (
+    result:
+      | { ok: true; order: PurchaseOrderDTO }
+      | { ok: false; error: string }
+  ) => void;
+  onLinkTaxChoice?: (
+    prompt: import("../poDraftLink").PurchaseOrderLinkTaxPrompt | null
+  ) => void;
   /**
    * Issue #492: the account's remembered archive page size. Only the initial
    * list state uses it; the server's own page size takes over once a page
    * loads, because the archive is server-paged.
    */
   pageSize?: number;
+  /** rc4 (#725): the account chose a new rows-per-page for the PO lists. */
+  onPageSizeChange?: (pageSize: number) => void;
   /** Starts a new PO through the shared source selector. */
   onAdd: () => void;
   /** Whether the signed-in user may repair a saved record's source link. */
@@ -108,56 +122,24 @@ export interface PurchaseOrderWorkspacePageProps {
   onTutorialAction?: () => void;
 }
 
-/**
- * The Editor tab before a record is open: the entry point to the shared
- * quotation selector. Kept separate from the archive so "Editor" never reads
- * as a record list.
- */
-export function PurchaseOrderEntryPage({ onAdd }: { onAdd: () => void }) {
-  return (
-    <section aria-labelledby="po-entry-heading" className="flex flex-col gap-5">
-      <div>
-        <h1 id="po-entry-heading" className="text-title font-semibold text-ink-950">
-          New purchase order
-        </h1>
-        <p className="mt-1 max-w-2xl text-body text-ink-500">
-          {PURCHASE_ORDER_SOURCE_REQUIRED_COPY}
-        </p>
-      </div>
-      <Card className="p-6">
-        <SectionHeading title="From a quotation" />
-        <p className="max-w-2xl text-body leading-relaxed text-ink-500">
-          Choose an issued quotation and revision. A draft is created so the
-          entry can be saved and continued later; finalizing it stores the
-          record in the Archive.
-        </p>
-        <div className="mt-4">
-          <Button
-            variant="primary"
-            aria-label="Add Purchase Order from a Quotation"
-            onClick={onAdd}
-          >
-            Add Purchase Order from a Quotation
-          </Button>
-        </div>
-      </Card>
-    </section>
-  );
-}
-
 export function PurchaseOrderWorkspacePage({
   workspace,
   currency,
   uomOptions,
   incotermOptions,
   tab,
+  blankDraft = null,
   pageSize,
+  onPageSizeChange,
   currencyOptions = [],
   onLinkQuotation,
   loadAvailability,
   pendingLinkTarget = null,
   onLinkTargetHandled,
   onLinked,
+  onLinkedAutoMatch,
+  onLinkResult,
+  onLinkTaxChoice,
   onAdd,
   onOpen,
   isAdmin,
@@ -228,10 +210,50 @@ export function PurchaseOrderWorkspacePage({
   const [repairReturn, setRepairReturn] = useState<RepairReturn | null>(null);
 
   if (phase === "list" || draft === null) {
-    // #655: no source-less manual-entry draft is offered. The Editor tab opens
-    // on the entry page, and the shared quotation selector is the one creation
-    // path; a never-linked legacy row still opens through the lists and can be
-    // linked from the editor.
+    // The Editor tab opens the full blank editor immediately. Opening it
+    // creates nothing; the first Save draft or link persists it once.
+    if (tab === "editor" && blankDraft !== null) {
+      const blankCurrency =
+        currencyOptions.find((option) => option.code === blankDraft.Currency) ??
+        currency;
+      if (blankCurrency === null) {
+        return (
+          <StatusBanner tone="danger">
+            The purchase order's currency ({blankDraft.Currency}) is not in the
+            loaded currency catalogue, so money cannot be edited safely yet.
+          </StatusBanner>
+        );
+      }
+      return (
+        <PurchaseOrderEditorPage
+          key={0}
+          order={blankDraft}
+          currency={blankCurrency}
+          currencyOptions={currencyOptions}
+          uomOptions={uomOptions}
+          incotermOptions={incotermOptions}
+          onLinkQuotation={onLinkQuotation}
+          loadAvailability={loadAvailability}
+          pendingLinkTarget={pendingLinkTarget}
+          onLinkTargetHandled={onLinkTargetHandled}
+          onLinked={onLinked}
+          onLinkedAutoMatch={onLinkedAutoMatch}
+          onLinkResult={onLinkResult}
+          onLinkTaxChoice={onLinkTaxChoice}
+          onDirtyChange={onDirtyChange}
+          onSaved={(updated, corrected) => {
+            workspace.saved(updated);
+            onSaved?.(updated, corrected);
+          }}
+          onCancel={onCancel}
+          actionsInShell={actionsInShell}
+          onShellActions={onShellActions}
+          reconciliationTransport={reconciliationTransport}
+          actorId={actorId}
+          actorName={actorName}
+        />
+      );
+    }
     if (tab === "drafts") {
       return (
         <div data-tutorial="po-drafts">
@@ -239,6 +261,7 @@ export function PurchaseOrderWorkspacePage({
             key="drafts"
             mode="drafts"
             pageSize={pageSize}
+            onPageSizeChange={onPageSizeChange}
             onAdd={onAdd}
             onOpen={onOpen}
             isAdmin={isAdmin}
@@ -254,6 +277,7 @@ export function PurchaseOrderWorkspacePage({
             key="archive"
             mode="archive"
             pageSize={pageSize}
+            onPageSizeChange={onPageSizeChange}
             onAdd={onAdd}
             onOpen={onOpen}
             isAdmin={isAdmin}
@@ -262,7 +286,14 @@ export function PurchaseOrderWorkspacePage({
         </div>
       );
     }
-    return <PurchaseOrderEntryPage onAdd={onAdd} />;
+    if (tab === "editor") {
+      return (
+        <StatusBanner tone="info">
+          <span role="status">New purchase order</span>
+        </StatusBanner>
+      );
+    }
+    return null;
   }
 
   // Neither the discarded working copy nor a stale saved snapshot is shown
@@ -343,6 +374,9 @@ export function PurchaseOrderWorkspacePage({
       pendingLinkTarget={pendingLinkTarget}
       onLinkTargetHandled={onLinkTargetHandled}
       onLinked={onLinked}
+      onLinkedAutoMatch={onLinkedAutoMatch}
+      onLinkResult={onLinkResult}
+      onLinkTaxChoice={onLinkTaxChoice}
       mode={workspace.correcting ? "correction" : "draft"}
       onCorrectionStart={workspace.correctionStarted}
       onDirtyChange={onDirtyChange}

@@ -195,8 +195,9 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain('aria-label="Description for line 1"');
     expect(html).toContain('aria-label="Quantity for line 1"');
     expect(html).toContain('aria-label="Unit price for line 1"');
-    expect(html).toContain("Quotation item 1");
-    expect(html).toContain("Quotation item 2.1");
+    expect(html).toContain("Quotation 1");
+    expect(html).toContain("Quotation item 2");
+    expect(html).toContain("Quotation 2.1");
     expect(html).toContain('value="2.5"');
     expect(html).toContain('value="$1,250.50"');
     expect(html).toContain('value="1"');
@@ -237,8 +238,8 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain('data-variance-badge="unsold"');
     expect(html).toContain("2.5 remaining (Unsold)");
     expect(html).toContain('data-variance-badge="priceLoss"');
-    // The line's own figures are visible beside its inputs.
-    expect(html).toContain("Sells for");
+    // The line's own figures are visible in the aligned grid's Total column.
+    expect(html).toContain(">Total<");
   });
 
   it("replaces the totals with a pending state while an input cannot be parsed", () => {

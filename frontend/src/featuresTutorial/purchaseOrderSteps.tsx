@@ -1,7 +1,5 @@
 import type { FeaturesTutorialStep } from "../components/FeaturesTutorial";
 import {
-  GHOST_ACTIONS_ANCHOR,
-  GHOST_RESOLVED_EVENT,
   QUOTE_BAR_CHOICE_REVEAL,
   QUOTE_BAR_REVEAL,
   QUOTE_BAR_RESOLVED_EVENT,
@@ -38,21 +36,24 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     id: "po-link",
     target: '[data-tutorial="po-link-button"]',
     page: "po",
-    title: "A purchase order begins with a quotation",
+    title: "Link a quotation before Final Save",
     body: (
       <p>
-        Every purchase order follows one issued quotation revision. Click{" "}
-        <strong>Link a Quotation</strong> to choose the practice quotation.
-        Nothing is written to your real quotation or purchase-order lists.
+        Your purchase order starts as a blank draft. Click{" "}
+        <strong>Link quotation</strong> to choose the practice quotation
+        whenever you are ready &mdash; before Final Save the order must follow
+        one issued quotation revision. Nothing is written to your real
+        quotation or purchase-order lists.
       </p>
     ),
     advance: "click",
   },
-  // Issue #603: the selector is guided one real click at a time instead of
-  // explained as a block. Each micro-step docks the guide, keeps the modal
-  // fully usable and waits for its own control. `onLeave` closes the selector
-  // only when the tour leaves a step *without* its action (Back, Next), so a
-  // fulfilled click keeps the modal open for the next micro-step.
+  // Issue #603, revised for rc3 C2: the selector is guided one real click at a
+  // time, now in two steps (quotation, then its revision). Each micro-step
+  // docks the guide, keeps the modal fully usable and waits for its own
+  // control. `onLeave` closes the selector only when the tour leaves a step
+  // *without* its action (Back, Next), so a fulfilled click keeps the modal
+  // open for the next micro-step.
   {
     id: "po-selector-quotation",
     target: '[data-tutorial="tutorial-quotation-row"]',
@@ -76,35 +77,15 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     },
   },
   {
-    id: "po-selector-continue",
-    target: '[data-tutorial="tutorial-selector-continue"]',
-    title: "Keep revision 0 and continue",
+    id: "po-selector-revision",
+    target: '[data-tutorial="tutorial-selector-confirm"]',
+    title: "Link revision 0",
     body: (
       <p>
         The practice quotation has one issued revision, already selected.{" "}
-        <strong>Continue</strong> moves to the final check.
-      </p>
-    ),
-    spotlight: "none",
-    advance: "click",
-    // Back closes the selector, so it returns to the rail link rather than
-    // to a micro-step whose control is gone with the dialog.
-    backTo: "po-link",
-    onLeave: "close-tutorial-selector",
-    action: {
-      label: "Open the practice selector again",
-      action: "open-tutorial-selector",
-    },
-  },
-  {
-    id: "po-selector-confirm",
-    target: '[data-tutorial="tutorial-selector-confirm"]',
-    title: "Confirm the source",
-    body: (
-      <p>
-        <strong>Confirm source</strong> links the practice order to this exact
-        revision. The selector closes and the source values appear beside your
-        fields; nothing is saved.
+        <strong>Link revision 0</strong> links the practice order to this exact
+        revision; the selector closes and the source values appear beside your
+        fields. Nothing is saved.
       </p>
     ),
     spotlight: "none",
@@ -198,62 +179,60 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
       </>
     ),
   },
-  // Issue #606: the ghost stops being a picture and becomes a decision. The
-  // intro explains the card, the choice waits for the real ✓/✕ pair, and the
-  // result points at the line that owned the ghost, whether it was accepted or
-  // ignored. The practice order is the only record involved.
+  // Issue #606, rc3 C4: the ghost is a leaf of the quotation not yet on the
+  // order. The intro explains the card, the choice waits for the real Add/Hide
+  // pair (clicking either advances), and the result explains both outcomes.
+  // The practice order is the only record involved.
   {
     id: "po-ghost",
-    target: '[data-quotation-ghost]',
+    target: "[data-quotation-ghost]",
     page: "po",
-    title: "A ghost is the whole quotation item",
+    title: "Quotation items not on this order",
     body: (
       <>
         <p>
-          This split ghost shows its <strong>parent</strong>, both{" "}
-          <strong>priced parts</strong> and their <strong>scope lines</strong>.
-          Exactly what the quotation carries.
+          This card is a quotation item the customer&rsquo;s order does not
+          reference yet. A line that references a quotation item claims it,
+          even when its price or quantity differs.
         </p>
         <p className="mt-2">
-          It waits here because your line&rsquo;s values differ from it. The
-          next step lets you accept or ignore it.
+          The next step lets you add or hide it. Nothing is saved in this
+          practice tour.
         </p>
       </>
     ),
   },
   {
     id: "po-ghost-choice",
-    target: `[data-tutorial="${GHOST_ACTIONS_ANCHOR}"]`,
+    target: "[data-quotation-ghost]",
     page: "po",
-    title: "Accept or ignore the ghost",
+    title: "Add or hide the quotation item",
     body: (
       <p>
-        <strong>✓</strong> copies the quotation&rsquo;s parent, parts and scope
-        onto your line. <strong>✕</strong> keeps the values you entered and
-        records the omission. Either answer moves the guide on.
+        <strong>Add</strong> puts the quotation item on the order as a
+        quotation-backed line. <strong>Hide</strong> removes it from this list
+        for this session only &mdash; nothing is recorded. Either answer moves
+        the guide on.
       </p>
     ),
-    advance: "event",
-    advanceEvent: GHOST_RESOLVED_EVENT,
+    advance: "click",
   },
   {
     id: "po-ghost-result",
-    // The split package is editor item 2, the line that owned the first ghost.
-    // Its description input is a stable anchor even after the ghost card is
-    // gone, and it is where staff see the accepted (or kept) values.
-    target:
-      '[data-tutorial="po-lines"] input[aria-label="Description for line 2"]',
+    // Both choices settle on the line section: an added line appears here,
+    // while a hidden ghost simply leaves the list for this session.
+    target: '[data-tutorial="po-lines"]',
     page: "po",
-    title: "The line now carries your choice",
+    title: "The order reflects your choice",
     body: (
       <>
         <p>
-          Accepted, the line uses the quotation values. Ignored, it keeps the PO
-          values you entered and the omission is recorded.
+          Added, the item sits on the order as a quotation-backed line; hidden,
+          it stays unbought and waits in Reports as pipeline.
         </p>
         <p className="mt-2">
-          Editing or removing an accepted line brings its ghost back, so you can
-          decide again.
+          Removing a matched line brings its quotation item back to this list,
+          ready to decide again.
         </p>
       </>
     ),
@@ -265,9 +244,9 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     title: "Your own lines stay yours",
     body: (
       <p>
-        A line with no quotation match is an extra. It stays on the order and is
-        acknowledged automatically; unmatched quotation items wait below, ready
-        to add or ignore.
+        A line with no quotation match is an extra. It stays on the order as
+        advisory evidence for reports; quotation items not on the order wait
+        below, ready to add or hide.
       </p>
     ),
   },

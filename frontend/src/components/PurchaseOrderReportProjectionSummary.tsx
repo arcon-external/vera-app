@@ -7,7 +7,7 @@
 // is the only promise made about recomputation; no value is extrapolated here.
 
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportMoney } from "../poReportSigned";
 import type {
   PurchaseOrderReportCurrentProjectionRemainder,
   PurchaseOrderReportData,
@@ -34,10 +34,15 @@ export interface PurchaseOrderReportProjectionSummaryProps {
 
 export interface PurchaseOrderReportProjectionStatusProps {
   report: PurchaseOrderReportData;
+  /**
+   * Issue #724: the chart legend supplies the "Forecast" row label in its own
+   * column, so the status omits its inline one.
+   */
+  hideLabel?: boolean;
 }
 
 function money(currency: CurrencyInfo | null, minor: number): string {
-  return currency === null ? "-" : formatMoney(currency, minor);
+  return reportMoney(currency, minor);
 }
 
 function modeLabel(mode: string): string {
@@ -166,6 +171,7 @@ function remainderRange(
  */
 export function PurchaseOrderReportProjectionStatus({
   report,
+  hideLabel = false,
 }: PurchaseOrderReportProjectionStatusProps) {
   const current = report.currentProjection;
   const available = current.status === "available" && current.mode !== "none";
@@ -181,11 +187,13 @@ export function PurchaseOrderReportProjectionStatus({
       data-projection-status={current.status}
       data-projection-mode={current.mode}
       data-projection-reason={current.reason ?? ""}
-      className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption leading-relaxed text-ink-500"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption leading-relaxed text-ink-500"
     >
-      <span className="text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
-        Forecast
-      </span>
+      {hideLabel ? null : (
+        <span className="text-micro font-medium uppercase tracking-[0.12em] text-ink-500">
+          Forecast
+        </span>
+      )}
       <Badge
         tone={available ? "accent" : "neutral"}
       >

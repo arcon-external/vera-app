@@ -320,6 +320,16 @@ function assertExactValuesTarget(
   return target;
 }
 
+// The month picker's own year arrows: the Fulfillment pager below also has
+// "Previous page" / "Next page" buttons, so look inside the picker only.
+function pickerArrow(label: "Previous page" | "Next page"): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>(
+    `[data-report-picker] button[aria-label="${label}"]`
+  );
+  if (found === null) throw new Error(`no picker ${label} button`);
+  return found;
+}
+
 describe("Reports filters (issue #630)", () => {
   it("fetches the initial current-year filter once", async () => {
     await renderPage();
@@ -349,30 +359,53 @@ describe("Reports filters (issue #630)", () => {
     expect(reportMock).toHaveBeenCalledTimes(1);
   });
 
-  it("mounts the fulfillment drill-down below the overview in the report currency", async () => {
+  it("mounts the fulfillment drill-down in its own Fulfillment tab, hidden on Performance, in the report currency", async () => {
     await renderPage();
 
     const overview = document.querySelector<HTMLElement>(
       "[data-report-overview]"
     );
+    const performancePanel = document.querySelector<HTMLElement>(
+      '[data-report-tabpanel="performance"]'
+    );
+    const fulfillmentPanel = document.querySelector<HTMLElement>(
+      '[data-report-tabpanel="fulfillment"]'
+    );
     const card = document.querySelector<HTMLElement>(
       "[data-purchase-order-fulfillment]"
     );
-    if (overview === null || card === null) {
-      throw new Error("the page must mount the fulfillment card");
+    if (
+      overview === null ||
+      performancePanel === null ||
+      fulfillmentPanel === null ||
+      card === null
+    ) {
+      throw new Error("the page must mount the fulfillment card in its tab");
     }
-    expect(
-      overview.compareDocumentPosition(card) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    expect(performancePanel.hidden).toBe(false);
+    expect(fulfillmentPanel.hidden).toBe(true);
+    expect(fulfillmentPanel.contains(card)).toBe(true);
+    expect(performancePanel.contains(card)).toBe(false);
+    expect(overview.contains(card)).toBe(false);
     expect(fulfillmentMock).toHaveBeenCalledTimes(1);
     expect(fulfillmentMock.mock.calls[0][0]).toEqual({
       currency: "IDR",
       status: "all",
       search: "",
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
     });
+
+    const fulfillmentTab = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    ).find((node) => node.textContent?.trim() === "Fulfillment");
+    if (fulfillmentTab === undefined) throw new Error("no Fulfillment tab");
+    await act(async () => {
+      fulfillmentTab.click();
+    });
+    await flush();
+    expect(performancePanel.hidden).toBe(true);
+    expect(fulfillmentPanel.hidden).toBe(false);
   });
 
   it("passes the admin close action through to the fulfillment workspace (#648)", async () => {
@@ -702,8 +735,8 @@ describe("Reports figures (issue #630)", () => {
     const unassigned = rows.find((row) =>
       row.textContent?.includes("Unassigned")
     );
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
-    expect(fabrication?.textContent).toContain("-20.00%");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
+    expect(fabrication?.textContent).toContain("−20.00%");
     expect(unassigned?.textContent).toContain("-");
     expect(unassigned?.textContent).not.toContain("0.00%");
   });
@@ -1177,7 +1210,14 @@ describe("current period toggle (issue #638)", () => {
     expect(
       yearView.sources[0].currentProjection.currentMonth?.remainder.base
     ).toBe(110_000_000);
-    expect(yearView.periods.months).toEqual(["2026-11"]);
+    // rc3: the default view exports the report's overview period scope, not
+    // the one-month comparison card the screen also shows.
+    expect(yearView.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
     expect("currentMonthSource" in yearView.periods).toBe(false);
 
     await act(async () => {
@@ -1193,8 +1233,13 @@ describe("current period toggle (issue #638)", () => {
     expect(monthView.sources[0].currentProjection.mode).toBe("day");
     expect(monthView.sources[0].currentProjection.buckets).toHaveLength(11);
     expect(monthView.sources[0].filter).toEqual(calls().at(-1));
-    expect(monthView.periods.currentMonthSource).toBe(0);
-    expect(monthView.periods.sources).toEqual([0]);
+    expect(monthView.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
+    expect("currentMonthSource" in monthView.periods).toBe(false);
   });
 });
 
@@ -1923,12 +1968,12 @@ describe("independent month browser (issue #641)", () => {
     const margin = monthBrowser().querySelector(
       '[data-month-metric="PO margin"]'
     );
-    expect(margin?.textContent).toContain("Rp-1.000.000");
+    expect(margin?.textContent).toContain("−Rp1.000.000");
     expect(margin?.className).toContain("text-danger-700");
     expect(
       monthBrowser().querySelector('[data-month-metric="PO margin %"]')
         ?.textContent
-    ).toBe("-100.00%");
+    ).toBe("−100.00%");
   });
 
   it("never paints old money under a loading or failed new month", async () => {
@@ -2496,13 +2541,13 @@ describe("month comparison (issue #642)", () => {
 
   async function previousPage(times = 1): Promise<void> {
     for (let index = 0; index < times; index += 1) {
-      await clickPicker(button("Previous page"));
+      await clickPicker(pickerArrow("Previous page"));
     }
   }
 
   async function nextPage(times = 1): Promise<void> {
     for (let index = 0; index < times; index += 1) {
-      await clickPicker(button("Next page"));
+      await clickPicker(pickerArrow("Next page"));
     }
   }
 
@@ -2886,7 +2931,7 @@ describe("month comparison (issue #642)", () => {
     ).toHaveLength(3);
     expect(
       document.querySelectorAll("[data-comparison-last-odd]")
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
   it("discloses independently generated source timestamps across a selection", async () => {
@@ -2993,6 +3038,7 @@ describe("month comparison (issue #642)", () => {
     expect(onExport).toHaveBeenCalledTimes(1);
     const view = onExport.mock.calls[0][0];
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -3203,7 +3249,9 @@ describe("month comparison (issue #642)", () => {
     });
     expect(cards()[0].textContent).toContain("Loading November 2026");
     expect(cards()[0].textContent).not.toContain("Rp190.000.000");
-    expect(button("Export PDF").disabled).toBe(true);
+    // rc3: the default overview-scope export needs only the ready overview;
+    // the comparison card's in-flight annual source does not gate it.
+    expect(button("Export PDF").disabled).toBe(false);
 
     await act(async () => {
       pendingAnnual.reject(new Error("The monthly API is unreachable."));
@@ -3212,7 +3260,7 @@ describe("month comparison (issue #642)", () => {
     expect(cards()[0].textContent).toContain("The monthly API is unreachable.");
     expect(cards()[0].textContent).not.toContain("Rp190.000.000");
     expect(button("Retry month")).not.toBeNull();
-    expect(button("Export PDF").disabled).toBe(true);
+    expect(button("Export PDF").disabled).toBe(false);
 
     const beforeRetry = reportMock.mock.calls.length;
     reportMock.mockImplementation(async (query: Query) => respond(query));
@@ -3305,6 +3353,7 @@ describe("month comparison (issue #642)", () => {
     await flush();
     const aggregateView = onExport.mock.calls[0][0];
     expect(aggregateView.periods).toEqual({
+      scope: "selection",
       sources: [0],
       months: Array.from({ length: 12 }, (_, index) =>
         `2026-${String(index + 1).padStart(2, "0")}`
@@ -3332,7 +3381,7 @@ describe("month comparison (issue #642)", () => {
 });
 
 describe("Performance overview integration (issue #644)", () => {
-  it("renders one Overview, one period toggle and one chart, with root actions and tables outside", async () => {
+  it("renders one Overview, one period toggle and one chart, with separate section cards, toolbar exports and root refresh outside", async () => {
     await renderPage({ onExport: async () => "/tmp/opencode/overview.pdf" });
     const overview = document.querySelector<HTMLElement>(
       "[data-report-overview]"
@@ -3366,7 +3415,7 @@ describe("Performance overview integration (issue #644)", () => {
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
     expect(details?.querySelector("summary")?.textContent).toContain(
-      "Method and chart details"
+      "How to read this chart"
     );
     expect(
       document.querySelector("[data-report-coverage]")?.closest("details")
@@ -3394,13 +3443,29 @@ describe("Performance overview integration (issue #644)", () => {
     expect(category).not.toBeNull();
     expect(month).not.toBeNull();
     expect(periodTable).not.toBeNull();
+    // The chart and pipeline/variance cards are separate cards now, never
+    // inside the Overview. The export actions live in the Overview toolbar;
+    // the heading, tables, notes and Refresh stay at page root.
+    expect(overview?.querySelector("[data-report-chart]")).toBeNull();
+    expect(overview?.querySelector("[data-report-pipeline-card]")).toBeNull();
+    expect(overview?.querySelector("[data-report-variance-card]")).toBeNull();
+    expect(
+      overview
+        ?.querySelector("[data-report-toolbar]")
+        ?.contains(button("Export PDF"))
+    ).toBe(true);
+    expect(
+      overview
+        ?.querySelector("[data-report-toolbar]")
+        ?.contains(button("Export Excel"))
+    ).toBe(true);
     for (const outside of [
       heading!,
       notes!,
       category!,
       month!,
       periodTable!,
-      button("Export PDF"),
+      button("Refresh report"),
     ] as Element[]) {
       expect(overview?.contains(outside)).toBe(false);
     }
@@ -3473,7 +3538,7 @@ describe("Performance overview integration (issue #644)", () => {
   it("points the chart's exact-value anchor at the selected month table", async () => {
     await renderPage();
     const link = document.querySelector<HTMLAnchorElement>(
-      '[data-report-overview] a[href="#report-period-table"]'
+      'a[href="#report-period-table"]'
     );
     expect(link).not.toBeNull();
     expect(link?.textContent).toContain("Selected month");
@@ -3660,7 +3725,7 @@ describe("category comparison (issue #643)", () => {
     expect(aggregate).not.toBeNull();
     const fabrication = browser!.querySelector('[data-category-row="FAB"]');
     expect(fabrication?.textContent).toContain("Rp120.000.000");
-    expect(fabrication?.textContent).toContain("Rp-30.000.000");
+    expect(fabrication?.textContent).toContain("−Rp30.000.000");
     expect(
       browser!.querySelector('[data-category-row="UNASSIGNED"]')
     ).not.toBeNull();
@@ -3998,12 +4063,19 @@ describe("category comparison (issue #643)", () => {
     expect(button("Retry categories")).not.toBeNull();
   });
 
-  it("shows a business-date notice and refuses export for a stale category snapshot", async () => {
+  it("shows a business-date notice and refuses export for a stale category snapshot once categories are explicitly chosen", async () => {
     const onExport = vi.fn(async () => "/tmp/opencode/stale-category.pdf");
     reportMock.mockImplementation(async (query: Query) => reportFor(query));
     await renderPage({ onExport });
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
+
+    // An explicit category choice binds the section to the unrestricted
+    // all-category source; the untouched default would export the overview's
+    // own categories.
+    await openCategoryPicker();
+    await clickPickerNode(categoryAll());
+    await clickPickerNode(categoryClose());
 
     reportMock.mockImplementation(async (query: Query) => {
       if (query.category === "all" && query.currency === "USD") {
@@ -4022,6 +4094,53 @@ describe("category comparison (issue #643)", () => {
     expect(button("Export PDF").disabled).toBe(true);
     await exportPdf();
     expect(onExport).not.toHaveBeenCalled();
+  });
+
+  it("exports the overview's own fresh categories by default without waiting for a stale all-category snapshot", async () => {
+    const onExport = vi.fn(
+      async (_view: PurchaseOrderReportView) =>
+        "/tmp/opencode/default-category.pdf"
+    );
+    reportMock.mockImplementation(async (query: Query) => reportFor(query));
+    await renderPage({ onExport });
+    await choose("Category", "Facility Management");
+    expect(reportMock).toHaveBeenCalledTimes(2);
+
+    reportMock.mockImplementation(async (query: Query) => {
+      if (query.category === "all" && query.currency === "USD") {
+        const report = reportFor(query);
+        report.asOf = "2026-11-20";
+        return report;
+      }
+      return reportFor(query);
+    });
+    await choose("Currency", "USD");
+    expect(reportMock).toHaveBeenCalledTimes(4);
+    expect(document.body.textContent).toContain(
+      "different business date from the overview"
+    );
+    // The default export does not read the stale all-category snapshot: it
+    // carries the overview's own fresh category rows.
+    expect(button("Export PDF").disabled).toBe(false);
+    await exportPdf();
+    expect(onExport).toHaveBeenCalledTimes(1);
+    const view = onExport.mock.calls[0][0];
+    expect(view.sources).toHaveLength(1);
+    expect(view.sources[0].filter).toMatchObject({
+      category: "FM",
+      currency: "USD",
+    });
+    expect(view.categories).toEqual({
+      source: 0,
+      codes: view.sources[0].categories.map((row) => row.businessCategory),
+      layout: "aggregate",
+    });
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
   });
 
   it("keeps the local category selection and makes zero requests on cached navigation", async () => {
@@ -4321,7 +4440,7 @@ describe("report freshness lifecycle (issue #645)", () => {
   ): Promise<void> {
     await clickNode(monthTrigger());
     for (let index = 0; index < previousPages; index += 1) {
-      await clickNode(button("Previous page"));
+      await clickNode(pickerArrow("Previous page"));
     }
     await clickNode(pickerNode(`[data-picker-key="${month}"]`));
     await clickNode(pickerNode("[data-picker-close]"));
@@ -4564,7 +4683,9 @@ describe("report freshness lifecycle (issue #645)", () => {
     await flush();
     expect(calls()).toHaveLength(beforeReportRetry + 1);
     expect(calls().at(-1)).toEqual(thisYearFM);
-    expect(button("Export PDF").disabled).toBe(true);
+    // rc3: the default overview/month/category export needs only the ready
+    // overview; the failed comparison sources no longer gate it.
+    expect(button("Export PDF").disabled).toBe(false);
 
     const beforeCategoryRetry = calls().length;
     await act(async () => {
@@ -4810,6 +4931,7 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(onExport).toHaveBeenCalledTimes(1);
     const view = onExport.mock.calls[0][0] as PurchaseOrderReportView;
     expect(view.periods).toEqual({
+      scope: "selection",
       sources: [],
       months: [],
       layout: "individual",
@@ -4839,7 +4961,12 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(frozen.sources[0].totals.amountMinor).toBe(
       original.totals.amountMinor
     );
-    expect(frozen.periods.months).toEqual(["2026-11"]);
+    expect(frozen.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
 
     // A Refresh and local selection changes start while the save is pending.
     const refreshReplies = new Map<
@@ -4896,7 +5023,12 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(frozen.sources[0].totals.amountMinor).toBe(
       original.totals.amountMinor
     );
-    expect(frozen.periods.months).toEqual(["2026-11"]);
+    expect(frozen.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
     expect(frozen.categories.codes).toEqual(
       original.categories.map((row) => row.businessCategory)
     );

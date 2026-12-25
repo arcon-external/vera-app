@@ -153,6 +153,23 @@ type POSourceListResponse struct {
 	TotalPages int                    `json:"totalPages"`
 }
 
+// HomeSummaryResponse is the staff home month card (issue #741 phase 2). It is
+// a requireSession-only read with no admin figures: the quoted amount is the
+// IDR revisions' sell grand after discount (PPN excluded), quotationsPerDay
+// covers elapsed days only, and purchaseOrdersReceived counts saved POs by
+// received date. The awaiting-for-PO count comes from the po-sources awaiting
+// queue's total, never a duplicate field here.
+type HomeSummaryResponse struct {
+	Month                  string `json:"month"`
+	AsOf                   string `json:"asOf"`
+	Currency               string `json:"currency"`
+	QuotationsIssued       int    `json:"quotationsIssued"`
+	QuotationsRevised      int    `json:"quotationsRevised"`
+	QuotedAmountMinor      int64  `json:"quotedAmountMinor"`
+	QuotationsPerDay       []int  `json:"quotationsPerDay"`
+	PurchaseOrdersReceived int    `json:"purchaseOrdersReceived"`
+}
+
 // POSourceRevisionRow is one issued revision of the selected Quotation.
 type POSourceRevisionRow struct {
 	Revision int16  `json:"revision"`

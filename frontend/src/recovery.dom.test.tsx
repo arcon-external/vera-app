@@ -59,6 +59,14 @@ const mocks = vi.hoisted(() => ({
   clearRecovery: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
+// Issue #741: Home now reads its own data. This file is about another
+// workspace, so the home's reads are quiet here and every binding count below
+// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
+vi.mock("./homeSource", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./homeSource")>();
+  const { quietHomeSource } = await import("./components/home/homeFixtures");
+  return { ...actual, createHomeSource: quietHomeSource };
+});
 vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@backend/backend/AuthAPI")>();
   return {
@@ -363,7 +371,7 @@ function subjectInput(): HTMLInputElement | null {
 
 function lineDescription(): HTMLInputElement | null {
   return document.querySelector<HTMLInputElement>(
-    'input[aria-label="Description for line 1"]'
+    '[aria-label="Description for line 1"]'
   );
 }
 

@@ -13,6 +13,7 @@ import {
   type POListState,
 } from "../poList";
 import {
+  formatReceivedRange,
   PurchaseOrderListView,
   type PurchaseOrderListViewProps,
 } from "./PurchaseOrderListPage";
@@ -74,6 +75,13 @@ function buttonTagFor(html: string, label: string): string {
   return button.slice(0, button.indexOf(">") + 1);
 }
 
+/** The opening tag of the first button whose text is exactly `text`. */
+function buttonTagByText(html: string, text: string): string {
+  const match = new RegExp(`<button[^>]*>${text}</button>`).exec(html);
+  if (match === null) throw new Error(`no <button>${text}</button> in: ${html}`);
+  return match[0].slice(0, match[0].indexOf(">") + 1);
+}
+
 describe("PurchaseOrderListView states (issue #469)", () => {
   it("renders the initial loading state as a skeleton", () => {
     const html = render({ state: state({ loading: true }) });
@@ -106,25 +114,46 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(html).not.toContain("<table");
   });
 
-  it("shows the unfiltered empty state with the real entry point", () => {
+  it("shows the unfiltered empty state with the blank-first entry point", () => {
     const html = render();
     expect(html).toContain("No purchase orders yet");
-    expect(html).toContain("Start one from an issued quotation revision.");
-    const add = buttonTagFor(html, "Add Purchase Order from a Quotation");
+    expect(html).toContain(
+      "Start a new purchase order and link its quotation when you&#x27;re ready."
+    );
+    const add = buttonTagFor(html, "New purchase order");
     expect(add).not.toContain(" disabled=");
     expect(html).not.toContain("<table");
   });
 
-  it("shows a filtered empty state with an enabled reset", () => {
-    const html = render({
+  it("shows the drafts empty state copy and New purchase order button", () => {
+    const html = render({ mode: "drafts" });
+    expect(html).toContain("No drafts yet");
+    expect(html).toContain(
+      "Start a new purchase order and link its quotation when you&#x27;re ready."
+    );
+    expect(buttonTagFor(html, "New purchase order")).not.toContain(" disabled=");
+  });
+
+  // rc5 (#733): the shared no-match state names the search, and offers the
+  // way out that applies: Clear search for a query, Clear filters for filters.
+  it("shows the shared no-match state for a search and for filters", () => {
+    const searched = render({
       state: state({
         filters: { ...initialPOListFilters, search: "zzz" },
       }),
     });
-    expect(html).toContain("No purchase order matches these filters");
-    expect(html).toContain("Clear the filters to see the whole archive.");
-    const reset = buttonTagFor(html, "Reset filters");
-    expect(reset).not.toContain(" disabled=");
+    expect(searched).toContain("No purchase orders match “zzz”.");
+    expect(buttonTagByText(searched, "Clear search")).not.toContain(" disabled=");
+    expect(searched).not.toContain("No purchase orders yet");
+
+    const filtered = render({
+      state: state({
+        filters: { ...initialPOListFilters, state: "saved" },
+      }),
+    });
+    expect(filtered).toContain("No purchase orders match these filters.");
+    expect(filtered).not.toContain(">Clear search<");
+    expect(filtered).toContain('data-search-empty=""');
   });
 
   it("renders rows with the three searchable fields and the stored state", () => {
@@ -376,32 +405,37 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(html).toContain("1 filter active");
   });
 
-  it("disables Reset when no filter is active and enables it when one is", () => {
+  it("disables Clear filters when no filter is active and enables it when one is", () => {
     const clean = render();
-    expect(buttonTagFor(clean, "Reset filters")).toContain(" disabled=");
-    expect(clean).toContain("No filters");
+    expect(buttonTagByText(clean, "Clear filters")).toContain(" disabled=");
+    expect(clean).toContain("No filters active");
+    expect(clean).toContain('aria-label="Filters"');
 
     const dirty = render({
       state: state({
         filters: { ...initialPOListFilters, state: "saved" },
       }),
     });
-    expect(buttonTagFor(dirty, "Reset filters")).not.toContain(" disabled=");
+    expect(buttonTagByText(dirty, "Clear filters")).not.toContain(" disabled=");
     expect(dirty).toContain("1 filter active");
+    expect(dirty).toContain('aria-label="Filters, 1 active"');
   });
 
   it("pages on the server with a 15-row contract and disabled edges", () => {
     const first = render({
       state: state({ rows: [row()], total: 31, totalPages: 3, page: 1 }),
     });
-    expect(first).toContain("31 purchase orders");
-    expect(first).toContain("page 1 of 3");
+    // rc4 (#725): the shared Pager replaced "N purchase orders · page X of Y".
+    expect(first).toContain("Showing 1–15 of 31 purchase orders");
+    expect(first).toContain('aria-current="page"');
+    expect(first).toContain('aria-label="Page 3"');
     expect(buttonTagFor(first, "Previous page")).toContain(" disabled=");
     expect(buttonTagFor(first, "Next page")).not.toContain(" disabled=");
 
     const last = render({
       state: state({ rows: [row()], total: 31, totalPages: 3, page: 3 }),
     });
+    expect(last).toContain("Showing 31–31 of 31 purchase orders");
     expect(buttonTagFor(last, "Previous page")).not.toContain(" disabled=");
     expect(buttonTagFor(last, "Next page")).toContain(" disabled=");
   });
@@ -456,9 +490,11 @@ describe("PurchaseOrderListView workspace tabs (issue #491)", () => {
       filters: { ...drafts.filters, search: "zzz" },
     };
     expect(activeFilterCount(withSearch.filters)).toBe(2);
-    // The view subtracts the pinned state, so one search reads as one filter.
+    // rc5 (#733): neither the pinned state (the tab) nor the search (the
+    // field) is a filter, so the Filters button counts nothing here.
     const html = render({ mode: "drafts", state: withSearch });
-    expect(html).toContain("1 filter active");
+    expect(html).toContain("No filters active");
+    expect(html).not.toContain("1 filter active");
 
     const reset = poListReducer(withSearch, {
       type: "resetFilters",
@@ -511,7 +547,7 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(html).toContain("min-h-11 w-full");
   });
 
-  it("collapses the filters behind a toggle with removable chips", () => {
+  it("puts the filters behind one Filters button with removable chips", () => {
     const html = render({
       mode: "drafts",
       state: state({
@@ -525,12 +561,23 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
         customers: [{ ID: 2, Name: "PT. Infineon Technologies Batam" }],
       }),
     });
-    expect(html).toContain('aria-label="Show filters"');
+    // A date range is one dimension; the search is not a filter.
+    expect(html).toContain('aria-label="Filters, 2 active"');
+    expect(html).toContain('aria-controls="po-list-filters"');
     expect(html).toContain('id="po-list-filters"');
-    expect(html).toContain(">ACME<");
-    expect(html).toContain("Received 1 Oct 2026–31 Oct 2026");
+    expect(html).toContain('value="ACME"');
+    expect(html).toContain("Received 1–31 Oct 2026");
     expect(html).toContain("Customer: PT. Infineon Technologies Batam");
-    expect(html).toContain("Remove ACME filter");
+    expect(html).toContain("Remove Customer: PT. Infineon Technologies Batam filter");
+    // The search text is never a chip: the field already shows it.
+    expect(html).not.toContain("Remove ACME filter");
+  });
+
+  it("shortens a received range to what its ends do not share (#733)", () => {
+    expect(formatReceivedRange("2026-09-01", "2026-09-30")).toBe("1–30 Sep 2026");
+    expect(formatReceivedRange("2026-09-01", "2026-10-15")).toBe("1 Sep–15 Oct 2026");
+    expect(formatReceivedRange("2026-12-01", "2027-01-05")).toBe("1 Dec 2026–5 Jan 2027");
+    expect(formatReceivedRange("bad", "2026-01-05")).toBe("bad–5 Jan 2026");
   });
 
   it("formats the received date and never invents one", () => {

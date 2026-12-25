@@ -173,7 +173,7 @@ func (r *reportRenderer) planMonthCard(month resolvedMonth, width float64, headi
 			r.money(primary.CostedMinor),
 			r.money(primary.CapitalMinor),
 			r.signedMoney(primary.MarginMinor),
-			formatPct(primary.MarginBps),
+			formatSignedPct(primary.MarginBps),
 		}
 	}
 	labels := []string{"POs", "PO amount", "Costed amount", "Capital", "PO margin", "PO margin %"}
@@ -369,7 +369,7 @@ func (r *reportRenderer) drawAggregateMonths() {
 				r.money(metrics.CostedMinor),
 				r.money(metrics.CapitalMinor),
 				r.signedMoney(metrics.MarginMinor),
-				formatPct(metrics.MarginBps),
+				formatSignedPct(metrics.MarginBps),
 			}
 		}
 		rows = append(rows, tableRow{fill: fill, cells: cells})

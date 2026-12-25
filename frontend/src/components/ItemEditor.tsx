@@ -1,6 +1,17 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { RowMenuItem } from "./RowMenu";
+import {
+  QuickAdd,
+  RowActionsProvider,
+  RowGrip,
+  useRowActions,
+  type SelectionRowActions,
+} from "./RowActions";
+import type { RowActionSet } from "../rowActions";
 import { loadBindings, matchShortcut } from "../shortcuts";
+import { isEditableTarget } from "../selectionKeys";
 import { Button } from "./ui";
+import { DescriptionField } from "./DescriptionField";
 import {
   applyDiscount,
   applyMargin,
@@ -20,6 +31,22 @@ import {
 } from "../purchaseOrder";
 import { sanitizeQuantityInput } from "../poAggregate";
 import { boughtLeafKey } from "../quotationItemIdentity";
+import {
+  lineRowKey,
+  subRowKey,
+  subSubRowKey,
+  type RowSelectionState,
+} from "../selectionTree";
+import {
+  QUOTE_LINE_GRID,
+  QUOTE_LINE_WIDE_SPAN,
+} from "./quoteLineGrid";
+import {
+  PO_LINE_DESCRIPTION_INSET,
+  PO_LINE_GRID,
+  PO_LINE_META_SPAN,
+  PO_LINE_WIDE_SPAN,
+} from "./poLineGrid";
 
 // The IDR entry, transcribed field-for-field from
 // backend/currency/currency.go. This is the prop default only -- the live
@@ -208,7 +235,7 @@ function VarianceBadges({ badges }: { badges: PurchaseOrderVarianceBadge[] }) {
         <span
           key={badge.kind}
           data-variance-badge={badge.kind}
-          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-caption font-medium ${
+          className={`tnum inline-flex h-6 items-center whitespace-nowrap rounded-md border px-2 text-caption tabular-nums ${
             badge.tone === "danger"
               ? "border-danger-300 bg-danger-50 text-danger-700"
               : badge.tone === "positive"
@@ -243,9 +270,9 @@ function BoughtBadge({
     <span
       data-bought-badge=""
       title={`${quantity} already bought on a purchase order against this ${what}. The number is kept, so the bought history stays with this product even if the row moves or is removed.`}
-      className="tnum inline-flex items-center rounded-full border border-rule bg-paper-subtle px-2 py-0.5 text-caption font-medium text-ink-600"
+      className="tnum inline-flex h-6 items-center whitespace-nowrap rounded-md border border-rule bg-paper-subtle px-2 text-caption tabular-nums text-ink-600"
     >
-      Bought {quantity}
+      {`Bought ${quantity}`}
     </span>
   );
 }
@@ -274,7 +301,7 @@ export function blendedMarginLabel(margin: {
   percent: number;
   approx: boolean;
 }): string {
-  return `${margin.approx ? "≈" : ""}${margin.percent}% overall margin`;
+  return `${margin.approx ? "≈" : ""}${margin.percent}% overall`;
 }
 
 /** The line fields a PO commits to its reconciliation session on blur. */
@@ -284,6 +311,14 @@ export type EditorLineField =
   | "quantity"
   | "unitPrice"
   | "discount";
+
+export type ItemTone = "error" | "warning" | "matched";
+export type ItemField = "description" | "quantity" | "unitPrice" | "uom";
+export type ItemFieldError = (
+  item: EditorItem,
+  sub: EditorSubItem | null,
+  field: ItemField
+) => string | null;
 
 interface ItemEditorProps {
   items: EditorItem[];
@@ -394,7 +429,24 @@ interface ItemEditorProps {
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  onPasteSubRows: (
+  /**
+   * #746: moves a top-level line one place. Absent, lines offer no Move up /
+   * Move down (sub-items always can, within their line).
+   */
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
+  /**
+   * #746: whether a line can move. Absent, a line's edges are the list's; the
+   * purchase order passes its own, because a line inside an aggregate moves
+   * only among that aggregate's lines.
+   */
+  canMoveItem?: (key: number, direction: -1 | 1) => boolean;
+  /**
+   * #746: the selection's batch actions. A ring, a shortcut or the list on a
+   * selected row acts on the whole selection when more than one row is in it.
+   */
+  selectionActions?: SelectionRowActions;
+  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
+  onPasteSubRows?: (
     key: number,
     event: React.ClipboardEvent<HTMLTextAreaElement>
   ) => void;
@@ -410,7 +462,32 @@ interface ItemEditorProps {
     bulletIndex: number,
     value: string
   ) => void;
-  onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
+  /** Display-group keys (EditorItem.key) currently selected. */
+  selectedItemKeys?: ReadonlySet<number>;
+  /**
+   * #747: tree selection. Each row's state by its selectionTree key (lines,
+   * sub-items, sub-sub-items): "checked" or "mixed". With `onRowSelect` set,
+   * sub-items and sub-sub-items get their own checkboxes and row clicks too.
+   */
+  rowSelection?: ReadonlyMap<string, RowSelectionState>;
+  onRowSelect?: (
+    rowKey: string,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
+  /** Pointer/keyboard selection gesture on a row's rail or background. */
+  onItemSelect?: (
+    itemKey: number,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
+  /** Row tone: red for blocking problems, amber for advisory, green when matched to the quotation. */
+  itemTone?: (item: EditorItem) => ItemTone | undefined;
+  /** Per-field error text for a plain line or a sub-item row; null = valid. */
+  fieldError?: ItemFieldError;
+  /** Aggregate keys whose children are collapsed. */
+  collapsedAggregateKeys?: ReadonlySet<string>;
+  onToggleAggregate?: (key: string) => void;
 }
 
 export function ItemEditor({
@@ -444,13 +521,85 @@ export function ItemEditor({
   onRemoveSubRow,
   onPatchSubRow,
   onMoveSubRow,
+  onMoveItem,
+  canMoveItem,
+  selectionActions,
   onPasteSubRows,
   onAddSubBullet,
   onRemoveSubBullet,
   onSubBulletChange,
   onPasteItems,
+  selectedItemKeys,
+  rowSelection,
+  onRowSelect,
+  onItemSelect,
+  itemTone,
+  fieldError,
+  collapsedAggregateKeys,
+  onToggleAggregate,
 }: ItemEditorProps) {
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
+  const purchaseOrder = mode === "purchase-order";
+  const selectionActive = (selectedItemKeys?.size ?? 0) > 0;
+  // #740: quotation lines are selectable too, when the owner wires selection.
+  const selectionEnabled =
+    onItemSelect !== undefined ||
+    selectedItemKeys !== undefined ||
+    onRowSelect !== undefined;
+  const subSelectionEnabled = onRowSelect !== undefined;
+  const treeSelectionActive = rowSelection !== undefined && rowSelection.size > 0;
+
+  // #747: one stable select callback for every row, so a memoized row only
+  // re-renders when its own selection view changes.
+  const selectHandlers = useRef({ onRowSelect, onItemSelect });
+  selectHandlers.current = { onRowSelect, onItemSelect };
+  const selectRow = useCallback(
+    (rowKey: string, index: number, gesture: { shift: boolean; toggle: boolean }) => {
+      const { onRowSelect: tree, onItemSelect: flat } = selectHandlers.current;
+      if (tree !== undefined) {
+        tree(rowKey, gesture);
+        return;
+      }
+      if (flat !== undefined && rowKey.startsWith("item:")) {
+        flat(Number(rowKey.slice(5)), index, gesture);
+      }
+    },
+    []
+  );
+  const viewCache = useRef(new Map<number, { sig: string; view: SubSelectionView }>());
+  const lineStateOf = (item: EditorItem): RowSelectionState | undefined =>
+    rowSelection !== undefined
+      ? rowSelection.get(lineRowKey(item.key))
+      : selectedItemKeys?.has(item.key)
+        ? "checked"
+        : undefined;
+  const subViewOf = (item: EditorItem): SubSelectionView | undefined => {
+    if (!subSelectionEnabled || item.subItems.length === 0) return undefined;
+    const states = rowSelection;
+    let sig = "";
+    for (const sub of item.subItems) {
+      sig += `${sub.id}=${states?.get(subRowKey(item.key, sub.id)) ?? ""}[`;
+      sub.bullets.forEach((_, index) => {
+        sig += `${states?.get(subSubRowKey(item.key, sub.id, index)) ?? ""},`;
+      });
+      sig += "]";
+    }
+    const cached = viewCache.current.get(item.key);
+    if (cached !== undefined && cached.sig === sig) return cached.view;
+    const view: SubSelectionView = new Map(
+      item.subItems.map((sub) => [
+        sub.id,
+        {
+          state: states?.get(subRowKey(item.key, sub.id)),
+          bullets: sub.bullets.map((_, index) =>
+            states?.get(subSubRowKey(item.key, sub.id, index))
+          ),
+        },
+      ])
+    );
+    viewCache.current.set(item.key, { sig, view });
+    return view;
+  };
 
   const filledLines = useMemo(
     () =>
@@ -498,7 +647,9 @@ export function ItemEditor({
       );
       if (el instanceof HTMLElement) {
         el.focus();
-        if (el instanceof HTMLInputElement) el.select();
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+          el.select();
+        }
         return true;
       }
     }
@@ -568,59 +719,118 @@ export function ItemEditor({
   // grouped one. A Fragment keeps the existing DOM shape (no extra element).
   // #648: a bought quantity belongs to a numbered leaf; an unnumbered row (0)
   // must never inherit a count from a "0" key.
-  const boughtFor = (no: number, subNo = 0): number | undefined =>
-    no > 0 ? boughtQuantities?.get(boughtLeafKey(no, subNo)) : undefined;
-  const renderRow = (item: EditorItem, index: number) => (
+  const boughtFor = useCallback(
+    (no: number, subNo = 0): number | undefined =>
+      no > 0 ? boughtQuantities?.get(boughtLeafKey(no, subNo)) : undefined,
+    [boughtQuantities]
+  );
+  const togglePanel = useCallback((key: number, defaultOpen: boolean) => {
+    setExpanded((prev) => ({
+      ...prev,
+      [key]: !(prev[key] ?? defaultOpen),
+    }));
+  }, []);
+  const renderRow = (item: EditorItem, index: number, inAggregate = false) => (
     <Fragment key={item.key}>
-      <ItemRow
-        key={item.key}
-        item={item}
-        index={index}
-        canRemove={allowEmpty || items.length > 1}
-        currency={currency}
-        uomOptions={uomOptions}
-        uomPendingLabel={uomPendingLabel}
-        mode={mode}
-        meta={renderItemMeta?.(item, index)}
-        boughtQuantityScaled={boughtFor(item.no)}
-        boughtSubQuantityScaled={(sub) => boughtFor(item.no, sub.no)}
-        renderSubItemMeta={renderSubItemMeta}
-        allowMergeSubItems={allowMergeSubItems}
-        tutorialAnchors={tutorialAnchors}
-        onLineFieldFocus={onLineFieldFocus}
-        onLineFieldBlur={onLineFieldBlur}
-        onLineDiscountCommit={onLineDiscountCommit}
-        onLineSelectCommit={onLineSelectCommit}
-        showPanel={
-          expanded[item.key] ??
-          (item.subItems.length > 0 || item.bullets.length > 0)
-        }
-        onTogglePanel={() =>
-          setExpanded((prev) => ({
-            ...prev,
-            [item.key]: !(
-              prev[item.key] ??
-              (item.subItems.length > 0 || item.bullets.length > 0)
-            ),
-          }))
-        }
-        onRemoveItem={onRemoveItem}
-        onChange={onChange}
-        onAddBullet={onAddBullet}
-        onRemoveBullet={onRemoveBullet}
-        onBulletChange={onBulletChange}
-        onEnableSubItems={onEnableSubItems}
-        onDisableSubItems={onDisableSubItems}
-        onAddSubRow={onAddSubRow}
-        onRemoveSubRow={onRemoveSubRow}
-        onPatchSubRow={onPatchSubRow}
-        onMoveSubRow={onMoveSubRow}
-        onPasteSubRows={onPasteSubRows}
-        onAddSubBullet={onAddSubBullet}
-        onRemoveSubBullet={onRemoveSubBullet}
-        onSubBulletChange={onSubBulletChange}
-        onPasteItems={onPasteItems}
-      />
+      {purchaseOrder ? (
+        <PoLineRow
+          item={item}
+          index={index}
+          canRemove={allowEmpty || items.length > 1}
+          isFirst={canMoveItem ? !canMoveItem(item.key, -1) : index === 0}
+          isLast={canMoveItem ? !canMoveItem(item.key, 1) : index === items.length - 1}
+          onMoveItem={onMoveItem}
+          currency={currency}
+          uomOptions={uomOptions}
+          uomPendingLabel={uomPendingLabel}
+          renderItemMeta={renderItemMeta}
+          selectionEnabled={selectionEnabled}
+          selectionState={lineStateOf(item)}
+          subSelection={subViewOf(item)}
+          subSelectionEnabled={subSelectionEnabled}
+          onSelectRow={selectRow}
+          itemTone={itemTone}
+          fieldError={fieldError}
+          inAggregate={inAggregate}
+          siblingGroup={inAggregate ? `aggregate:${aggregateKeyOf?.(item) ?? ""}` : "lines"}
+          boughtQuantityScaled={boughtFor(item.no)}
+          boughtFor={boughtFor}
+          renderSubItemMeta={renderSubItemMeta}
+          allowMergeSubItems={allowMergeSubItems}
+          onLineFieldFocus={onLineFieldFocus}
+          onLineFieldBlur={onLineFieldBlur}
+          onLineSelectCommit={onLineSelectCommit}
+          showPanel={
+            expanded[item.key] ??
+            (item.subItems.length > 0 || item.bullets.length > 0)
+          }
+          onTogglePanel={togglePanel}
+          onRemoveItem={onRemoveItem}
+          onChange={onChange}
+          onAddBullet={onAddBullet}
+          onRemoveBullet={onRemoveBullet}
+          onBulletChange={onBulletChange}
+          onEnableSubItems={onEnableSubItems}
+          onDisableSubItems={onDisableSubItems}
+          onAddSubRow={onAddSubRow}
+          onRemoveSubRow={onRemoveSubRow}
+          onPatchSubRow={onPatchSubRow}
+          onMoveSubRow={onMoveSubRow}
+          onPasteSubRows={onPasteSubRows}
+          onAddSubBullet={onAddSubBullet}
+          onRemoveSubBullet={onRemoveSubBullet}
+          onSubBulletChange={onSubBulletChange}
+          onPasteItems={onPasteItems}
+        />
+      ) : (
+        <ItemRow
+          key={item.key}
+          item={item}
+          index={index}
+          canRemove={allowEmpty || items.length > 1}
+          isFirst={canMoveItem ? !canMoveItem(item.key, -1) : index === 0}
+          isLast={canMoveItem ? !canMoveItem(item.key, 1) : index === items.length - 1}
+          onMoveItem={onMoveItem}
+          currency={currency}
+          uomOptions={uomOptions}
+          uomPendingLabel={uomPendingLabel}
+          fieldError={fieldError}
+          boughtQuantityScaled={boughtFor(item.no)}
+          boughtFor={boughtFor}
+          allowMergeSubItems={allowMergeSubItems}
+          tutorialAnchors={tutorialAnchors}
+          selectionEnabled={selectionEnabled}
+          selectionState={lineStateOf(item)}
+          subSelection={subViewOf(item)}
+          subSelectionEnabled={subSelectionEnabled}
+          onSelectRow={selectRow}
+          onLineFieldFocus={onLineFieldFocus}
+          onLineFieldBlur={onLineFieldBlur}
+          onLineDiscountCommit={onLineDiscountCommit}
+          onLineSelectCommit={onLineSelectCommit}
+          showPanel={
+            expanded[item.key] ??
+            (item.subItems.length > 0 || item.bullets.length > 0)
+          }
+          onTogglePanel={togglePanel}
+          onRemoveItem={onRemoveItem}
+          onChange={onChange}
+          onAddBullet={onAddBullet}
+          onRemoveBullet={onRemoveBullet}
+          onBulletChange={onBulletChange}
+          onEnableSubItems={onEnableSubItems}
+          onDisableSubItems={onDisableSubItems}
+          onAddSubRow={onAddSubRow}
+          onRemoveSubRow={onRemoveSubRow}
+          onPatchSubRow={onPatchSubRow}
+          onMoveSubRow={onMoveSubRow}
+          onPasteSubRows={onPasteSubRows}
+          onAddSubBullet={onAddSubBullet}
+          onRemoveSubBullet={onRemoveSubBullet}
+          onSubBulletChange={onSubBulletChange}
+          onPasteItems={onPasteItems}
+        />
+      )}
       {renderAfterItem?.(item, index)}
     </Fragment>
   );
@@ -631,8 +841,13 @@ export function ItemEditor({
   // present with no key set is the same flat map too, so a grouped-capable PO
   // with no aggregates looks exactly like it always did.
   let lineRows: React.ReactNode;
-  if (aggregateKeyOf === undefined || renderAggregateHeader === undefined) {
-    lineRows = items.map(renderRow);
+  // Aggregates are a PO presentation; the quotation editor never groups.
+  if (
+    !purchaseOrder ||
+    aggregateKeyOf === undefined ||
+    renderAggregateHeader === undefined
+  ) {
+    lineRows = items.map((item, index) => renderRow(item, index));
   } else {
     const runs: Array<{ key: string; start: number; items: EditorItem[] }> = [];
     items.forEach((item, index) => {
@@ -664,11 +879,17 @@ export function ItemEditor({
       // above must not remount the aggregate's children and drop focus.
       const occurrence = runOccurrences.get(run.key) ?? 0;
       runOccurrences.set(run.key, occurrence + 1);
+      const collapsed = collapsedAggregateKeys?.has(run.key) ?? false;
       rows.push(
         <div
           key={`aggregate:${run.key}:${occurrence}`}
           data-aggregate-key={run.key}
-          className="divide-y divide-rule"
+          data-row-block=""
+          data-row-sibling="lines"
+          data-collapsed={collapsed ? "true" : undefined}
+          role="group"
+          aria-labelledby={`po-aggregate-title-${run.key}`}
+          className="relative bg-accent-50/40"
         >
           {/* The header's own inputs must never feed the line grid's arrow /
               Enter handler: typing a title or quantity is not moving a cell. */}
@@ -678,91 +899,182 @@ export function ItemEditor({
           >
             {renderAggregateHeader(run.key, run.items)}
           </div>
-          {run.items.map((item, offset) => renderRow(item, run.start + offset))}
+          {collapsed ? (
+            <button
+              type="button"
+              data-aggregate-hidden-summary=""
+              onClick={() => onToggleAggregate?.(run.key)}
+              className={`block w-full px-4 pb-2.5 text-left text-caption text-ink-500 transition-colors duration-150 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 ${PO_LINE_DESCRIPTION_INSET}`}
+            >
+              <span className="tnum tabular-nums">{run.items.length}</span> item
+              {run.items.length === 1 ? "" : "s"} hidden
+            </button>
+          ) : (
+            <div data-aggregate-children="" className="relative">
+              {/* The tree guide drops from the header's chevron through the
+                  lead gutter, so the children keep every column edge. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-4 left-[27px] top-0 z-10 hidden w-px bg-accent-300 @3xl:block"
+              />
+              <div className="divide-y divide-rule/70">
+                {run.items.map((item, offset) =>
+                  renderRow(item, run.start + offset, true)
+                )}
+              </div>
+            </div>
+          )}
         </div>
       );
     }
     lineRows = rows;
   }
 
+  if (purchaseOrder) {
+    return (
+      <RowActionsProvider rowSelection={rowSelection} selection={selectionActions}>
+      <div
+        data-po-line-editor=""
+        className="@container rounded-xl border border-rule bg-white shadow-card"
+      >
+        {items.length > 0 ? (
+          <div
+            aria-hidden="true"
+            data-po-line-header=""
+            className={`hidden rounded-t-[11px] border-b border-rule bg-paper-subtle/60 px-4 py-2 text-caption font-medium text-ink-500 ${PO_LINE_GRID}`}
+          >
+            <span className="@3xl:col-start-1 @3xl:row-start-1 @3xl:text-right">#</span>
+            <span className="@3xl:col-start-3 @3xl:row-start-1 @3xl:pl-2.5">UoM</span>
+            <span className="@3xl:col-start-4 @3xl:row-start-1 @3xl:pr-2.5 @3xl:text-right">
+              Qty
+            </span>
+            <span className="@3xl:col-start-5 @3xl:row-start-1 @3xl:pr-2.5 @3xl:text-right">
+              Unit price
+            </span>
+            <span className="@3xl:col-start-6 @3xl:row-start-1 @3xl:text-right">
+              Total
+            </span>
+          </div>
+        ) : (
+          <p
+            data-po-lines-empty=""
+            className={`rounded-t-[11px] px-4 py-8 text-center text-small text-ink-500 @3xl:text-left ${PO_LINE_DESCRIPTION_INSET}`}
+          >
+            No lines yet. Add the customer's first line.
+          </p>
+        )}
+        <div
+          ref={gridRef}
+          onKeyDown={gridKeyDown}
+          className={`divide-y divide-rule${selectionActive || treeSelectionActive ? " has-selection" : ""}`}
+        >
+          {lineRows}
+        </div>
+
+        <div
+          className={`flex flex-wrap items-center gap-x-4 gap-y-1 rounded-b-[11px] border-t border-rule bg-paper-subtle/60 px-4 py-1.5 ${PO_LINE_GRID}`}
+        >
+          <div className="@3xl:col-start-2 @3xl:-ml-0.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Add extra line"
+              data-tutorial="po-add-line"
+              onClick={onAddItem}
+              leading={
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M8 3.333v9.334M3.333 8h9.334" />
+                </svg>
+              }
+            >
+              Add extra line
+            </Button>
+          </div>
+          {items.length > 0 ? (
+            <p className="text-caption text-ink-500 @3xl:col-start-3 @3xl:col-end-7 @3xl:text-right @3xl:leading-9">
+              <span className="tnum">{filledLines}</span> of{" "}
+              <span className="tnum">{items.length}</span> filled
+              {discountedLines > 0 ? (
+                <>
+                  {" · "}
+                  <span className="tnum">{discountedLines}</span> with a legacy
+                  row discount
+                </>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      </RowActionsProvider>
+    );
+  }
+
   return (
-    <div className="overflow-hidden rounded-xl border border-rule bg-white shadow-card">
-      {/* Two-line rows: the description takes the whole first line and every
-          control sits on the second with a persistent caption, so there is no
-          header row to keep aligned and no breakpoint where labels appear or
-          vanish. */}
-      <div ref={gridRef} onKeyDown={gridKeyDown} className="divide-y divide-rule">
+    <RowActionsProvider rowSelection={rowSelection} selection={selectionActions}>
+    <div
+      data-quote-line-editor=""
+      className="@container rounded-xl border border-rule bg-white shadow-card"
+    >
+      {/* #735: one column header for every line and sub-item; tier 1 of each
+          row is its full-width description, so it needs no label here. */}
+      <div
+        aria-hidden="true"
+        data-quote-line-header=""
+        className={`hidden rounded-t-[11px] border-b border-rule bg-paper-subtle/60 px-4 py-2 text-caption font-medium text-ink-500 ${QUOTE_LINE_GRID}`}
+      >
+        <span className="@3xl:text-right">#</span>
+        <span className="@3xl:pl-2.5">UoM</span>
+        <span className="@3xl:pr-2.5 @3xl:text-right">Qty</span>
+        <span className="@3xl:pr-2.5 @3xl:text-right">Unit cost</span>
+        <span>Margin</span>
+        <span>Discount</span>
+        <span className="@3xl:text-right">Profit</span>
+        <span className="@3xl:text-right">Sells for</span>
+      </div>
+      <div
+        ref={gridRef}
+        onKeyDown={gridKeyDown}
+        className="divide-y divide-rule"
+      >
         {lineRows}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule bg-paper-subtle px-4 py-2.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onAddItem}
-          leading={
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-              <path d="M8 3.333v9.334M3.333 8h9.334" />
-            </svg>
-          }
-        >
-          Add line
-        </Button>
-        <span className="text-caption text-ink-500">
+      <div
+        className={`flex flex-wrap items-center gap-x-4 gap-y-1 rounded-b-[11px] border-t border-rule bg-paper-subtle/60 px-4 py-1.5 ${QUOTE_LINE_GRID}`}
+      >
+        <div className="@3xl:col-start-2 @3xl:col-end-5 @3xl:-ml-0.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onAddItem}
+            leading={
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M8 3.333v9.334M3.333 8h9.334" />
+              </svg>
+            }
+          >
+            Add line
+          </Button>
+        </div>
+        <p className="text-caption text-ink-500 @3xl:col-start-5 @3xl:col-end-9 @3xl:text-right @3xl:leading-9">
           <span className="tnum">{filledLines}</span> of{" "}
           <span className="tnum">{items.length}</span> filled
-          {mode === "purchase-order" ? (
-            discountedLines > 0 ? (
-              <>
-                {" · "}
-                <span className="tnum">{discountedLines}</span> with a row discount
-              </>
-            ) : null
-          ) : (
+          {marginedLines > 0 ? (
             <>
-              {marginedLines > 0 ? (
-                <>
-                  {" · "}
-                  <span className="tnum">{marginedLines}</span> with margin
-                </>
-              ) : null}
-              {itemizedLines > 0 ? (
-                <>
-                  {" · "}
-                  <span className="tnum">{itemizedLines}</span> with sub-items
-                </>
-              ) : null}
+              {" · "}
+              <span className="tnum">{marginedLines}</span> with margin
             </>
-          )}
-        </span>
-        <span className="ml-auto text-caption text-ink-500">
-          Totals update in the summary panel
-        </span>
+          ) : null}
+          {itemizedLines > 0 ? (
+            <>
+              {" · "}
+              <span className="tnum">{itemizedLines}</span> with sub-items
+            </>
+          ) : null}
+        </p>
       </div>
     </div>
-  );
-}
-
-/**
- * A control with a caption that is always visible, at every breakpoint. The
- * rows below are two-line grids rather than table-like columns, so there is no
- * header row for a breakpoint-conditional label to defer to -- and nothing to
- * drift out of alignment with one.
- */
-function Captioned({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <span className="mb-1 block text-micro font-medium uppercase tracking-[0.1em] text-ink-500">
-        {label}
-      </span>
-      {children}
-    </div>
+    </RowActionsProvider>
   );
 }
 
@@ -812,79 +1124,33 @@ function WrappingLine({
   );
 }
 
-/**
- * The bullet list editor shared by description bullets (plain lines) and
- * sub-item detail lines. The same controls, one meaning per context.
- */
-function BulletsEditor({
-  lines,
-  addLabel,
-  placeholder,
-  ariaLabel,
-  onAdd,
-  onRemove,
-  onChange,
-}: {
-  lines: string[];
-  addLabel: string;
-  placeholder: string;
-  ariaLabel: (position: number) => string;
-  onAdd: () => void;
-  onRemove: (index: number) => void;
-  onChange: (index: number, value: string) => void;
-}) {
-  return (
-    <div
-      className={
-        lines.length > 0 ? "mt-1.5 space-y-1.5 border-l border-rule pl-3" : "mt-1"
-      }
-    >
-      {lines.map((line, lineIndex) => (
-        <div key={lineIndex} className="flex items-start gap-2">
-          <span aria-hidden="true" className="mt-1 select-none text-ink-300">
-            ·
-          </span>
-          <WrappingLine
-            ariaLabel={ariaLabel(lineIndex + 1)}
-            placeholder={placeholder}
-            value={line}
-            onChange={(value) => onChange(lineIndex, value)}
-          />
-          <button
-            type="button"
-            aria-label={`Remove ${ariaLabel(lineIndex + 1)}`}
-            onClick={() => onRemove(lineIndex)}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-danger-50 hover:text-danger-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40"
-          >
-            <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </div>
-      ))}
-      <button
-        type="button"
-        onClick={onAdd}
-        className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-1.5 text-caption text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-      >
-        <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-          <path d="M8 3.333v9.334M3.333 8h9.334" />
-        </svg>
-        {addLabel}
-      </button>
-    </div>
-  );
+/** Line-grid control (PO and quotation): one fixed height shared by every
+ *  field, sub-item and menu. */
+const gridCellClass =
+  "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:bg-paper-subtle disabled:text-ink-500";
+
+/** #739: the description cell. The same box, but a wrapping textarea: at
+ *  least today's 36px (21px line + 6.5px padding top and bottom + border),
+ *  growing a line at a time with the text. */
+const descriptionCellClass = gridCellClass.replace("h-9 ", "min-h-9 py-[6.5px] ");
+
+/** The same input shape with the invalid-state border and focus ring. */
+function invalidCellClass(base: string): string {
+  return base
+    .replace("border-rule", "border-danger-400")
+    .replace("hover:border-ink-300", "hover:border-danger-400")
+    .replace("focus:border-accent-400", "focus:border-danger-400")
+    .replace("focus:ring-accent-500/20", "focus:ring-danger-400/30");
 }
 
-const cellClass =
-  "w-full rounded-md border border-rule bg-white px-2.5 py-2 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:cursor-not-allowed disabled:bg-paper-subtle disabled:text-ink-500";
-
-/** Sub-item controls: one fixed height so a row reads as a single line. */
-const subCellClass =
-  "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-caption text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:cursor-not-allowed disabled:bg-paper-subtle disabled:text-ink-500";
-
-const miniButtonClass =
-  "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
+function invalidFieldAttrs(error: string | null, invalidField?: string) {
+  if (error === null || invalidField === undefined) return {};
+  return {
+    "aria-invalid": "true" as const,
+    "aria-describedby": `${invalidField}-error`,
+    "data-invalid-field": invalidField,
+  };
+}
 
 // The xmlns attribute is load-bearing, not decoration: a data-URI SVG used as
 // a background image is parsed in image mode, which has no HTML parser to
@@ -910,9 +1176,10 @@ function UoMSelect({
   onFocus,
   onBlur,
   disabled,
-  dense,
   dataAttrs,
   pendingLabel,
+  error = null,
+  invalidField,
 }: {
   value: string;
   options: readonly { value: string; label: string }[];
@@ -921,29 +1188,33 @@ function UoMSelect({
   onFocus?: () => void;
   onBlur?: () => void;
   disabled?: boolean;
-  dense?: boolean;
   dataAttrs?: Record<string, string | number>;
   /** Shown, disabled, while the served list is still empty so the control
    *  never renders a stale or invented list. Empty options is never "no
    *  units": a company always has at least one, so an empty list means the
    *  read hasn't landed (or failed) yet. */
   pendingLabel?: string;
+  error?: string | null;
+  invalidField?: string;
 }) {
   // An empty options list is the loading/unavailable window, not a real empty
   // catalog. The control is disabled and shows the pending label rather than
   // the "(not recognised)" fallback, which would look like a stored fault.
   const loading = options.length === 0;
   const known = options.some((option) => option.value === value);
+  const baseClass = gridCellClass;
+  const selectClass = `${error === null ? baseClass : invalidCellClass(baseClass)} appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`;
   return (
     <select
       {...dataAttrs}
+      {...invalidFieldAttrs(error, invalidField)}
       aria-label={ariaLabel}
       value={loading ? "" : value}
       disabled={disabled || loading}
       onFocus={onFocus}
       onBlur={onBlur}
       onChange={(event) => onChange(event.target.value)}
-      className={`${dense ? subCellClass : cellClass} cursor-pointer appearance-none bg-[length:10px] bg-[right_0.6rem_center] bg-no-repeat pr-7`}
+      className={selectClass}
       style={uomChevronStyle}
     >
       {loading ? (
@@ -962,20 +1233,1758 @@ function UoMSelect({
   );
 }
 
-export function ItemRow({
+/**
+ * #747/#746: a line's actions, one set for both editors so the labels, their
+ * order and their position cannot drift apart. A split line adds sub-items; a
+ * plain line adds description lines and splits (its "add a child" action).
+ */
+function lineActionSet({
+  number,
+  isFirst,
+  isLast,
+  hasSubItems,
+  allowMerge,
+  onMoveItem,
+  itemKey,
+  onAddSubItem,
+  onAddDescriptionLine,
+  onSplit,
+  onMerge,
+  remove,
+}: {
+  number: number;
+  isFirst: boolean;
+  isLast: boolean;
+  hasSubItems: boolean;
+  allowMerge: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
+  itemKey: number;
+  onAddSubItem: () => void;
+  onAddDescriptionLine: () => void;
+  onSplit: () => void;
+  onMerge: () => void;
+  remove: RowActionSet["remove"];
+}): RowActionSet {
+  const what = `line ${number}`;
+  return {
+    label: what,
+    moveUp:
+      onMoveItem === undefined
+        ? undefined
+        : {
+            label: "Move up",
+            ariaLabel: `Move ${what} up`,
+            disabled: isFirst,
+            run: () => onMoveItem(itemKey, -1),
+          },
+    moveDown:
+      onMoveItem === undefined
+        ? undefined
+        : {
+            label: "Move down",
+            ariaLabel: `Move ${what} down`,
+            disabled: isLast,
+            run: () => onMoveItem(itemKey, 1),
+          },
+    addChild: hasSubItems
+      ? { label: "Add sub-item", ariaLabel: `Add sub-item to ${what}`, run: onAddSubItem }
+      : {
+          label: "Split into sub-items",
+          ariaLabel: `Split ${what} into sub-items`,
+          title:
+            "Each sub-item is priced on its own; the line becomes their sum and always quantity 1.",
+          run: onSplit,
+        },
+    addDescription: hasSubItems
+      ? undefined
+      : {
+          label: "Add description line",
+          ariaLabel: `Add description line to ${what}`,
+          run: onAddDescriptionLine,
+        },
+    extras:
+      hasSubItems && allowMerge
+        ? [
+            {
+              id: "merge",
+              label: "Convert back to a plain line",
+              title:
+                "The sub-item descriptions return as description lines; quantities, costs and margins are discarded.",
+              onSelect: onMerge,
+            },
+          ]
+        : [],
+    remove,
+  };
+}
+
+/** A sub-item's actions: moves within its line, a sub-sub-item, Delete. */
+function subActionSet({
+  label,
+  canMoveUp,
+  canMoveDown,
+  onMove,
+  onAddSubSub,
+  removeTitle,
+  onRemove,
+}: {
+  label: string;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (direction: -1 | 1) => void;
+  onAddSubSub: () => void;
+  removeTitle: string;
+  onRemove: () => void;
+}): RowActionSet {
+  return {
+    label,
+    moveUp: {
+      label: "Move up",
+      ariaLabel: `Move ${label} up`,
+      disabled: !canMoveUp,
+      run: () => onMove(-1),
+    },
+    moveDown: {
+      label: "Move down",
+      ariaLabel: `Move ${label} down`,
+      disabled: !canMoveDown,
+      run: () => onMove(1),
+    },
+    addChild: {
+      label: "Add sub-sub-item",
+      ariaLabel: `Add sub-sub-item to ${label}`,
+      run: onAddSubSub,
+    },
+    remove: { label: "Delete", ariaLabel: `Delete ${label}`, title: removeTitle, run: onRemove },
+  };
+}
+
+/** One captioned line-grid field; below @3xl the caption is visible, at grid
+ *  widths it is visually hidden under the shared column header. */
+function GridField({
+  label,
+  className,
+  children,
+  captionEnd = false,
+}: {
+  label: string;
+  className: string;
+  children: React.ReactNode;
+  /** Stacked card: a right-aligned figure gets a right-aligned caption. */
+  captionEnd?: boolean;
+}) {
+  return (
+    <div className={`min-w-0 ${className}`}>
+      <span
+        className={`mb-1 block text-caption font-medium text-ink-500 @3xl:sr-only${
+          captionEnd ? " text-right" : ""
+        }`}
+      >
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+/** A money figure that sits on the same 36px line as the inputs beside it. */
+function GridAmount({
+  value,
+  emphasis,
+  title,
+  startWhenStacked = false,
+}: {
+  value: string;
+  /** line/sub: a sell total; muted/loss: the quotation's signed profit. */
+  emphasis: "line" | "sub" | "muted" | "loss";
+  title?: string;
+  /** Stacked card: sit under its caption instead of at the cell's end. */
+  startWhenStacked?: boolean;
+}) {
+  const tone =
+    emphasis === "line"
+      ? "font-semibold text-ink-900"
+      : emphasis === "sub"
+        ? "text-ink-700"
+        : emphasis === "loss"
+          ? "font-medium text-danger-600"
+          : "text-ink-500";
+  return (
+    <div
+      title={title}
+      className={`tnum flex h-9 items-center whitespace-nowrap text-body tabular-nums ${
+        startWhenStacked ? "justify-start @3xl:justify-end" : "justify-end"
+      } ${tone}`}
+    >
+      {value}
+    </div>
+  );
+}
+
+/**
+ * The row's validation messages, one strip under the inputs. Messages live
+ * here instead of inside each narrow column so a long sentence never wraps a
+ * Qty cell into four lines or pushes one input below its neighbours; the red
+ * border marks the field, and aria-describedby ties each message to it.
+ */
+function RowErrors({
+  errors,
+  className = "",
+  span = PO_LINE_META_SPAN,
+}: {
+  errors: Array<{ invalidField: string; message: string }>;
+  className?: string;
+  /** The grid columns the strip spans (the PO or the quotation template). */
+  span?: string;
+}) {
+  if (errors.length === 0) return null;
+  return (
+    <div
+      data-po-row-errors=""
+      className={`flex flex-wrap gap-x-4 gap-y-0.5 ${span} ${className}`}
+    >
+      {errors.map((error) => (
+        <p
+          key={error.invalidField}
+          id={`${error.invalidField}-error`}
+          className="text-caption text-danger-600"
+        >
+          {error.message}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function DetailLinesToggle({
+  count,
+  expanded,
+  onToggle,
+  noun = " description line",
+}: {
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+  /**
+   * #747: what the lines are called, singular: a line's own "description
+   * line"s, a sub-item's "sub-sub-item"s -- the menu's words, in both editors.
+   */
+  noun?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:ring-2 focus-visible:ring-accent-500/40"
+    >
+      <svg
+        width="10"
+        height="10"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        aria-hidden="true"
+        className={`transition-transform duration-150 ease-out-quart ${
+          expanded ? "rotate-90" : ""
+        }`}
+      >
+        <path d="M6 3.5l4 4.5-4 4.5" />
+      </svg>
+      <span className="tnum tabular-nums">{count}</span>
+      {noun}
+      {count === 1 ? "" : "s"}
+    </button>
+  );
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/**
+ * Detail lines (PO detail lines, quotation description lines and
+ * sub-sub-items): a quiet bulleted list in the description column. Each line
+ * is a borderless wrapping field; its remove button appears on hover or focus
+ * so a list of ten details is not a column of ten ×s.
+ */
+function DetailLines({
+  lines,
+  placeholder,
+  ariaLabel,
+  onRemove,
+  onChange,
+  onAdd,
+  addLabel,
+  focusTick,
+  layout,
+  selectLine,
+}: {
+  lines: string[];
+  placeholder: string;
+  ariaLabel: (position: number) => string;
+  onRemove: (index: number) => void;
+  onChange: (index: number, value: string) => void;
+  /** Plain lines add from here; sub-items add through their row menu. */
+  onAdd?: () => void;
+  addLabel?: string;
+  /** Bumped by the sub-item menu to focus the newly added detail line. */
+  focusTick?: number;
+  /**
+   * #747: sub-sub-items render as rows of their own on the line grid (the
+   * container spans the whole row, each line is a grid row whose text sits in
+   * the description span), so each can carry a lead-column checkbox.
+   */
+  layout?: { container: string; grid: string; span: string };
+  selectLine?: (index: number) => SubSubSelection | undefined;
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (focusTick === undefined || focusTick <= 0) return;
+    const fields = listRef.current?.querySelectorAll("textarea");
+    fields?.[fields.length - 1]?.focus();
+  }, [focusTick, lines.length]);
+  if (lines.length === 0 && onAdd === undefined) return null;
+  if (layout !== undefined) {
+    return (
+      <div
+        ref={listRef}
+        data-po-detail-lines=""
+        className={`flex flex-col ${layout.container}`}
+      >
+        {lines.map((line, lineIndex) => {
+          const selection = selectLine?.(lineIndex);
+          const selected = selection?.state === "checked";
+          return (
+            <div
+              key={lineIndex}
+              data-sub-sub-row=""
+              data-row-select={selection === undefined ? undefined : ""}
+              data-selected={selected ? "true" : undefined}
+              onClick={selection?.onRowClick}
+              onMouseDown={selection?.onRowMouseDown}
+              className={`group/detail relative flex items-start gap-2 rounded-md transition-colors duration-150 ${layout.grid}${
+                selection === undefined ? "" : " group/row"
+              }${selected ? " bg-accent-50" : ""}`}
+            >
+              {selection === undefined ? null : (
+                <LeadCell number="" height="h-6" selection={selection} />
+              )}
+              <div className={`flex min-w-0 flex-1 items-start gap-1.5 ${layout.span}`}>
+                <span
+                  aria-hidden="true"
+                  className="ml-1 mt-[10px] size-1 shrink-0 rounded-full bg-ink-300"
+                />
+                <WrappingLine
+                  ariaLabel={ariaLabel(lineIndex + 1)}
+                  placeholder={placeholder}
+                  value={line}
+                  onChange={(value) => onChange(lineIndex, value)}
+                />
+                <button
+                  type="button"
+                  aria-label={`Delete ${lowerFirst(ariaLabel(lineIndex + 1))}`}
+                  onClick={() => onRemove(lineIndex)}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
+                >
+                  <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  return (
+    <div ref={listRef} data-po-detail-lines="" className="flex flex-col">
+      {lines.map((line, lineIndex) => (
+        <div
+          key={lineIndex}
+          className="group/detail flex items-start gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            className="ml-1 mt-[10px] size-1 shrink-0 rounded-full bg-ink-300"
+          />
+          <WrappingLine
+            ariaLabel={ariaLabel(lineIndex + 1)}
+            placeholder={placeholder}
+            value={line}
+            onChange={(value) => onChange(lineIndex, value)}
+          />
+          <button
+            type="button"
+            aria-label={`Delete ${lowerFirst(ariaLabel(lineIndex + 1))}`}
+            onClick={() => onRemove(lineIndex)}
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-400 opacity-0 transition duration-150 hover:bg-danger-50 hover:text-danger-600 focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 group-hover/detail:opacity-100 group-focus-within/detail:opacity-100 [@media(pointer:coarse)]:opacity-100"
+          >
+            <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+      ))}
+      {onAdd === undefined ? null : (
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex h-7 w-fit items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+        >
+          <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+            <path d="M8 3.333v9.334M3.333 8h9.334" />
+          </svg>
+          {addLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const SELECT_CLICK_SKIP = 'input, select, textarea, button, a, [role="menu"]';
+const SELECT_PRESS_SKIP = 'select, textarea, button, a, [role="menu"]';
+
+type SelectGestureEvent = {
+  shiftKey: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+};
+
+function hasSelectModifier(event: SelectGestureEvent): boolean {
+  return event.shiftKey || Boolean(event.metaKey) || Boolean(event.ctrlKey);
+}
+
+function checkboxGesture(event: SelectGestureEvent): {
+  shift: boolean;
+  toggle: boolean;
+} {
+  if (event.shiftKey) {
+    return { shift: true, toggle: Boolean(event.metaKey || event.ctrlKey) };
+  }
+  return { shift: false, toggle: true };
+}
+
+/**
+ * #740: the pointer and keyboard handlers one selectable line row shares, for
+ * the PO grid and the quotation grid alike.
+ *
+ * - click on the row body selects (Shift extends, Cmd/Ctrl toggles); a plain
+ *   click is ignored while text is highlighted so dragging to copy still
+ *   works, but a modifier click always selects.
+ * - mousedown with a modifier on the row body is cancelled, so the browser
+ *   does not extend a text highlight under the selection gesture. Typing
+ *   fields, menus and buttons keep their own press behaviour.
+ */
+function rowSelectionHandlers(
+  enabled: boolean,
+  select: ((gesture: { shift: boolean; toggle: boolean }) => void) | undefined
+) {
+  // #747: rows nest (a PO sub-item sits inside its line's row, a sub-sub-item
+  // inside its sub-item's), so a row only answers gestures that landed on
+  // itself, never ones a nested selectable row owns.
+  const ownsEvent = (event: React.MouseEvent<HTMLElement>): boolean => {
+    const target = event.target as HTMLElement | null;
+    return target?.closest?.("[data-row-select]") === event.currentTarget;
+  };
+  return {
+    onClick(event: React.MouseEvent<HTMLElement>) {
+      if (!enabled || select === undefined) return;
+      if (!ownsEvent(event)) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(SELECT_CLICK_SKIP)) return;
+      if (!hasSelectModifier(event)) {
+        const highlighted =
+          typeof window !== "undefined" &&
+          typeof window.getSelection === "function"
+            ? window.getSelection()
+            : null;
+        if (
+          highlighted !== null &&
+          typeof highlighted.toString === "function" &&
+          highlighted.toString() !== ""
+        ) {
+          return;
+        }
+      }
+      select({
+        shift: event.shiftKey,
+        toggle: event.metaKey || event.ctrlKey,
+      });
+    },
+    onMouseDown(event: React.MouseEvent<HTMLElement>) {
+      if (!enabled || !hasSelectModifier(event)) return;
+      if (!ownsEvent(event)) return;
+      const target = event.target as HTMLElement | null;
+      if (isEditableTarget(target)) return;
+      if (target?.closest?.(SELECT_PRESS_SKIP)) return;
+      event.preventDefault();
+    },
+    onCheckboxClick(event: React.MouseEvent<HTMLInputElement>) {
+      event.stopPropagation();
+      select?.(checkboxGesture(event));
+    },
+    onCheckboxKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+      if (event.key !== " " && event.key !== "Spacebar") return;
+      event.preventDefault();
+      select?.(checkboxGesture(event));
+    },
+  };
+}
+
+/**
+ * The lead cell: the row number, with the selection checkbox in the same
+ * place. The checkbox shows on row hover, on keyboard focus and when the row
+ * is selected; otherwise the number reads alone, so 60 rows do not carry 60
+ * empty boxes and the description column starts one column earlier.
+ */
+type SubSelectionView = ReadonlyMap<
+  number,
+  { state?: RowSelectionState; bullets: Array<RowSelectionState | undefined> }
+>;
+
+interface LeadSelection {
+  label: string;
+  state: RowSelectionState | undefined;
+  onClick: (event: React.MouseEvent<HTMLInputElement>) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+}
+
+/** A sub-sub-item row's checkbox plus its row-body gestures. */
+interface SubSubSelection extends LeadSelection {
+  onRowClick: (event: React.MouseEvent<HTMLElement>) => void;
+  onRowMouseDown: (event: React.MouseEvent<HTMLElement>) => void;
+}
+
+/** What a sub-item row needs to be selectable: its states and the selector. */
+interface SubRowSelection {
+  state?: RowSelectionState;
+  bullets: Array<RowSelectionState | undefined>;
+  select: (rowKey: string, gesture: { shift: boolean; toggle: boolean }) => void;
+}
+
+/** The checkbox and row gestures for one selectable row. */
+function rowSelection(
+  rowKey: string,
+  label: string,
+  state: RowSelectionState | undefined,
+  select: SubRowSelection["select"]
+): SubSubSelection {
+  const handlers = rowSelectionHandlers(true, (gesture) => select(rowKey, gesture));
+  return {
+    label,
+    state,
+    onClick: handlers.onCheckboxClick,
+    onKeyDown: handlers.onCheckboxKeyDown,
+    onRowClick: handlers.onClick,
+    onRowMouseDown: handlers.onMouseDown,
+  };
+}
+
+/** #747: the selection checkbox, with the mixed (indeterminate) state. */
+function SelectionCheckbox({
+  selection,
+  className,
+}: {
+  selection: LeadSelection;
+  className: string;
+}) {
+  const ref = useRef<HTMLInputElement | null>(null);
+  const mixed = selection.state === "mixed";
+  useEffect(() => {
+    if (ref.current !== null) ref.current.indeterminate = mixed;
+  }, [mixed]);
+  const shown = selection.state !== undefined;
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={selection.label}
+      aria-checked={mixed ? "mixed" : undefined}
+      data-selection-state={selection.state}
+      checked={selection.state === "checked"}
+      onChange={() => undefined}
+      onClick={selection.onClick}
+      onKeyDown={selection.onKeyDown}
+      className={`peer absolute top-1/2 size-4 -translate-y-1/2 rounded border-rule-strong accent-accent-700 transition-opacity duration-150 ${className} ${
+        shown
+          ? "opacity-100"
+          : "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100"
+      }`}
+    />
+  );
+}
+
+function LeadCell({
+  number,
+  selection,
+  height = "h-9",
+  grip,
+}: {
+  number: string;
+  selection?: LeadSelection;
+  /** A sub-sub-item row is one caption line tall. */
+  height?: string;
+  /** #746: the row's grip, in the 16px gutter left of the number. */
+  grip?: React.ReactNode;
+}) {
+  const shown = selection?.state !== undefined;
+  return (
+    <div
+      data-selection-rail={selection === undefined ? undefined : ""}
+      className={`relative flex ${height} min-w-6 shrink-0 items-center @3xl:col-start-1 @3xl:row-start-1 @3xl:justify-end`}
+    >
+      {grip === undefined || grip === null ? null : (
+        <div className="absolute -left-4 top-0">{grip}</div>
+      )}
+      {selection === undefined ? null : (
+        <SelectionCheckbox
+          selection={selection}
+          className="left-0 @3xl:left-auto @3xl:right-0"
+        />
+      )}
+      {number === "" ? null : (
+        <span
+          aria-hidden="true"
+          data-po-row-number=""
+          className={`tnum whitespace-nowrap text-caption tabular-nums text-ink-400${
+            selection === undefined
+              ? ""
+              : shown
+                ? " invisible"
+                : " group-hover/row:invisible peer-focus-visible:invisible [@media(pointer:coarse)]:invisible"
+          }`}
+        >
+          {number}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * #722: one purchase-order line row in the shared aligned grid. Quotation
+ * mode keeps the original ItemRow untouched; this grid is PO-only.
+ */
+const PoLineRow = memo(function PoLineRow({
   item,
   index,
+  siblingGroup = "lines",
   canRemove,
+  isFirst = index === 0,
+  isLast = false,
+  onMoveItem,
   currency,
   uomOptions,
   uomPendingLabel,
-  mode,
-  meta,
-  boughtQuantityScaled,
-  boughtSubQuantityScaled,
+  renderItemMeta,
   renderSubItemMeta,
+  boughtQuantityScaled,
+  boughtFor,
+  selectionEnabled = false,
+  selectionState,
+  subSelection,
+  subSelectionEnabled = false,
+  onSelectRow,
+  itemTone,
+  fieldError,
+  inAggregate = false,
+  allowMergeSubItems,
+  onLineFieldFocus,
+  onLineFieldBlur,
+  onLineSelectCommit,
+  showPanel,
+  onTogglePanel,
+  onRemoveItem,
+  onChange,
+  onAddBullet,
+  onRemoveBullet,
+  onBulletChange,
+  onEnableSubItems,
+  onDisableSubItems,
+  onAddSubRow,
+  onRemoveSubRow,
+  onPatchSubRow,
+  onMoveSubRow,
+  onPasteSubRows,
+  onAddSubBullet,
+  onRemoveSubBullet,
+  onSubBulletChange,
+  onPasteItems,
+}: {
+  item: EditorItem;
+  index: number;
+  canRemove: boolean;
+  /** #746: the first line at its level cannot move up (default: index 0). */
+  isFirst?: boolean;
+  /** #746: the last line at its level cannot move down. */
+  isLast?: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
+  currency: CurrencyInfo;
+  uomOptions: readonly { value: string; label: string }[];
+  uomPendingLabel?: string;
+  renderItemMeta?: (item: EditorItem, index: number) => React.ReactNode;
+  renderSubItemMeta?: (
+    item: EditorItem,
+    sub: EditorSubItem,
+    index: number,
+    subIndex: number
+  ) => React.ReactNode;
+  boughtQuantityScaled?: number;
+  boughtFor?: (no: number, subNo?: number) => number | undefined;
+  selectionEnabled?: boolean;
+  /** #747: this line's own selection state. */
+  selectionState?: RowSelectionState;
+  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
+  subSelection?: SubSelectionView;
+  subSelectionEnabled?: boolean;
+  onSelectRow?: (
+    rowKey: string,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
+  itemTone?: (item: EditorItem) => ItemTone | undefined;
+  fieldError?: ItemFieldError;
+  inAggregate?: boolean;
+  /** #746: the rows this line drags among: the top level, or its aggregate. */
+  siblingGroup?: string;
+  allowMergeSubItems: boolean;
+  onLineFieldFocus?: (
+    itemKey: number,
+    field: EditorLineField,
+    subId?: number
+  ) => void;
+  onLineFieldBlur?: (
+    itemKey: number,
+    field: EditorLineField,
+    subId?: number
+  ) => void;
+  onLineSelectCommit?: (
+    itemKey: number,
+    field: EditorLineField,
+    value: string,
+    subId?: number
+  ) => void;
+  showPanel: boolean;
+  onTogglePanel: (key: number, defaultOpen: boolean) => void;
+  onRemoveItem: (key: number) => void;
+  onChange: (
+    key: number,
+    field: keyof EditorItem,
+    value: string | string[] | boolean
+  ) => void;
+  onAddBullet: (key: number) => void;
+  onRemoveBullet: (key: number, bulletIndex: number) => void;
+  onBulletChange: (key: number, bulletIndex: number, value: string) => void;
+  onEnableSubItems: (key: number) => void;
+  onDisableSubItems: (key: number) => void;
+  onAddSubRow: (key: number) => void;
+  onRemoveSubRow: (key: number, subId: number) => void;
+  onPatchSubRow: (
+    key: number,
+    subId: number,
+    patch: Partial<EditorSubItem>
+  ) => void;
+  onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
+  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
+  onPasteSubRows?: (
+    key: number,
+    event: React.ClipboardEvent<HTMLTextAreaElement>
+  ) => void;
+  onAddSubBullet: (key: number, subId: number) => void;
+  onRemoveSubBullet: (
+    key: number,
+    subId: number,
+    bulletIndex: number
+  ) => void;
+  onSubBulletChange: (
+    key: number,
+    subId: number,
+    bulletIndex: number,
+    value: string
+  ) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
+}) {
+  const [subListFocused, setSubListFocused] = useState(false);
+  const hasSubItems = item.subItems.length > 0;
+  const rollup = hasSubItems ? subItemsRollup(item.subItems) : null;
+  const unitCost = parseIntOrZero(item.unitPrice);
+  const marginPercent = parseIntOrZero(item.marginPercent);
+  const listUnit = applyMargin(unitCost, marginPercent, item.marginEnabled);
+  const discountPercent = parseIntOrZero(item.discountPercent);
+  const sellUnit = applyDiscount(listUnit, discountPercent, item.discountEnabled);
+  const sellTotal = quantityTimes(sellUnit, item.qty);
+  const totalMinor = rollup !== null ? rollup.sell : sellTotal;
+  const resolvedMeta =
+    renderItemMeta !== undefined ? renderItemMeta(item, index) : undefined;
+  const tone = itemTone?.(item);
+  const lineError = (field: ItemField): string | null =>
+    fieldError?.(item, null, field) ?? null;
+  const lineInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${field}`;
+  const descriptionError = lineError("description");
+  const quantityError = lineError("quantity");
+  const unitPriceError = lineError("unitPrice");
+  const uomError = lineError("uom");
+  const varianceBadges = hasSubItems
+    ? []
+    : purchaseOrderVarianceBadges(
+        {
+          quantityScaled: scaledQuantity(item.qty),
+          unitPriceMinor: item.unitPrice.trim() === "" ? null : sellUnit,
+          quotedUnitPriceMinor: item.quotedUnitPriceMinor,
+          remainingQuantityScaled: item.remainingQuantityScaled,
+        },
+        currency
+      );
+  const removeLineLabel = hasSubItems
+    ? `Delete split line ${index + 1}`
+    : `Delete line ${index + 1}`;
+  const removeLineTitle = hasSubItems
+    ? `Delete split line ${index + 1} and all its sub-items`
+    : `Delete line ${index + 1}`;
+  const removeLineTitleWithBought =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
+      ? `${removeLineTitle} — Bought ${formatQuantityScaled(
+          boughtQuantityScaled
+        )}; the line keeps its number so the bought history stays with this product.`
+      : removeLineTitle;
+  const {
+    onClick: handleRowClick,
+    onMouseDown: handleRowMouseDown,
+    onCheckboxClick: handleSelectGesture,
+    onCheckboxKeyDown: handleSelectKeyDown,
+  } = rowSelectionHandlers(
+    selectionEnabled,
+    onSelectRow === undefined
+      ? undefined
+      : (gesture) => onSelectRow(lineRowKey(item.key), index, gesture)
+  );
+  const selected = selectionState === "checked";
+
+  const actionSet = lineActionSet({
+    number: index + 1,
+    isFirst,
+    isLast,
+    hasSubItems,
+    allowMerge: allowMergeSubItems,
+    onMoveItem,
+    itemKey: item.key,
+    onAddSubItem: () => onAddSubRow(item.key),
+    onAddDescriptionLine: () => {
+      if (!showPanel) onTogglePanel(item.key, item.bullets.length > 0);
+      onAddBullet(item.key);
+    },
+    onSplit: () => onEnableSubItems(item.key),
+    onMerge: () => onDisableSubItems(item.key),
+    remove: {
+    label: "Delete",
+    ariaLabel: removeLineLabel,
+    title: removeLineTitleWithBought,
+    disabled: !canRemove,
+    run: () => {
+      // Removing a row unmounts the control that ran it; hand focus to the
+      // next line's description first, as the old inline button did.
+      if (typeof document !== "undefined") {
+        const rows = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-item-key]")
+        );
+        const at = rows.findIndex(
+          (row) => row.getAttribute("data-item-key") === String(item.key)
+        );
+        const nextRow = at >= 0 ? rows[at + 1] : undefined;
+        nextRow
+          ?.querySelector<HTMLElement>(
+            '[aria-label^="Description for line"]'
+          )
+          ?.focus();
+      }
+      onRemoveItem(item.key);
+    },
+    },
+  });
+  const actions = useRowActions(lineRowKey(item.key), actionSet, undefined, siblingGroup);
+
+  const detailCount = item.bullets.length;
+  const hasBought =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
+  const hasMeta =
+    (resolvedMeta !== undefined && resolvedMeta !== null) ||
+    varianceBadges.length > 0 ||
+    hasBought ||
+    detailCount > 0;
+  const rowErrors: Array<{ invalidField: string; message: string }> = [];
+  for (const [field, message] of [
+    ["description", descriptionError],
+    ["uom", uomError],
+    ["quantity", quantityError],
+    ["unitPrice", unitPriceError],
+  ] as const) {
+    if (message !== null) {
+      rowErrors.push({ invalidField: lineInvalidField(field), message });
+    }
+  }
+
+  let rowClassName = `relative flex flex-col gap-2 px-4 py-3 transition-colors duration-150 @3xl:gap-y-2 ${PO_LINE_GRID}`;
+  rowClassName += selected
+    ? " bg-accent-50 hover:bg-accent-50"
+    : " hover:bg-paper-subtle/50";
+  if (!inAggregate) {
+    rowClassName += " first:rounded-t-[11px]";
+  }
+  if (tone === "error") rowClassName += " ring-1 ring-inset ring-danger-300";
+  rowClassName += " group/row";
+
+  return (
+    <div
+      {...actions.rowProps}
+      className={rowClassName}
+      data-item-key={item.key}
+      data-row-select={selectionEnabled ? "" : undefined}
+      data-selected={selected ? "true" : undefined}
+      data-tone={tone}
+      data-in-aggregate={inAggregate ? "" : undefined}
+      onClick={selectionEnabled ? handleRowClick : undefined}
+      onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
+    >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
+      {tone === "error" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="error"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-danger-500"
+        />
+      ) : tone === "warning" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="warning"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-internal-400"
+        />
+      ) : tone === "matched" ? (
+        <span
+          aria-hidden="true"
+          data-tone-bar="matched"
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-success-500"
+        />
+      ) : null}
+
+      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
+          description takes the full card width under them (as the quotation
+          rows do). Visual order only; DOM and Tab order are unchanged. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
+        <LeadCell
+          number={String(index + 1)}
+          grip={<RowGrip label={actionSet.label} set={actionSet} handle={actions.handle} />}
+          selection={
+            selectionEnabled
+              ? {
+                  label: `Select line ${index + 1}`,
+                  state: selectionState,
+                  onClick: handleSelectGesture,
+                  onKeyDown: handleSelectKeyDown,
+                }
+              : undefined
+          }
+        />
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
+          <DescriptionField
+            data-grid-cell=""
+            data-grid-row={index}
+            data-grid-col={0}
+            aria-label={`Description for line ${index + 1}`}
+            placeholder="Service or product description"
+            value={item.description}
+            {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
+            onValueChange={(value) => onChange(item.key, "description", value)}
+            onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
+            onFocus={() => onLineFieldFocus?.(item.key, "description")}
+            onBlur={() => onLineFieldBlur?.(item.key, "description")}
+            className={`${
+              descriptionError === null
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
+            }${hasSubItems ? " font-medium" : ""}`}
+          />
+        </div>
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
+          <QuickAdd
+            label={actionSet.label}
+            action={hasSubItems ? actionSet.addChild : actionSet.addDescription}
+            kind={hasSubItems ? "addChild" : "addDescription"}
+          />
+        </div>
+      </div>
+
+      {hasSubItems ? (
+        <GridField
+          label="Total"
+          className="flex items-center justify-between gap-3 @3xl:col-start-6 @3xl:row-start-2 @3xl:block"
+        >
+          <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
+        </GridField>
+      ) : (
+        <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
+          <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-2">
+            <UoMSelect
+              value={item.uom}
+              options={uomOptions}
+              pendingLabel={uomPendingLabel}
+              ariaLabel={`Unit of measure for line ${index + 1}`}
+              error={uomError}
+              invalidField={lineInvalidField("uom")}
+              onChange={(value) => {
+                onChange(item.key, "uom", value);
+                onLineSelectCommit?.(item.key, "uom", value);
+              }}
+              onFocus={() => onLineFieldFocus?.(item.key, "uom")}
+              onBlur={() => onLineFieldBlur?.(item.key, "uom")}
+              dataAttrs={{
+                "data-grid-cell": "",
+                "data-grid-row": index,
+                "data-grid-col": 1,
+              }}
+            />
+          </GridField>
+
+          <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-2">
+            <input
+              type="text"
+              data-grid-cell=""
+              data-grid-row={index}
+              data-grid-col={2}
+              inputMode="decimal"
+              aria-label={`Quantity for line ${index + 1}`}
+              placeholder="1"
+              value={item.qty}
+              {...invalidFieldAttrs(quantityError, lineInvalidField("quantity"))}
+              onChange={(event) =>
+                onChange(
+                  item.key,
+                  "qty",
+                  sanitizeQuantityInput(event.target.value)
+                )
+              }
+              onPaste={(event) => {
+                event.preventDefault();
+                const raw = event.clipboardData?.getData("text") ?? "";
+                onChange(item.key, "qty", sanitizeQuantityInput(raw));
+              }}
+              onFocus={() => onLineFieldFocus?.(item.key, "quantity")}
+              onBlur={() => onLineFieldBlur?.(item.key, "quantity")}
+              className={`${
+                quantityError === null
+                  ? gridCellClass
+                  : invalidCellClass(gridCellClass)
+              } text-right tnum`}
+            />
+          </GridField>
+
+          <GridField
+            label="Unit price"
+            className="@3xl:col-start-5 @3xl:row-start-2"
+          >
+            <input
+              type="text"
+              data-grid-cell=""
+              data-grid-row={index}
+              data-grid-col={3}
+              inputMode="numeric"
+              aria-label={`Unit price for line ${index + 1}`}
+              placeholder="0"
+              value={formatMoneyInput(currency, item.unitPrice)}
+              {...invalidFieldAttrs(unitPriceError, lineInvalidField("unitPrice"))}
+              onChange={(event) =>
+                onChange(
+                  item.key,
+                  "unitPrice",
+                  parseMoneyKeystroke(currency, event.target.value)
+                )
+              }
+              onPaste={(event) => {
+                event.preventDefault();
+                const raw = event.clipboardData?.getData("text") ?? "";
+                onChange(
+                  item.key,
+                  "unitPrice",
+                  parseMoneyKeystroke(currency, raw)
+                );
+              }}
+              onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
+              onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
+              className={`${
+                unitPriceError === null
+                  ? gridCellClass
+                  : invalidCellClass(gridCellClass)
+              } text-right tnum`}
+            />
+          </GridField>
+
+          <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-2">
+            <GridAmount value={formatMoney(currency, totalMinor)} emphasis="line" />
+          </GridField>
+        </div>
+      )}
+
+      <RowErrors errors={rowErrors} />
+
+      {hasMeta ? (
+        <div
+          data-po-row-meta=""
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 @3xl:col-start-2 @3xl:row-start-2 @3xl:min-h-9"
+        >
+          {resolvedMeta}
+          {varianceBadges.length > 0 ? <VarianceBadges badges={varianceBadges} /> : null}
+          <BoughtBadge
+            quantityScaled={boughtQuantityScaled}
+            what={`line ${index + 1}`}
+          />
+          {detailCount > 0 ? (
+            <DetailLinesToggle
+              count={detailCount}
+              expanded={showPanel}
+              onToggle={() =>
+                onTogglePanel(
+                  item.key,
+                  item.subItems.length > 0 || item.bullets.length > 0
+                )
+              }
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {!hasSubItems && showPanel ? (
+        <div className={`min-w-0 ${PO_LINE_WIDE_SPAN}`}>
+          <DetailLines
+            lines={item.bullets}
+            addLabel="Add description line"
+            placeholder="Description line"
+            ariaLabel={(position) =>
+              `Description line ${position} for line ${index + 1}`
+            }
+            onAdd={() => onAddBullet(item.key)}
+            onRemove={(bulletIndex) => onRemoveBullet(item.key, bulletIndex)}
+            onChange={(bulletIndex, value) =>
+              onBulletChange(item.key, bulletIndex, value)
+            }
+          />
+        </div>
+      ) : null}
+
+      {hasSubItems && showPanel ? (
+        <div
+          data-po-sub-list=""
+          className="min-w-0 @3xl:col-start-1 @3xl:col-end-8"
+          onFocusCapture={() => setSubListFocused(true)}
+          onBlurCapture={(event) => {
+            const next = event.relatedTarget as Node | null;
+            if (next === null || !event.currentTarget.contains(next)) {
+              setSubListFocused(false);
+            }
+          }}
+        >
+          <div className="relative">
+            {item.subItems.map((sub, subIndex) => (
+              <PoSubRow
+                key={sub.id}
+                itemKey={item.key}
+                item={item}
+                sub={sub}
+                subIndex={subIndex}
+                index={index}
+                canMoveUp={subIndex > 0}
+                canMoveDown={subIndex < item.subItems.length - 1}
+                currency={currency}
+                uomOptions={uomOptions}
+                uomPendingLabel={uomPendingLabel}
+                meta={renderSubItemMeta?.(item, sub, index, subIndex)}
+                fieldError={fieldError}
+                boughtQuantityScaled={
+                  boughtFor !== undefined ? boughtFor(item.no, sub.no) : undefined
+                }
+                onFieldFocus={onLineFieldFocus}
+                onFieldBlur={onLineFieldBlur}
+                onSelectCommit={onLineSelectCommit}
+                selection={
+                  subSelectionEnabled && onSelectRow !== undefined
+                    ? {
+                        state: subSelection?.get(sub.id)?.state,
+                        bullets: subSelection?.get(sub.id)?.bullets ?? [],
+                        select: (rowKey, gesture) => onSelectRow(rowKey, index, gesture),
+                      }
+                    : undefined
+                }
+                onPatch={(patch) => onPatchSubRow(item.key, sub.id, patch)}
+                onRemove={() => onRemoveSubRow(item.key, sub.id)}
+                onMove={(direction) => onMoveSubRow(item.key, sub.id, direction)}
+                onAddBullet={() => onAddSubBullet(item.key, sub.id)}
+                onRemoveBullet={(bulletIndex) =>
+                  onRemoveSubBullet(item.key, sub.id, bulletIndex)
+                }
+                onBulletChange={(bulletIndex, value) =>
+                  onSubBulletChange(item.key, sub.id, bulletIndex, value)
+                }
+              />
+            ))}
+          </div>
+          <div className={`${PO_LINE_GRID} mt-1`}>
+            <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
+              <button
+                type="button"
+                onClick={() => onAddSubRow(item.key)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-500 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              >
+                <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                  <path d="M8 3.333v9.334M3.333 8h9.334" />
+                </svg>
+                Add sub-item
+              </button>
+              {allowMergeSubItems ? (
+                <button
+                  type="button"
+                  onClick={() => onDisableSubItems(item.key)}
+                  title="The sub-item descriptions return as description lines; quantities, costs and margins are discarded."
+                  className="inline-flex h-7 items-center rounded-md px-1.5 text-caption text-ink-400 transition-colors duration-150 hover:bg-paper-muted hover:text-danger-600 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                >
+                  Convert back to a plain line
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {onPasteSubRows !== undefined &&
+          (subListFocused || item.subItems.length === 0) ? (
+            <div className={`${PO_LINE_GRID} mt-1`}>
+              <textarea
+                value=""
+                onChange={() => undefined}
+                rows={1}
+                aria-label={`Paste sub-item rows for line ${index + 1}`}
+                placeholder="Or paste rows from Excel: description, qty, UoM, unit price"
+                onPaste={(event) => onPasteSubRows(item.key, event)}
+                className="block h-8 w-full resize-none rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1.5 text-caption text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 @3xl:col-start-2 @3xl:col-end-7 @3xl:row-start-1"
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+/**
+ * #722: one sub-item row inside the split line's panel. It uses the same
+ * column template as its parent so every field lines up; the description
+ * carries the thin tree guide.
+ */
+function PoSubRow({
+  itemKey,
+  item,
+  sub,
+  subIndex,
+  index,
+  canMoveUp,
+  canMoveDown,
+  currency,
+  uomOptions,
+  uomPendingLabel,
+  meta,
+  fieldError,
+  boughtQuantityScaled,
+  onFieldFocus,
+  onFieldBlur,
+  onSelectCommit,
+  selection,
+  onPatch,
+  onRemove,
+  onMove,
+  onAddBullet,
+  onRemoveBullet,
+  onBulletChange,
+}: {
+  itemKey: number;
+  item: EditorItem;
+  sub: EditorSubItem;
+  subIndex: number;
+  index: number;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  currency: CurrencyInfo;
+  uomOptions: readonly { value: string; label: string }[];
+  uomPendingLabel?: string;
+  meta?: React.ReactNode;
+  fieldError?: ItemFieldError;
+  boughtQuantityScaled?: number;
+  onFieldFocus?: (
+    itemKey: number,
+    field: EditorLineField,
+    subId?: number
+  ) => void;
+  onFieldBlur?: (
+    itemKey: number,
+    field: EditorLineField,
+    subId?: number
+  ) => void;
+  onSelectCommit?: (
+    itemKey: number,
+    field: EditorLineField,
+    value: string,
+    subId?: number
+  ) => void;
+  /** #747: present when sub-items are selectable. */
+  selection?: SubRowSelection;
+  onPatch: (patch: Partial<EditorSubItem>) => void;
+  onRemove: () => void;
+  onMove: (direction: -1 | 1) => void;
+  onAddBullet: () => void;
+  onRemoveBullet: (bulletIndex: number) => void;
+  onBulletChange: (bulletIndex: number, value: string) => void;
+}) {
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [focusTick, setFocusTick] = useState(0);
+  const label = `sub-item ${subIndex + 1} of line ${index + 1}`;
+  const sellUnit = subItemSellUnit(sub);
+  const sellTotal = quantityTimes(sellUnit, sub.qty);
+  const hasDetails = sub.bullets.length > 0;
+  const subError = (field: ItemField): string | null =>
+    fieldError?.(item, sub, field) ?? null;
+  const subInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${sub.no}-${field}`;
+  const descriptionError = subError("description");
+  const quantityError = subError("quantity");
+  const unitPriceError = subError("unitPrice");
+  const uomError = subError("uom");
+  const varianceBadges = purchaseOrderVarianceBadges(
+    {
+      quantityScaled: scaledQuantity(sub.qty),
+      unitPriceMinor: sub.unitCost.trim() === "" ? null : sellUnit,
+      quotedUnitPriceMinor: sub.quotedUnitPriceMinor,
+      remainingQuantityScaled: sub.remainingQuantityScaled,
+    },
+    currency
+  );
+  const removeTitle =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
+      ? `Delete ${label} — Bought ${formatQuantityScaled(
+          boughtQuantityScaled
+        )}; the sub-item keeps its number so the bought history stays with this product.`
+      : `Delete ${label}`;
+  const addDetailLine = () => {
+    setDetailsOpen(true);
+    onAddBullet();
+    setFocusTick((tick) => tick + 1);
+  };
+  const actionSet = subActionSet({
+    label,
+    canMoveUp,
+    canMoveDown,
+    onMove,
+    onAddSubSub: addDetailLine,
+    removeTitle,
+    onRemove,
+  });
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet, undefined, `subs:${itemKey}`);
+  const hasBought =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
+  const hasMeta =
+    (meta !== undefined && meta !== null) ||
+    varianceBadges.length > 0 ||
+    hasBought ||
+    hasDetails;
+  const rowErrors: Array<{ invalidField: string; message: string }> = [];
+  for (const [field, message] of [
+    ["description", descriptionError],
+    ["uom", uomError],
+    ["quantity", quantityError],
+    ["unitPrice", unitPriceError],
+  ] as const) {
+    if (message !== null) {
+      rowErrors.push({ invalidField: subInvalidField(field), message });
+    }
+  }
+  // #747: the quotation's sub-item grammar. Below the grid a sub-item is a
+  // nested card (a left rule says "inside the line above"); at grid widths a
+  // dashed rule above it and its N.M number do, and every column keeps the
+  // line's edges, so the description is as wide as the quotation's.
+
+  const subKey = subRowKey(itemKey, sub.id);
+  const lead =
+    selection === undefined
+      ? undefined
+      : rowSelection(subKey, `Select ${label}`, selection.state, selection.select);
+  const selected = selection?.state === "checked";
+  return (
+    <div
+      {...actions.rowProps}
+      className={`relative flex flex-col gap-2 border-l border-rule-strong py-2 pl-3 transition-colors duration-150 @3xl:-mx-4 @3xl:gap-y-2 @3xl:border-l-0 @3xl:px-4 @3xl:py-2.5 @3xl:before:pointer-events-none @3xl:before:absolute @3xl:before:inset-x-4 @3xl:before:top-0 @3xl:before:border-t @3xl:before:border-dashed @3xl:before:border-rule ${PO_LINE_GRID} group/row${selected ? " bg-accent-50" : ""}`}
+      data-po-sub-row=""
+      data-row-select={lead === undefined ? undefined : ""}
+      data-selected={selected ? "true" : undefined}
+      onClick={lead?.onRowClick}
+      onMouseDown={lead?.onRowMouseDown}
+    >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
+      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
+          description takes the full card width under them (as the quotation
+          rows do). Visual order only; DOM and Tab order are unchanged. */}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
+        <LeadCell
+          number={`${index + 1}.${subIndex + 1}`}
+          selection={lead}
+          grip={<RowGrip label={label} set={actionSet} handle={actions.handle} />}
+        />
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${PO_LINE_WIDE_SPAN}`}>
+          <DescriptionField
+            aria-label={`Description for ${label}`}
+            placeholder="Sub-item description"
+            value={sub.description}
+            {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
+            onValueChange={(value) => onPatch({ description: value })}
+            onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
+            className={
+              descriptionError === null
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
+            }
+          />
+        </div>
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-7 @3xl:row-start-1 @3xl:ml-0">
+          <QuickAdd label={label} action={actionSet.addChild} kind="addChild" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
+        <GridField label="UoM" className="@3xl:col-start-3 @3xl:row-start-2">
+          <UoMSelect
+            value={sub.uom}
+            options={uomOptions}
+            pendingLabel={uomPendingLabel}
+            ariaLabel={`Unit of measure for ${label}`}
+            error={uomError}
+            invalidField={subInvalidField("uom")}
+            onChange={(value) => {
+              onPatch({ uom: value });
+              onSelectCommit?.(itemKey, "uom", value, sub.id);
+            }}
+            onFocus={() => onFieldFocus?.(itemKey, "uom", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "uom", sub.id)}
+          />
+        </GridField>
+
+        <GridField label="Qty" className="@3xl:col-start-4 @3xl:row-start-2">
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`Quantity for ${label}`}
+            placeholder="1"
+            value={sub.qty}
+            {...invalidFieldAttrs(quantityError, subInvalidField("quantity"))}
+            onChange={(event) =>
+              onPatch({ qty: sanitizeQuantityInput(event.target.value) })
+            }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({ qty: sanitizeQuantityInput(raw) });
+            }}
+            onFocus={() => onFieldFocus?.(itemKey, "quantity", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "quantity", sub.id)}
+            className={`${
+              quantityError === null
+                ? gridCellClass
+                : invalidCellClass(gridCellClass)
+            } text-right tnum`}
+          />
+        </GridField>
+
+        <GridField label="Unit price" className="@3xl:col-start-5 @3xl:row-start-2">
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label={`Unit price for ${label}`}
+            placeholder="0"
+            value={formatMoneyInput(currency, sub.unitCost)}
+            {...invalidFieldAttrs(unitPriceError, subInvalidField("unitPrice"))}
+            onChange={(event) =>
+              onPatch({
+                unitCost: parseMoneyKeystroke(currency, event.target.value),
+              })
+            }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({ unitCost: parseMoneyKeystroke(currency, raw) });
+            }}
+            onFocus={() => onFieldFocus?.(itemKey, "unitPrice", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
+            className={`${
+              unitPriceError === null
+                ? gridCellClass
+                : invalidCellClass(gridCellClass)
+            } text-right tnum`}
+          />
+        </GridField>
+
+        <GridField label="Total" className="@3xl:col-start-6 @3xl:row-start-2">
+          <GridAmount value={formatMoney(currency, sellTotal)} emphasis="sub" />
+        </GridField>
+      </div>
+
+      <RowErrors errors={rowErrors} />
+
+      {hasMeta ? (
+        <div
+          data-po-row-meta=""
+          className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 @3xl:col-start-2 @3xl:row-start-2 @3xl:min-h-9"
+        >
+          {meta}
+          {varianceBadges.length > 0 ? <VarianceBadges badges={varianceBadges} /> : null}
+          <BoughtBadge quantityScaled={boughtQuantityScaled} what={label} />
+          {hasDetails ? (
+            <DetailLinesToggle
+              count={sub.bullets.length}
+              noun=" sub-sub-item"
+              expanded={detailsOpen}
+              onToggle={() => setDetailsOpen((open) => !open)}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasDetails && detailsOpen ? (
+        <DetailLines
+            layout={{
+              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-8",
+              grid: PO_LINE_GRID,
+              span: PO_LINE_WIDE_SPAN,
+            }}
+            selectLine={
+              selection === undefined
+                ? undefined
+                : (bulletIndex) =>
+                    rowSelection(
+                      subSubRowKey(itemKey, sub.id, bulletIndex),
+                      `Select sub-sub-item ${bulletIndex + 1} for ${label}`,
+                      selection.bullets[bulletIndex],
+                      selection.select
+                    )
+            }
+            lines={sub.bullets}
+            focusTick={focusTick}
+            placeholder="Sub-sub-item: what this includes"
+            ariaLabel={(position) => `Sub-sub-item ${position} for ${label}`}
+            onRemove={onRemoveBullet}
+            onChange={onBulletChange}
+          />
+      ) : null}
+    </div>
+  );
+}
+
+/** The on/off switch the quotation grid uses for margin, discount and the
+ *  split line's customer-copy choice. */
+function ToggleSwitch({
+  checked,
+  label,
+  onToggle,
+  tutorialAnchor,
+}: {
+  checked: boolean;
+  label: string;
+  onToggle: () => void;
+  tutorialAnchor?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      data-tutorial={tutorialAnchor}
+      onClick={onToggle}
+      className={`relative inline-flex h-[22px] w-[40px] shrink-0 items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
+        checked
+          ? "border-accent-700 bg-accent-600"
+          : "border-rule-strong bg-paper-sunk"
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
+          checked ? "translate-x-[18px]" : "translate-x-[2px]"
+        }`}
+      />
+    </button>
+  );
+}
+
+/**
+ * A switch and its percent as one 36px control (margin, discount). Percents
+ * are counts, not money: digit-strip is correct here -- parseMoneyInput(USD,
+ * "15") is 1500, which would clamp every percent to its ceiling.
+ */
+function PercentToggle({
+  enabled,
+  percent,
+  max,
+  switchLabel,
+  inputLabel,
+  onToggle,
+  onPercent,
+  gridCell,
+  tutorialAnchor,
+  onFocus,
+  onBlur,
+}: {
+  enabled: boolean;
+  percent: string;
+  max: number;
+  switchLabel: string;
+  inputLabel: string;
+  onToggle: () => void;
+  onPercent: (value: string) => void;
+  /** Main-line cells take part in grid navigation; sub-item cells do not. */
+  gridCell?: { row: number; col: number };
+  tutorialAnchor?: string;
+  onFocus?: () => void;
+  onBlur?: () => void;
+}) {
+  return (
+    <div className="flex h-9 items-center gap-1">
+      <ToggleSwitch
+        checked={enabled}
+        label={switchLabel}
+        onToggle={onToggle}
+        tutorialAnchor={tutorialAnchor}
+      />
+      <div
+        className={`flex h-9 min-w-0 flex-1 items-center rounded-md border px-2 transition-colors duration-150 ${
+          enabled
+            ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
+            : "border-rule bg-paper-subtle"
+        }`}
+      >
+        <input
+          type="text"
+          {...(gridCell === undefined
+            ? {}
+            : {
+                "data-grid-cell": "",
+                "data-grid-row": gridCell.row,
+                "data-grid-col": gridCell.col,
+              })}
+          inputMode="numeric"
+          aria-label={inputLabel}
+          // Off and never set reads as a quiet dash, not a column of "0 %";
+          // a percent kept while switched off still shows, greyed.
+          value={!enabled && parseIntOrZero(percent) === 0 ? "" : percent}
+          placeholder="–"
+          disabled={!enabled}
+          onFocus={onFocus}
+          onBlur={onBlur}
+          onChange={(event) =>
+            onPercent(
+              Math.min(
+                parseIntOrZero(event.target.value.replace(/\D/g, "")),
+                max
+              ).toString()
+            )
+          }
+          className="w-full min-w-0 flex-1 bg-transparent text-right text-body tnum tabular-nums text-ink-900 outline-hidden placeholder:text-ink-350 disabled:text-ink-350"
+        />
+        <span className="ml-0.5 shrink-0 text-body text-ink-400">%</span>
+      </div>
+    </div>
+  );
+}
+
+/** The signed profit of a line or sub-item: line total, red when a discount
+ *  takes it below cost. Internal to the editor; never printed. */
+function signedProfit(currency: CurrencyInfo, profit: number): string {
+  if (profit === 0) return "–";
+  return `${profit < 0 ? "−" : "+"}${formatMoney(currency, Math.abs(profit))}`;
+}
+
+/** Sells for: the total on the inputs' 36px line, with the per-unit price in
+ *  its tooltip and a quiet "was" caption when a discount applies. */
+function SellsFor({
+  currency,
+  total,
+  unit,
+  listTotal,
+  discounted,
+  emphasis,
+}: {
+  currency: CurrencyInfo;
+  total: number;
+  unit: number;
+  listTotal: number;
+  discounted: boolean;
+  emphasis: "line" | "sub";
+}) {
+  return (
+    <>
+      <GridAmount
+        value={formatMoney(currency, total)}
+        emphasis={emphasis}
+        title={`${formatMoney(currency, unit)} per unit`}
+      />
+      {discounted ? (
+        <p
+          data-quote-was=""
+          title={`${formatMoney(currency, listTotal - total)} off the list price`}
+          className="tnum whitespace-nowrap text-right text-caption tabular-nums text-ink-400"
+        >
+          was {formatMoney(currency, listTotal)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+const quoteRowGrid = `relative flex flex-col gap-2 px-4 py-2.5 @3xl:gap-y-2 ${QUOTE_LINE_GRID}`;
+
+/**
+ * #735: one quotation line on the two-tier grid. Tier 1 is the row number,
+ * the full-width description and the ⋯ menu; tier 2 is UoM, Qty, Unit cost,
+ * Margin, Discount, Profit and Sells for, each under the shared column
+ * header. A split line shows its rollup on tier 2 and its sub-items below on
+ * the same columns. Below @3xl each row stacks as a card with captions.
+ */
+const ItemRow = memo(function ItemRow({
+  item,
+  index,
+  canRemove,
+  isFirst = index === 0,
+  isLast = false,
+  onMoveItem,
+  currency,
+  uomOptions,
+  uomPendingLabel,
+  boughtQuantityScaled,
+  boughtFor,
+  fieldError,
   allowMergeSubItems,
   tutorialAnchors = false,
+  selectionEnabled = false,
+  selectionState,
+  subSelection,
+  subSelectionEnabled = false,
+  onSelectRow,
   onLineFieldFocus,
   onLineFieldBlur,
   onLineDiscountCommit,
@@ -1002,24 +3011,34 @@ export function ItemRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
+  /** #746: the first line at its level cannot move up (default: index 0). */
+  isFirst?: boolean;
+  /** #746: the last line at its level cannot move down. */
+  isLast?: boolean;
+  onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
-  mode: "quotation" | "purchase-order";
-  meta?: React.ReactNode;
   /** #648: bought quantity for this line's stable number; undefined when the
    *  availability answer has no entry for it. */
   boughtQuantityScaled?: number;
-  /** #648: bought quantity lookup for this line's sub-items. */
-  boughtSubQuantityScaled?: (sub: EditorSubItem) => number | undefined;
-  renderSubItemMeta?: (
-    item: EditorItem,
-    sub: EditorSubItem,
-    index: number,
-    subIndex: number
-  ) => React.ReactNode;
+  /** Stable bought-quantity lookup used by sub-rows. */
+  boughtFor?: (no: number, subNo?: number) => number | undefined;
+  fieldError?: ItemFieldError;
   allowMergeSubItems: boolean;
   tutorialAnchors?: boolean;
+  /** #740: the owner wired selection, so the row shows a checkbox and takes row clicks. */
+  selectionEnabled?: boolean;
+  /** #747: this line's own selection state. */
+  selectionState?: RowSelectionState;
+  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
+  subSelection?: SubSelectionView;
+  subSelectionEnabled?: boolean;
+  onSelectRow?: (
+    rowKey: string,
+    index: number,
+    gesture: { shift: boolean; toggle: boolean }
+  ) => void;
   onLineFieldFocus?: (
     itemKey: number,
     field: EditorLineField,
@@ -1043,7 +3062,7 @@ export function ItemRow({
     subId?: number
   ) => void;
   showPanel: boolean;
-  onTogglePanel: () => void;
+  onTogglePanel: (key: number, defaultOpen: boolean) => void;
   onRemoveItem: (key: number) => void;
   onChange: (key: number, field: keyof EditorItem, value: string | string[] | boolean) => void;
   onAddBullet: (key: number) => void;
@@ -1055,501 +3074,315 @@ export function ItemRow({
   onRemoveSubRow: (key: number, subId: number) => void;
   onPatchSubRow: (key: number, subId: number, patch: Partial<EditorSubItem>) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  onPasteSubRows: (key: number, event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
+  onPasteSubRows?: (key: number, event: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onAddSubBullet: (key: number, subId: number) => void;
   onRemoveSubBullet: (key: number, subId: number, bulletIndex: number) => void;
   onSubBulletChange: (key: number, subId: number, bulletIndex: number, value: string) => void;
-  onPasteItems: (key: number, event: React.ClipboardEvent<HTMLInputElement>) => void;
+  onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
 }) {
-  const purchaseOrder = mode === "purchase-order";
+  const rowRef = useRef<HTMLDivElement | null>(null);
   const hasSubItems = item.subItems.length > 0;
+  const number = index + 1;
   // Issue #607: only the Quotation tour's practice editor marks the first
   // line, and only the first line, so each guided step resolves to one control.
   const tourLine = tutorialAnchors && index === 0;
   const rollup = hasSubItems ? subItemsRollup(item.subItems) : null;
   const unitCost = parseIntOrZero(item.unitPrice);
-  const marginPercent = parseIntOrZero(item.marginPercent);
   // Margin first, then the row's own discount, matching backend/builder.go.
-  const listUnit = applyMargin(unitCost, marginPercent, item.marginEnabled);
-  const discountPercent = parseIntOrZero(item.discountPercent);
-  const sellUnit = applyDiscount(listUnit, discountPercent, item.discountEnabled);
+  const listUnit = applyMargin(
+    unitCost,
+    parseIntOrZero(item.marginPercent),
+    item.marginEnabled
+  );
+  const sellUnit = applyDiscount(
+    listUnit,
+    parseIntOrZero(item.discountPercent),
+    item.discountEnabled
+  );
   const sellTotal = quantityTimes(sellUnit, item.qty);
   // Signed: a discount below cost is a loss, and hiding that is worse than
   // showing an ugly number.
-  const marginAmount = sellUnit - unitCost;
+  const profit =
+    rollup !== null
+      ? rollup.sell - rollup.cost
+      : sellTotal - quantityTimes(unitCost, item.qty);
+  const loss = profit < 0;
+  const lineError = (field: ItemField): string | null =>
+    fieldError?.(item, null, field) ?? null;
+  const lineInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${field}`;
+  const descriptionError = lineError("description");
+  const quantityError = lineError("quantity");
+  const unitPriceError = lineError("unitPrice");
+  const uomError = lineError("uom");
+  const rowErrors: Array<{ invalidField: string; message: string }> = [];
+  for (const [field, message] of [
+    ["description", descriptionError],
+    ["uom", uomError],
+    ["quantity", quantityError],
+    ["unitPrice", unitPriceError],
+  ] as const) {
+    if (message !== null) {
+      rowErrors.push({ invalidField: lineInvalidField(field), message });
+    }
+  }
+  const gridCell = (col: number) => ({
+    "data-grid-cell": "",
+    "data-grid-row": index,
+    "data-grid-col": col,
+  });
 
-  // The six control cells live in one fragment: the description takes the
-  // whole first line and the cells take the full-width grid below it.
-  // Description bullets sit beside the controls when the panel is open:
-  // bullets take a narrow left column and the six cells keep their single
-  // inline row on the right, with narrower columns. Otherwise the cells
-  // take the full-width grid.
-  const showSplit = !hasSubItems && showPanel;
   // #580: the parent control removes the whole split line, so its name says
   // so; a sub-item has its own distinct control further down.
   const removeLineLabel = hasSubItems
-    ? `Remove split line ${index + 1}`
-    : `Remove line ${index + 1}`;
+    ? `Delete split line ${number}`
+    : `Delete line ${number}`;
   const removeLineTitle = hasSubItems
-    ? `Remove split line ${index + 1} and all its sub-items`
-    : `Remove line ${index + 1}`;
+    ? `Delete split line ${number} and all its sub-items`
+    : `Delete line ${number}`;
   // #648: removing a bought line is allowed, but the control says what is at
   // stake first. The number is kept, so the bought history still points here.
-  const removeLineTitleWithBought =
-    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
-      ? `${removeLineTitle} — Bought ${formatQuantityScaled(
-          boughtQuantityScaled
-        )}; the line keeps its number so the bought history stays with this product.`
-      : removeLineTitle;
-  const controlCells = hasSubItems && rollup ? (
-    <>
-      <Captioned label="UoM">
-        <div className="flex h-10 items-center text-body text-ink-500">
-          {uomOptions.find((option) => option.value === item.uom)?.label ?? "…"}
-        </div>
-      </Captioned>
-      <Captioned label="Qty">
-        <div className="flex h-10 items-center text-body tnum text-ink-500">
-          1
-        </div>
-      </Captioned>
-      <Captioned label={purchaseOrder ? "Unit price" : "Unit cost"}>
-        <div className="flex h-10 items-center text-body text-ink-300">
-          -
-        </div>
-      </Captioned>
-      {purchaseOrder ? null : (
-      <Captioned label="Margin">
-        <div
-          className="flex h-10 items-center"
-          title="Overall margin across the sub-items: total profit over total cost. Updates as the sub-items change."
-        >
-          {rollup.cost > 0 ? (
-            <span className="tnum whitespace-nowrap rounded-md border border-rule bg-white px-2 py-1 text-caption font-medium text-ink-700">
-              {blendedMarginLabel(rollup.margin)}
-            </span>
-          ) : (
-            <span className="text-caption text-ink-400">-</span>
-          )}
-        </div>
-      </Captioned>
-      )}
-      {purchaseOrder ? null : (
-      <Captioned label="Discount">
-        <div className="flex h-10 items-center text-body text-ink-300">
-          -
-        </div>
-      </Captioned>
-      )}
-      <Captioned label="Sells for">
-        <div
-          className="tnum text-body font-semibold text-ink-950"
-          title="The sum of the sub-items' sell prices, live as they change."
-        >
-          {formatMoney(currency, rollup.sell)}
-        </div>
-      </Captioned>
-    </>
-  ) : (
-    <>
-      <Captioned label="UoM">
-        <UoMSelect
-          value={item.uom}
-          options={uomOptions}
-          pendingLabel={uomPendingLabel}
-          ariaLabel={`Unit of measure for line ${index + 1}`}
-          onChange={(value) => {
-            onChange(item.key, "uom", value);
-            onLineSelectCommit?.(item.key, "uom", value);
-          }}
-          onFocus={() => onLineFieldFocus?.(item.key, "uom")}
-          onBlur={() => onLineFieldBlur?.(item.key, "uom")}
-          dataAttrs={{ "data-grid-cell": "", "data-grid-row": index, "data-grid-col": 1 }}
-        />
-      </Captioned>
+  const hasBought =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
+  const removeLineTitleWithBought = hasBought
+    ? `${removeLineTitle} — Bought ${formatQuantityScaled(
+        boughtQuantityScaled
+      )}; the line keeps its number so the bought history stays with this product.`
+    : removeLineTitle;
+  const togglePanel = () =>
+    onTogglePanel(item.key, item.subItems.length > 0 || item.bullets.length > 0);
 
-      <Captioned label="Qty">
-        {/* Counts, not money: digit-strip is correct here. parseMoneyInput
-            has major-unit semantics and would 100x the figure ("2" -> 200). */}
-        <input
-          type="text"
-          data-grid-cell=""
-          data-grid-row={index}
-          data-grid-col={2}
-          inputMode={purchaseOrder ? "decimal" : "numeric"}
-          aria-label={`Quantity for line ${index + 1}`}
-          placeholder="1"
-          value={item.qty}
-          onChange={(event) =>
-            onChange(
-              item.key,
-              "qty",
-              purchaseOrder
-                ? sanitizeQuantityInput(event.target.value)
-                : event.target.value.replace(/\D/g, "")
-            )
-          }
-          onFocus={() => onLineFieldFocus?.(item.key, "quantity")}
-          onBlur={() => onLineFieldBlur?.(item.key, "quantity")}
-          className={`${cellClass} text-right tnum`}
-        />
-      </Captioned>
-
-      <Captioned label={purchaseOrder ? "Unit price" : "Unit cost"}>
-        <input
-          type="text"
-          data-grid-cell=""
-          data-grid-row={index}
-          data-grid-col={3}
-          data-tutorial={tourLine ? "quotation-line-cost" : undefined}
-          inputMode="numeric"
-          aria-label={`Unit price for line ${index + 1}`}
-          placeholder="0"
-          value={formatMoneyInput(currency, item.unitPrice)}
-          onChange={(event) =>
-            onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, event.target.value))
-          }
-          onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
-          onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
-          className={`${cellClass} text-right tnum`}
-        />
-      </Captioned>
-
-      {purchaseOrder ? null : (
-      <Captioned label="Margin">
-        {/* Percents, not money: digit-strip is correct here too --
-            parseMoneyInput(USD, "15") is 1500, which would clamp every
-            percent to its ceiling. */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={item.marginEnabled}
-            aria-label={`Enable profit margin for line ${index + 1}`}
-            data-tutorial={tourLine ? "quotation-line-margin" : undefined}
-            onClick={() =>
-              onChange(item.key, "marginEnabled", !item.marginEnabled)
-            }
-            className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
-              item.marginEnabled
-                ? "border-accent-700 bg-accent-600"
-                : "border-rule-strong bg-paper-sunk"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
-                item.marginEnabled ? "translate-x-[18px]" : "translate-x-[2px]"
-              }`}
-            />
-          </button>
-          <div
-            className={`flex min-w-0 flex-1 items-center rounded-md border px-2.5 py-2 transition-colors duration-150 ${
-              item.marginEnabled
-                ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
-                : "border-rule bg-paper-subtle"
-            }`}
-          >
-            <input
-              type="text"
-              data-grid-cell=""
-              data-grid-row={index}
-              data-grid-col={4}
-              inputMode="numeric"
-              aria-label={`Profit margin percentage for line ${index + 1}`}
-              value={item.marginPercent}
-              disabled={!item.marginEnabled}
-              onChange={(event) =>
-                onChange(
-                  item.key,
-                  "marginPercent",
-                  Math.min(
-                    parseIntOrZero(event.target.value.replace(/\D/g, "")),
-                    MAX_MARGIN_PERCENT
-                  ).toString()
-                )
-              }
-              className="min-w-0 flex-1 bg-transparent text-right text-body tnum text-ink-900 outline-hidden disabled:text-ink-350"
-            />
-            <span className="ml-0.5 shrink-0 text-body text-ink-400">%</span>
-          </div>
-        </div>
-    </Captioned>
-    )}
-
-    {purchaseOrder ? null : (
-    <Captioned label="Discount">
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={item.discountEnabled}
-          aria-label={`Enable a discount for line ${index + 1}`}
-          data-tutorial={tourLine ? "quotation-line-discount" : undefined}
-          onClick={() => {
-            const enabled = !item.discountEnabled;
-            onChange(item.key, "discountEnabled", enabled);
-            onLineDiscountCommit?.(item.key, enabled, item.discountPercent);
-          }}
-          className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
-            item.discountEnabled
-              ? "border-accent-700 bg-accent-600"
-              : "border-rule-strong bg-paper-sunk"
-          }`}
-        >
-          <span
-            aria-hidden="true"
-            className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
-              item.discountEnabled ? "translate-x-[18px]" : "translate-x-[2px]"
-            }`}
-          />
-        </button>
-        <div
-          className={`flex min-w-0 flex-1 items-center rounded-md border px-2.5 py-2 transition-colors duration-150 ${
-            item.discountEnabled
-              ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
-              : "border-rule bg-paper-subtle"
-          }`}
-        >
-          <input
-            type="text"
-            data-grid-cell=""
-            data-grid-row={index}
-            data-grid-col={5}
-            inputMode="numeric"
-            aria-label={`Discount percentage for line ${index + 1}`}
-            value={item.discountPercent}
-            disabled={!item.discountEnabled}
-            onFocus={() => onLineFieldFocus?.(item.key, "discount")}
-            onBlur={() => onLineFieldBlur?.(item.key, "discount")}
-            onChange={(event) =>
-              onChange(
-                item.key,
-                "discountPercent",
-                Math.min(
-                  parseIntOrZero(event.target.value.replace(/\D/g, "")),
-                  MAX_DISCOUNT_PERCENT
-                ).toString()
-              )
-            }
-            className="min-w-0 flex-1 bg-transparent text-right text-body tnum text-ink-900 outline-hidden disabled:text-ink-350"
-          />
-          <span className="ml-0.5 shrink-0 text-body text-ink-400">%</span>
-        </div>
-      </div>
-
-    </Captioned>
-    )}
-
-    <Captioned label="Sells for">
-      <div className="tnum text-body font-semibold text-ink-950">
-        {formatMoney(currency, sellTotal)}
-      </div>
-      <div className="tnum text-caption text-ink-400">
-        {formatMoney(currency, sellUnit)} / unit
-      </div>
-      {item.discountEnabled ? (
-        <div className="tnum text-caption text-accent-700">
-          was {formatMoney(currency, quantityTimes(listUnit, item.qty))} · −
-          {formatMoney(currency, quantityTimes(listUnit, item.qty) - sellTotal)}
-        </div>
-      ) : null}
-    </Captioned>
-    </>
+  const actionSet = lineActionSet({
+    number,
+    isFirst,
+    isLast,
+    hasSubItems,
+    allowMerge: allowMergeSubItems,
+    onMoveItem,
+    itemKey: item.key,
+    onAddSubItem: () => {
+      if (!showPanel) togglePanel();
+      onAddSubRow(item.key);
+    },
+    onAddDescriptionLine: () => {
+      if (!showPanel) togglePanel();
+      onAddBullet(item.key);
+    },
+    onSplit: () => onEnableSubItems(item.key),
+    onMerge: () => onDisableSubItems(item.key),
+    remove: {
+    label: "Delete",
+    ariaLabel: removeLineLabel,
+    title: removeLineTitleWithBought,
+    disabled: !canRemove,
+    run: () => {
+      // The menu item unmounts with the row; hand focus to the neighbouring
+      // line's description first, as the old inline button's removal did.
+      const row = rowRef.current;
+      const neighbour =
+        row?.nextElementSibling ?? row?.previousElementSibling ?? null;
+      neighbour
+        ?.querySelector<HTMLElement>('[data-grid-col="0"]')
+        ?.focus();
+      onRemoveItem(item.key);
+    },
+    },
+  });
+  const actions = useRowActions(
+    lineRowKey(item.key),
+    actionSet,
+    hasSubItems ? undefined : rowRef,
+    "lines"
   );
 
-  return (
-    <div
-      className="animate-item-in px-4 py-3.5 transition-colors duration-150 hover:bg-paper-subtle/50"
-      data-tutorial={tourLine ? "quotation-line-row" : undefined}
-    >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-        <div className="relative">
-          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-caption tnum text-ink-400">
-            {String(index + 1).padStart(2, "0")}
-          </span>
-          <input
-            type="text"
-            data-grid-cell=""
-            data-grid-row={index}
-            data-grid-col={0}
-            aria-label={`Description for line ${index + 1}`}
-            placeholder="Service or product description, or paste from Excel for multiple lines"
-            value={item.description}
-            onChange={(event) =>
-              onChange(item.key, "description", event.target.value)
-            }
-            onPaste={(event) => onPasteItems(item.key, event)}
-            onFocus={() => onLineFieldFocus?.(item.key, "description")}
-            onBlur={() => onLineFieldBlur?.(item.key, "description")}
-            className={`${cellClass} pl-9`}
-          />
-        </div>
+  const {
+    onClick: handleRowClick,
+    onMouseDown: handleRowMouseDown,
+    onCheckboxClick: handleSelectGesture,
+    onCheckboxKeyDown: handleSelectKeyDown,
+  } = rowSelectionHandlers(
+    selectionEnabled,
+    onSelectRow === undefined
+      ? undefined
+      : (gesture) => onSelectRow(lineRowKey(item.key), index, gesture)
+  );
+  const selected = selectionState === "checked";
+  const selectionBar = selected ? (
+    <span
+      aria-hidden="true"
+      data-selection-bar=""
+      className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+    />
+  ) : null;
 
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-ink-400">
-          <button
-            type="button"
-            onClick={onTogglePanel}
-            className={`${miniButtonClass} gap-1`}
-          >
-            <svg
-              width="9"
-              height="9"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              className={`transition-transform duration-150 ease-out-quart ${showPanel ? "rotate-90" : ""}`}
-            >
-              <path d="M6 3.5l4 4.5-4 4.5" />
-            </svg>
-            {hasSubItems
-              ? `${item.subItems.length} sub-item${item.subItems.length === 1 ? "" : "s"}`
-              : item.bullets.length > 0
-                ? `${item.bullets.length} description line${item.bullets.length === 1 ? "" : "s"}`
-                : "Description lines"}
-          </button>
-          {hasSubItems ? null : (
+  const tier1 = (
+    // Stacked (below 48rem): number and ⋯ share the top line and the
+    // description takes the full card width under them. Visual order only;
+    // the DOM (and so Tab order) is unchanged, and the grid ignores it.
+    <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
+      <LeadCell
+        number={String(number)}
+        grip={
+          <RowGrip
+            label={actionSet.label}
+            set={actionSet}
+            handle={actions.handle}
+            tutorialAnchor={tourLine ? "quotation-line-split" : undefined}
+          />
+        }
+        selection={
+          selectionEnabled
+            ? {
+                label: `Select line ${number}`,
+                state: selectionState,
+                onClick: handleSelectGesture,
+                onKeyDown: handleSelectKeyDown,
+              }
+            : undefined
+        }
+      />
+      <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
+        <DescriptionField
+          {...gridCell(0)}
+          aria-label={`Description for line ${number}`}
+          placeholder="Service or product description, or paste from Excel for multiple lines"
+          value={item.description}
+          {...invalidFieldAttrs(descriptionError, lineInvalidField("description"))}
+          onValueChange={(value) => onChange(item.key, "description", value)}
+          onPaste={onPasteItems === undefined ? undefined : (event) => onPasteItems(item.key, event)}
+          onFocus={() => onLineFieldFocus?.(item.key, "description")}
+          onBlur={() => onLineFieldBlur?.(item.key, "description")}
+          className={`${
+            descriptionError === null
+              ? descriptionCellClass
+              : invalidCellClass(descriptionCellClass)
+          }${hasSubItems ? " font-medium" : ""}`}
+        />
+      </div>
+      <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
+        <QuickAdd
+          label={actionSet.label}
+          action={hasSubItems ? actionSet.addChild : actionSet.addDescription}
+          kind={hasSubItems ? "addChild" : "addDescription"}
+        />
+      </div>
+    </div>
+  );
+
+  const metaStrip =
+    hasBought || (!hasSubItems && item.bullets.length > 0) ? (
+      <div
+        data-quote-row-meta=""
+        className={`flex flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-ink-500 ${QUOTE_LINE_WIDE_SPAN}`}
+      >
+        <BoughtBadge
+          quantityScaled={boughtQuantityScaled}
+          what={`line ${number}`}
+        />
+        {!hasSubItems && item.bullets.length > 0 ? (
+          <DetailLinesToggle
+            count={item.bullets.length}
+            expanded={showPanel}
+            onToggle={togglePanel}
+          />
+        ) : null}
+      </div>
+    ) : null;
+
+  if (hasSubItems && rollup !== null) {
+    const count = item.subItems.length;
+    return (
+      <div
+        ref={rowRef}
+        data-quote-line={item.key}
+        data-selected={selected ? "true" : undefined}
+        data-tutorial={tourLine ? "quotation-line-row" : undefined}
+        // The entry animation keeps a transform, so every row is its own
+        // stacking context; lift the row whose menu is open over the next.
+        className="animate-item-in "
+      >
+        <div
+          {...actions.rowProps}
+          className={`${quoteRowGrid} group/row${
+            selectionEnabled
+              ? ` transition-colors duration-150 ${
+                  selected ? "bg-accent-50" : "hover:bg-paper-subtle/40"
+                }`
+              : ""
+          }`}
+          data-row-select={selectionEnabled ? "" : undefined}
+          onClick={selectionEnabled ? handleRowClick : undefined}
+          onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
+        >
+          {selectionBar}
+          {tier1}
+          <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-start-2 @3xl:col-end-5 @3xl:row-start-2">
             <button
               type="button"
-              onClick={() => onEnableSubItems(item.key)}
-              title="Each sub-item is priced on its own; the line becomes their sum and always quantity 1."
-              data-tutorial={tourLine ? "quotation-line-split" : undefined}
-              className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-accent-300 bg-accent-50 px-2.5 py-1.5 text-caption font-medium text-accent-800 transition-colors duration-150 hover:border-accent-500 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              aria-expanded={showPanel}
+              onClick={togglePanel}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-rule bg-paper-subtle px-2 text-caption text-ink-600 transition-colors duration-150 hover:border-ink-300 hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
-              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
-                <path d="M8 3v10" />
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true" className={`transition-transform duration-150 ease-out-quart ${showPanel ? "rotate-90" : ""}`}>
+                <path d="M6 3.5l4 4.5-4 4.5" />
               </svg>
-              Split into sub-items
+              <span className="tnum tabular-nums">{count}</span>
+              {count === 1 ? " sub-item" : " sub-items"}
             </button>
-          )}
-          <BoughtBadge
-            quantityScaled={boughtQuantityScaled}
-            what={`line ${index + 1}`}
-          />
-          {purchaseOrder ? (
-            hasSubItems ? null : (
-              <VarianceBadges
-                badges={purchaseOrderVarianceBadges(
-                  {
-                    quantityScaled: scaledQuantity(item.qty),
-                    unitPriceMinor:
-                      item.unitPrice.trim() === "" ? null : sellUnit,
-                    quotedUnitPriceMinor: item.quotedUnitPriceMinor,
-                    remainingQuantityScaled: item.remainingQuantityScaled,
-                  },
-                  currency
-                )}
-              />
-            )
-          ) : hasSubItems ? null : item.discountEnabled ? (
-            <span className="tnum text-accent-700">
-              −{discountPercent}% · {marginAmount >= 0 ? "+" : "−"}
-              {formatMoney(currency, Math.abs(marginAmount))}/unit
-            </span>
-          ) : item.marginEnabled ? (
-            <span className="tnum text-success-700">
-              +{marginPercent}% · +{formatMoney(currency, marginAmount)}/unit
-            </span>
-          ) : (
-            <span className="text-ink-400">No margin</span>
-          )}
-        </div>
-        {meta === undefined ? null : <div className="mt-1.5">{meta}</div>}
-
-      </div>
-
-        <button
-          type="button"
-          aria-label={removeLineLabel}
-          title={removeLineTitleWithBought}
-          onClick={() => onRemoveItem(item.key)}
-          disabled={!canRemove}
-          className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-danger-50 hover:text-danger-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40 disabled:opacity-0 disabled:hover:bg-transparent"
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <path d="M2 4h12M5.333 4V2.667a1.333 1.333 0 011.334-1.334h2.666a1.333 1.333 0 011.334 1.334V4m2 0v9.333a1.333 1.333 0 01-1.334 1.334H4.667a1.333 1.333 0 01-1.334-1.334V4h9.334z" />
-          </svg>
-        </button>
-      </div>
-
-      {showSplit ? (
-        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[290px_minmax(0,1fr)]">
-          <div className="min-w-0">
-            <BulletsEditor
-              lines={item.bullets}
-              addLabel="Add description line"
-              placeholder="Description line"
-              ariaLabel={(position) =>
-                `Description line ${position} for line ${index + 1}`
-              }
-              onAdd={() => onAddBullet(item.key)}
-              onRemove={(bulletIndex) => onRemoveBullet(item.key, bulletIndex)}
-              onChange={(bulletIndex, value) =>
-                onBulletChange(item.key, bulletIndex, value)
-              }
-            />
-          </div>
-          <div className={`grid grid-cols-2 items-start gap-2.5 ${purchaseOrder ? "lg:grid-cols-[64px_48px_108px_minmax(0,1fr)]" : "lg:grid-cols-[64px_48px_108px_128px_128px_minmax(0,1fr)]"}`}>
-            {controlCells}
-          </div>
-        </div>
-      ) : (
-        <div className={`mt-3 grid grid-cols-2 items-start gap-3 ${purchaseOrder ? "lg:grid-cols-[68px_72px_140px_minmax(0,1fr)]" : "lg:grid-cols-[72px_68px_140px_184px_184px_minmax(0,1fr)]"}`}>
-          {controlCells}
-        </div>
-      )}
-
-      {hasSubItems && showPanel ? (
-        <div className="mt-3 rounded-lg bg-paper-subtle/70 p-3 ring-1 ring-rule/60">
-          <div className="-mx-3 -mt-3 mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-t-lg border-b border-rule/70 bg-white/70 px-3 py-3">
-            <span className="text-micro font-semibold uppercase tracking-[0.1em] text-ink-600">
-              Sub-items: priced individually; the line totals their sum
-            </span>
-            {mode === "quotation" ? (
-            <div
-              className="flex items-center gap-2"
+            <span
+              className="inline-flex items-center gap-2"
               title={
                 item.showSubPrices
                   ? "Customer copy: the main item becomes a title and each sub-item prints its own price."
                   : "Customer copy: the full price stays on the main item; the sub-items print as unbilled scope lines."
               }
             >
-              <button
-                type="button"
-                role="switch"
-                aria-checked={item.showSubPrices}
-                aria-label={`Show sub-item prices to the customer on line ${index + 1}`}
-                onClick={() =>
+              <ToggleSwitch
+                checked={item.showSubPrices}
+                label={`Show sub-item prices to the customer on line ${number}`}
+                onToggle={() =>
                   onChange(item.key, "showSubPrices", !item.showSubPrices)
                 }
-                className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
-                  item.showSubPrices
-                    ? "border-accent-700 bg-accent-600"
-                    : "border-rule-strong bg-paper-sunk"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
-                    item.showSubPrices ? "translate-x-[18px]" : "translate-x-[2px]"
-                  }`}
-                />
-              </button>
-              <span className="text-caption text-ink-700">
-                Show sub-item prices to the customer
+              />
+              <span className="whitespace-nowrap text-caption text-ink-600">
+                Show prices to customer
               </span>
-            </div>
-            ) : null}
+            </span>
           </div>
-
-          <div className="space-y-2">
+          <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
+            <GridField label="Margin" className="col-span-2 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-2">
+              <div
+                className="tnum flex h-9 items-center whitespace-nowrap text-caption tabular-nums text-ink-600"
+                title="Overall margin across the sub-items: total profit over total cost. Updates as the sub-items change."
+              >
+                {rollup.cost > 0 ? blendedMarginLabel(rollup.margin) : "–"}
+              </div>
+            </GridField>
+            <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
+              <GridAmount
+                value={signedProfit(currency, profit)}
+                emphasis={loss ? "loss" : "muted"}
+                startWhenStacked
+              />
+            </GridField>
+            <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
+              <GridAmount
+                value={formatMoney(currency, rollup.sell)}
+                emphasis="line"
+                title="The sum of the sub-items' sell prices, live as they change."
+              />
+            </GridField>
+          </div>
+          <RowErrors errors={rowErrors} span={QUOTE_LINE_WIDE_SPAN} />
+          {metaStrip}
+        </div>
+        {showPanel ? (
+          <div data-quote-sub-list="">
             {item.subItems.map((sub, subIndex) => (
               <SubRow
                 key={sub.id}
                 itemKey={item.key}
+                item={item}
                 sub={sub}
                 subIndex={subIndex}
                 index={index}
@@ -1558,13 +3391,23 @@ export function ItemRow({
                 currency={currency}
                 uomOptions={uomOptions}
                 uomPendingLabel={uomPendingLabel}
-                mode={mode}
-                meta={renderSubItemMeta?.(item, sub, index, subIndex)}
-                boughtQuantityScaled={boughtSubQuantityScaled?.(sub)}
+                fieldError={fieldError}
+                boughtQuantityScaled={
+                  boughtFor !== undefined ? boughtFor(item.no, sub.no) : undefined
+                }
                 onFieldFocus={onLineFieldFocus}
                 onFieldBlur={onLineFieldBlur}
                 onDiscountCommit={onLineDiscountCommit}
                 onSelectCommit={onLineSelectCommit}
+                selection={
+                  subSelectionEnabled && onSelectRow !== undefined
+                    ? {
+                        state: subSelection?.get(sub.id)?.state,
+                        bullets: subSelection?.get(sub.id)?.bullets ?? [],
+                        select: (rowKey, gesture) => onSelectRow(rowKey, index, gesture),
+                      }
+                    : undefined
+                }
                 onPatch={(patch) => onPatchSubRow(item.key, sub.id, patch)}
                 onRemove={() => onRemoveSubRow(item.key, sub.id)}
                 onMove={(direction) => onMoveSubRow(item.key, sub.id, direction)}
@@ -1577,48 +3420,208 @@ export function ItemRow({
                 }
               />
             ))}
+            <div className={`px-4 pb-3 pt-1 ${QUOTE_LINE_GRID}`}>
+              <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 ${QUOTE_LINE_WIDE_SPAN}`}>
+                <button
+                  type="button"
+                  onClick={() => onAddSubRow(item.key)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-caption text-ink-600 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                >
+                  <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+                    <path d="M8 3.333v9.334M3.333 8h9.334" />
+                  </svg>
+                  Add sub-item
+                </button>
+                {onPasteSubRows === undefined ? null : (
+                  <textarea
+                    value=""
+                    onChange={() => undefined}
+                    rows={1}
+                    aria-label={`Paste sub-item rows for line ${number}`}
+                    placeholder="Or paste rows from Excel: description, qty, UoM, unit cost, margin %"
+                    onPaste={(event) => onPasteSubRows(item.key, event)}
+                    className="block h-11 min-w-0 flex-1 basis-56 resize-none overflow-hidden whitespace-normal rounded-md border border-dashed border-rule-strong bg-white/70 px-2.5 py-1 text-caption leading-[18px] @3xl:h-7 @3xl:whitespace-nowrap text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400"
+                  />
+                )}
+              </div>
+            </div>
           </div>
+        ) : null}
+      </div>
+    );
+  }
 
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-            <button
-              type="button"
-              onClick={() => onAddSubRow(item.key)}
-              className={`${miniButtonClass} text-caption text-ink-500`}
-            >
-              <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M8 3.333v9.334M3.333 8h9.334" />
-              </svg>
-              Add sub-item
-            </button>
-            {allowMergeSubItems ? (
-              <button
-                type="button"
-                onClick={() => onDisableSubItems(item.key)}
-                title="The sub-item descriptions return as description lines; quantities, costs and margins are discarded."
-                className={`${miniButtonClass} text-caption text-ink-400 hover:text-danger-500`}
-              >
-                Convert back to a plain line
-              </button>
-            ) : null}
-          </div>
-
-          <textarea
-            value=""
-            onChange={() => undefined}
-            rows={1}
-            aria-label={`Paste sub-item rows for line ${index + 1}`}
-            placeholder="Or paste rows from Excel: description, qty, UoM, unit cost, margin %"
-            onPaste={(event) => onPasteSubRows(item.key, event)}
-            className="mt-2 w-full resize-none rounded-md border border-dashed border-rule bg-white/70 px-2.5 py-2 text-caption text-ink-500 outline-hidden transition-colors duration-150 placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400"
+  return (
+    <div
+      {...actions.rowProps}
+      ref={actions.host === null ? rowRef : actions.rowProps.ref}
+      data-quote-line={item.key}
+      data-below-cost={loss ? "" : undefined}
+      data-selected={selected ? "true" : undefined}
+      data-tutorial={tourLine ? "quotation-line-row" : undefined}
+      className={`animate-item-in transition-colors duration-150  ${quoteRowGrid} ${
+        selected
+          ? "bg-accent-50"
+          : loss
+            ? "bg-danger-50/50"
+            : "hover:bg-paper-subtle/40"
+      } group/row`}
+      data-row-select={selectionEnabled ? "" : undefined}
+      onClick={selectionEnabled ? handleRowClick : undefined}
+      onMouseDown={selectionEnabled ? handleRowMouseDown : undefined}
+    >
+      {selectionBar}
+      {tier1}
+      <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
+        <GridField label="UoM" className="@3xl:col-start-2 @3xl:row-start-2">
+          <UoMSelect
+            value={item.uom}
+            options={uomOptions}
+            pendingLabel={uomPendingLabel}
+            ariaLabel={`Unit of measure for line ${number}`}
+            error={uomError}
+            invalidField={lineInvalidField("uom")}
+            onChange={(value) => {
+              onChange(item.key, "uom", value);
+              onLineSelectCommit?.(item.key, "uom", value);
+            }}
+            onFocus={() => onLineFieldFocus?.(item.key, "uom")}
+            onBlur={() => onLineFieldBlur?.(item.key, "uom")}
+            dataAttrs={gridCell(1)}
+          />
+        </GridField>
+        <GridField label="Qty" className="@3xl:col-start-3 @3xl:row-start-2">
+          {/* Counts, not money: digit-strip is correct here. parseMoneyInput
+              has major-unit semantics and would 100x the figure ("2" -> 200). */}
+          <input
+            type="text"
+            {...gridCell(2)}
+            inputMode="numeric"
+            aria-label={`Quantity for line ${number}`}
+            placeholder="1"
+            value={item.qty}
+            {...invalidFieldAttrs(quantityError, lineInvalidField("quantity"))}
+            onChange={(event) =>
+              onChange(item.key, "qty", event.target.value.replace(/\D/g, ""))
+            }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onChange(item.key, "qty", raw.replace(/\D/g, ""));
+            }}
+            onFocus={() => onLineFieldFocus?.(item.key, "quantity")}
+            onBlur={() => onLineFieldBlur?.(item.key, "quantity")}
+            className={`${
+              quantityError === null ? gridCellClass : invalidCellClass(gridCellClass)
+            } text-right tnum`}
+          />
+        </GridField>
+        <GridField label="Unit cost" className="col-span-2 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-2">
+          <input
+            type="text"
+            {...gridCell(3)}
+            data-tutorial={tourLine ? "quotation-line-cost" : undefined}
+            inputMode="numeric"
+            aria-label={`Unit price for line ${number}`}
+            placeholder="0"
+            value={formatMoneyInput(currency, item.unitPrice)}
+            {...invalidFieldAttrs(unitPriceError, lineInvalidField("unitPrice"))}
+            onChange={(event) =>
+              onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, event.target.value))
+            }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, raw));
+            }}
+            onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
+            onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
+            className={`${
+              unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass)
+            } text-right tnum`}
+          />
+        </GridField>
+        <GridField label="Margin" className="@3xl:col-start-5 @3xl:row-start-2">
+          <PercentToggle
+            enabled={item.marginEnabled}
+            percent={item.marginPercent}
+            max={MAX_MARGIN_PERCENT}
+            switchLabel={`Enable profit margin for line ${number}`}
+            inputLabel={`Profit margin percentage for line ${number}`}
+            tutorialAnchor={tourLine ? "quotation-line-margin" : undefined}
+            gridCell={{ row: index, col: 4 }}
+            onToggle={() => onChange(item.key, "marginEnabled", !item.marginEnabled)}
+            onPercent={(value) => onChange(item.key, "marginPercent", value)}
+          />
+        </GridField>
+        <GridField label="Discount" className="@3xl:col-start-6 @3xl:row-start-2">
+          <PercentToggle
+            enabled={item.discountEnabled}
+            percent={item.discountPercent}
+            max={MAX_DISCOUNT_PERCENT}
+            switchLabel={`Enable a discount for line ${number}`}
+            inputLabel={`Discount percentage for line ${number}`}
+            tutorialAnchor={tourLine ? "quotation-line-discount" : undefined}
+            gridCell={{ row: index, col: 5 }}
+            onFocus={() => onLineFieldFocus?.(item.key, "discount")}
+            onBlur={() => onLineFieldBlur?.(item.key, "discount")}
+            onToggle={() => {
+              const enabled = !item.discountEnabled;
+              onChange(item.key, "discountEnabled", enabled);
+              onLineDiscountCommit?.(item.key, enabled, item.discountPercent);
+            }}
+            onPercent={(value) => onChange(item.key, "discountPercent", value)}
+          />
+        </GridField>
+        <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
+          <GridAmount
+            value={signedProfit(currency, profit)}
+            emphasis={loss ? "loss" : "muted"}
+            startWhenStacked
+          />
+        </GridField>
+        <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
+          <SellsFor
+            currency={currency}
+            total={sellTotal}
+            unit={sellUnit}
+            listTotal={quantityTimes(listUnit, item.qty)}
+            discounted={item.discountEnabled}
+            emphasis="line"
+          />
+        </GridField>
+      </div>
+      <RowErrors errors={rowErrors} span={QUOTE_LINE_WIDE_SPAN} />
+      {metaStrip}
+      {showPanel ? (
+        <div className={`min-w-0 ${QUOTE_LINE_WIDE_SPAN}`}>
+          <DetailLines
+            lines={item.bullets}
+            addLabel="Add description line"
+            placeholder="Description line"
+            ariaLabel={(position) =>
+              `Description line ${position} for line ${number}`
+            }
+            onAdd={() => onAddBullet(item.key)}
+            onRemove={(bulletIndex) => onRemoveBullet(item.key, bulletIndex)}
+            onChange={(bulletIndex, value) =>
+              onBulletChange(item.key, bulletIndex, value)
+            }
           />
         </div>
       ) : null}
     </div>
   );
-}
+});
 
+/**
+ * #735: one priced sub-item on the quotation grid, numbered N.M under its
+ * split line, every field in the line's own column. Its detail lines are the
+ * sub-sub-items: scope text with no values of their own.
+ */
 function SubRow({
   itemKey,
+  item,
   sub,
   subIndex,
   index,
@@ -1627,13 +3630,13 @@ function SubRow({
   currency,
   uomOptions,
   uomPendingLabel,
-  mode,
-  meta,
+  fieldError,
   boughtQuantityScaled,
   onFieldFocus,
   onFieldBlur,
   onDiscountCommit,
   onSelectCommit,
+  selection,
   onPatch,
   onRemove,
   onMove,
@@ -1642,6 +3645,7 @@ function SubRow({
   onBulletChange,
 }: {
   itemKey: number;
+  item: EditorItem;
   sub: EditorSubItem;
   subIndex: number;
   index: number;
@@ -1650,8 +3654,7 @@ function SubRow({
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
-  mode: "quotation" | "purchase-order";
-  meta?: React.ReactNode;
+  fieldError?: ItemFieldError;
   /** #648: bought quantity for this sub-item's stable number. */
   boughtQuantityScaled?: number;
   onFieldFocus?: (
@@ -1676,6 +3679,8 @@ function SubRow({
     value: string,
     subId?: number
   ) => void;
+  /** #747: present when sub-items are selectable. */
+  selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
   onMove: (direction: -1 | 1) => void;
@@ -1683,143 +3688,122 @@ function SubRow({
   onRemoveBullet: (bulletIndex: number) => void;
   onBulletChange: (bulletIndex: number, value: string) => void;
 }) {
-  const purchaseOrder = mode === "purchase-order";
-  const sellUnit = subItemSellUnit(sub);
-  const sellTotal = quantityTimes(sellUnit, sub.qty);
-  const marginPercent = parseIntOrZero(sub.marginPercent);
+  const [focusTick, setFocusTick] = useState(0);
+  const unitCost = parseIntOrZero(sub.unitCost);
   const listUnit = applyMargin(
-    parseIntOrZero(sub.unitCost),
-    marginPercent,
+    unitCost,
+    parseIntOrZero(sub.marginPercent),
     sub.marginEnabled
   );
+  const sellUnit = subItemSellUnit(sub);
+  const sellTotal = quantityTimes(sellUnit, sub.qty);
+  const profit = sellTotal - quantityTimes(unitCost, sub.qty);
+  const loss = profit < 0;
   const label = `sub-item ${subIndex + 1} of line ${index + 1}`;
   // #648: the same warning as the line's remove control -- the sub-item's
   // number is kept, so the bought history stays with this part.
   const removeTitle =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
-      ? `Remove ${label} — Bought ${formatQuantityScaled(
+      ? `Delete ${label} — Bought ${formatQuantityScaled(
           boughtQuantityScaled
         )}; the sub-item keeps its number so the bought history stays with this product.`
-      : `Remove ${label}`;
+      : `Delete ${label}`;
+  const subError = (field: ItemField): string | null =>
+    fieldError?.(item, sub, field) ?? null;
+  const subInvalidField = (field: ItemField): string =>
+    `line-${item.key}-${sub.no}-${field}`;
+  const descriptionError = subError("description");
+  const quantityError = subError("quantity");
+  const unitPriceError = subError("unitPrice");
+  const uomError = subError("uom");
+  const rowErrors: Array<{ invalidField: string; message: string }> = [];
+  for (const [field, message] of [
+    ["description", descriptionError],
+    ["uom", uomError],
+    ["quantity", quantityError],
+    ["unitPrice", unitPriceError],
+  ] as const) {
+    if (message !== null) {
+      rowErrors.push({ invalidField: subInvalidField(field), message });
+    }
+  }
+  const actionSet = subActionSet({
+    label,
+    canMoveUp,
+    canMoveDown,
+    onMove,
+    onAddSubSub: () => {
+      onAddBullet();
+      setFocusTick((tick) => tick + 1);
+    },
+    removeTitle,
+    onRemove,
+  });
+  const actions = useRowActions(subRowKey(itemKey, sub.id), actionSet, undefined, `subs:${itemKey}`);
+  const hasBought =
+    boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
 
+  const subKey = subRowKey(itemKey, sub.id);
+  const lead =
+    selection === undefined
+      ? undefined
+      : rowSelection(subKey, `Select ${label}`, selection.state, selection.select);
+  const selected = selection?.state === "checked";
   return (
-    <div className="rounded-md border border-rule/70 bg-white px-2.5 py-2">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <input
-            type="text"
+    <div
+      {...actions.rowProps}
+      data-quote-sub-row=""
+      data-below-cost={loss ? "" : undefined}
+      data-row-select={lead === undefined ? undefined : ""}
+      data-selected={selected ? "true" : undefined}
+      onClick={lead?.onRowClick}
+      onMouseDown={lead?.onRowMouseDown}
+      className={`${quoteRowGrid} before:pointer-events-none before:absolute before:inset-x-4 before:top-0 before:border-t before:border-dashed before:border-rule ${
+        selected ? "bg-accent-50" : loss ? "bg-danger-50/50" : ""
+      } group/row${lead === undefined ? "" : " transition-colors duration-150"}`}
+    >
+      {selected ? (
+        <span
+          aria-hidden="true"
+          data-selection-bar=""
+          className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
+        />
+      ) : null}
+      <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
+        <LeadCell
+          number={`${index + 1}.${subIndex + 1}`}
+          selection={lead}
+          grip={<RowGrip label={label} set={actionSet} handle={actions.handle} />}
+        />
+        <div className={`order-last min-w-0 basis-full @3xl:order-none @3xl:row-start-1 ${QUOTE_LINE_WIDE_SPAN}`}>
+          <DescriptionField
             aria-label={`Description for ${label}`}
             placeholder="Sub-item description"
             value={sub.description}
-            onChange={(event) => onPatch({ description: event.target.value })}
+            {...invalidFieldAttrs(descriptionError, subInvalidField("description"))}
+            onValueChange={(value) => onPatch({ description: value })}
             onFocus={() => onFieldFocus?.(itemKey, "description", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "description", sub.id)}
-            className={subCellClass}
+            className={
+              descriptionError === null
+                ? descriptionCellClass
+                : invalidCellClass(descriptionCellClass)
+            }
           />
         </div>
-        <div className="flex shrink-0 items-start gap-0.5">
-          <button
-            type="button"
-            aria-label={`Move ${label} up`}
-            disabled={!canMoveUp}
-            onClick={() => onMove(-1)}
-            className="flex h-9 w-7 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <path d="M4 10l4-4 4 4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            aria-label={`Move ${label} down`}
-            disabled={!canMoveDown}
-            onClick={() => onMove(1)}
-            className="flex h-9 w-7 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <path d="M4 6l4 4 4-4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            aria-label={`Remove ${label}`}
-            title={removeTitle}
-            onClick={onRemove}
-            className="flex h-9 w-7 cursor-pointer items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-danger-50 hover:text-danger-500 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-400/40"
-          >
-            <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
+          <QuickAdd label={label} action={actionSet.addChild} kind="addChild" />
         </div>
       </div>
-      {meta === undefined ? null : <div className="mt-1">{meta}</div>}
-      {boughtQuantityScaled === undefined ? null : (
-        <div className="mt-1">
-          <BoughtBadge
-            quantityScaled={boughtQuantityScaled}
-            what={`sub-item ${subIndex + 1} of line ${index + 1}`}
-          />
-        </div>
-      )}
-      {purchaseOrder ? (
-        <div className="mt-1 flex flex-wrap gap-1.5">
-          <VarianceBadges
-            badges={purchaseOrderVarianceBadges(
-              {
-                quantityScaled: scaledQuantity(sub.qty),
-                unitPriceMinor:
-                  sub.unitCost.trim() === "" ? null : sellUnit,
-                quotedUnitPriceMinor: sub.quotedUnitPriceMinor,
-                remainingQuantityScaled: sub.remainingQuantityScaled,
-              },
-              currency
-            )}
-          />
-        </div>
-      ) : null}
-
-      <div className={`mt-2 grid grid-cols-1 gap-3 ${purchaseOrder ? "lg:grid-cols-[240px_minmax(0,1fr)]" : "lg:grid-cols-[290px_minmax(0,1fr)]"}`}>
-        <div className="min-w-0">
-            <BulletsEditor
-              lines={sub.bullets}
-              addLabel="Add sub-sub-item"
-              placeholder="Sub-sub-item: what this includes"
-              ariaLabel={(position) => `Sub-sub-item ${position} for ${label}`}
-              onAdd={onAddBullet}
-              onRemove={onRemoveBullet}
-              onChange={onBulletChange}
-            />
-        </div>
-        <div className={`grid grid-cols-2 items-start gap-2.5 ${purchaseOrder ? "lg:grid-cols-[40px_64px_132px_minmax(0,1fr)]" : "lg:grid-cols-[40px_64px_92px_116px_116px_minmax(0,1fr)]"}`}>
-        <Captioned label="Qty">
-          {/* Counts, not money: digit-strip stays (see the main row). */}
-          <input
-            type="text"
-            inputMode={purchaseOrder ? "decimal" : "numeric"}
-            aria-label={`Quantity for ${label}`}
-            placeholder="1"
-            value={sub.qty}
-            onChange={(event) =>
-              onPatch({
-                qty: purchaseOrder
-                  ? sanitizeQuantityInput(event.target.value)
-                  : event.target.value.replace(/\D/g, ""),
-              })
-            }
-            onFocus={() => onFieldFocus?.(itemKey, "quantity", sub.id)}
-            onBlur={() => onFieldBlur?.(itemKey, "quantity", sub.id)}
-            className={`${subCellClass} text-right tnum`}
-          />
-        </Captioned>
-
-        <Captioned label="UoM">
+      <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
+        <GridField label="UoM" className="@3xl:col-start-2 @3xl:row-start-2">
           <UoMSelect
-            dense
             value={sub.uom}
             options={uomOptions}
             pendingLabel={uomPendingLabel}
             ariaLabel={`Unit of measure for ${label}`}
+            error={uomError}
+            invalidField={subInvalidField("uom")}
             onChange={(value) => {
               onPatch({ uom: value });
               onSelectCommit?.(itemKey, "uom", value, sub.id);
@@ -1827,149 +3811,135 @@ function SubRow({
             onFocus={() => onFieldFocus?.(itemKey, "uom", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "uom", sub.id)}
           />
-        </Captioned>
-
-        <Captioned label={purchaseOrder ? "Unit price" : "Unit cost"}>
+        </GridField>
+        <GridField label="Qty" className="@3xl:col-start-3 @3xl:row-start-2">
+          {/* Counts, not money: digit-strip stays (see the main row). */}
           <input
             type="text"
             inputMode="numeric"
-            aria-label={
-              purchaseOrder ? `Unit price for ${label}` : `Unit cost for ${label}`
+            aria-label={`Quantity for ${label}`}
+            placeholder="1"
+            value={sub.qty}
+            {...invalidFieldAttrs(quantityError, subInvalidField("quantity"))}
+            onChange={(event) =>
+              onPatch({ qty: event.target.value.replace(/\D/g, "") })
             }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({ qty: raw.replace(/\D/g, "") });
+            }}
+            onFocus={() => onFieldFocus?.(itemKey, "quantity", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "quantity", sub.id)}
+            className={`${
+              quantityError === null ? gridCellClass : invalidCellClass(gridCellClass)
+            } text-right tnum`}
+          />
+        </GridField>
+        <GridField label="Unit cost" className="col-span-2 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-2">
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label={`Unit cost for ${label}`}
             placeholder="0"
             value={formatMoneyInput(currency, sub.unitCost)}
+            {...invalidFieldAttrs(unitPriceError, subInvalidField("unitPrice"))}
             onChange={(event) =>
               onPatch({ unitCost: parseMoneyKeystroke(currency, event.target.value) })
             }
+            onPaste={(event) => {
+              event.preventDefault();
+              const raw = event.clipboardData?.getData("text") ?? "";
+              onPatch({ unitCost: parseMoneyKeystroke(currency, raw) });
+            }}
             onFocus={() => onFieldFocus?.(itemKey, "unitPrice", sub.id)}
             onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
-            className={`${subCellClass} text-right tnum`}
+            className={`${
+              unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass)
+            } text-right tnum`}
           />
-        </Captioned>
-
-        {purchaseOrder ? null : (
-        <Captioned label="Margin">
-          <div className="flex h-9 items-center gap-2">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={sub.marginEnabled}
-              aria-label={`Enable profit margin for ${label}`}
-              onClick={() => onPatch({ marginEnabled: !sub.marginEnabled })}
-              className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
-                sub.marginEnabled
-                  ? "border-accent-700 bg-accent-600"
-                  : "border-rule-strong bg-paper-sunk"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
-                  sub.marginEnabled ? "translate-x-[18px]" : "translate-x-[2px]"
-                }`}
-              />
-            </button>
-            <div
-              className={`flex h-9 min-w-0 flex-1 items-center rounded-md border px-2.5 transition-colors duration-150 ${
-                sub.marginEnabled
-                  ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
-                  : "border-rule bg-paper-subtle"
-              }`}
-            >
-              <input
-                type="text"
-                inputMode="numeric"
-                aria-label={`Profit margin percentage for ${label}`}
-                value={sub.marginPercent}
-                disabled={!sub.marginEnabled}
-                onChange={(event) =>
-                  onPatch({
-                    marginPercent: Math.min(
-                      parseIntOrZero(event.target.value.replace(/\D/g, "")),
-                      MAX_MARGIN_PERCENT
-                    ).toString(),
-                  })
-                }
-                className="min-w-0 flex-1 bg-transparent text-right text-caption tnum text-ink-900 outline-hidden disabled:text-ink-350"
-              />
-              <span className="ml-0.5 shrink-0 text-caption text-ink-400">%</span>
-            </div>
-          </div>
-        </Captioned>
-        )}
-
-        {purchaseOrder ? null : (
-        <Captioned label="Discount">
-          <div className="flex h-9 items-center gap-2">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={sub.discountEnabled}
-              aria-label={`Enable a discount for ${label}`}
-              onClick={() => {
-                const enabled = !sub.discountEnabled;
-                onPatch({ discountEnabled: enabled });
-                onDiscountCommit?.(
-                  itemKey,
-                  enabled,
-                  sub.discountPercent,
-                  sub.id
-                );
-              }}
-              className={`relative inline-flex h-[22px] w-[40px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ease-out-quart focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/50 ${
-                sub.discountEnabled
-                  ? "border-accent-700 bg-accent-600"
-                  : "border-rule-strong bg-paper-sunk"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(60,52,34,0.25)] transition-transform duration-200 ease-out-quart ${
-                  sub.discountEnabled ? "translate-x-[18px]" : "translate-x-[2px]"
-                }`}
-              />
-            </button>
-            <div
-              className={`flex h-9 min-w-0 flex-1 items-center rounded-md border px-2.5 transition-colors duration-150 ${
-                sub.discountEnabled
-                  ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
-                  : "border-rule bg-paper-subtle"
-              }`}
-            >
-              <input
-                type="text"
-                inputMode="numeric"
-                aria-label={`Discount percentage for ${label}`}
-                value={sub.discountPercent}
-                disabled={!sub.discountEnabled}
-                onFocus={() => onFieldFocus?.(itemKey, "discount", sub.id)}
-                onBlur={() => onFieldBlur?.(itemKey, "discount", sub.id)}
-                onChange={(event) =>
-                  onPatch({
-                    discountPercent: Math.min(
-                      parseIntOrZero(event.target.value.replace(/\D/g, "")),
-                      MAX_DISCOUNT_PERCENT
-                    ).toString(),
-                  })
-                }
-                className="min-w-0 flex-1 bg-transparent text-right text-caption tnum text-ink-900 outline-hidden disabled:text-ink-350"
-              />
-              <span className="ml-0.5 shrink-0 text-caption text-ink-400">%</span>
-            </div>
-          </div>
-        </Captioned>
-        )}
-
-        <Captioned label="Sells for">
-          <div className="tnum pt-0.5 text-caption font-semibold text-ink-950">
-            {formatMoney(currency, sellTotal)}
-          </div>
-          <div className="tnum text-caption text-ink-400">
-            {formatMoney(currency, sellUnit)} / unit
-          </div>
-        </Captioned>
-        </div>
+        </GridField>
+        <GridField label="Margin" className="@3xl:col-start-5 @3xl:row-start-2">
+          <PercentToggle
+            enabled={sub.marginEnabled}
+            percent={sub.marginPercent}
+            max={MAX_MARGIN_PERCENT}
+            switchLabel={`Enable profit margin for ${label}`}
+            inputLabel={`Profit margin percentage for ${label}`}
+            onToggle={() => onPatch({ marginEnabled: !sub.marginEnabled })}
+            onPercent={(value) => onPatch({ marginPercent: value })}
+          />
+        </GridField>
+        <GridField label="Discount" className="@3xl:col-start-6 @3xl:row-start-2">
+          <PercentToggle
+            enabled={sub.discountEnabled}
+            percent={sub.discountPercent}
+            max={MAX_DISCOUNT_PERCENT}
+            switchLabel={`Enable a discount for ${label}`}
+            inputLabel={`Discount percentage for ${label}`}
+            onFocus={() => onFieldFocus?.(itemKey, "discount", sub.id)}
+            onBlur={() => onFieldBlur?.(itemKey, "discount", sub.id)}
+            onToggle={() => {
+              const enabled = !sub.discountEnabled;
+              onPatch({ discountEnabled: enabled });
+              onDiscountCommit?.(itemKey, enabled, sub.discountPercent, sub.id);
+            }}
+            onPercent={(value) => onPatch({ discountPercent: value })}
+          />
+        </GridField>
+        <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
+          <GridAmount
+            value={signedProfit(currency, profit)}
+            emphasis={loss ? "loss" : "muted"}
+            startWhenStacked
+          />
+        </GridField>
+        <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
+          <SellsFor
+            currency={currency}
+            total={sellTotal}
+            unit={sellUnit}
+            listTotal={quantityTimes(listUnit, sub.qty)}
+            discounted={sub.discountEnabled}
+            emphasis="sub"
+          />
+        </GridField>
       </div>
+      <RowErrors errors={rowErrors} span={QUOTE_LINE_WIDE_SPAN} />
+      {hasBought ? (
+        <div
+          data-quote-row-meta=""
+          className={`flex flex-wrap items-center gap-x-2 text-caption text-ink-500 ${QUOTE_LINE_WIDE_SPAN}`}
+        >
+          <BoughtBadge quantityScaled={boughtQuantityScaled} what={label} />
+        </div>
+      ) : null}
+      {sub.bullets.length > 0 ? (
+        <DetailLines
+            layout={{
+              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-10",
+              grid: QUOTE_LINE_GRID,
+              span: QUOTE_LINE_WIDE_SPAN,
+            }}
+            selectLine={
+              selection === undefined
+                ? undefined
+                : (bulletIndex) =>
+                    rowSelection(
+                      subSubRowKey(itemKey, sub.id, bulletIndex),
+                      `Select sub-sub-item ${bulletIndex + 1} for ${label}`,
+                      selection.bullets[bulletIndex],
+                      selection.select
+                    )
+            }
+            lines={sub.bullets}
+            focusTick={focusTick}
+            placeholder="Sub-sub-item: what this includes"
+            ariaLabel={(position) => `Sub-sub-item ${position} for ${label}`}
+            onRemove={onRemoveBullet}
+            onChange={onBulletChange}
+          />
+      ) : null}
     </div>
   );
 }

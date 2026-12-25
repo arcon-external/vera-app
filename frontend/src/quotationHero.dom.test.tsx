@@ -101,8 +101,16 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
   return {
     ...actual,
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
+    ListDraftsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listDrafts(...args)) as unknown[];
+      return { Drafts: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     ListQuotations: (...args: unknown[]) => mocks.listQuotations(...args),
+    ListQuotationsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listQuotations(...args)) as unknown[];
+      return { Quotations: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     GetQuotationRevision: (...args: unknown[]) => mocks.getRevision(...args),
     GetPOSourceOccupancy: (...args: unknown[]) => mocks.getOccupancy(...args),
     GetDraft: (...args: unknown[]) => mocks.getDraft(...args),
@@ -293,7 +301,7 @@ function textButton(label: string): HTMLButtonElement {
 
 function input(ariaLabel: string): HTMLInputElement {
   const found = document.querySelector<HTMLInputElement>(
-    `input[aria-label="${ariaLabel}"]`
+    `input[aria-label="${ariaLabel}"], textarea[aria-label="${ariaLabel}"]`
   );
   if (found === null) throw new Error(`no input labelled ${ariaLabel}`);
   return found;

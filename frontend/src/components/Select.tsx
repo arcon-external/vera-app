@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { FieldError, fieldErrorId, withInvalidFieldClass } from "./ui";
 
 interface SelectOption {
   value: string | number;
@@ -12,6 +13,9 @@ interface SelectProps {
   onChange: (value: string | number) => void;
   className?: string;
   ariaLabel?: string;
+  invalid?: boolean;
+  errorMessage?: string;
+  errorId?: string;
 }
 
 const MENU_MAX_HEIGHT = 256; // matches max-h-64
@@ -24,6 +28,9 @@ export function Select({
   onChange,
   className = "",
   ariaLabel,
+  invalid = false,
+  errorMessage,
+  errorId,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -147,87 +154,112 @@ export function Select({
     node?.scrollIntoView({ block: "nearest" });
   }, [open, highlighted]);
 
+  const error = invalid ? errorMessage : undefined;
+  const showError = error !== undefined && error !== "";
+  const describedBy = showError
+    ? fieldErrorId("select-error", ariaLabel ?? "select", errorId)
+    : undefined;
+  const triggerClass = `flex w-full items-center justify-between gap-2 rounded-md border border-rule bg-white px-3 py-2 text-left text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 ${className}`;
+
+  const trigger = (
+    <button
+      ref={triggerRef}
+      type="button"
+      aria-label={ariaLabel}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      aria-controls={open ? listId.current : undefined}
+      aria-activedescendant={open ? `${listId.current}-${highlighted}` : undefined}
+      aria-invalid={invalid ? "true" : undefined}
+      aria-describedby={describedBy}
+      data-invalid-field={invalid ? ariaLabel ?? errorId ?? "select" : undefined}
+      onClick={() => (open ? close() : openMenu())}
+      onKeyDown={onTriggerKeyDown}
+      className={invalid ? withInvalidFieldClass(triggerClass) : triggerClass}
+    >
+      <span className="truncate">{selectedLabel}</span>
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className={`shrink-0 text-ink-400 transition-transform duration-150 ease-out-quart ${
+          open ? "rotate-180" : ""
+        }`}
+      >
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+  );
+
+  const menu = open
+    ? createPortal(
+        <div
+          ref={menuRef}
+          id={listId.current}
+          role="listbox"
+          tabIndex={-1}
+          style={{
+            position: "fixed",
+            top: pos.top,
+            left: pos.left,
+            width: pos.width,
+            maxHeight: MENU_MAX_HEIGHT,
+            zIndex: 60,
+          }}
+          className="animate-toast-in overflow-auto scroll-thin rounded-lg border border-rule bg-white py-1 shadow-pop"
+        >
+          {options.map((option, index) => {
+            const selected = option.value === value;
+            const active = index === highlighted;
+            return (
+              <button
+                key={String(option.value)}
+                id={`${listId.current}-${index}`}
+                data-index={index}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onMouseEnter={() => setHighlighted(index)}
+                onClick={() => commit(index)}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-body transition-colors duration-100 ${
+                  active
+                    ? "bg-accent-50 font-medium text-accent-800"
+                    : "text-ink-700"
+                }`}
+              >
+                <span className="truncate">{option.label}</span>
+                {selected ? (
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M3 8.5l3.5 3.5L13 4.5" />
+                  </svg>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>,
+        document.body
+      )
+    : null;
+
+  if (showError && describedBy) {
+    return (
+      <div className="grid gap-1.5">
+        {trigger}
+        <FieldError id={describedBy} message={error} />
+        {menu}
+      </div>
+    );
+  }
+
   return (
     <>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listId.current : undefined}
-        aria-activedescendant={open ? `${listId.current}-${highlighted}` : undefined}
-        onClick={() => (open ? close() : openMenu())}
-        onKeyDown={onTriggerKeyDown}
-        className={`flex w-full items-center justify-between gap-2 rounded-md border border-rule bg-white px-3 py-2 text-left text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 ${className}`}
-      >
-        <span className="truncate">{selectedLabel}</span>
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className={`shrink-0 text-ink-400 transition-transform duration-150 ease-out-quart ${
-            open ? "rotate-180" : ""
-          }`}
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-      </button>
-
-      {open
-        ? createPortal(
-            <div
-              ref={menuRef}
-              id={listId.current}
-              role="listbox"
-              tabIndex={-1}
-              style={{
-                position: "fixed",
-                top: pos.top,
-                left: pos.left,
-                width: pos.width,
-                maxHeight: MENU_MAX_HEIGHT,
-                zIndex: 60,
-              }}
-              className="animate-toast-in overflow-auto scroll-thin rounded-lg border border-rule bg-white py-1 shadow-pop"
-            >
-              {options.map((option, index) => {
-                const selected = option.value === value;
-                const active = index === highlighted;
-                return (
-                  <button
-                    key={String(option.value)}
-                    id={`${listId.current}-${index}`}
-                    data-index={index}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    onMouseEnter={() => setHighlighted(index)}
-                    onClick={() => commit(index)}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-body transition-colors duration-100 ${
-                      active
-                        ? "bg-accent-50 font-medium text-accent-800"
-                        : "text-ink-700"
-                    }`}
-                  >
-                    <span className="truncate">{option.label}</span>
-                    {selected ? (
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M3 8.5l3.5 3.5L13 4.5" />
-                      </svg>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>,
-            document.body
-          )
-        : null}
+      {trigger}
+      {menu}
     </>
   );
 }

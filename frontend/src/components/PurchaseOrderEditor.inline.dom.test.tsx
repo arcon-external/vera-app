@@ -22,11 +22,20 @@ import {
 // from the real item row, and a final save that never opens a difference
 // review. Only the desktop bindings and the reconciliation transport are fake.
 
-const { reviewMock, updateMock, finalizeMock, documentStateMock } = vi.hoisted(() => ({
+const {
+  reviewMock,
+  updateMock,
+  finalizeMock,
+  documentStateMock,
+  previewLinkMock,
+  linkSourceMock,
+} = vi.hoisted(() => ({
   reviewMock: vi.fn(),
   updateMock: vi.fn(),
   finalizeMock: vi.fn(),
   documentStateMock: vi.fn(),
+  previewLinkMock: vi.fn(),
+  linkSourceMock: vi.fn(),
 }));
 
 vi.mock("@backend/backend/Quotation", () => ({
@@ -40,8 +49,8 @@ vi.mock("@backend/backend/Quotation", () => ({
   GetPurchaseOrderDocumentVersion: vi.fn(),
   GetPurchaseOrderHistory: vi.fn(async () => []),
   GetPurchaseOrderReview: (...args: unknown[]) => reviewMock(...args),
-  LinkPurchaseOrderDraftSource: vi.fn(),
-  PreviewPurchaseOrderDraftLink: vi.fn(),
+  LinkPurchaseOrderDraftSource: (...args: unknown[]) => linkSourceMock(...args),
+  PreviewPurchaseOrderDraftLink: (...args: unknown[]) => previewLinkMock(...args),
   RemovePurchaseOrderDocument: vi.fn(),
   UpdatePurchaseOrderDraft: (...args: unknown[]) => updateMock(...args),
   AssignPurchaseOrderConfirmationNumber: vi.fn(),
@@ -61,6 +70,7 @@ vi.mock("@backend/models", () => {
       PurchaseOrderItemInput: Input,
       PurchaseOrderUpdateInput: Input,
       PurchaseOrderBlankCreateInput: Input,
+      PurchaseOrderDraftLinkInput: Input,
     },
   };
 });
@@ -228,6 +238,8 @@ beforeEach(() => {
   updateMock.mockReset();
   finalizeMock.mockReset();
   documentStateMock.mockReset();
+  previewLinkMock.mockReset();
+  linkSourceMock.mockReset();
   documentStateMock.mockResolvedValue({ Document: null, Versions: [] });
   updateMock.mockImplementation(async (input: unknown) => {
     const fields = input as Record<string, unknown>;
@@ -287,7 +299,7 @@ async function flush(): Promise<void> {
 }
 
 function input(label: string): HTMLInputElement {
-  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
   if (found === null) throw new Error(`no input labelled ${label}`);
   return found;
 }
@@ -298,6 +310,17 @@ function button(label: string): HTMLButtonElement {
   );
   if (found === null) throw new Error(`no button labelled ${label}`);
   return found;
+}
+
+function openRowMenu(label: string): HTMLElement {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="Actions for ${label}"]`
+  );
+  if (trigger === null) throw new Error(`no row menu for ${label}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no open row menu for ${label}`);
+  return menu;
 }
 
 function textButton(label: string): HTMLButtonElement {
@@ -349,6 +372,26 @@ async function renderEditor(
   await flush();
   await flush();
 }
+
+describe("one Final Save per layout (#746)", () => {
+  const finalSaves = () =>
+    Array.from(document.querySelectorAll("button")).filter((b) =>
+      /Final Save/.test(b.getAttribute("aria-label") ?? b.textContent ?? "")
+    );
+
+  it("renders none of its own when the shell bar carries the actions", async () => {
+    reviewMock.mockResolvedValue(review({ Source: reviewSource([sourceLine()]) }));
+    await renderEditor(fakeTransport(null));
+    expect(shellActions).not.toBeNull();
+    expect(finalSaves()).toHaveLength(0);
+  });
+
+  it("renders exactly one in the standalone footer", async () => {
+    reviewMock.mockResolvedValue(review({ Source: reviewSource([sourceLine()]) }));
+    await renderEditor(fakeTransport(null), linkedOrder(), { actionsInShell: false, onShellActions: undefined });
+    expect(finalSaves()).toHaveLength(1);
+  });
+});
 
 describe("inline quotation values", () => {
   it("shows a blue field, then turns green when the quotation value is used", async () => {
@@ -406,10 +449,18 @@ describe("inline quotation values", () => {
     await flush();
     await flush();
 
-    expect(document.body.textContent).toContain("Quotation line 1");
+    expect(
+      document.querySelector(
+        'section[aria-label="Comparison with the quotation"]'
+      )
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain(
+      "For reports only — nothing to resolve before Final Save."
+    );
+    expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
   });
 
-  it("renders a quotation ghost under its matching line and accepts the whole item", async () => {
+  it("adds an unclaimed quotation item from the ghost panel as a new line", async () => {
     reviewMock.mockResolvedValue(
       review({
         Source: reviewSource([
@@ -417,36 +468,35 @@ describe("inline quotation values", () => {
         ]),
       })
     );
-    await renderEditor(fakeTransport(null));
+    await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
 
-    expect(document.body.textContent).toContain("Quotation line 1");
-    expect(document.body.textContent).toContain("Using this replaces them");
+    expect(document.body.textContent).toContain("Quotation 1");
+    expect(document.body.textContent).toContain(
+      "Quotation items not on this order · 1"
+    );
 
-    button("Use quotation 1").click();
+    act(() => button("Add quotation item 1").click());
     await flush();
 
-    expect(document.body.textContent).not.toContain("Quotation line 1");
+    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
+    expect(input("Description for line 1").value).toBe("Widget");
     expect(input("Unit price for line 1").value).toBe("Rp12.000");
+    expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
   });
 
-  it("reopens the ghost after an accepted line is edited away from the source", async () => {
+  it("keeps a claimed leaf closed when values differ and reopens its ghost on removal", async () => {
     reviewMock.mockResolvedValue(
       review({
         Source: reviewSource([sourceLine({ UnitPriceMinor: 12000 })]),
       })
     );
     await renderEditor(fakeTransport(null));
-    expect(await pageCount("[data-quotation-ghost]")).toBe(1);
-
-    act(() => button("Use quotation 1").click());
-    await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
-    expect(input("Unit price for line 1").value).toBe("Rp12.000");
 
     const quantity = input("Quantity for line 1");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(quantity),
         "value"
       )?.set;
       setter?.call(quantity, "3");
@@ -456,8 +506,14 @@ describe("inline quotation values", () => {
       quantity.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
     await flush();
+    // Identity is the reference: a changed quantity never re-opens a ghost.
+    expect(await pageCount("[data-quotation-ghost]")).toBe(0);
 
+    openRowMenu("line 1");
+    act(() => button("Delete line 1").click());
+    await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
+    expect(document.body.textContent).toContain("Quotation 1");
   });
 
   it("returns an added quotation line to the ghost list when it is removed", async () => {
@@ -465,18 +521,19 @@ describe("inline quotation values", () => {
     await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
 
-    act(() => textButton("Use all").click());
+    act(() => textButton("Add all").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
     expect(input("Description for line 1").value).toBe("Widget");
 
-    act(() => button("Remove line 1").click());
+    openRowMenu("line 1");
+    act(() => button("Delete line 1").click());
     await flush();
     expect(await pageCount("[data-quotation-ghost]")).toBe(1);
-    expect(document.body.textContent).toContain("Quotation line 1");
+    expect(document.body.textContent).toContain("Quotation 1");
   });
 
-  it("renders a split quotation item through the real item row", async () => {
+  it("renders a split quotation item's ghost card and adds every part", async () => {
     reviewMock.mockResolvedValue(
       review({
         Source: reviewSource([
@@ -503,12 +560,12 @@ describe("inline quotation values", () => {
     );
     await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
 
-    expect(document.body.textContent).toContain("Quotation item 2");
     expect(document.body.textContent).toContain("Mounting package");
-    expect(document.body.textContent).toContain("Cable tray");
-    expect(document.body.textContent).toContain("2 sub-items");
+    expect(document.body.textContent).toContain("Wall panels");
+    expect(document.body.textContent).toContain("Ceiling grid");
+    expect(document.body.textContent).toContain("2 of 2 parts");
 
-    act(() => button("Use quotation 2").click());
+    act(() => button("Add all parts of quotation item 2").click());
     await flush();
 
     expect(document.body.textContent).toContain("2 sub-items");
@@ -516,7 +573,7 @@ describe("inline quotation values", () => {
     expect(input("Description for sub-item 2 of line 1").value).toBe("Ceiling grid");
   });
 
-  it("lists every quotation item for an empty order and adds them all", async () => {
+  it("lists every unclaimed quotation item for an empty order and adds them all", async () => {
     reviewMock.mockResolvedValue(
       review({
         Source: reviewSource([
@@ -532,17 +589,18 @@ describe("inline quotation values", () => {
     );
     await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
 
-    expect(document.body.textContent).toContain("Quotation items · 2");
-    expect(document.body.textContent).toContain("Not on this order yet");
+    expect(document.body.textContent).toContain(
+      "Quotation items not on this order · 2"
+    );
 
-    textButton("Use all").click();
+    textButton("Add all").click();
     await flush();
 
     expect(document.body.textContent).toContain("2 lines");
-    expect(document.body.textContent).not.toContain("Not on this order yet");
+    expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
   });
 
-  it("records an ignored ghost as an omission instead of blocking the shell", async () => {
+  it("hides a ghost for the session without recording an omission", async () => {
     reviewMock.mockResolvedValue(
       review({
         Source: reviewSource([
@@ -556,17 +614,56 @@ describe("inline quotation values", () => {
         ]),
       })
     );
-    await renderEditor(fakeTransport(null));
+    const transport = fakeTransport(null);
+    await renderEditor(transport);
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.unresolvedCount).toBe(1);
-    expect(document.body.textContent).toContain("Quotation line 2");
+    // D4: a missing quotation line is advisory evidence; it never blocks.
+    expect(shellActions.unresolvedCount).toBe(0);
+    expect(document.body.textContent).toContain(
+      "Quotation items not on this order · 1"
+    );
+    const comparison = document.querySelector(
+      'section[aria-label="Comparison with the quotation"]'
+    );
+    expect(comparison).not.toBeNull();
+    expect(comparison?.textContent).toContain("Quotation items not ordered");
+    expect(comparison?.textContent).toContain(
+      "For reports only — nothing to resolve before Final Save."
+    );
 
-    button("Ignore quotation 2").click();
+    act(() => button("Hide quotation item 2").click());
     await flush();
 
-    expect(document.body.textContent).not.toContain("Quotation line 2");
-    if (shellActions === null) throw new Error("no shell actions after ignore");
+    // Hiding is session-only: the ghost leaves this list (the header keeps
+    // Show 1 hidden), nothing is recorded in the reconciliation session, and
+    // the advisory comparison stays.
+    const panel = document.querySelector("[data-quotation-ghost-panel]");
+    expect(panel).not.toBeNull();
+    expect(
+      panel?.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
+      )
+    ).not.toBeNull();
+    expect(transport.saves).toHaveLength(0);
+    // The advisory comparison keeps the missing line available in its
+    // disclosure: hiding a ghost never hides the report evidence.
+    const comparisonAfterHide = document.querySelector(
+      'section[aria-label="Comparison with the quotation"]'
+    );
+    if (comparisonAfterHide === null) {
+      throw new Error("no comparison after hiding a ghost");
+    }
+    expect(comparisonAfterHide.textContent).toContain(
+      "Quotation items not ordered"
+    );
+    const missingRow = Array.from(
+      comparisonAfterHide.querySelectorAll("button")
+    ).find((row) => row.textContent?.includes("Quotation items not ordered"));
+    if (missingRow === undefined) throw new Error("no missing-lines disclosure");
+    act(() => missingRow.click());
+    expect(comparisonAfterHide.textContent).toContain("2 Cable");
+    if (shellActions === null) throw new Error("no shell actions after hide");
     expect(shellActions.unresolvedCount).toBe(0);
   });
 });
@@ -741,7 +838,7 @@ describe("inline final save", () => {
     const quantity = input("Quantity for line 1");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
+        Object.getPrototypeOf(quantity),
         "value"
       )?.set;
       setter?.call(quantity, "3");
@@ -811,5 +908,118 @@ describe("inline final save", () => {
     await flush();
 
     expect(document.body.textContent).toContain("Duplicate match · Quotation 1");
+  });
+
+  it("auto-matches an exact description and unit when the real link commits", async () => {
+    const sourceLines = [
+      sourceLine({
+        Description: "Cable tray",
+        UoM: "Pc",
+        QuantityScaled: 20000,
+        UnitPriceMinor: 10000,
+      }),
+    ];
+    const typedOrder = linkedOrder({
+      Items: [
+        dtoItem({
+          Description: "Cable tray",
+          UoM: "Pc",
+          QuantityScaled: 30000,
+          UnitPriceMinor: 12000,
+          QuotationItemNo: null,
+          QuotationSubNo: null,
+          LineKind: "extra",
+        }),
+      ],
+    });
+    reviewMock.mockResolvedValue({
+      Order: typedOrder,
+      Source: reviewSource(sourceLines),
+      DocumentState: "none",
+    });
+    updateMock.mockResolvedValue({ Order: typedOrder });
+    previewLinkMock.mockResolvedValue({
+      Order: typedOrder,
+      Source: reviewSource(sourceLines),
+      DocumentState: "none",
+      DraftTax: { TaxZone: "FTZ", TaxType: "Goods", ServiceCategory: "", TaxCategory: "", PpnBps: 0 },
+      SourceTax: { TaxZone: "FTZ", TaxType: "Goods", ServiceCategory: "", TaxCategory: "", PpnBps: 0 },
+      TaxChoiceRequired: false,
+    });
+    linkSourceMock.mockResolvedValue({
+      Order: linkedOrder({ Version: 5, Items: typedOrder.Items }),
+    });
+
+    await renderEditor(fakeTransport(null), typedOrder, {
+      pendingLinkTarget: { quotationId: 12, revisionNumber: 1 },
+    });
+    await flush();
+    await flush();
+    await flush();
+
+    expect(linkSourceMock).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
+    expect(input("Quantity for line 1").value).toBe("3");
+    expect(input("Unit price for line 1").value).toBe("Rp12.000");
+    expect(document.body.textContent).toContain(
+      "Matched 1 line to quotation items by description and unit."
+    );
+    act(() => button("Undo auto-match").click());
+    await flush();
+    expect(document.querySelector('[data-line-match="extra"]')).not.toBeNull();
+  });
+
+  it("joins line blockers to Final Save and focuses the first invalid line field", async () => {
+    reviewMock.mockResolvedValue(review());
+    await renderEditor(
+      fakeTransport(null),
+      linkedOrder({
+        Items: [
+          dtoItem({ Description: "", QuantityScaled: 20000, UnitPriceMinor: 10000 }),
+        ],
+      })
+    );
+    if (shellActions === null) throw new Error("no shell actions reported");
+
+    await act(async () => {
+      shellActions?.onFinalSave();
+    });
+    await flush();
+    await flush();
+
+    expect(shellActions.blockedMessage).toContain("description");
+    expect(shellActions.blockedMessage).toContain(
+      "1 thing to fix before Final Save"
+    );
+    expect(document.body.textContent).toContain("Enter a description.");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Description for line 1"
+    );
+    expect(document.body.textContent).not.toContain(
+      "One-way: a saved record is read-only"
+    );
+  });
+
+  it("focuses an invalid header field before any invalid line field", async () => {
+    reviewMock.mockResolvedValue(review());
+    await renderEditor(
+      fakeTransport(null),
+      linkedOrder({
+        BusinessCategory: "",
+        Items: [dtoItem({ Description: "" })],
+      })
+    );
+    if (shellActions === null) throw new Error("no shell actions reported");
+
+    await act(async () => {
+      shellActions?.onFinalSave();
+    });
+    await flush();
+    await flush();
+
+    expect(document.body.textContent).toContain("Enter a description.");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Business category"
+    );
   });
 });

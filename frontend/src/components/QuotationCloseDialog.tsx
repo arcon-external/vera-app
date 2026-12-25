@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Dialog } from "./Dialog";
 import { Button } from "./ui";
 
 // Issue #656: closing a quotation is an admin decision with a mandatory reason.
@@ -58,69 +59,23 @@ export function QuotationCloseDialog({
     setReason("");
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    fieldRef.current?.focus();
-  }, [open]);
-
   if (!open || !isAdmin) return null;
   const validation = closeReasonError(reason);
   const length = Array.from(reason.trim()).length;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/45 p-5"
-      role="presentation"
-      onClick={pending ? undefined : onCancel}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Close quotation ${quotationNumber}`}
-        className="w-full max-w-lg rounded-xl border border-rule bg-white shadow-card"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="border-b border-rule px-6 py-4">
-          <h2 className="text-title font-semibold text-ink-950">
-            Close this quotation?
-          </h2>
-          <p className="mt-1 text-small text-ink-500">
-            The unbought remainder stops being Unsold and becomes Closed Loss.
-            Reopening restores it; the who, when and why stay in the record.
-          </p>
-        </div>
-
-        <div className="grid gap-3 px-6 py-5">
-          <label className="grid gap-1.5">
-            <span className="text-small font-medium text-ink-700">
-              Why is it closing?
-            </span>
-            <textarea
-              ref={fieldRef}
-              aria-label="Close reason"
-              className="min-h-24 w-full resize-y rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
-              value={reason}
-              disabled={pending}
-              placeholder="For example: the customer cancelled the remaining quantity"
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          <p className="tnum text-caption text-ink-500">
-            {length} / {QUOTATION_CLOSE_REASON_MAX} characters
-          </p>
-          {validation !== null && reason !== "" ? (
-            <p role="alert" className="text-small text-danger-600">
-              {validation}
-            </p>
-          ) : null}
-          {error !== null ? (
-            <p role="alert" className="text-small text-danger-600">
-              {error}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-rule px-6 py-4">
+    <Dialog
+      role="dialog"
+      size="lg"
+      title="Close this quotation?"
+      ariaLabel={`Close quotation ${quotationNumber}`}
+      description="The unbought remainder stops being Unsold and becomes Closed Loss. Reopening restores it; the who, when and why stay in the record."
+      dismissible={!pending}
+      dismissOnBackdrop
+      initialFocusRef={fieldRef}
+      onCancel={onCancel}
+      actions={
+        <>
           <Button
             aria-label="Cancel closing the quotation"
             disabled={pending}
@@ -131,7 +86,8 @@ export function QuotationCloseDialog({
           <Button
             variant="primary"
             aria-label="Confirm close quotation"
-            disabled={pending || validation !== null}
+            busy={pending}
+            disabled={validation !== null}
             onClick={() => {
               if (validation !== null || pending) return;
               onConfirm(reason.trim());
@@ -139,8 +95,38 @@ export function QuotationCloseDialog({
           >
             {pending ? "Closing…" : "Close quotation"}
           </Button>
-        </div>
+        </>
+      }
+    >
+      <div className="grid gap-2">
+        <label className="grid gap-1.5">
+          <span className="text-small font-medium text-ink-700">
+            Why is it closing?
+          </span>
+          <textarea
+            ref={fieldRef}
+            aria-label="Close reason"
+            className="min-h-24 w-full resize-y rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
+            value={reason}
+            disabled={pending}
+            placeholder="For example: the customer cancelled the remaining quantity"
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+        <p className="tnum text-right text-caption text-ink-500">
+          {length} / {QUOTATION_CLOSE_REASON_MAX} characters
+        </p>
+        {validation !== null && reason !== "" ? (
+          <p role="alert" className="text-small text-danger-600">
+            {validation}
+          </p>
+        ) : null}
+        {error !== null ? (
+          <p role="alert" className="text-small text-danger-600">
+            {error}
+          </p>
+        ) : null}
       </div>
-    </div>
+    </Dialog>
   );
 }

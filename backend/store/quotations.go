@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -14,6 +16,23 @@ import (
 	"vera-app/backend/apicontract"
 	"vera-app/backend/currency"
 )
+
+// ErrListQueryInvalid is returned when a paged list request names a page size,
+// search length or token count outside the #725 contract. The HTTP layer maps
+// it to a 400 with a stable code; the store never silently clamps a caller's
+// page size.
+var ErrListQueryInvalid = errors.New("invalid list query")
+
+// ListQuery is one paged, searchable list request shared by the quotation
+// archive and the drafts list (#725). Page below 1 means the first page;
+// PageSize 0 keeps the default (apicontract.ListPageSizeDefault); any other
+// PageSize must be 1..apicontract.ListPageSizeMax. Search is trimmed and
+// split on whitespace into at most ListSearchMaxTokens tokens.
+type ListQuery struct {
+	Page     int
+	PageSize int
+	Search   string
+}
 
 // ErrQuotationHeaderDiscountRetired refuses a new revision that carries a
 // whole-order discount. Row discounts are the pricing model for new revisions;
@@ -261,6 +280,172 @@ func (s *Store) ListQuotations(ctx context.Context) ([]QuotationSummary, error) 
 		return nil, fmt.Errorf("iterate quotation summaries: %w", err)
 	}
 	return quotations, nil
+}
+
+// QuotationListPage is one page of the archive plus the matching count. A
+// page past the end carries no rows and still reports the true Total.
+type QuotationListPage struct {
+	Quotations []QuotationSummary
+	Page       int
+	PageSize   int
+	Total      int
+	TotalPages int
+}
+
+// ListQuotationsPage returns one page of the quotation archive, newest
+// quotation first, optionally narrowed by a whitespace-tokenized search. The
+// search is case-insensitive and ANDed across tokens; each token matches the
+// quotation number, the latest revision's customer snapshot or its subject.
+// Only the latest revision is searched, so an older revision's subject cannot
+// surface a quotation whose current document does not match.
+func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (QuotationListPage, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return QuotationListPage{}, err
+	}
+	page, pageSize, offset, err := normalizeListQuery(query)
+	if err != nil {
+		return QuotationListPage{}, err
+	}
+	args := make([]any, 0, apicontract.ListSearchMaxTokens+2)
+	searchClause, err := listSearchClause(query.Search,
+		[]string{"quote_number", "customer_name", "subject"}, &args)
+	if err != nil {
+		return QuotationListPage{}, err
+	}
+
+	schema := s.configSchema()
+	// One row per quotation at its newest revision, resolved before filtering
+	// so a match only ever reads the revision the archive displays.
+	latest := fmt.Sprintf(`
+		SELECT DISTINCT ON (q.id)
+		       q.id, q.quote_number, r.revision_number,
+		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name) AS customer_name,
+		       r.subject, r.created_at, t.customer_grand_total, r.currency,
+		       (q.closed_at IS NOT NULL) AS closed
+		FROM %[1]s.quotations q
+		JOIN %[1]s.customers c ON c.id = q.customer_id
+		JOIN %[1]s.quotation_revisions r ON r.quotation_id = q.id
+		JOIN %[1]s.quotation_revision_totals t ON t.revision_id = r.id
+		ORDER BY q.id DESC, r.revision_number DESC`, schema)
+	where := " WHERE TRUE" + searchClause
+
+	var total int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM ("+latest+") latest"+where, args...).
+		Scan(&total); err != nil {
+		return QuotationListPage{}, fmt.Errorf("count quotations: %w", err)
+	}
+
+	rows, err := pool.Query(ctx, fmt.Sprintf(`
+		SELECT id, quote_number, revision_number, customer_name, subject,
+		       created_at, customer_grand_total, currency, closed
+		FROM (%s) latest%s
+		ORDER BY id DESC
+		LIMIT $%d OFFSET $%d`, latest, where, len(args)+1, len(args)+2),
+		append(args, pageSize, offset)...)
+	if err != nil {
+		return QuotationListPage{}, fmt.Errorf("list quotations page: %w", err)
+	}
+	defer rows.Close()
+
+	quotations := make([]QuotationSummary, 0, pageSize)
+	for rows.Next() {
+		var quotation QuotationSummary
+		if err := rows.Scan(
+			&quotation.ID,
+			&quotation.QuoteNumber,
+			&quotation.RevisionNumber,
+			&quotation.CustomerName,
+			&quotation.Subject,
+			&quotation.CreatedAt,
+			&quotation.GrandTotal,
+			&quotation.Currency,
+			&quotation.Closed,
+		); err != nil {
+			return QuotationListPage{}, fmt.Errorf("scan quotation summary page: %w", err)
+		}
+		quotations = append(quotations, quotation)
+	}
+	if err := rows.Err(); err != nil {
+		return QuotationListPage{}, fmt.Errorf("iterate quotation summary page: %w", err)
+	}
+	return QuotationListPage{
+		Quotations: quotations,
+		Page:       page,
+		PageSize:   pageSize,
+		Total:      total,
+		TotalPages: listTotalPages(total, pageSize),
+	}, nil
+}
+
+// normalizeListQuery resolves the shared paging rules (#725). Page below one
+// means the first page, PageSize zero keeps the default, and any other size
+// outside 1..ListPageSizeMax is refused rather than clamped. The offset is
+// guarded before multiplying so an unrepresentably large page is a validation
+// error, never a negative OFFSET from Postgres.
+func normalizeListQuery(query ListQuery) (int, int, int64, error) {
+	page := query.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := query.PageSize
+	switch {
+	case pageSize == 0:
+		pageSize = apicontract.ListPageSizeDefault
+	case pageSize < 0 || pageSize > apicontract.ListPageSizeMax:
+		return 0, 0, 0, fmt.Errorf("%w: page size %d is outside 1..%d",
+			ErrListQueryInvalid, query.PageSize, apicontract.ListPageSizeMax)
+	}
+	size := int64(pageSize)
+	if int64(page-1) > math.MaxInt64/size {
+		return 0, 0, 0, fmt.Errorf("%w: page %d is past the largest representable offset",
+			ErrListQueryInvalid, page)
+	}
+	return page, pageSize, int64(page-1) * size, nil
+}
+
+// listSearchClause turns the trimmed search into an ANDed OR-over-fields
+// predicate, appending one escaped ILIKE pattern per whitespace token to args.
+// More than ListSearchMaxChars characters or ListSearchMaxTokens tokens is
+// refused; a blank search means no filter.
+func listSearchClause(search string, fields []string, args *[]any) (string, error) {
+	trimmed := strings.TrimSpace(search)
+	if trimmed == "" {
+		return "", nil
+	}
+	if count := utf8.RuneCountInString(trimmed); count > apicontract.ListSearchMaxChars {
+		return "", fmt.Errorf("%w: search is %d characters; at most %d are allowed",
+			ErrListQueryInvalid, count, apicontract.ListSearchMaxChars)
+	}
+	tokens := strings.Fields(trimmed)
+	if len(tokens) > apicontract.ListSearchMaxTokens {
+		return "", fmt.Errorf("%w: search has %d tokens; at most %d are allowed",
+			ErrListQueryInvalid, len(tokens), apicontract.ListSearchMaxTokens)
+	}
+	clause := ""
+	for _, token := range tokens {
+		*args = append(*args, "%"+escapeLike(token)+"%")
+		placeholder := fmt.Sprintf("$%d", len(*args))
+		matches := make([]string, 0, len(fields))
+		for _, field := range fields {
+			matches = append(matches, fmt.Sprintf("%s ILIKE %s ESCAPE '\\'", field, placeholder))
+		}
+		clause += " AND (" + strings.Join(matches, " OR ") + ")"
+	}
+	return clause, nil
+}
+
+// listTotalPages rounds the match count up to whole pages, reporting one page
+// for an empty result so a pager always has a valid current page.
+func listTotalPages(total, pageSize int) int {
+	totalPages := total / pageSize
+	if total%pageSize != 0 {
+		totalPages++
+	}
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	return totalPages
 }
 
 func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *int16) (QuotationRecord, error) {

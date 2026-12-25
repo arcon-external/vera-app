@@ -49,6 +49,8 @@ export function GetCustomerPreview():Promise<backend.CustomerPreview>;
 
 export function GetDraft(arg1:number):Promise<backend.DraftDTO>;
 
+export function GetHomeSummary(arg1:string):Promise<backend.HomeSummaryDTO>;
+
 export function GetInternalBreakdown():Promise<backend.InternalBreakdown>;
 
 export function GetPOSourceOccupancy(arg1:number):Promise<backend.POSourceOccupancyDTO>;
@@ -81,6 +83,8 @@ export function ListCustomers():Promise<Array<backend.ManagedClient>>;
 
 export function ListDrafts():Promise<Array<backend.DraftSummaryDTO>>;
 
+export function ListDraftsPage(arg1:backend.ListPageQuery):Promise<backend.DraftListPage>;
+
 export function ListPOReconciliationSessions(arg1:string):Promise<backend.POReconciliationSessions>;
 
 export function ListPOSourceQuotations(arg1:backend.POSourceQuery):Promise<backend.POSourcePageDTO>;
@@ -90,6 +94,8 @@ export function ListPOSourceRevisions(arg1:number):Promise<backend.POSourceRevis
 export function ListPurchaseOrders(arg1:backend.PurchaseOrderListQuery):Promise<backend.PurchaseOrderListPageDTO>;
 
 export function ListQuotations():Promise<Array<backend.ArchivedQuotationSummary>>;
+
+export function ListQuotationsPage(arg1:backend.ListPageQuery):Promise<backend.QuotationListPage>;
 
 export function LoadPOReconciliation(arg1:string):Promise<backend.POReconciliationSession>;
 

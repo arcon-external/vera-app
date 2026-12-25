@@ -325,6 +325,10 @@ Postgres 18: run `postgres:18-alpine` locally, same as `.github/workflows/pr.yml
 client from `postgresql@18`). A newer dump/restore client against an older
 server fails (`unrecognized configuration parameter "transaction_timeout"`).
 
+`scripts/agent-env.sh up` starts the RAM-backed test Postgres and writes its
+`VERA_POSTGRES_TEST_DSN` to the workspace env file; its container, port and
+data lifetime are in `docs/agents/local-dev.md`.
+
 ## 8. Code Style Guidelines
 
 ### General
@@ -1289,7 +1293,7 @@ found`). `gh release create` creates the tag as well, so there is no
 | `VERA_API_ADDR`                                                                                                                                                   | API server listen address (default `:8080`; `scripts/dev-api.sh` forces `127.0.0.1:8081`) |
 | `VERA_POSTGRES_DSN`                                                                                                                                               | API server: primary Postgres connection string (never read by the desktop) |
 | `VERA_POSTGRES_SCHEMA`                                                                                                                                            | API server: schema name (default `vera`)                              |
-| `VERA_PO_ALLOCATIONS_STRICT`                                                                                                                                      | API server: `true`/`1` enables the #658 strict allocation gates — a source-less blank draft, a new free quotation line, and a new row or header PO discount are refused; unset/`false`/`0` keeps the pre-v0.24.0 compatibility window; any other value refuses startup. Flip only after v0.24.0 is in use (`docs/agents/release.md`). |
+| `VERA_PO_ALLOCATIONS_STRICT`                                                                                                                                      | API server: `true`/`1` enables the #658 strict allocation gates — new free quotation lines and new row or header PO discounts are refused, while source-less blank drafts remain allowed (Final Save still requires a live linked quotation); unset/`false`/`0` keeps the pre-v0.24.0 compatibility window; any other value refuses startup. Flip only after v0.24.0 is in use (`docs/agents/release.md`). |
 | `PGHOST` / `PGPORT` / `PGDATABASE` / `PGUSER` / `PGPASSWORD` / `PGSSLMODE`                                                                                        | API server fallback                                                   |
 | `VERA_POSTGRES_TEST_DSN`                                                                                                                                          | Test-only DSN for `backend/store` integration tests                   |
 | `VERA_APP_LATEST` / `VERA_APP_MIN_SUPPORTED` / `VERA_APP_NOTES_URL` / `VERA_APP_DOWNLOAD_WINDOWS` / `VERA_APP_DOWNLOAD_WINDOWS_ARM64` / `VERA_APP_DOWNLOAD_MACOS` | Desktop updater release state (empty = no update info, never prompts) |

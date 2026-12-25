@@ -347,6 +347,79 @@ func TestPurchaseOrderFulfillmentFiltersAndPages(t *testing.T) {
 	}
 }
 
+// TestPurchaseOrderFulfillmentSearchFieldsAndRefusals pins the multi-field
+// search at the HTTP seam: a subject, a latest-revision leaf description and a
+// saved PO number all find the quotation, tokens are ANDed across fields, the
+// row exposes its subject, too many tokens is a typed 400 naming the limit, and
+// a page past the end keeps the true total.
+func TestPurchaseOrderFulfillmentSearchFieldsAndRefusals(t *testing.T) {
+	server, token := testQuotationServer(t, "vera_api_po_fulfillment_search")
+
+	hydraulicInput := fulfillmentQuotationInput(2)
+	hydraulicInput["Subject"] = "Hydraulic pump assembly"
+	hydraulicInput["Items"].([]map[string]any)[0]["Description"] = "Ceramic impeller"
+	hydraulicID, hydraulicNumber := exportForSelector(t, server, token, hydraulicInput)
+	saveFulfillmentPO(t, server, token, hydraulicID, "CUST-API-PO-77", 20_000)
+
+	chairInput := fulfillmentQuotationInput(2)
+	chairInput["Subject"] = "Office chair"
+	chairInput["Items"].([]map[string]any)[0]["Description"] = "Wooden leg"
+	_, chairNumber := exportForSelector(t, server, token, chairInput)
+
+	bySubject := mustFulfillmentPage(t, server, token,
+		fulfillmentParams("IDR", "", "hydraulic", 1, 25))
+	if bySubject.Total != 1 || len(bySubject.Quotations) != 1 ||
+		bySubject.Quotations[0].QuotationID != hydraulicID {
+		t.Fatalf("subject search = %+v; want %s", bySubject.Quotations, hydraulicNumber)
+	}
+	if bySubject.Quotations[0].Subject != "Hydraulic pump assembly" {
+		t.Errorf("row subject = %q; want the latest revision subject",
+			bySubject.Quotations[0].Subject)
+	}
+
+	for _, search := range []string{"ceramic impeller", "cust-api-po-77", "hydraulic impeller"} {
+		page := mustFulfillmentPage(t, server, token,
+			fulfillmentParams("IDR", "", search, 1, 25))
+		if page.Total != 1 || len(page.Quotations) != 1 ||
+			page.Quotations[0].QuotationID != hydraulicID {
+			t.Errorf("search %q = %+v; want %s", search, page.Quotations, hydraulicNumber)
+		}
+	}
+	mixed := mustFulfillmentPage(t, server, token,
+		fulfillmentParams("IDR", "", "hydraulic chair", 1, 25))
+	if mixed.Total != 0 || len(mixed.Quotations) != 0 {
+		t.Errorf("cross-quotation AND search = %+v; want no match (chair is %s)",
+			mixed.Quotations, chairNumber)
+	}
+
+	code, body := doJSON(t, server, http.MethodGet,
+		fulfillmentURL(fulfillmentParams("IDR", "", "one two three four five six", 1, 25)),
+		token, nil)
+	if code != http.StatusBadRequest {
+		t.Fatalf("six-token search = %d (%v); want 400", code, body)
+	}
+	if got, _ := body["code"].(string); got != "purchase_order_fulfillment_invalid" {
+		t.Errorf("six-token code = %q; want purchase_order_fulfillment_invalid", got)
+	}
+	if message, _ := body["error"].(string); !strings.Contains(message, "5") {
+		t.Errorf("six-token message = %q; want it to name the five-token limit", message)
+	}
+
+	long := mustFulfillmentPage(t, server, token,
+		fulfillmentParams("IDR", "", strings.Repeat("A", 250), 1, 25))
+	if len(long.Filter.Search) != poreport.FulfillmentSearchMaxChars {
+		t.Errorf("echoed search length = %d; want the %d-character cap",
+			len(long.Filter.Search), poreport.FulfillmentSearchMaxChars)
+	}
+
+	past := mustFulfillmentPage(t, server, token,
+		fulfillmentParams("IDR", "", "hydraulic", 9, 2))
+	if past.Total != 1 || past.Page != 9 || past.PageSize != 2 ||
+		past.TotalPages != 1 || len(past.Quotations) != 0 {
+		t.Errorf("page past end = %+v; want the page echo with total 1 and no rows", past)
+	}
+}
+
 // TestPurchaseOrderFulfillmentPaginatesQuotationRows creates 26 quotations and
 // proves the page cuts quotation rows, never item rows: 25 then 1, with the
 // filtered total available to the caller before the page is read.

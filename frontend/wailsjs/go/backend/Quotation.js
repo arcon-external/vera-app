@@ -90,6 +90,10 @@ export function GetDraft(arg1) {
   return window['go']['backend']['Quotation']['GetDraft'](arg1);
 }
 
+export function GetHomeSummary(arg1) {
+  return window['go']['backend']['Quotation']['GetHomeSummary'](arg1);
+}
+
 export function GetInternalBreakdown() {
   return window['go']['backend']['Quotation']['GetInternalBreakdown']();
 }
@@ -154,6 +158,10 @@ export function ListDrafts() {
   return window['go']['backend']['Quotation']['ListDrafts']();
 }
 
+export function ListDraftsPage(arg1) {
+  return window['go']['backend']['Quotation']['ListDraftsPage'](arg1);
+}
+
 export function ListPOReconciliationSessions(arg1) {
   return window['go']['backend']['Quotation']['ListPOReconciliationSessions'](arg1);
 }
@@ -172,6 +180,10 @@ export function ListPurchaseOrders(arg1) {
 
 export function ListQuotations() {
   return window['go']['backend']['Quotation']['ListQuotations']();
+}
+
+export function ListQuotationsPage(arg1) {
+  return window['go']['backend']['Quotation']['ListQuotationsPage'](arg1);
 }
 
 export function LoadPOReconciliation(arg1) {

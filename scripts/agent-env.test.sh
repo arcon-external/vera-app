@@ -228,6 +228,7 @@ assert_eq "status emits valid JSON" "true" "$(jq -e . "$out" >/dev/null 2>&1 && 
 assert_eq "status reports the home" "$home" "$(json '.home')"
 assert_eq "overall state is down" "down" "$(json '.state')"
 assert_eq "postgres is down" "down" "$(json '.postgres.state')"
+assert_eq "testdb is down" "down" "$(json '.testdb.state')"
 assert_eq "api is down" "down" "$(json '.api.state')"
 assert_eq "chrome is missing" "missing" "$(json '.chrome.state')"
 assert_eq "wrappers are missing" "missing" "$(json '.wrappers.state')"
@@ -274,6 +275,9 @@ fi
 assert_eq "up exits 0" 0 "$last_status"
 assert_eq "up reports the stack up" "up" "$(json '.state')"
 assert_eq "up reports postgres up" "up" "$(json '.postgres.state')"
+assert_eq "up reports testdb up" "up" "$(json '.testdb.state')"
+assert_eq "status names the testdb container" "vera-agent-testdb" "$(json '.testdb.container')"
+assert_eq "status names the testdb port" "55433" "$(json '.testdb.port')"
 assert_eq "up reports the api up" "up" "$(json '.api.state')"
 assert_eq "up reports chrome ready" "ready" "$(json '.chrome.state')"
 assert_eq "up reports wrappers ready" "ready" "$(json '.wrappers.state')"
@@ -291,6 +295,18 @@ assert_contains "postgres uses the agent database" "$FAKE_DOCKER_CALLS" "POSTGRE
 assert_contains "postgres uses the agent user" "$FAKE_DOCKER_CALLS" "POSTGRES_USER=vera"
 assert_contains "postgres keeps a named volume" "$FAKE_DOCKER_CALLS" "source=vera-agent-pg"
 assert_contains "postgres has the standard agent name" "$FAKE_DOCKER_CALLS" "--name vera-agent-postgres"
+assert_contains "testdb has the standard agent name" "$FAKE_DOCKER_CALLS" "--name vera-agent-testdb"
+assert_contains "testdb binds the RAM test port" "$FAKE_DOCKER_CALLS" "127.0.0.1:55433:5432"
+assert_contains "testdb mounts PGDATA on tmpfs" "$FAKE_DOCKER_CALLS" "--tmpfs /var/lib/postgresql:rw,size=4g"
+assert_contains "testdb disables fsync" "$FAKE_DOCKER_CALLS" "-c fsync=off"
+assert_contains "testdb disables synchronous_commit" "$FAKE_DOCKER_CALLS" "-c synchronous_commit=off"
+assert_contains "testdb disables full_page_writes" "$FAKE_DOCKER_CALLS" "-c full_page_writes=off"
+assert_contains "env file carries the test DSN" "$home/env" \
+  "VERA_POSTGRES_TEST_DSN=postgres://vera:vera@127.0.0.1:55433/veratest?sslmode=disable"
+assert_eq "state file records the testdb container" "vera-agent-testdb" \
+  "$(jq -r '.testdb.container' "$home/state.json")"
+assert_eq "state file records the testdb port" "55433" \
+  "$(jq -r '.testdb.port' "$home/state.json")"
 assert_contains "up builds the server" "$FAKE_GO_CALLS" "./cmd/veraserver"
 
 signing_key="$(cat "$home/secrets/signing-key")"
@@ -308,6 +324,19 @@ printf '\n== check after up ==\n'
 run_script check --json
 assert_eq "check exits 0 when the stack is up" 0 "$last_status"
 assert_eq "check reports ok" "true" "$(json '.ok')"
+
+# --- 4b. check fails when testdb is down -----------------------------------
+
+printf '\n== check fails when testdb is down ==\n'
+rm -f "$docker_state/vera-agent-testdb"
+run_script status --json
+assert_eq "status reports testdb down" "down" "$(json '.testdb.state')"
+assert_eq "status reports degraded while testdb is down" "degraded" "$(json '.state')"
+run_script check --json
+assert_eq "check exits 1 when testdb is down" 1 "$last_status"
+assert_eq "check names the failed testdb component" "true" \
+  "$(jq -e '[.checks[] | select(.name == "testdb" and .ok == false)] | length == 1' "$out" >/dev/null 2>&1 && echo true || echo false)"
+touch "$docker_state/vera-agent-testdb"
 
 # --- 5. up is idempotent ---------------------------------------------------
 
@@ -339,6 +368,9 @@ assert_eq "down reports the stack down" "down" "$(json '.state')"
 assert_eq "down removed the state file" "no" "$([[ -f "$home/state.json" ]] && echo yes || echo no)"
 if kill -0 "$api_pid" 2>/dev/null; then fail "down left the API running (pid $api_pid)"; else pass "down stopped the API"; fi
 assert_contains "down removed the agent container" "$FAKE_DOCKER_CALLS" "rm -f vera-agent-postgres"
+assert_contains "down removed the testdb container" "$FAKE_DOCKER_CALLS" "rm -f vera-agent-testdb"
+assert_eq "down removed the testdb liveness marker" "no" \
+  "$([[ -f "$docker_state/vera-agent-testdb" ]] && echo yes || echo no)"
 if [[ -f "$docker_state/vera-agent-decoy" ]]; then pass "down left the decoy container"; else fail "down removed the decoy container"; fi
 if grep -qF 'vera-agent-decoy' "$FAKE_DOCKER_CALLS"; then fail "down touched the decoy container"; else pass "down never named the decoy"; fi
 
@@ -387,11 +419,17 @@ assert_contains "reset without go names go" "$err" "go is required"
 # --- 9. reset drops and recreates the agent schema -------------------------
 
 printf '\n== reset ==\n'
+: > "$FAKE_DOCKER_CALLS"
 run_script reset --yes --json
 assert_eq "reset exits 0" 0 "$last_status"
 assert_eq "reset leaves the stack up" "up" "$(json '.state')"
 assert_contains "reset drops the agent schema" "$FAKE_DOCKER_CALLS" "DROP SCHEMA IF EXISTS vera CASCADE"
 assert_contains "reset recreates the agent schema" "$FAKE_DOCKER_CALLS" "CREATE SCHEMA vera"
+if grep -E '^(run|exec|start|stop|rm) .*vera-agent-testdb' "$FAKE_DOCKER_CALLS" >/dev/null 2>&1; then
+  fail "reset touched the testdb container"
+else
+  pass "reset made no testdb call"
+fi
 new_pid="$(json '.api.pid')"
 if [[ -n "$new_pid" ]]; then pass "reset reports the restarted API"; else fail "reset reports no API pid"; fi
 if [[ "$old_pid" != "$new_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
@@ -413,7 +451,8 @@ assert_eq "an out-of-range port exits 2" 2 "$last_status"
 unset VERA_AGENT_PG_PORT
 run_script --help
 assert_eq "--help exits 0" 0 "$last_status"
-for word in up down status check reset VERA_AGENT_HOME; do
+for word in up down status check reset VERA_AGENT_HOME \
+  VERA_AGENT_TESTDB_CONTAINER VERA_AGENT_TESTDB_PORT VERA_AGENT_TESTDB_SIZE; do
   assert_contains "--help mentions $word" "$out" "$word"
 done
 
@@ -422,7 +461,7 @@ done
 printf '\n== human status ==\n'
 run_script status
 assert_eq "human status exits 0" 0 "$last_status"
-for word in postgres api chrome wrappers; do
+for word in postgres testdb api chrome wrappers; do
   assert_contains "human status names $word" "$out" "$word"
 done
 

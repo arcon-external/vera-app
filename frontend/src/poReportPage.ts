@@ -62,7 +62,7 @@ export const REPORT_KPI_LAYOUT: readonly ReportKpiLayout[] = [
   { viewport: 390, columns: 1, valueFontPx: 19 },
   { viewport: 640, columns: 2, valueFontPx: 17 },
   { viewport: 1024, columns: 3, valueFontPx: 17 },
-  { viewport: 1280, columns: 5, valueFontPx: 15 },
+  { viewport: 1280, columns: 5, valueFontPx: 14 },
 ];
 
 /**
@@ -71,23 +71,25 @@ export const REPORT_KPI_LAYOUT: readonly ReportKpiLayout[] = [
  * than a parallel guess. Tailwind scans this module and the component both.
  */
 export const REPORT_KPI_GRID_CLASS =
-  "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5";
+  "grid grid-cols-1 gap-0 divide-y divide-rule sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-3 xl:grid-cols-5 xl:divide-x";
+export const REPORT_KPI_CELL_CLASS = "px-0 py-2 sm:px-3";
 export const REPORT_KPI_VALUE_CLASS =
-  "tnum mt-1 whitespace-nowrap text-title font-semibold sm:text-[17px] xl:text-lead";
+  "tnum mt-1 whitespace-nowrap text-title font-semibold sm:text-[17px] xl:text-[14px]";
 
 /**
  * The usable width of one KPI cell at a viewport, after the page and card
- * padding and the 16px grid gap. It mirrors AppShell's `px-5 lg:px-8`, the
- * Card's `p-5`, and the strip's `gap-4`; the width guard uses it to prove the
- * widest exact figure still fits at every named breakpoint.
+ * padding and the cell's own horizontal padding. It mirrors AppShell's
+ * `px-5 lg:px-8`, the Card's `p-5`, the strip's `gap-0`, and the cell's
+ * `sm:px-3`; the width guard uses it to prove the widest exact figure still
+ * fits at every named breakpoint.
  */
 export function reportKpiCellWidth(viewport: number, columns: number): number {
   const pagePadding = viewport >= 1024 ? 32 : 20;
   const cardPadding = 20;
-  const gap = 16;
+  const cellPadding = viewport >= 640 ? 12 : 0;
   return (
-    (viewport - pagePadding * 2 - cardPadding * 2 - gap * (columns - 1)) /
-    columns
+    (viewport - pagePadding * 2 - cardPadding * 2) / columns -
+    cellPadding * 2
   );
 }
 
@@ -341,6 +343,18 @@ export function reportCategoryLabel(value: string): string {
   );
 }
 
+/**
+ * The per-period margin series label for the chart's displayed category scope.
+ * All categories is an overall figure across the PO population; one category
+ * names that category and never claims to be overall.
+ */
+export function reportMarginScopeLabel(category: string): string {
+  if (category === "" || category === "all") {
+    return "Overall PO margin % (per period)";
+  }
+  return `PO margin % — ${reportCategoryLabel(category)}`;
+}
+
 /** The category selector's options, keeping a selected Unassigned visible. */
 export function categoryFilterOptions(
   hasUnassigned: boolean,
@@ -383,6 +397,27 @@ export function reportRangeLabel(query: PurchaseOrderReportQuery): string {
   return `${formatReportDate(query.from)} – ${formatReportDate(
     addDaysIso(query.to, -1)
   )}`;
+}
+
+/** The requested inclusive range as the controls name it. */
+export function reportFilterRangeLabel(filters: ReportFilterState): string {
+  return `${formatReportDate(filters.from)} – ${formatReportDate(filters.to)}`;
+}
+
+/**
+ * The period the *displayed* snapshot describes. When a filter change is
+ * still in flight, the controls name the requested range but the KPIs and
+ * chart must keep naming the previous snapshot they are actually showing.
+ */
+export function displayedReportPeriod(
+  report: PurchaseOrderReportData,
+  filters: ReportFilterState,
+  stale: boolean
+): ReportPeriodMode | null {
+  if (!stale) return filters.period;
+  if (report.currentProjection.mode === "day") return "month";
+  if (report.currentProjection.mode === "month") return "year";
+  return null;
 }
 
 /** A period's start rendered in the bucket's own vocabulary. */

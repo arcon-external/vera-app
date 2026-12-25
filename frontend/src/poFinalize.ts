@@ -438,14 +438,27 @@ export interface POReviewEvaluation {
   canContinue: boolean;
 }
 
+export interface POReviewPolicy {
+  /**
+   * D4: when true, missing/extra/difference/tax-basis observations are
+   * advisory evidence only. Duplicate matches, unknown references, invalid
+   * values, currency mismatches and a calculation refusal still block.
+   * Repair callers leave this false so their explicit review page stays
+   * strict.
+   */
+  advisory?: boolean;
+}
+
 export function evaluateReview(
   state: PurchaseOrderEditorState,
   source: PurchaseOrderSourceDTO,
   currency: CurrencyInfo,
   decisions: POReviewDecisions,
   acknowledgedMissing: string[],
-  acknowledgedExtra: number[]
+  acknowledgedExtra: number[],
+  policy: POReviewPolicy = {}
 ): POReviewEvaluation {
+  const advisory = policy.advisory === true;
   const comparison = comparePurchaseOrder(state, source, currency);
   const blockers = [...comparison.blocking];
 
@@ -455,17 +468,21 @@ export function evaluateReview(
     );
   }
 
-  for (const difference of comparison.differences) {
-    if (decisions[difference.key] === undefined) {
-      blockers.push(`${difference.label} still differs and needs a choice.`);
+  if (!advisory) {
+    for (const difference of comparison.differences) {
+      if (decisions[difference.key] === undefined) {
+        blockers.push(`${difference.label} still differs and needs a choice.`);
+      }
     }
   }
   for (const lineNumber of comparison.duplicateLineNumbers) {
     blockers.push(`Line ${lineNumber} matches a quotation line another line already uses.`);
   }
-  for (const line of comparison.missing) {
-    if (!acknowledgedMissing.includes(sourceLabel(line))) {
-      blockers.push(`Quotation line ${sourceLabel(line)} is not on this purchase order. Acknowledge the omission.`);
+  if (!advisory) {
+    for (const line of comparison.missing) {
+      if (!acknowledgedMissing.includes(sourceLabel(line))) {
+        blockers.push(`Quotation line ${sourceLabel(line)} is not on this purchase order. Acknowledge the omission.`);
+      }
     }
   }
   const sourceRefs = new Set(source.Lines.map((line) => sourceLabel(line)));
@@ -485,7 +502,7 @@ export function evaluateReview(
       );
       continue;
     }
-    if (!acknowledgedExtra.includes(lineNumber)) {
+    if (!advisory && !acknowledgedExtra.includes(lineNumber)) {
       blockers.push(`Line ${lineNumber} has no quotation match. Acknowledge it as an extra line.`);
     }
   }
@@ -606,7 +623,8 @@ export function buildFinalizeInput(
     currency,
     decisions,
     acknowledgedMissing,
-    acknowledgedExtra
+    acknowledgedExtra,
+    { advisory: true }
   );
   if (!evaluation.canContinue) {
     return {
@@ -625,10 +643,12 @@ export function buildFinalizeInput(
   return {
     input: {
       ...finalizeFields,
-      Decisions: evaluation.comparison.differences.map((difference) => ({
-        Key: difference.key,
-        Choice: decisions[difference.key]!,
-      })),
+      Decisions: evaluation.comparison.differences
+        .filter((difference) => decisions[difference.key] !== undefined)
+        .map((difference) => ({
+          Key: difference.key,
+          Choice: decisions[difference.key]!,
+        })),
       AcknowledgedMissing: evaluation.comparison.missing.map((line) => sourceLabel(line)),
       AcknowledgedExtra: [...evaluation.comparison.extraLineNumbers],
       DocumentConfirmed: finalSaveSendsAbsenceConfirmation(branch, documentConfirmed),

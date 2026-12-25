@@ -84,7 +84,7 @@ export function ReconciliationTotalsStrip(props: TotalsStripProps) {
         aria-expanded={expanded}
         aria-label={`Totals check, ${statusText}. ${expanded ? "Collapse" : "Show stages"}`}
         onClick={() => setExpanded((current) => !current)}
-        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
       >
         <span className="text-small font-medium text-ink-900">Totals check</span>
         <span className="flex items-baseline gap-2 text-small">

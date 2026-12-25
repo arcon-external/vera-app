@@ -144,8 +144,9 @@
 		.lookup h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--deep-blue); margin-bottom: 6px; }
 		.lookup p { font-size: 14px; color: var(--muted); margin-bottom: 14px; }
 		.lookup form { display: grid; gap: 14px; }
-		.lookup label { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label); display: block; margin-bottom: 6px; }
+		.lookup label { cursor: default; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--label); display: block; margin-bottom: 6px; }
 		.lookup input {
+			cursor: text;
 			width: 100%;
 			/* 16px keeps mobile browsers from zooming on focus. */
 			font-size: 16px;
@@ -176,6 +177,7 @@
 			appearance: none;
 		}
 		.lookup button:hover { background: var(--accent-blue); }
+		.lookup button:disabled { cursor: not-allowed; }
 		.foot { margin-top: 22px; font-size: 12px; color: var(--label); text-align: center; }
 
 		/* Wider screens get the roomier desktop rhythm. */

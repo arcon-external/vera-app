@@ -253,7 +253,7 @@ async function flush(): Promise<void> {
 }
 
 function input(label: string): HTMLInputElement {
-  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  const found = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`);
   if (found === null) throw new Error(`no input labelled ${label}`);
   return found;
 }
@@ -261,7 +261,7 @@ function input(label: string): HTMLInputElement {
 function lineInput(label: string): HTMLInputElement | null {
   return (
     Array.from(
-      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`)
+      document.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)
     ).find((entry) => entry.closest("[data-quotation-ghost]") === null) ?? null
   );
 }
@@ -282,9 +282,35 @@ function button(label: string): HTMLButtonElement {
   return found;
 }
 
+function openRowMenu(label: string): HTMLElement {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    `button[aria-label="Actions for ${label}"]`
+  );
+  if (trigger === null) throw new Error(`no row menu for ${label}`);
+  act(() => trigger.click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error(`no open row menu for ${label}`);
+  return menu;
+}
+
+function menuItemText(text: string): HTMLButtonElement {
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (menu === null) throw new Error("no open row menu");
+  const found = Array.from(
+    menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+  ).find((candidate) => candidate.textContent?.trim() === text);
+  if (found === undefined) throw new Error(`no menu item saying ${text}`);
+  return found;
+}
+
+function splitLine(rowLabel: string): void {
+  openRowMenu(rowLabel);
+  act(() => menuItemText("Split into sub-items").click());
+}
+
 function typeInto(element: HTMLInputElement, value: string): void {
   act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set;
     setter?.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -388,20 +414,23 @@ describe("line reconciliation in the editor (ticket 05)", () => {
 
     // Correcting line 2 to an extra line clears the duplicate blocker (the
     // resolved duplicate stays visible as history; the gate moves on).
-    button("Change quotation match for Line 2").click();
+    button("Quotation match for Line 2").click();
     await flush();
-    button("Line 2 quotation match").click();
-    await flush();
-    const extra = document.querySelector<HTMLButtonElement>('button[role="option"]');
-    if (extra === null) throw new Error("no match options opened");
-    // Pick the Extra line option (the first option).
-    extra.click();
+    const extra = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('button[role="option"]')
+    ).find((option) =>
+      (option.textContent ?? "").includes("Extra line (no quotation match)")
+    );
+    if (extra === undefined) throw new Error("no match options opened");
+    act(() => extra.click());
     await flush();
     await flush();
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.blockedMessage?.includes("Duplicate match")).toBe(false);
-    expect(shellActions.blockedMessage).toContain("Extra line");
+    // D4: the plain extra line is advisory now, so the duplicate was the only
+    // blocker and all blockers clear.
+    expect(shellActions.blockedMessage).toBeNull();
+    expect(shellActions.unresolvedCount).toBe(0);
   });
 
   it("an unknown reference blocks until corrected to a valid match", async () => {
@@ -423,15 +452,13 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     expect(document.body.textContent).toContain("Unknown reference · 99");
 
     // Correcting the match to the valid reference keeps a valid shape.
-    act(() => button("Change quotation match for Line 1").click());
-    await flush();
-    act(() => button("Line 1 quotation match").click());
+    act(() => button("Quotation match for Line 1").click());
     await flush();
     const allOptions = Array.from(
       document.querySelectorAll<HTMLButtonElement>('button[role="option"]')
     );
-    const valid = allOptions.find((el) => (el.textContent ?? "").includes("Quotation item 1 ·"));
-    if (valid === undefined) throw new Error("no Quotation item 1 option");
+    const valid = allOptions.find((el) => (el.textContent ?? "").includes("1 — Widget"));
+    if (valid === undefined) throw new Error("no quotation 1 option");
     act(() => valid.click());
     await flush();
     await flush();
@@ -453,25 +480,38 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     // Add a second line so the matched one can be removed while a line remains.
     button("Add extra line").click();
     await flush();
-    button("Remove line 1").click();
+    typeInto(input("Description for line 2"), "Extra line");
+    openRowMenu("line 1");
+    act(() => button("Delete line 1").click());
     await flush();
 
-    // The removed row is gone; the blank added row moved up into its place.
+    // The removed row is gone; the extra line moved up into its place.
     const remainingDescriptions = Array.from(
-      document.querySelectorAll<HTMLInputElement>('input[aria-label^="Description for line"]')
+      document.querySelectorAll<HTMLInputElement>('[aria-label^="Description for line"]')
     ).filter((entry) => entry.closest("[data-quotation-ghost]") === null);
     expect(remainingDescriptions).toHaveLength(1);
-    expect(remainingDescriptions[0]?.value).toBe("");
+    expect(remainingDescriptions[0]?.value).toBe("Extra line");
 
-    // The now-unclaimed quotation line becomes a ghost choice: the gate asks
-    // for a decision instead of silently dropping it.
+    // The now-unclaimed quotation line becomes a ghost card and advisory
+    // evidence; under D4 it never blocks Final Save.
     if (shellActions === null) throw new Error("no shell actions reported");
-    expect(shellActions.unresolvedCount).toBe(1);
-    expect(document.body.textContent).toContain("Quotation line 1");
-    act(() => button("Ignore quotation 1").click());
-    await flush();
-    if (shellActions === null) throw new Error("no shell actions after ignore");
     expect(shellActions.unresolvedCount).toBe(0);
+    expect(document.body.textContent).toContain("Quotation 1");
+    expect(
+      document.querySelector('button[aria-label="Add quotation item 1"]')
+    ).not.toBeNull();
+    act(() => button("Hide quotation item 1").click());
+    await flush();
+    if (shellActions === null) throw new Error("no shell actions after hide");
+    expect(shellActions.unresolvedCount).toBe(0);
+    expect(
+      document.querySelector(
+        'button[aria-label="Show 1 hidden quotation items"]'
+      )
+    ).not.toBeNull();
+    expect(
+      document.querySelector('button[aria-label="Add quotation item 1"]')
+    ).toBeNull();
   });
 
   it("a draft save submits the persisted id and the editor alias per line", async () => {
@@ -567,6 +607,67 @@ describe("committed select and checkbox values (F3)", () => {
     expect(shellActions.unresolvedCount).toBe(0);
   });
 
+  it("labels a loaded legacy row and round-trips its retired discount unchanged (C3/C9)", async () => {
+    reviewMock.mockResolvedValue({
+      Source: reviewSource([sourceLine()]),
+      DocumentState: "none",
+    });
+    const transport = fakeTransport(null);
+    await renderEditor(
+      transport,
+      linkedOrder({
+        Items: [
+          dtoItem({
+            ID: 101,
+            QuotationItemNo: null,
+            QuotationSubNo: null,
+            LineKind: "quotation",
+            Description: "Legacy widget",
+            DiscountEnabled: true,
+            DiscountPercent: 10,
+          }),
+        ],
+      })
+    );
+    await flush();
+
+    // Display-only legacy state: loaded quotation kind with both references
+    // null. It is never submitted as a third kind.
+    expect(document.body.textContent).toContain(
+      "Legacy line — no quotation match"
+    );
+    // No discount control is rendered in PO mode; the stored value is kept.
+    expect(
+      document.querySelector('button[aria-label="Enable a discount for line 1"]')
+    ).toBeNull();
+    expect(
+      document.querySelector('input[aria-label="Discount percentage for line 1"]')
+    ).toBeNull();
+    if (shellActions === null) throw new Error("no shell actions reported");
+    await act(async () => {
+      shellActions?.onSave();
+    });
+    await flush();
+    await flush();
+    const sent = updateMock.mock.calls[0]?.[0] as {
+      Items?: {
+        LineKind?: string;
+        QuotationItemNo?: unknown;
+        QuotationSubNo?: unknown;
+        DiscountEnabled?: boolean;
+        DiscountPercent?: number;
+      }[];
+    };
+    expect(sent.Items?.[0]).toMatchObject({
+      LineKind: "quotation",
+      QuotationItemNo: null,
+      QuotationSubNo: null,
+      DiscountEnabled: true,
+      DiscountPercent: 10,
+    });
+    expect(sent.Items?.[0]?.LineKind).not.toBe("legacy");
+  });
+
   it("renders the inline Unsold and price-loss badges from the workspace baseline (#653)", async () => {
     reviewMock.mockResolvedValue({ Source: reviewSource([sourceLine()]), DocumentState: "none" });
     const transport = fakeTransport(null);
@@ -615,25 +716,22 @@ describe("committed select and checkbox values (F3)", () => {
 });
 
 describe("line identity and match control (U1)", () => {
-  it("shows Line n with its match chip and opens one select at a time", async () => {
+  it("shows the matched quotation reference and opens the quotation picker on demand", async () => {
     reviewMock.mockResolvedValue({ Source: reviewSource([sourceLine()]), DocumentState: "none" });
     const transport = fakeTransport(null);
     await renderEditor(transport);
 
-    // The row identity is the numbered description input; the chip names the
-    // linked quotation line.
-    expect(document.querySelector('input[aria-label="Description for line 1"]')).not.toBeNull();
-    // The narrow 360 header never wraps the identity chip (P3).
-    const chip = Array.from(document.querySelectorAll('span')).find((node) => (node.textContent ?? '').startsWith('Quotation 1'));
-    if (chip === undefined) throw new Error('no match chip');
-    expect(chip.className).toContain('whitespace-nowrap');
-    // Only the Change control is visible; the select opens on demand.
-    expect(document.querySelector('button[aria-label="Change quotation match for Line 1"]')).not.toBeNull();
-    expect(document.querySelector('button[aria-label="Line 1 quotation match"]')).toBeNull();
+    // The row identity is the numbered description input; the match control
+    // names the linked quotation line and its picker stays closed until used.
+    expect(document.querySelector('[aria-label="Description for line 1"]')).not.toBeNull();
+    const match = document.querySelector<HTMLElement>('[data-line-match="matched"]');
+    expect(match?.textContent).toContain("Quotation 1");
+    expect(document.querySelector('button[aria-label="Quotation match for Line 1"]')).not.toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
 
-    button("Change quotation match for Line 1").click();
+    button("Quotation match for Line 1").click();
     await flush();
-    expect(document.querySelector('button[aria-label="Line 1 quotation match"]')).not.toBeNull();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
   });
 
   it("adding a line focuses the new description and removing focuses the next line", async () => {
@@ -648,7 +746,8 @@ describe("line identity and match control (U1)", () => {
     expect(document.body.textContent).toContain("Extra line 2 added.");
     expect(document.body.textContent).toContain("Extra line");
 
-    button("Remove line 1").click();
+    openRowMenu("line 1");
+    act(() => button("Delete line 1").click());
     await flush();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Description for line 1");
     expect(document.body.textContent).toContain("Line 1 removed.");
@@ -666,23 +765,23 @@ describe("split lines in the PO editor (#573)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
     expect(document.body.textContent).toContain("2 sub-items");
-    expect(document.body.textContent).toContain("Sub-items: priced individually");
+    expect(document.body.textContent).not.toContain("Sub-items: priced individually");
     expect(input("Description for line 1").value).toBe("Widget");
     expect(input("Description for sub-item 1 of line 1").value).toBe("Widget");
     expect(input("Description for sub-item 2 of line 1").value).toBe("");
 
-    const addSubSub = Array.from(document.querySelectorAll("button")).filter(
-      (candidate) => candidate.textContent?.includes("Add sub-sub-item")
-    );
-    expect(addSubSub).toHaveLength(2);
+    expect(
+      document.querySelector('button[aria-label="Actions for sub-item 1 of line 1"]')
+    ).not.toBeNull();
+    expect(
+      document.querySelector('button[aria-label="Actions for sub-item 2 of line 1"]')
+    ).not.toBeNull();
+    openRowMenu("sub-item 1 of line 1");
+    expect(menuItemText("Add sub-sub-item")).toBeTruthy();
     expect(document.body.textContent).toContain("1 line · 2 sub-items");
   });
 });
@@ -741,8 +840,22 @@ describe("PO workspace header and line controls (#580)", () => {
     await renderEditor(fakeTransport(null));
 
     const hero = document.querySelector("section");
+    const linkCard = document.querySelector('[data-tutorial="po-link"]');
     const card = detailsCard();
-    expect(hero?.nextElementSibling).toBe(card);
+    // #723: the quotation link and its comparison moved into the rail card
+    // above Totals; the hero stays the first block of the main column and the
+    // comparison lives inside the card rather than beside the lines.
+    const rail = document.querySelector<HTMLElement>(
+      'aside[aria-label="Source, totals and customer PO document"]'
+    );
+    expect(rail).not.toBeNull();
+    expect(rail?.firstElementChild).toBe(linkCard);
+    expect(document.querySelectorAll('[data-tutorial="po-link"]')).toHaveLength(1);
+    expect(
+      linkCard?.querySelector('section[aria-label="Comparison with the quotation"]')
+    ).not.toBeNull();
+    expect(hero?.closest("aside")).toBeNull();
+    expect(card).not.toBeNull();
 
     for (const label of [
       "Customer PO number",
@@ -788,7 +901,8 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const remove = button("Remove line 1");
+    openRowMenu("line 1");
+    const remove = button("Delete line 1");
     // A visible, enabled control: the last line is no longer protected.
     expect(remove.disabled).toBe(false);
     act(() => remove.click());
@@ -847,22 +961,12 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
-    const remove = button("Remove split line 1");
+    openRowMenu("line 1");
+    const remove = button("Delete split line 1");
     expect(remove.disabled).toBe(false);
-    // The sub-item controls stay distinct and visible.
-    expect(
-      document.querySelector('button[aria-label="Remove sub-item 1 of line 1"]')
-    ).not.toBeNull();
-    expect(
-      document.querySelector('button[aria-label="Remove sub-item 2 of line 1"]')
-    ).not.toBeNull();
 
     act(() => remove.click());
     await flush();
@@ -882,18 +986,16 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null));
 
-    const split = Array.from(document.querySelectorAll("button")).find((candidate) =>
-      candidate.textContent?.includes("Split into sub-items")
-    );
-    if (split === undefined) throw new Error("no split control");
-    act(() => split.click());
+    splitLine("line 1");
     await flush();
 
-    act(() => button("Remove sub-item 2 of line 1").click());
-    await flush();
-    expect(document.body.textContent).toContain("1 sub-item");
-
-    act(() => button("Remove sub-item 1 of line 1").click());
+    // The sub-item controls stay distinct in their own row menus.
+    openRowMenu("sub-item 1 of line 1");
+    expect(button("Delete sub-item 1 of line 1")).toBeTruthy();
+    act(() => button("Delete sub-item 1 of line 1").click());
+    openRowMenu("sub-item 1 of line 1");
+    expect(button("Delete sub-item 1 of line 1")).toBeTruthy();
+    act(() => button("Delete sub-item 1 of line 1").click());
     await flush();
     expect(document.body.textContent).toContain(
       "No lines yet. Add the customer's first line."
@@ -958,8 +1060,8 @@ describe("line kind in the editor (#655)", () => {
     await flush();
 
     // The row is an extra by name and has no quotation reference.
-    const rows = Array.from(document.querySelectorAll("div.animate-item-in"));
-    expect(rows[1]?.textContent).toContain("Extra line");
+    const rows = Array.from(document.querySelectorAll("[data-item-key]"));
+    expect(rows[1]?.textContent).toContain("Extra expense");
     expect(rows[1]?.textContent).not.toContain("Quotation 1");
 
     // Description, quantity, UoM and price are editable on the extra.
@@ -1007,8 +1109,9 @@ describe("line kind in the editor (#655)", () => {
       QuotationSubNo: null,
     });
 
-    // Story 42: the line is a customer document line, never a cost surface.
-    expect(document.body.textContent).not.toMatch(/extra expense/i);
+    // Story 42: an extra is named as one in the match control, and the line
+    // stays a customer document line with no internal economics.
+    expect(rows[1]?.textContent).toContain("Extra expense");
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(document.body.textContent).not.toMatch(/variance/i);
   });
@@ -1067,20 +1170,18 @@ describe("line kind in the editor (#655)", () => {
 
     button("Add extra line").click();
     await flush();
-    expect(document.body.textContent).toContain("Extra line");
+    expect(document.body.textContent).toContain("Extra expense");
 
     // Choose quotation item 2: the row becomes quotation-backed.
-    button("Change quotation match for Line 2").click();
-    await flush();
-    button("Line 2 quotation match").click();
+    button("Quotation match for Line 2").click();
     await flush();
     const options = Array.from(
       document.querySelectorAll<HTMLButtonElement>('button[role="option"]')
     );
     const match = options.find((option) =>
-      (option.textContent ?? "").includes("Quotation item 2 ·")
+      (option.textContent ?? "").includes("2 — Freight")
     );
-    if (match === undefined) throw new Error("no Quotation item 2 option");
+    if (match === undefined) throw new Error("no quotation 2 option");
     act(() => match.click());
     await flush();
     await flush();
@@ -1101,9 +1202,7 @@ describe("line kind in the editor (#655)", () => {
     });
 
     // Clear the match: the same row returns to an explicit extra.
-    button("Change quotation match for Line 2").click();
-    await flush();
-    button("Line 2 quotation match").click();
+    button("Quotation match for Line 2").click();
     await flush();
     const clearOptions = Array.from(
       document.querySelectorAll<HTMLButtonElement>('button[role="option"]')

@@ -8,9 +8,9 @@
 
 import type { JSX } from "react";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
 import type { PurchaseOrderReportMetrics } from "../poReport";
-import { formatReportBps, formatReportCount } from "../poReportPage";
+import { formatReportCount } from "../poReportPage";
+import { reportBps, reportMoney } from "../poReportSigned";
 
 export interface PurchaseOrderReportMetricTableProps {
   metrics: PurchaseOrderReportMetrics | null;
@@ -23,7 +23,7 @@ export interface PurchaseOrderReportMetricTableProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 /**
@@ -60,7 +60,7 @@ export function PurchaseOrderReportMetricTable({
     },
     {
       label: "PO margin %",
-      value: metrics ? formatReportBps(metrics.marginBps) : "-",
+      value: metrics ? reportBps(metrics.marginBps) : "-",
     },
   ];
   const metricAttribute =
@@ -74,23 +74,23 @@ export function PurchaseOrderReportMetricTable({
       className="w-full scroll-mt-6 text-left text-body"
     >
       <thead>
-        <tr className="border-y border-rule bg-paper-subtle/60 text-micro uppercase tracking-[0.1em] text-ink-500">
-          <th className="py-2 pr-4 font-medium">Metric</th>
-          <th className="py-2 text-right font-medium">Value</th>
+        <tr className="h-9 border-y border-rule bg-paper-subtle/60 text-micro uppercase tracking-[0.1em] text-ink-500">
+          <th className="whitespace-nowrap pr-4 font-medium">Metric</th>
+          <th className="whitespace-nowrap text-right font-medium">Value</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-rule">
         {rows.map((row) => (
-          <tr key={row.label}>
+          <tr key={row.label} className="h-10">
             <th
               scope="row"
-              className="py-2.5 pr-4 text-left align-middle font-medium text-ink-700"
+              className="whitespace-nowrap pr-4 text-left align-middle font-medium text-ink-700"
             >
               {row.label}
             </th>
             <td
               {...{ [metricAttribute]: row.label }}
-              className={`tnum whitespace-nowrap py-2.5 text-right align-middle ${
+              className={`tnum tabular-nums whitespace-nowrap text-right align-middle ${
                 row.negative ? "text-danger-700" : "text-ink-900"
               }`}
             >

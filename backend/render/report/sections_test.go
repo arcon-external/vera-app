@@ -124,7 +124,7 @@ func TestSampleReportPrintsCategoryAndPeriodTables(t *testing.T) {
 		"By period",
 		"Jan 2025",
 		"Dec 2025 IP",
-		"Rp-30.000.000",
+		"−Rp30.000.000",
 		"-",
 		"Total",
 		"P = partial period; IP = period still in progress.",

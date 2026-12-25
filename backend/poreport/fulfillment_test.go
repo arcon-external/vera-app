@@ -2,9 +2,11 @@ package poreport
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // Issue #657: a fulfillment page is read by staff and crosses the desktop's JS
@@ -108,5 +110,94 @@ func TestFulfillmentTypesCarryNoSupplierUnitCost(t *testing.T) {
 	if !strings.Contains(text, "realizedMarginMinor") ||
 		!strings.Contains(text, `"realizedMarginMinor":15000`) {
 		t.Errorf("fulfillment JSON lacks the aggregate realized margin: %s", text)
+	}
+}
+
+// Fulfillment search is tokenized once, at the validated request boundary: a
+// caller may not smuggle unlimited tokens through the query, and an empty
+// search is the absence of a filter, never a literal empty token.
+func TestFulfillmentSearchTokenization(t *testing.T) {
+	tokens, err := FulfillmentSearchTokens("  Heat   Exchanger\tPump\n")
+	if err != nil {
+		t.Fatalf("tokenize normalized search: %v", err)
+	}
+	if want := []string{"heat", "exchanger", "pump"}; !reflect.DeepEqual(tokens, want) {
+		t.Errorf("tokens = %v; want %v", tokens, want)
+	}
+
+	for _, empty := range []string{"", "   ", "\t\n  "} {
+		tokens, err := FulfillmentSearchTokens(empty)
+		if err != nil {
+			t.Fatalf("tokenize %q: %v", empty, err)
+		}
+		if len(tokens) != 0 {
+			t.Errorf("tokens(%q) = %v; want no filter", empty, tokens)
+		}
+	}
+
+	query, err := NormalizeFulfillmentQuery(FulfillmentQuery{
+		Currency: "IDR", Search: "  Heat   Exchanger ",
+	})
+	if err != nil {
+		t.Fatalf("normalize search: %v", err)
+	}
+	if query.Search != "heat exchanger" {
+		t.Errorf("normalized search = %q; want canonical lower-case tokens", query.Search)
+	}
+
+	empty, err := NormalizeFulfillmentQuery(FulfillmentQuery{Currency: "IDR", Search: "   "})
+	if err != nil {
+		t.Fatalf("normalize blank search: %v", err)
+	}
+	if empty.Search != "" {
+		t.Errorf("blank search = %q; want no filter", empty.Search)
+	}
+}
+
+func TestFulfillmentSearchCapsLengthAt200Characters(t *testing.T) {
+	long := strings.Repeat("A", 250)
+	tokens, err := FulfillmentSearchTokens(long)
+	if err != nil {
+		t.Fatalf("tokenize 250 characters: %v", err)
+	}
+	if len(tokens) != 1 {
+		t.Fatalf("tokens = %v; want the one capped token", tokens)
+	}
+	if got := utf8.RuneCountInString(tokens[0]); got != FulfillmentSearchMaxChars {
+		t.Errorf("capped token length = %d runes; want %d", got, FulfillmentSearchMaxChars)
+	}
+	if tokens[0] != strings.Repeat("a", FulfillmentSearchMaxChars) {
+		t.Errorf("capped token was not lower-cased/truncated as expected: %q", tokens[0])
+	}
+
+	// The cap counts characters, not bytes: a 201-rune multi-byte term keeps
+	// its first 200 runes instead of being cut mid-character at 200 bytes.
+	unicodeLong := strings.Repeat("é", 201)
+	unicodeTokens, err := FulfillmentSearchTokens(unicodeLong)
+	if err != nil {
+		t.Fatalf("tokenize multi-byte search: %v", err)
+	}
+	if len(unicodeTokens) != 1 ||
+		utf8.RuneCountInString(unicodeTokens[0]) != FulfillmentSearchMaxChars {
+		t.Errorf("multi-byte capped tokens = %q; want one %d-rune token",
+			unicodeTokens, FulfillmentSearchMaxChars)
+	}
+}
+
+func TestFulfillmentSearchRefusesMoreThanFiveTokens(t *testing.T) {
+	if _, err := FulfillmentSearchTokens("one two three four five"); err != nil {
+		t.Fatalf("five tokens refused: %v", err)
+	}
+	_, err := FulfillmentSearchTokens("one two three four five six")
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("six-token error = %v; want ErrInvalid", err)
+	}
+	if !strings.Contains(err.Error(), "5") {
+		t.Errorf("six-token error = %q; want it to name the limit", err)
+	}
+	if _, err := NormalizeFulfillmentQuery(FulfillmentQuery{
+		Currency: "IDR", Search: "one two three four five six",
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("normalized six-token error = %v; want ErrInvalid", err)
 	}
 }

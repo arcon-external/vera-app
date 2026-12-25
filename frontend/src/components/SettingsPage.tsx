@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RowActionsSettings } from "./RowActionsSettings";
 import { ChangePassword, LogoutEverywhere, MyEmailChangeRequests, RequestDeletion, RequestEmailChange, UpdateProfile } from "@backend/backend/AuthAPI";
 import { backend } from "@backend/models";
 import {
@@ -265,7 +266,7 @@ function ProfileCard({
               user.DisplayName.slice(0, 2).toUpperCase()
             )}
           </span>
-          <label className="cursor-pointer text-caption font-medium text-accent-700 hover:underline">
+          <label className="text-caption font-medium text-accent-700 hover:underline">
             Choose picture
             <input
               type="file"
@@ -298,7 +299,7 @@ function ProfileCard({
             />
           </label>
           <div>
-            <Button type="submit" variant="primary" disabled={busy}>
+            <Button type="submit" variant="primary" busy={busy}>
               {busy ? "Saving…" : "Save profile"}
             </Button>
           </div>
@@ -391,7 +392,7 @@ function AdminEmailChanger({ user }: { user: SignedInUser }) {
             immediately, including this one.
           </StatusBanner>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="danger" disabled={busy} onClick={() => void change()}>
+            <Button variant="danger" busy={busy} onClick={() => void change()}>
               {busy ? "Changing…" : "Change email now"}
             </Button>
             <Button variant="ghost" onClick={() => setConfirming(false)}>
@@ -468,7 +469,7 @@ function StaffEmailRequest({ user }: { user: SignedInUser }) {
           />
         </label>
         <div>
-          <Button type="submit" variant="secondary" disabled={busy || !proposed.trim() || pending}>
+          <Button type="submit" variant="secondary" busy={busy} disabled={!proposed.trim() || pending}>
             {busy ? "Sending…" : pending ? "Request pending" : "Request email change"}
           </Button>
         </div>
@@ -1183,7 +1184,7 @@ function PasswordCard() {
           </label>
         </div>
         <div>
-          <Button type="submit" variant="primary" disabled={busy}>
+          <Button type="submit" variant="primary" busy={busy}>
             {busy ? "Changing…" : "Change password"}
           </Button>
         </div>
@@ -1218,7 +1219,7 @@ export function BackupCard() {
         snapshot first and signs everyone out.
       </p>
       <div className="mt-4">
-        <Button variant="secondary" onClick={() => void download()} disabled={busy}>
+        <Button variant="secondary" onClick={() => void download()} busy={busy}>
           {busy ? "Preparing…" : "Download latest backup"}
         </Button>
       </div>
@@ -1282,7 +1283,7 @@ export function RestoreCard() {
           />
         </label>
         <div>
-          <Button variant="danger" onClick={() => void restore()} disabled={busy || !armed}>
+          <Button variant="danger" onClick={() => void restore()} busy={busy} disabled={!armed}>
             {busy ? "Restoring… (this takes a while)" : "Select backup and restore"}
           </Button>
         </div>
@@ -1327,7 +1328,7 @@ function SessionsCard() {
         {confirming ? (
           <span className="flex flex-wrap items-center gap-2">
             <span className="text-caption text-ink-600">Sign out everywhere, including here?</span>
-            <Button variant="danger" size="sm" disabled={busy} onClick={() => void confirm()}>
+            <Button variant="danger" size="sm" busy={busy} onClick={() => void confirm()}>
               Sign out everywhere
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
@@ -1423,7 +1424,7 @@ function UpdateCard() {
         ) : null}
       </dl>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button variant="secondary" onClick={() => void check()} disabled={checking}>
+        <Button variant="secondary" onClick={() => void check()} busy={checking}>
           {checking ? "Checking…" : info ? "Check again" : "Check for updates"}
         </Button>
         {info?.UpdateAvailable && info.DownloadURL ? (
@@ -1500,7 +1501,7 @@ function ExportCard() {
           className={`${fieldClass} font-mono`}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void browse()} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={() => void browse()} busy={busy}>
             {busy ? "Browsing…" : "Browse…"}
           </Button>
           <Button variant="primary" size="sm" onClick={save}>
@@ -1525,7 +1526,7 @@ function ExportCard() {
   );
 }
 
-function KeyboardCard() {
+export function KeyboardCard() {
   const [bindings, setBindings] = useState<Record<ActionId, Binding>>(() => loadBindings());
   const [recording, setRecording] = useState<ActionId | null>(null);
   const [error, setError] = useState("");
@@ -1592,9 +1593,11 @@ function KeyboardCard() {
   };
 
   const groups: { title: string; ids: ActionId[] }[] = [
-    { title: "Editor", ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack"] },
-    { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "toggleHelp"] },
+    { title: "Editor", ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack", "selectionDelete"] },
+    { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "focusSearch", "toggleHelp"] },
     { title: "Archive", ids: ["archiveUp", "archiveDown", "archiveOpen"] },
+    // #746: the row actions, from any field in a line or sub-item row.
+    { title: "Rows", ids: ["rowMoveUp", "rowMoveDown", "rowAddChild", "rowAddDescription", "rowDelete", "rowActions"] },
   ];
 
   return (
@@ -1658,6 +1661,7 @@ function KeyboardCard() {
           </div>
         ))}
       </div>
+      <RowActionsSettings />
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" onClick={resetAll}>
           Reset all to defaults
@@ -1711,7 +1715,7 @@ function DeletionCard() {  const [confirming, setConfirming] = useState(false);
                 <span className="text-caption text-ink-600">
                   Ask an admin to delete your account?
                 </span>
-                <Button variant="danger" size="sm" disabled={busy} onClick={() => void confirm()}>
+                <Button variant="danger" size="sm" busy={busy} onClick={() => void confirm()}>
                   Request deletion
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>

@@ -705,17 +705,13 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 		return err
 	}
 
-	t.Run("unresolved line item blocks and names its key", func(t *testing.T) {
+	t.Run("unresolved line difference is advisory", func(t *testing.T) {
 		database, ctx, user, draft := newGateDraft(t, "vera_po_gate_unresolved")
 		key := purchaseOrderLineKeyForRow(draft.Items[0].ID)
 		saveLineItem(t, database, ctx, draft.ID, user.ID,
 			lineDifferenceItem(t, key, "line:quantity", "quantity", "Line 1 quantity", 20000, 20000, "1"))
-		err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-1", nil, nil, nil)
-		if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-			t.Fatalf("finalize = %v; want ErrPurchaseOrderUnresolvedDifference", err)
-		}
-		if !strings.Contains(err.Error(), "line:"+key+":quantity") {
-			t.Errorf("error = %v; want the specific item key named", err)
+		if err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-1", nil, nil, nil); err != nil {
+			t.Fatalf("finalize with an unresolved line difference = %v; want success", err)
 		}
 	})
 
@@ -874,7 +870,7 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 		}
 	})
 
-	t.Run("stale acknowledgement blocks", func(t *testing.T) {
+	t.Run("stale acknowledgement is ignored", func(t *testing.T) {
 		database, ctx, user, draft := newGateDraft(t, "vera_po_gate_stale")
 		lines := append([]PurchaseOrderItem{}, draft.Items...)
 		lines = lines[:1]
@@ -893,7 +889,7 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 			"Line 2 match", strPointer(key), nil, nil, nil,
 			POReconciliationStatusResolved, POReconciliationResolutionAckExtra))
 		// Correct the line to match source line 3: the acknowledgement is now
-		// stale, and the save must say so instead of passing silently.
+		// stale, and the advisory gate ignores it instead of refusing.
 		fixed := append([]PurchaseOrderItem{}, changed.Items...)
 		three := 3
 		for i := range fixed {
@@ -904,16 +900,12 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 			}
 		}
 		draftUpdateWithLines(t, database, ctx, changed, user, fixed)
-		err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-4", nil, nil, nil)
-		if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-			t.Fatalf("finalize = %v; want the stale-acknowledgement refusal", err)
-		}
-		if !strings.Contains(err.Error(), "no longer extra") {
-			t.Errorf("error = %v; want the staleness named", err)
+		if err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-4", nil, nil, nil); err != nil {
+			t.Fatalf("finalize with a stale acknowledgement = %v; want it ignored", err)
 		}
 	})
 
-	t.Run("missing unresolved blocks", func(t *testing.T) {
+	t.Run("unresolved missing line is advisory", func(t *testing.T) {
 		database, ctx, user, draft := newGateDraft(t, "vera_po_gate_missing")
 		changed := draftUpdateWithLines(t, database, ctx, draft, user, draft.Items[:1])
 		_ = changed
@@ -921,10 +913,9 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 			"source:3:match", "source:match", POReconciliationKindMissingLine,
 			"Quotation line 3 missing", nil, strPointer("3"), nil, "3",
 			POReconciliationStatusUnresolved, ""))
-		err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-5",
-			nil, []string{"3"}, nil)
-		if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-			t.Fatalf("finalize = %v; want the missing-line refusal", err)
+		if err := finalizeWithDecisions(t, database, ctx, draft, user, "PO-LINE-5",
+			nil, nil, nil); err != nil {
+			t.Fatalf("finalize with an unresolved missing line = %v; want success", err)
 		}
 	})
 

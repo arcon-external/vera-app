@@ -225,8 +225,10 @@ describe("ItemEditor purchase-order mode (#573)", () => {
   it("hides margin and discount but keeps sub-items and sub-sub lines", () => {
     const html = render({ items: [split], mode: "purchase-order", currency: USD });
     expect(html).not.toContain(">Margin<");
-    expect(html).toContain("Sub-items: priced individually; the line totals their sum");
-    expect(html).toContain("Add sub-sub-item");
+    // #722: the banner is replaced by the aligned tree and the row menu.
+    expect(html).not.toContain("Sub-items: priced individually; the line totals their sum");
+    expect(html).toContain("Add sub-item");
+    expect(html).toContain('aria-label="Actions for sub-item 1 of line 1"');
     expect(html).toContain("IP54 enclosure");
     expect(html).toContain("Two technicians");
     // #653: the PO has no discount column or input at either depth, and the
@@ -353,11 +355,10 @@ describe("ItemEditor bought counts (#648)", () => {
     expect(html).toContain("Bought 2.5");
   });
 
-  it("warns on the remove control before a bought line is removed", () => {
-    const html = render({ items: [ITEM], boughtQuantities: bought });
-    expect(html).toContain("Remove line 1 — Bought 2");
-    expect(html).toContain("keeps its number");
-  });
+  // #735: the quotation's Delete moved into the row's ⋯ menu, which
+  // renders its items only when open, so the bought warning on it is pinned
+  // through the DOM in ItemEditor.quotationGrid.dom.test.tsx ("warns on the
+  // Delete item before a bought line is deleted").
 
   it("shows no badge for a new line, an unbought line or a missing answer", () => {
     const newLine = render({ items: [{ ...ITEM, no: 0 }], boughtQuantities: bought });

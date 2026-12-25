@@ -8,7 +8,7 @@ import type {
   ReconciliationItem,
   ReconciliationSession,
 } from "../poReconciliation";
-import { hasAckRecording } from "../poReconciliation.lines";
+import { reconciliationItemBlocks } from "../poReconciliation.lines";
 import { orderPaneItems } from "../poReconciliation";
 
 export interface ReconciliationPaneHandle {
@@ -61,8 +61,6 @@ export interface ReconciliationPaneContentProps {
   lineSummaries?: Record<string, { displayNumber: number; description: string }>;
   /** Source line descriptions keyed by canonical reference ("2", "2.1"). */
   sourceDescriptions?: Record<string, string>;
-  onAcknowledgeMissing?: (key: string) => void;
-  onAcknowledgeExtra?: (key: string) => void;
   onFixMatch?: (lineKey: string) => void;
   /** Formats money and quantity values; plain text needs none. */
   currency?: CurrencyInfo;
@@ -92,8 +90,8 @@ const RESOLUTION_CHIPS: Record<string, string> = {
   kept_po: "Kept PO",
   used_quotation: "Used Quotation",
   values_now_match: "Values now match",
-  acknowledged_missing: "Acknowledged missing",
-  acknowledged_extra: "Acknowledged extra",
+  acknowledged_missing: "Omission recorded",
+  acknowledged_extra: "Extra recorded",
   match_corrected: "Match corrected",
   line_removed: "Line removed",
 };
@@ -150,6 +148,26 @@ const FILTERS: { id: PaneFilter; label: string }[] = [
   { id: "resolved", label: "Resolved" },
 ];
 
+function itemCount(count: number): string {
+  return `${count} ${count === 1 ? "item" : "items"}`;
+}
+
+/** Accessible count phrase under D4: blocking work to fix, advisory for reports. */
+function countSummary(blocking: number, advisory: number): string {
+  const parts: string[] = [];
+  if (blocking > 0) parts.push(`${itemCount(blocking)} to fix`);
+  if (advisory > 0) parts.push(`${itemCount(advisory)} for reports`);
+  return parts.length === 0 ? "Nothing to fix" : parts.join(", ");
+}
+
+/** Compact count badge: same two buckets without the repeated noun. */
+function shortCountSummary(blocking: number, advisory: number): string {
+  const parts: string[] = [];
+  if (blocking > 0) parts.push(`${blocking} to fix`);
+  if (advisory > 0) parts.push(`${advisory} for reports`);
+  return parts.length === 0 ? "Nothing to fix" : parts.join(" · ");
+}
+
 // #518: a saved session's list is frozen, so it offers All and Resolved only.
 const SAVED_FILTERS: { id: PaneFilter; label: string }[] = [
   { id: "all", label: "All" },
@@ -187,8 +205,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     onLinkQuotation,
     onRetry,
     onAddLineFromSource,
-    onAcknowledgeMissing,
-    onAcknowledgeExtra,
     onFixMatch,
     lineSummaries,
     sourceDescriptions,
@@ -201,11 +217,14 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
 
   const items = session?.Items ?? [];
   const unresolved = items.filter((entry) => entry.Status === "unresolved");
-  const unresolvedCount = unresolved.length;
+  // D4: only duplicate/unknown references block Final Save; every other
+  // unresolved item is advisory evidence for reports.
+  const blockingCount = unresolved.filter(reconciliationItemBlocks).length;
+  const advisoryCount = unresolved.length - blockingCount;
   const ordered = orderPaneItems(items, filter);
   const counts = {
     all: items.length,
-    unresolved: items.filter((entry) => entry.Status === "unresolved").length,
+    unresolved: unresolved.length,
     resolved: items.filter((entry) => entry.Status === "resolved").length,
   };
 
@@ -363,10 +382,8 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     </span>
   );
 
-  const cardButtonClass =
-    "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8";
   const cardAccentButtonClass =
-    "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8";
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8";
 
   const renderMissingCard = (item: ReconciliationItem) => {
     const acknowledged = item.Status === "resolved";
@@ -378,7 +395,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
       corrected
         ? neutralPill("Match corrected")
         : acknowledged
-          ? neutralPill("Acknowledged missing")
+          ? neutralPill("Omission recorded")
           : neutralPill("Missing line"),
       <>
         <p className="mt-1 text-small text-ink-700">
@@ -402,14 +419,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             >
               Add line from Quotation
             </button>
-            <button
-              type="button"
-              aria-label={`Acknowledge omission of ${item.Label}`}
-              onClick={() => afterAction(item.Key, () => onAcknowledgeMissing?.(item.Key), "next")}
-              className={cardButtonClass}
-            >
-              Acknowledge omission
-            </button>
           </div>
         )}
       </>
@@ -427,7 +436,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
       corrected
         ? neutralPill("Match corrected")
         : acknowledged
-          ? neutralPill("Acknowledged extra")
+          ? neutralPill("Extra recorded")
           : neutralPill("Extra line"),
       <>
         <p className="mt-1 text-small text-ink-700">
@@ -447,14 +456,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             >
               Match to Quotation…
             </button>
-            <button
-              type="button"
-              aria-label={`Acknowledge ${item.Label} as extra`}
-              onClick={() => afterAction(item.Key, () => onAcknowledgeExtra?.(item.Key), "next")}
-              className={cardButtonClass}
-            >
-              Acknowledge extra
-            </button>
           </div>
         )}
       </>
@@ -465,7 +466,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     // F1: the unknown claim lives in POValue (a reference string);
     // SourceLineRef is always null on line:match items.
     const reference = typeof item.POValue === "string" ? item.POValue : "";
-    const acked = hasAckRecording(item, "acknowledged_extra");
     const description = lineDescriptionOf(lineSummaries, item.LineKey);
     return cardShell(
       item.Key,
@@ -476,10 +476,8 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
           <p className="mt-1 text-small text-ink-700">{description}</p>
         )}
         <p className="mt-1 text-caption text-ink-500">
-          No Quotation line {reference} exists.
-          {acked
-            ? " Acknowledged: link a valid Quotation line to finalize."
-            : ""}
+          No Quotation line {reference} exists. Link a valid Quotation line
+          before Final Save.
         </p>
         {readOnly ? null : (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -495,16 +493,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             >
               Match to Quotation…
             </button>
-            {acked ? null : (
-              <button
-                type="button"
-                aria-label={`Acknowledge unknown reference ${reference} as extra`}
-                onClick={() => afterAction(item.Key, () => onAcknowledgeExtra?.(item.Key), "next")}
-                className={cardButtonClass}
-              >
-                Acknowledge extra
-              </button>
-            )}
           </div>
         )}
       </>
@@ -609,7 +597,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
               aria-expanded={expanded}
               aria-label={`${item.Label}, ${chip ?? "resolved"}. ${expanded ? "Collapse" : "Show values"}`}
               onClick={() => toggleExpanded(item.Key)}
-              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-paper-subtle/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
+              className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors duration-150 hover:bg-paper-subtle/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40"
             >
               <span className="truncate text-small font-medium text-ink-900">
                 {item.Label}
@@ -678,7 +666,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 </span>
               ) : item.Status === "unresolved" ? (
                 <span className="inline-flex items-center rounded-md border border-rule bg-paper-subtle px-2 py-0.5 text-micro font-medium uppercase text-ink-500">
-                  Unresolved
+                  {reconciliationItemBlocks(item) ? "To fix" : "For reports"}
                 </span>
               ) : null}
             </div>
@@ -756,7 +744,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
           <div className="flex items-center justify-between gap-2">
             <span className="text-small font-medium text-ink-900">{item.Label}</span>
             <span className="inline-flex items-center rounded-md border border-rule bg-paper-subtle px-2 py-0.5 text-micro font-medium uppercase text-ink-500">
-              Unresolved
+              For reports
             </span>
           </div>
           <dl className="mt-1.5 grid gap-1 text-small">
@@ -788,7 +776,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   type="button"
                   aria-label={`Yes, keep PO entry for ${item.Label}`}
                   onClick={() => afterAction(item.Key, () => onConfirmKeep(item.Key), "next")}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Yes, keep PO entry
                 </button>
@@ -796,7 +784,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   type="button"
                   aria-label={`Cancel keeping PO entry for ${item.Label}`}
                   onClick={() => afterAction(item.Key, onCancelKeep, "same")}
-                  className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Cancel
                 </button>
@@ -812,7 +800,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 type="button"
                 aria-label={`Keep PO entry for ${item.Label}`}
                 onClick={() => onRequestKeep(item.Key)}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
               >
                 Keep PO
               </button>
@@ -820,7 +808,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 type="button"
                 aria-label={`Use Quotation value for ${item.Label}`}
                 onClick={() => afterAction(item.Key, () => onUse(item.Key), "next")}
-                className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-accent-200 bg-accent-50 px-3.5 text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
               >
                 Use Quotation
               </button>
@@ -848,18 +836,14 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             tabIndex={-1}
             aria-label={
               readOnly
-                ? `${counts.resolved} ${counts.resolved === 1 ? "item" : "items"} resolved`
-                : unresolvedCount === 0
-                  ? "Nothing to resolve"
-                  : `${unresolvedCount} ${unresolvedCount === 1 ? "item" : "items"} to resolve`
+                ? `${itemCount(counts.resolved)} resolved`
+                : countSummary(blockingCount, advisoryCount)
             }
             className="tnum inline-flex h-7 shrink-0 items-center rounded-full bg-accent-100 px-2.5 text-caption font-semibold text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
           >
             {readOnly
               ? `${counts.resolved} resolved`
-              : unresolvedCount === 0
-                ? "Nothing to resolve"
-                : `${unresolvedCount} to resolve`}
+              : shortCountSummary(blockingCount, advisoryCount)}
           </span>
         )}
       </div>
@@ -904,14 +888,14 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
           <button
             type="button"
             onClick={onRetry}
-            className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
+            className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-danger-200 bg-white px-3.5 text-small font-medium text-danger-600 transition-colors duration-150 hover:bg-danger-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger-500/40"
           >
             Try again
           </button>
         </div>
       ) : noSource ? (
         <div className="mt-3">
-          <p className="text-small text-ink-700">Link a Quotation to start the comparison.</p>
+          <p className="text-small text-ink-700">Link quotation to start the comparison.</p>
           <p className="mt-1 text-caption text-ink-400">
             Currency and tax basis stay editable until then.
           </p>
@@ -919,9 +903,9 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
             <button
               type="button"
               onClick={onLinkQuotation}
-              className="mt-2 inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="mt-2 inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
-              Link Quotation
+              Link quotation
             </button>
           ) : null}
         </div>
@@ -965,7 +949,7 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                   aria-controls={listId}
                   tabIndex={active ? 0 : -1}
                   onClick={() => onFilterChange(entry.id)}
-                  className={`tnum inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-small transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8 ${
+                  className={`tnum inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md px-2 text-small transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8 ${
                     active
                       ? "bg-white font-medium text-ink-900 shadow-sm ring-1 ring-rule"
                       : "text-ink-500 hover:text-ink-900"
@@ -1001,13 +985,13 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
                 </p>
                 <p className="mt-1 text-caption text-ink-500">
                   {filter === "unresolved"
-                    ? "No differences to resolve."
+                    ? "Nothing needs a fix."
                     : "Kept and accepted values will appear here."}
                 </p>
                 <button
                   type="button"
                   onClick={onShowAll}
-                  className="mt-2 inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
+                  className="mt-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-rule-strong bg-white px-3.5 text-small font-medium text-ink-700 transition-colors duration-150 hover:border-ink-300 hover:text-ink-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 lg:min-h-8"
                 >
                   Show all
                 </button>
@@ -1027,11 +1011,12 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
  * The sticky count bar that opens the sheet below 1024. Never a modal: the
  * shell header and action bar stay interactive, Escape closes with focus back
  * on this trigger. The count is state-aware like the pane count: loading,
- * error and no-source states never claim Nothing to resolve, and a read-only
- * record shows its resolved count.
+ * error and no-source states never claim Nothing to fix, a read-only record
+ * shows its resolved count, and D4 splits blocking work from advisory evidence.
  */
 export function ReconciliationSheetTrigger({
-  unresolvedCount,
+  blockingCount,
+  advisoryCount = 0,
   status = "ready",
   noSource = false,
   readOnly = false,
@@ -1041,7 +1026,10 @@ export function ReconciliationSheetTrigger({
   onOpen,
   ref,
 }: {
-  unresolvedCount: number;
+  /** Unresolved items that block Final Save (duplicate/unknown references). */
+  blockingCount: number;
+  /** Unresolved advisory items shown for reports; never a blocker. */
+  advisoryCount?: number;
   /** Pane load state; loading/error suppress the count. Defaults to ready. */
   status?: "loading" | "error" | "ready";
   /** No quotation linked: there is nothing to count yet. */
@@ -1062,10 +1050,8 @@ export function ReconciliationSheetTrigger({
         : noSource
           ? "no quotation linked"
           : readOnly
-            ? `${resolvedCount} ${resolvedCount === 1 ? "item" : "items"} resolved`
-            : unresolvedCount === 0
-              ? "nothing to resolve"
-              : `${unresolvedCount} ${unresolvedCount === 1 ? "item" : "items"} to resolve`;
+            ? `${itemCount(resolvedCount)} resolved`
+            : countSummary(blockingCount, advisoryCount).toLowerCase();
   const pill =
     status === "loading" ? (
       <span className="tnum inline-flex h-7 items-center rounded-full bg-accent-100 px-2.5 text-caption font-semibold text-accent-800">
@@ -1079,9 +1065,7 @@ export function ReconciliationSheetTrigger({
       <span className="tnum inline-flex h-7 items-center rounded-full bg-accent-100 px-2.5 text-caption font-semibold text-accent-800">
         {readOnly
           ? `${resolvedCount} resolved`
-          : unresolvedCount === 0
-            ? "Nothing to resolve"
-            : `${unresolvedCount} to resolve`}
+          : shortCountSummary(blockingCount, advisoryCount)}
       </span>
     );
   return (
@@ -1091,7 +1075,7 @@ export function ReconciliationSheetTrigger({
       aria-expanded={expanded}
       aria-label={`Reconciliation, ${stateLabel}. Open panel.`}
       onClick={onOpen}
-      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full cursor-pointer items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
+      className="sticky top-[var(--shell-header-h,64px)] z-20 flex min-h-14 w-full items-center justify-between gap-2 border-b border-rule bg-paper/95 px-5 py-2 backdrop-blur transition-colors duration-150 hover:bg-paper-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/40 lg:hidden"
     >
       <span className="flex min-w-0 items-baseline gap-2">
         <span className="text-small font-medium text-ink-700">Reconciliation</span>

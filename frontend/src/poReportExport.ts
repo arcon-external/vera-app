@@ -26,7 +26,16 @@ const REPORT_VIEW_SOURCE_CAP = 16;
 
 export type PurchaseOrderReportViewLayout = ReportComparisonLayout;
 
+/**
+ * How the Periods sheet is scoped. "overview" prints the report's own visible
+ * periods (the default export: no month selection is required); "selection"
+ * prints the explicit months the user selected. The native renderer treats an
+ * absent scope as "selection" so old payloads stay backward compatible.
+ */
+export type PurchaseOrderReportViewScope = "overview" | "selection";
+
 export interface PurchaseOrderReportViewPeriods {
+  scope: PurchaseOrderReportViewScope;
   sources: number[];
   /** Canonical YYYY-MM identifiers, unique and chronological. */
   months: string[];
@@ -59,6 +68,11 @@ export interface PurchaseOrderReportViewMonth {
 }
 
 export interface PurchaseOrderReportViewSelection {
+  /**
+   * "overview" uses the report's visible periods with no selected months.
+   * Absent or "selection" uses the explicit month list below.
+   */
+  scope?: PurchaseOrderReportViewScope;
   /** In any order; the builder canonicalizes it before serializing. */
   months: readonly PurchaseOrderReportViewMonth[];
   layout: PurchaseOrderReportViewLayout;
@@ -92,6 +106,13 @@ export function buildPurchaseOrderReportView(
   overview: PurchaseOrderReportData,
   selection: PurchaseOrderReportViewSelection
 ): PurchaseOrderReportView {
+  const scope: PurchaseOrderReportViewScope =
+    selection.scope === "overview" ? "overview" : "selection";
+  if (scope === "overview" && selection.months.length > 0) {
+    throw new Error(
+      "an overview-scope export uses the report's visible periods and selects no months"
+    );
+  }
   const overviewKey = queryKey(overview);
   const currentKey = monthKeyFromDate(overview.asOf);
   const entries = [...selection.months].sort((left, right) =>
@@ -228,6 +249,24 @@ export function buildPurchaseOrderReportView(
 
   const categories = resolveCategories();
 
+  if (scope === "overview") {
+    // The overview scope prints the report's own visible periods; no month
+    // source is referenced and the selection stays an explicit empty list.
+    assertSourceCap();
+    return {
+      version: REPORT_VIEW_VERSION,
+      sources,
+      overview: 0,
+      periods: {
+        scope: "overview",
+        sources: [],
+        months: [],
+        layout: "individual",
+      },
+      categories,
+    };
+  }
+
   if (entries.length === 0) {
     // An empty selection has no month display mode; Individual is the honest
     // section shape and the native renderer accepts it with no month source.
@@ -236,7 +275,12 @@ export function buildPurchaseOrderReportView(
       version: REPORT_VIEW_VERSION,
       sources,
       overview: 0,
-      periods: { sources: [], months: [], layout: "individual" },
+      periods: {
+        scope: "selection",
+        sources: [],
+        months: [],
+        layout: "individual",
+      },
       categories,
     };
   }
@@ -268,6 +312,7 @@ export function buildPurchaseOrderReportView(
       sources,
       overview: 0,
       periods: {
+        scope: "selection",
         sources: [annualIndex],
         months: canonical,
         layout: "aggregate",
@@ -290,6 +335,7 @@ export function buildPurchaseOrderReportView(
     sources,
     overview: 0,
     periods: {
+      scope: "selection",
       sources: refs,
       months: canonical,
       layout: "individual",

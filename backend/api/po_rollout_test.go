@@ -13,8 +13,9 @@ import (
 
 // Issue #658: strict mode is the post-cutover server. These tests drive the
 // real HTTP surface with VERA_PO_ALLOCATIONS_STRICT on, because the codes and
-// statuses are the contract an older desktop displays: 409 when a blank draft
-// is retired, 422 when a free line or a discount is refused.
+// statuses are the contract an older desktop displays: a blank draft stays
+// allowed while its source-less Final Save is 409 po_source_missing, and 422
+// when a free line or a discount is refused.
 
 // strictQuotationServer boots the ordinary quotation server against a second
 // store handle on the same database with the cutover flag on. The desktop's
@@ -96,12 +97,43 @@ func strictSourceDraft(t *testing.T, server *Server, token string) purchaseOrder
 	return decodePurchaseOrder(t, body)
 }
 
-func TestStrictModeRefusesABlankDraftOverHTTP(t *testing.T) {
+func TestStrictModeAllowsABlankDraftOverHTTP(t *testing.T) {
 	server, token := strictQuotationServer(t, "vera_api_po_658_blank")
 
 	code, body := createBlankPODraft(t, server, token, nil)
-	if code != http.StatusConflict || body["code"] != "po_blank_draft_retired" {
-		t.Fatalf("blank draft = %d (%v); want 409/po_blank_draft_retired", code, body)
+	if code != http.StatusCreated {
+		t.Fatalf("blank draft = %d (%v); want 201", code, body)
+	}
+	draft := decodePurchaseOrder(t, body)
+	if draft.SourceState != "never" || draft.QuotationID != 0 {
+		t.Fatalf("blank draft = %+v; want a never-linked draft", draft)
+	}
+
+	payload := strictDraftSaveBody(draft)
+	payload["poNumber"] = "PO-STRICT-BLANK"
+	payload["items"] = []map[string]any{{
+		"description":    "Freight",
+		"quantityScaled": 10000,
+		"uom":            "Lot",
+		"unitPriceMinor": 12500,
+		"lineKind":       "extra",
+	}}
+	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
+	code, body = doJSON(t, server, http.MethodPut, path, token, payload)
+	if code != http.StatusOK {
+		t.Fatalf("strict blank draft update = %d (%v); want 200", code, body)
+	}
+	updated := decodePurchaseOrder(t, body)
+	if len(updated.Items) != 1 || updated.Items[0].LineKind != "extra" {
+		t.Fatalf("saved blank draft = %+v; want the extra line", updated.Items)
+	}
+
+	final := strictDraftSaveBody(updated)
+	final["poNumber"] = "PO-STRICT-BLANK"
+	final["documentConfirmed"] = true
+	code, body = doJSON(t, server, http.MethodPost, path+"/finalize", token, final)
+	if code != http.StatusConflict || body["code"] != "po_source_missing" {
+		t.Fatalf("source-less final save = %d (%v); want 409/po_source_missing", code, body)
 	}
 }
 

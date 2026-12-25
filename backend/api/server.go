@@ -117,6 +117,9 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 	server.echo.GET("/v1/quotations/next-sequence", server.nextSequence, server.requireSession)
 	server.echo.GET("/v1/quotations/:id", server.detailEndpoint, server.requireSession)
 	server.echo.GET("/v1/quotations/:id/revisions", server.revisionsEndpoint, server.requireSession)
+	// #741 phase 2: the staff home month summary (requireSession only, no
+	// admin data). The awaiting-PO count comes from /v1/po-sources?queue=awaiting.
+	server.echo.GET("/v1/home/summary", server.getHomeSummary, server.requireSession)
 	// #656: closing and reopening a quotation is an admin decision, so the
 	// route gate and the store's in-transaction role check both apply.
 	server.echo.POST("/v1/quotations/:id/close", server.closeQuotation,

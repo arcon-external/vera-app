@@ -172,7 +172,7 @@ func TestComparePurchaseOrderClassifiesMissingExtraAndDuplicates(t *testing.T) {
 	}
 }
 
-func TestValidatePurchaseOrderDecisionsRequiresOneExplicitChoicePerDifference(t *testing.T) {
+func TestValidatePurchaseOrderDecisionsTreatsDifferencesAsAdvisory(t *testing.T) {
 	state := matchedReviewState()
 	state.PaymentTerms = "30 days after delivery"
 	state.Incoterms = "FOB"
@@ -182,14 +182,8 @@ func TestValidatePurchaseOrderDecisionsRequiresOneExplicitChoicePerDifference(t 
 		t.Fatalf("differences = %d; want 3", len(comparison.Differences))
 	}
 
-	err := ValidatePurchaseOrderDecisions(comparison, nil, nil, nil)
-	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("no decisions error = %v; want ErrPurchaseOrderUnresolvedDifference", err)
-	}
-	for _, key := range []string{"header:paymentTerms", "header:incoterms", "line:1:unitPrice"} {
-		if !strings.Contains(err.Error(), key) {
-			t.Errorf("error %q does not name %q", err, key)
-		}
+	if err := ValidatePurchaseOrderDecisions(comparison, nil, nil, nil); err != nil {
+		t.Fatalf("advisory differences refused without decisions: %v", err)
 	}
 
 	decisions := []PurchaseOrderDecision{
@@ -202,19 +196,34 @@ func TestValidatePurchaseOrderDecisionsRequiresOneExplicitChoicePerDifference(t 
 	}
 }
 
-func TestValidatePurchaseOrderDecisionsRefusesALyingQuotationChoice(t *testing.T) {
+func TestValidatePurchaseOrderDecisionsIgnoresStaleChoicesButRefusesMalformedOnes(t *testing.T) {
 	state := matchedReviewState()
 	state.Incoterms = "FOB"
 	comparison := ComparePurchaseOrder(reviewSource(), state)
 
-	err := ValidatePurchaseOrderDecisions(comparison, []PurchaseOrderDecision{
+	// A quotation choice while the value still differs is an advisory decision
+	// the old desktop may send; the relaxed gate accepts it.
+	if err := ValidatePurchaseOrderDecisions(comparison, []PurchaseOrderDecision{
+		{Key: "header:incoterms", Choice: PurchaseOrderChoiceQuotation},
+	}, nil, nil); err != nil {
+		t.Fatalf("advisory quotation choice refused: %v", err)
+	}
+
+	// The same choice is still refused by the strict admin repair gate.
+	err := validatePurchaseOrderDecisionsStrict(comparison, []PurchaseOrderDecision{
 		{Key: "header:incoterms", Choice: PurchaseOrderChoiceQuotation},
 	}, nil, nil)
-	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("lying quotation choice error = %v; want refusal", err)
+	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) || !strings.Contains(err.Error(), "header:incoterms") {
+		t.Fatalf("strict lying quotation choice error = %v; want refusal naming the key", err)
 	}
-	if !strings.Contains(err.Error(), "header:incoterms") {
-		t.Errorf("error %q does not name the key", err)
+
+	// A malformed choice value is refused by both gates, even when the key no
+	// longer differs.
+	matched := ComparePurchaseOrder(reviewSource(), matchedReviewState())
+	if err := ValidatePurchaseOrderDecisions(matched, []PurchaseOrderDecision{
+		{Key: "header:incoterms", Choice: "maybe"},
+	}, nil, nil); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
+		t.Fatalf("malformed choice error = %v; want ErrPurchaseOrderUnresolvedDifference", err)
 	}
 }
 
@@ -240,7 +249,7 @@ func TestValidatePurchaseOrderDecisionsRefusesUnknownAndDuplicateChoices(t *test
 	}
 }
 
-func TestValidatePurchaseOrderDecisionsRequiresMissingAndExtraAcknowledgement(t *testing.T) {
+func TestValidatePurchaseOrderDecisionsTreatsMissingExtraAndStaleAcknowledgementsAsAdvisory(t *testing.T) {
 	state := matchedReviewState()
 	state.Lines[0].QuotationItemNo = nil
 	state.Lines = append(state.Lines, PurchaseOrderItem{
@@ -255,22 +264,32 @@ func TestValidatePurchaseOrderDecisionsRequiresMissingAndExtraAcknowledgement(t 
 		t.Fatalf("setup: missing=%d extra=%v", len(comparison.Missing), comparison.ExtraLineNumbers)
 	}
 
-	err := ValidatePurchaseOrderDecisions(comparison, nil, nil, nil)
+	if err := ValidatePurchaseOrderDecisions(comparison, nil, nil, nil); err != nil {
+		t.Fatalf("advisory missing/extra lines refused without acknowledgements: %v", err)
+	}
+	// A stale acknowledgement for a line that is not missing and an extra line
+	// that is not on the order are ignored, not refused.
+	if err := ValidatePurchaseOrderDecisions(
+		comparison, nil, []string{"9"}, []int{99}); err != nil {
+		t.Fatalf("stale acknowledgements refused: %v", err)
+	}
+
+	// The strict admin repair gate still requires every explicit decision and
+	// acknowledgement and still refuses stale ones.
+	err := validatePurchaseOrderDecisionsStrict(comparison, nil, nil, nil)
 	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("unacknowledged error = %v; want refusal", err)
+		t.Fatalf("strict unacknowledged error = %v; want refusal", err)
 	}
 	if !strings.Contains(err.Error(), "quotation line 1") || !strings.Contains(err.Error(), "line 3") {
-		t.Errorf("error %q does not name what must be acknowledged", err)
+		t.Errorf("strict error %q does not name what must be acknowledged", err)
 	}
-
-	err = ValidatePurchaseOrderDecisions(comparison, nil, []string{"1"}, []int{1})
+	err = validatePurchaseOrderDecisionsStrict(comparison, nil, []string{"1"}, []int{1})
 	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("missing extra acknowledgement error = %v; want refusal", err)
+		t.Fatalf("strict missing extra acknowledgement error = %v; want refusal", err)
 	}
-
-	err = ValidatePurchaseOrderDecisions(comparison, nil, []string{"9"}, []int{1, 3})
+	err = validatePurchaseOrderDecisionsStrict(comparison, nil, []string{"9"}, []int{1, 3})
 	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("acknowledgement for a source line that is not missing error = %v; want refusal", err)
+		t.Fatalf("strict stale acknowledgement error = %v; want refusal", err)
 	}
 }
 

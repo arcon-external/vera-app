@@ -186,11 +186,11 @@ function click(element: HTMLElement): void {
 
 function typeInto(label: string, value: string): void {
   const input = document.querySelector<HTMLInputElement>(
-    `input[aria-label="${label}"]`
+    `input[aria-label="${label}"], textarea[aria-label="${label}"]`
   );
   if (!input) throw new Error(`input ${label} not found`);
   const setter = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
+    Object.getPrototypeOf(input),
     "value"
   )?.set;
   act(() => {
@@ -231,7 +231,7 @@ function attachedDocumentState(): PurchaseOrderDocumentStateDTO {
 }
 
 function inputValue(label: string): string | undefined {
-  return document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  return document.querySelector<HTMLInputElement>(`input[aria-label="${label}"], textarea[aria-label="${label}"]`)?.value;
 }
 
 function dialogCount(): number {
@@ -442,17 +442,28 @@ describe("PO business category (#628)", () => {
     act(() => root.render(<Workspace />));
     await flush();
 
+    // #749: a blocked click only opens the checklist; its item is the jump.
     click(button("Final Save"));
+    const item = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-final-save-item="open"]'
+      )
+    ).find((entry) => entry.textContent === "Choose a business category");
+    if (item === undefined) throw new Error("no category checklist item");
+    click(item);
 
-    const alerts = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="alert"]')
-    ).map((alert) => alert.textContent ?? "");
-    expect(alerts.join(" ")).toContain(
-      "Business category is required to save a purchase order."
+    // The field itself carries the message once the jump marks it.
+    expect(document.body.textContent).toContain(
+      "Choose a business category before Final Save."
     );
     // Still the editor, still editable: no review opened and no save happened.
     expect(inputValue("Customer PO number")).toBe("PO-1");
     expect(document.querySelector('[aria-label="Business category"]')).not.toBeNull();
+    // rc3 C8: the invalid shared Select is marked and focused.
+    expect(
+      document.querySelector('[data-invalid-field="Business category"]')
+    ).not.toBeNull();
+    expect(document.activeElement).toBe(button("Business category"));
   });
 });
 

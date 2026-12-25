@@ -151,7 +151,7 @@ func metricsEvidence(r *reportRenderer, metrics poreport.Metrics) string {
 		r.money(metrics.CostedMinor),
 		r.money(metrics.CapitalMinor),
 		r.signedMoney(metrics.MarginMinor),
-		formatPct(metrics.MarginBps))
+		formatSignedPct(metrics.MarginBps))
 }
 
 func estimateEvidence(r *reportRenderer, remainder poreport.CurrentProjectionRemainder) string {
@@ -162,7 +162,7 @@ func estimateEvidence(r *reportRenderer, remainder poreport.CurrentProjectionRem
 		r.money(remainder.HighMinor),
 		r.money(remainder.CapitalMinor),
 		r.signedMoney(remainder.MarginMinor),
-		formatPct(remainder.MarginBps),
+		formatSignedPct(remainder.MarginBps),
 		formatCount(int64(remainder.SampleSize)),
 		projectionSourceLabel(remainder.Source))
 }

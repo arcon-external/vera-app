@@ -6,6 +6,8 @@ import {
   draftLinkCurrencyRemedy,
   draftLinkTaxChoiceError,
   draftTaxBasisLabel,
+  draftLinkRefusalMessage,
+  draftLinkTaxChoiceFor,
   formatPpnBps,
   planDraftLink,
   ppnLabel,
@@ -206,9 +208,8 @@ describe("draft link tax vocabulary", () => {
 });
 
 describe("planDraftLink", () => {
-  it("builds the applied draft save and the link payload from the review", () => {
-    const order = draft();
-    const state = initialPurchaseOrderEditorState(order, IDR);
+  it("builds the link payload from the review without an unused update", () => {
+    const state = initialPurchaseOrderEditorState(draft(), IDR);
     const candidate = review({
       Source: source({ PaymentTerms: "45 days" }),
     });
@@ -222,9 +223,7 @@ describe("planDraftLink", () => {
       ""
     );
     expect(plan.error).toBeNull();
-    expect(plan.update).not.toBeNull();
-    expect(plan.update?.PaymentTerms).toBe("50% advance");
-    expect(plan.update?.Items).toHaveLength(1);
+    expect(plan).not.toHaveProperty("update");
     expect(plan.input).toEqual({
       ID: 41,
       ExpectedVersion: 3,
@@ -237,12 +236,15 @@ describe("planDraftLink", () => {
     });
   });
 
-  it("applies a Use Quotation choice to the values the draft save carries", () => {
+  it("omits undefined advisory decisions and allows an undecided difference under D4", () => {
     const state = initialPurchaseOrderEditorState(draft(), IDR);
     const candidate = review({
       Source: source({ PaymentTerms: "45 days" }),
     });
-    const plan = planDraftLink(
+    const advisory = planDraftLink(state, candidate, IDR, {}, ["1"], [1], "");
+    expect(advisory.error).toBeNull();
+    expect(advisory.input?.Decisions).toEqual([]);
+    const chosen = planDraftLink(
       state,
       candidate,
       IDR,
@@ -251,28 +253,14 @@ describe("planDraftLink", () => {
       [1],
       ""
     );
-    expect(plan.error).toBeNull();
-    expect(plan.update?.PaymentTerms).toBe("45 days");
-    expect(plan.input?.Decisions).toEqual([
+    expect(chosen.error).toBeNull();
+    expect(chosen.input?.Decisions).toEqual([
       { Key: "header:paymentTerms", Choice: "quotation" },
     ]);
   });
 
-  it("refuses an undecided difference, a missing tax choice and a currency mismatch", () => {
+  it("refuses a missing tax choice and a currency mismatch", () => {
     const state = initialPurchaseOrderEditorState(draft(), IDR);
-
-    const undecided = planDraftLink(
-      state,
-      review({ Source: source({ PaymentTerms: "45 days" }) }),
-      IDR,
-      {},
-      ["1"],
-      [1],
-      ""
-    );
-    expect(undecided.input).toBeNull();
-    expect(undecided.error).toContain("needs a choice");
-
     const taxRequired = review({
       TaxChoiceRequired: true,
       SourceTax: { ...review().SourceTax, TaxZone: "NonFTZ", PpnBps: 1100 },
@@ -323,12 +311,29 @@ describe("planDraftLink", () => {
     });
     const plan = planDraftLink(state, candidate, IDR, {}, [], [], "");
     expect(plan.error).toBeNull();
-    expect(plan.update?.Items).toHaveLength(10);
-    expect(plan.update?.Items.map((item) => item.QuotationItemNo)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-    ]);
+    expect(plan.input).not.toBeNull();
+    expect(plan.input?.Decisions).toEqual([]);
     expect(plan.input?.AcknowledgedMissing).toEqual([]);
     expect(plan.input?.AcknowledgedExtra).toEqual([]);
+  });
+});
+
+describe("draft link tax choice and refusal copy", () => {
+  it("adopts the source when untouched, asks when touched, and keeps when equal", () => {
+    expect(draftLinkTaxChoiceFor(false, false)).toBe("keep");
+    expect(draftLinkTaxChoiceFor(false, true)).toBe("keep");
+    expect(draftLinkTaxChoiceFor(true, false)).toBe("source");
+    expect(draftLinkTaxChoiceFor(true, true)).toBeNull();
+  });
+
+  it("words a closed or fully bought refusal in plain language", () => {
+    expect(draftLinkRefusalMessage("this quotation is closed; reopen it")).toBe(
+      "This quotation is closed"
+    );
+    expect(draftLinkRefusalMessage("quotation fully bought: nothing remains")).toBe(
+      "Every item on this revision is already bought"
+    );
+    expect(draftLinkRefusalMessage("network down")).toBe("network down");
   });
 });
 

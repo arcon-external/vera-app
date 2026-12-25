@@ -284,6 +284,14 @@ function dialog(): HTMLElement {
   return element;
 }
 
+function searchInput(): HTMLInputElement {
+  const element = document.querySelector<HTMLInputElement>(
+    'input[aria-label="Search quotations"]'
+  );
+  if (element === null) throw new Error("no search field");
+  return element;
+}
+
 function button(label: string): HTMLButtonElement {
   const element = Array.from(document.querySelectorAll("button")).find(
     (candidate) =>
@@ -325,11 +333,11 @@ async function chooseQuotationAndRevision(): Promise<void> {
   await click(button("Revision 0"));
 }
 
-/** The three-step path every confirmation test starts from. */
+/** The two-step path every confirmation test starts from. */
 async function reachConfirmation(): Promise<void> {
   await chooseQuotationAndRevision();
-  await click(button("Continue to confirmation"));
-  expect(document.body.textContent).toContain("Step 3 of 3");
+  expect(document.body.textContent).toContain("Step 2 of 2");
+  expect(document.body.textContent).not.toContain("Step 3");
 }
 
 describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
@@ -368,7 +376,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
       );
       expect(row.disabled).toBe(false);
       await click(row);
-      expect(document.body.textContent).toContain("Step 2 of 3");
+      expect(document.body.textContent).toContain("Step 2 of 2");
     }
   );
 
@@ -384,38 +392,93 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     );
   });
 
-  it("lists only remaining leaves and confirms their selection", async () => {
+  it("links the chosen revision in two steps with no leaf checklist", async () => {
     const onConfirm = vi.fn();
     await renderHarness({ onConfirm });
-    await reachConfirmation();
-    expect(document.body.textContent).toContain("Electrical installation");
-    expect(document.body.textContent).toContain("Quoted 10");
-    expect(document.body.textContent).toContain("Bought 4");
-    expect(document.body.textContent).toContain("In drafts 0");
-    expect(document.body.textContent).toContain("Remaining 6");
-    // The fully bought second leaf is not offered as a ghost.
-    expect(document.body.textContent).not.toContain("Cabling");
-    const checkbox = document.querySelector<HTMLInputElement>(
-      'input[aria-label^="Quotation item 1"]'
-    );
-    expect(checkbox?.checked).toBe(true);
-    await click(button("Confirm source"));
+    await chooseQuotationAndRevision();
+    expect(document.body.textContent).toContain("Step 2 of 2");
+    expect(document.body.textContent).not.toContain("Step 3");
+    // No third step and no leaf checklist: availability is only used to
+    // disable a closed or fully bought revision.
+    expect(document.body.textContent).not.toContain("Quotation item 1");
+    expect(document.body.textContent).not.toContain("Confirm source");
+    await click(button("Link revision 0"));
     expect(onConfirm).toHaveBeenCalledTimes(1);
-    expect(onConfirm.mock.calls[0][1]).toEqual([
-      { quotationItemNo: 1, quotationSubNo: null },
-    ]);
+    expect(onConfirm.mock.calls[0][0]).toEqual({
+      quotationId: QUOTATION.id,
+      revisionNumber: 0,
+    });
+    expect(onConfirm.mock.calls[0][1]).toBeUndefined();
   });
 
-  it("moves focus into the dialog when it opens", async () => {
+  it("shows a server link refusal inline at step 2", async () => {
+    const onConfirm = vi.fn(async () => {
+      throw { message: "this quotation is closed; reopen it before ordering" };
+    });
+    await renderHarness({ mode: "link", onConfirm });
+    await chooseQuotationAndRevision();
+    await click(button("Link revision 0"));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Step 2 of 2");
+    expect(document.body.textContent).toContain("This quotation is closed");
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables a closed or fully bought revision at step 2", async () => {
+    await renderHarness({
+      mode: "link",
+      loadRevisions: async () => [TWO_REVISIONS[1]],
+      loadAvailability: async () => ({
+        ...AVAILABILITY,
+        revisionNumber: 0,
+        allBought: true,
+      }),
+    });
+    await click(
+      button(`Quotation ${QUOTATION.quoteNumber}, ${QUOTATION.customerName}`)
+    );
+    await flush();
+    await flush();
+    expect(button("Revision 0").disabled).toBe(true);
+    expect(button("Link revision 0").disabled).toBe(true);
+    expect(document.body.textContent).toContain(
+      "Every item on this revision is already bought"
+    );
+  });
+
+  it("moves focus to the search field when it opens (#733)", async () => {
     await renderHarness();
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
+    expect(dialog().contains(document.activeElement)).toBe(true);
+  });
+
+  it("clears a typed search on the first Esc and closes on the second (#733)", async () => {
+    await renderHarness();
+    const input = searchInput();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )?.set;
+      setter?.call(input, "pump");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(input.value).toBe("pump");
+
+    await press("Escape");
+    expect(input.value).toBe("");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    await press("Escape");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("restores focus to the opener when the dialog closes", async () => {
     await renderHarness({ initialOpen: false });
     const opener = button("Open selector");
     await click(opener);
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
 
     await click(button("Cancel"));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -426,7 +489,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     await renderHarness();
     await click(button(`Quotation ${QUOTATION.quoteNumber}, ${QUOTATION.customerName}`));
 
-    expect(document.body.textContent).toContain("Step 2 of 3");
+    expect(document.body.textContent).toContain("Step 2 of 2");
     // The clicked row is gone; the container must have taken focus rather
     // than leaving it on <body>, where Escape cannot reach the dialog.
     expect(document.activeElement).not.toBe(document.body);
@@ -441,12 +504,11 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("keeps focus inside the dialog after continuing to confirmation", async () => {
+  it("keeps focus inside the dialog after choosing a revision", async () => {
     await renderHarness();
     await chooseQuotationAndRevision();
-    await click(button("Continue to confirmation"));
 
-    expect(document.body.textContent).toContain("Step 3 of 3");
+    expect(document.body.textContent).toContain("Step 2 of 2");
     expect(document.activeElement).not.toBe(document.body);
     expect(dialog().contains(document.activeElement)).toBe(true);
 
@@ -456,10 +518,10 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
 
   it("wraps Tab and Shift+Tab inside the dialog", async () => {
     await renderHarness({ loadPage: async () => page([QUOTATION, OTHER], 1, 2) });
-    expect(document.activeElement).toBe(dialog());
+    expect(document.activeElement).toBe(searchInput());
 
-    // Forward from the container lands on the first stop (header Cancel).
-    await press("Tab");
+    // Back from the search field lands on the first stop (header Cancel).
+    await press("Tab", true);
     expect(document.activeElement).toBe(button("Cancel"));
 
     // Shift+Tab from the first stop wraps to the last (Next page).
@@ -480,7 +542,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     });
     await reachConfirmation();
 
-    await click(button("Confirm source"));
+    await click(button("Link revision 0"));
     expect(onConfirm).not.toHaveBeenCalled();
     // The busy Confirm button becomes disabled while it holds focus. Focus
     // must move back to the dialog rather than sit on a dead control.
@@ -507,7 +569,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     });
     await reachConfirmation();
 
-    await click(button("Confirm source"));
+    await click(button("Link revision 0"));
     await click(button("Cancel"));
     await click(button("Open selector"));
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
@@ -532,7 +594,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     });
     await reachConfirmation();
 
-    await click(button("Confirm source"));
+    await click(button("Link revision 0"));
     await click(button("Close selector externally"));
 
     await act(async () => {
@@ -553,7 +615,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     });
     await reachConfirmation();
 
-    await click(button("Confirm source"));
+    await click(button("Link revision 0"));
     act(() => root.unmount());
     mounted = false;
 
@@ -578,7 +640,7 @@ describe("POQuotationSelector repair mode (issue #475)", () => {
     });
     expect(queries[0]).toMatchObject({ page: 1, excludePOID: 21 });
     expect(document.body.textContent).toContain("Select the new quotation");
-    expect(document.body.textContent).toContain("Step 1 of 3");
+    expect(document.body.textContent).toContain("Step 1 of 2");
     // The draft row is a normal partial quotation now, and repair mode offers
     // no "Open draft" shortcut that would leave the saved record behind.
     expect(document.body.textContent).toContain("1 in draft");
@@ -595,7 +657,7 @@ describe("POQuotationSelector repair mode (issue #475)", () => {
 // Issue #603: the PO tutorial guides the practice row, the continue control and
 // the confirm control as separate micro-steps, so each needs a stable anchor.
 describe("POQuotationSelector tutorial anchors (issue #603)", () => {
-  it("labels the practice row, continue and confirm controls for the guide", async () => {
+  it("labels the practice row and the Link revision control for the guide", async () => {
     await renderHarness({ tutorial: true });
     expect(
       document.querySelector('[data-tutorial="tutorial-quotation-row"]')
@@ -603,19 +665,16 @@ describe("POQuotationSelector tutorial anchors (issue #603)", () => {
 
     await chooseQuotationAndRevision();
     expect(
-      document.querySelector('[data-tutorial="tutorial-selector-continue"]')
-    ).not.toBeNull();
-
-    await click(button("Continue to confirmation"));
-    expect(
       document.querySelector('[data-tutorial="tutorial-selector-confirm"]')
     ).not.toBeNull();
+    expect(
+      document.querySelector('[data-tutorial="tutorial-selector-continue"]')
+    ).toBeNull();
   });
 
   it("leaves ordinary selectors free of tutorial anchors", async () => {
     await renderHarness();
     await chooseQuotationAndRevision();
-    await click(button("Continue to confirmation"));
     expect(document.querySelector("[data-tutorial]")).toBeNull();
   });
 });
@@ -631,7 +690,7 @@ describe("POQuotationSelector closure interaction (issue #656)", () => {
     await click(
       button(`Quotation ${CLOSED_ROW.quoteNumber}, ${CLOSED_ROW.customerName}`)
     );
-    expect(document.body.textContent).toContain("Step 1 of 3");
+    expect(document.body.textContent).toContain("Step 1 of 2");
     expect(document.body.textContent).toContain(
       "This quotation is closed. Reopen it before ordering."
     );
@@ -644,6 +703,6 @@ describe("POQuotationSelector closure interaction (issue #656)", () => {
     );
     expect(row.textContent).toContain("Expired (unclosed)");
     await click(row);
-    expect(document.body.textContent).toContain("Step 2 of 3");
+    expect(document.body.textContent).toContain("Step 2 of 2");
   });
 });

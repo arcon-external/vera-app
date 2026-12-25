@@ -16,9 +16,11 @@ import (
 // the server's status derivation from disagreeing.
 //
 // The query fields travel under the contract's own names (currency, status,
-// search, page) with page_size as the one archive-compatible spelling. A
-// defaulted value is omitted so the server applies its documented default:
-// the company currency, every status, the first page and 25 rows.
+// search, page) with page_size as the one archive-compatible spelling. Search
+// is the contract's tokenized term across the quotation number, customer,
+// latest revision subject, leaf descriptions and saved PO numbers. A defaulted
+// value is omitted so the server applies its documented default: the company
+// currency, every status, the first page and 25 rows.
 func (q *Quotation) GetPurchaseOrderFulfillment(
 	query poreport.FulfillmentQuery,
 ) (poreport.FulfillmentPage, error) {

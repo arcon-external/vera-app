@@ -124,6 +124,14 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
+// Issue #741: Home now reads its own data. This file is about another
+// workspace, so the home's reads are quiet here and every binding count below
+// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
+vi.mock("./homeSource", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./homeSource")>();
+  const { quietHomeSource } = await import("./components/home/homeFixtures");
+  return { ...actual, createHomeSource: quietHomeSource };
+});
 vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@backend/backend/AuthAPI")>();
   return {
@@ -161,6 +169,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
   return {
     ...actual,
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
+    ListDraftsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listDrafts(...args)) as unknown[];
+      return { Drafts: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     ListPurchaseOrders: (...args: unknown[]) => mocks.listPurchaseOrders(...args),
     GetPurchaseOrderReport: (...args: unknown[]) =>
@@ -170,6 +182,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     ExportPurchaseOrderReportXLSX: (...args: unknown[]) =>
       mocks.exportPurchaseOrderReportXlsx(...args),
     ListQuotations: (...args: unknown[]) => mocks.listQuotations(...args),
+    ListQuotationsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listQuotations(...args)) as unknown[];
+      return { Quotations: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     PreviewDeletion: (...args: unknown[]) => mocks.previewDeletion(...args),
     CreateDeletionChallenge: (...args: unknown[]) =>
       mocks.createDeletionChallenge(...args),
@@ -460,9 +476,8 @@ describe("Reports export wiring through the real App (issue #632)", () => {
       reportFor(reportCalls()[0])
     );
     const expectedView = buildPurchaseOrderReportView(expected, {
-      months: [
-        { month: "2026-11", source: expected, usesOverviewMonthSummary: false },
-      ],
+      scope: "overview",
+      months: [],
       layout: "individual",
     });
     const sent = mocks.exportPurchaseOrderReport.mock.calls[0][0] as string;
@@ -473,9 +488,12 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     expect(parsed.version).toBe(1);
     expect(parsed.sources).toHaveLength(1);
     expect(parsed.overview).toBe(0);
+    // rc3 D2: the default export uses the report's visible periods, not the
+    // one-month comparison card the screen shows by default.
     expect(parsed.periods).toEqual({
-      sources: [0],
-      months: ["2026-11"],
+      scope: "overview",
+      sources: [],
+      months: [],
       layout: "individual",
     });
     const overview = parsed.sources[0];
@@ -520,16 +538,17 @@ describe("Reports export wiring through the real App (issue #632)", () => {
       reportFor(reportCalls()[0])
     );
     const expectedView = buildPurchaseOrderReportView(expected, {
-      months: [
-        { month: "2026-11", source: expected, usesOverviewMonthSummary: false },
-      ],
+      scope: "overview",
+      months: [],
       layout: "individual",
     });
     const sent = mocks.exportPurchaseOrderReportXlsx.mock.calls[0][0] as string;
     expect(sent).toBe(JSON.stringify(expectedView));
     const parsed = JSON.parse(sent) as PurchaseOrderReportView;
     expect(parsed.sources[0].filter).toEqual(expected.filter);
-    expect(parsed.periods.months).toEqual(["2026-11"]);
+    expect(parsed.periods.scope).toBe("overview");
+    expect(parsed.periods.months).toEqual([]);
+    expect(parsed.periods.sources).toEqual([]);
 
     expect(document.body.textContent).toContain(
       "Report saved to /tmp/opencode/report.xlsx"
@@ -680,14 +699,62 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     await flush();
 
     expect(mocks.exportPurchaseOrderReport).toHaveBeenCalledTimes(1);
-    // The year-bucketed overview plus the exact monthly snapshot the initial
-    // Year view already loaded. The overview alone is not a monthly source.
+    // The default overview scope exports only the year-bucketed overview; no
+    // monthly comparison source is carried into the document.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(2);
     const view = sentSnapshot();
+    expect(view.sources).toHaveLength(1);
     expect(view.sources[0].filter).toEqual(reportCalls()[1]);
-    expect(view.sources[1].filter).toEqual(reportCalls()[0]);
-    expect(view.periods.months).toEqual(["2026-11"]);
-    expect(view.periods.sources).toEqual([1]);
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
+  });
+
+  it("keeps the overview export ready while an annual month source is still loading, and sends an explicit selection when months are chosen", async () => {
+    // The default export needs only the overview. An annual source that is
+    // still loading for the comparison cards must not disable it.
+    await openReports();
+    expect(button("Export PDF").disabled).toBe(false);
+    await act(async () => {
+      button("Export PDF").click();
+    });
+    await flush();
+    let view = sentSnapshot();
+    expect(view.periods.scope).toBe("overview");
+    expect(view.sources).toHaveLength(1);
+
+    // Choosing months explicitly overrides the overview scope.
+    await act(async () => {
+      button("Choose months").click();
+    });
+    await flush();
+    const monthKey = document.querySelector<HTMLButtonElement>(
+      '[data-picker-key="2026-10"]'
+    );
+    if (monthKey === null) throw new Error("no month picker item 2026-10");
+    await act(async () => {
+      monthKey.click();
+    });
+    await flush();
+    const close = document.querySelector<HTMLButtonElement>(
+      "[data-picker-close]"
+    );
+    if (close === null) throw new Error("no picker close");
+    await act(async () => {
+      close.click();
+    });
+    await flush();
+    expect(button("Export PDF").disabled).toBe(false);
+    await act(async () => {
+      button("Export PDF").click();
+    });
+    await flush();
+    view = sentSnapshot(1);
+    expect(view.periods.scope).toBe("selection");
+    expect(view.periods.months).toContain("2026-10");
   });
 });
 
@@ -754,8 +821,12 @@ describe("category comparison export through the real App (issue #643)", () => {
       codes: ["FAB"],
       layout: "individual",
     });
-    expect(view.periods.months).toEqual(["2026-11"]);
-    expect(view.periods.sources).toEqual([0]);
+    expect(view.periods).toEqual({
+      scope: "overview",
+      sources: [],
+      months: [],
+      layout: "individual",
+    });
     expect(view.overview).toBe(0);
   });
 
@@ -813,8 +884,9 @@ describe("category comparison export through the real App (issue #643)", () => {
     expect(view.sources[0].filter.category).toBe("FM");
     expect(view.overview).toBe(0);
     expect(view.periods).toEqual({
-      sources: [0],
-      months: ["2026-11"],
+      scope: "overview",
+      sources: [],
+      months: [],
       layout: "individual",
     });
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(2);
@@ -1512,7 +1584,7 @@ describe("report freshness through the real App (issue #645)", () => {
       // The whole authenticated workspace was discarded: Reports unmounted and
       // the shell returned Home.
       expect(document.getElementById("reports-heading")).toBeNull();
-      expect(document.body.textContent).toContain("Open Reports");
+      expect(document.querySelector('button[aria-label="Open Reports"]')).not.toBeNull();
 
       // Visiting again starts a fresh mount with the default selection; the
       // previous account's cached evidence and selection are gone.

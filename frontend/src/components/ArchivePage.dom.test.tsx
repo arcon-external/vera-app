@@ -25,7 +25,7 @@ const { listMock, previewMock, challengeMock, confirmMock, catalogueMock } =
   }));
 
 vi.mock("@backend/backend/Quotation", () => ({
-  ListQuotations: (...args: unknown[]) => listMock(...args),
+  ListQuotationsPage: (...args: unknown[]) => listMock(...args),
   PreviewDeletion: (...args: unknown[]) => previewMock(...args),
   CreateDeletionChallenge: (...args: unknown[]) => challengeMock(...args),
   ConfirmDeletion: (...args: unknown[]) => confirmMock(...args),
@@ -47,7 +47,7 @@ beforeEach(() => {
   challengeMock.mockReset();
   confirmMock.mockReset();
   catalogueMock.mockReset();
-  listMock.mockResolvedValue([quotationRow()]);
+  listMock.mockResolvedValue(listPage([quotationRow()]));
   catalogueMock.mockResolvedValue([]);
   previewMock.mockResolvedValue(deletionPreview());
   confirmMock.mockResolvedValue({
@@ -66,6 +66,16 @@ afterEach(() => {
   container.remove();
   document.body.innerHTML = "";
 });
+
+function listPage(rows: unknown[]) {
+  return {
+    Quotations: rows,
+    Page: 1,
+    PageSize: 25,
+    Total: rows.length,
+    TotalPages: 1,
+  };
+}
 
 function quotationRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -311,7 +321,7 @@ describe("quotation deletion success callback (issue #645)", () => {
 // carries its own badge. It is not hidden and not confused with a revision.
 describe("archive closure badge (issue #656)", () => {
   it("marks a closed quotation", async () => {
-    listMock.mockResolvedValue([quotationRow({ Closed: true })]);
+    listMock.mockResolvedValue(listPage([quotationRow({ Closed: true })]));
     await renderArchive();
     expect(container.textContent).toContain("Closed");
   });

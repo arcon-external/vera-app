@@ -14,6 +14,10 @@ import {
 } from "./poReportFixtures";
 import {
   buildReportChart,
+  categoryShortName,
+  CHART_LABEL_MIN_GAP,
+  CHART_PAD_RIGHT,
+  CHART_PANEL_GAP,
   chartPeriodLabel,
   compactChartMoney,
   formatPercentTick,
@@ -225,7 +229,7 @@ describe("shared nice-scale fixture (issue #631)", () => {
 describe("chart axes formatting (issue #631)", () => {
   it("formats compact money with the currency's own exponent and affixes", () => {
     expect(compactChartMoney(IDR, 150_000_000)).toBe("Rp150M");
-    expect(compactChartMoney(IDR, -150_000_000)).toBe("Rp-150M");
+    expect(compactChartMoney(IDR, -150_000_000)).toBe("−Rp150M");
     expect(compactChartMoney(IDR, 0)).toBe("Rp0");
     expect(compactChartMoney(IDR, 9_000_000_000_000_000)).toBe("Rp9P");
     expect(compactChartMoney(USD, 5)).toBe("$0.05");
@@ -237,9 +241,9 @@ describe("chart axes formatting (issue #631)", () => {
   it("formats percent ticks as a percentage, compacting only extreme values", () => {
     expect(formatPercentTick(0)).toBe("0%");
     expect(formatPercentTick(12.5)).toBe("12.5%");
-    expect(formatPercentTick(-8.33)).toBe("-8.33%");
+    expect(formatPercentTick(-8.33)).toBe("−8.33%");
     expect(formatPercentTick(10_000)).toBe("10K%");
-    expect(formatPercentTick(-10_000)).toBe("-10K%");
+    expect(formatPercentTick(-10_000)).toBe("−10K%");
   });
 
   it("uses the bucket's own short vocabulary", () => {
@@ -278,6 +282,34 @@ describe("report chart model (issue #631)", () => {
     expect(model.hasRemainder).toBe(true);
   });
 
+  it("scales and labels only the visible margin lines (#734)", () => {
+    const report = purchaseOrderReportFixture();
+    report.categorySeries = [
+      { businessCategory: "FM", marginBps: report.periods.map(() => 6_000) },
+    ];
+    const both = buildReportChart(report, ["FM"], true);
+    const categoryOnly = buildReportChart(report, ["FM"], false);
+    expect(categoryOnly.overallVisible).toBe(false);
+    expect(categoryOnly.marginLinesHidden).toBe(false);
+    const layout = layoutReportChart(categoryOnly, 960);
+    expect(layout.marginPoints).toEqual([]);
+    expect(layout.labels.map((label) => label.code)).toEqual(["FM"]);
+    expect(categoryOnly.percentScale!.max).toBeGreaterThanOrEqual(60);
+    expect(both.percentScale).not.toBeNull();
+
+    const none = buildReportChart(report, [], false);
+    expect(none.marginLinesHidden).toBe(true);
+    expect(none.percentScale).toBeNull();
+    const emptyLayout = layoutReportChart(none, 960);
+    expect(emptyLayout.labels).toEqual([]);
+    expect(emptyLayout.categoryLines).toEqual([]);
+    expect(buildReportChart(report, []).marginLinesHidden).toBe(false);
+    // The right gutter is reserved for every possible label, so toggling a
+    // line never changes the plot width.
+    expect(emptyLayout.plot.width).toBe(layout.plot.width);
+    expect(layoutReportChart(both, 960).plot.width).toBe(layout.plot.width);
+  });
+
   it("keeps null percentages as gaps and never turns them into a zero line", () => {
     const report = purchaseOrderReportFixture();
     report.periods[3] = { ...report.periods[3], marginBps: null };
@@ -297,8 +329,10 @@ describe("report chart model (issue #631)", () => {
     expect(layout.marginPath?.match(/M/g)).toHaveLength(2);
     expect(layout.marginPoints).toHaveLength(report.periods.length - 2);
     for (const point of layout.marginPoints) {
-      expect(point.y).toBeGreaterThanOrEqual(layout.plot.y);
-      expect(point.y).toBeLessThanOrEqual(layout.plot.y + layout.plot.height);
+      expect(point.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
+      expect(point.y).toBeLessThanOrEqual(
+        layout.marginPlot.y + layout.marginPlot.height
+      );
     }
     const last = layout.marginPoints[layout.marginPoints.length - 1];
     const lastBps = report.periods[last.index].marginBps;
@@ -308,7 +342,7 @@ describe("report chart model (issue #631)", () => {
     // The fixture's latest margin is 10.77%; it must sit by the 10% line, not
     // 100x higher from reading basis points as percent.
     expect(Math.abs(last.y - tenPercent.y)).toBeLessThan(20);
-    expect(layout.categoryPaths[0].path.match(/M/g)).toHaveLength(2);
+    expect(layout.categoryLines[0].path?.match(/M/g)).toHaveLength(2);
   });
 
   it("hides category lines outside All and footnotes the ones with no costed data", () => {
@@ -587,8 +621,574 @@ describe("report chart model (issue #631)", () => {
     const onLayout = layoutReportChart(on, 960);
 
     expect(off.percentScale?.max).not.toBe(on.percentScale?.max);
-    expect(onLayout.categoryPaths).toHaveLength(1);
-    expect(offLayout.categoryPaths).toHaveLength(0);
+    expect(onLayout.categoryLines).toHaveLength(1);
+    expect(offLayout.categoryLines).toHaveLength(0);
     expect(onLayout.columns[0].amount.y).toBe(offLayout.columns[0].amount.y);
   });
 });
+
+describe("connected projected base line (rc3 A4)", () => {
+  it("starts at the last actual day and continues through every projected base at group centres", () => {
+    const report = purchaseOrderReportMonthFixture();
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(19);
+    expect(model.projectedCount).toBe(11);
+    const layout = layoutReportChart(model, 960);
+    const points = layout.projectionPoints;
+
+    expect(points).toHaveLength(12);
+    const lastActual = model.actualCount - 1;
+    expect(points[0].index).toBe(lastActual);
+    expect(points[0].x).toBeCloseTo(layout.centers[lastActual], 9);
+    expect(points[0].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[lastActual].amountMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+
+    // The first projected x is the next day's group centre, never the amount
+    // bar centre inside that group.
+    expect(points[1].index).toBe(model.actualCount);
+    expect(points[1].x).toBeCloseTo(layout.centers[model.actualCount], 9);
+    expect(points[1].x).not.toBeCloseTo(
+      layout.columns[model.actualCount].amount.x +
+        layout.columns[model.actualCount].amount.width / 2,
+      2
+    );
+    expect(points[1].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[model.actualCount].projectedDetail!.amountBaseMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+
+    const path = layout.projectionPath;
+    expect(path).not.toBeNull();
+    expect(
+      path!.startsWith(
+        `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`
+      )
+    ).toBe(true);
+    expect(path!.match(/M/g)).toHaveLength(1);
+    expect(path!.match(/L/g)).toHaveLength(11);
+    for (let index = 0; index < model.projectedCount; index += 1) {
+      const point = points[index + 1];
+      expect(point.index).toBe(model.actualCount + index);
+      expect(point.x).toBeCloseTo(layout.centers[model.actualCount + index], 9);
+      expect(path).toContain(`${point.x.toFixed(2)} ${point.y.toFixed(2)}`);
+    }
+  });
+
+  it("anchors the year view at the current month actual plus remainder base, at the group centre", () => {
+    const report = purchaseOrderReportYearFixture();
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const novemberIndex = 10;
+    const november = model.buckets[novemberIndex];
+    expect(november.remainder).not.toBeNull();
+
+    const anchor = layout.projectionPoints[0];
+    expect(layout.projectionPoints).toHaveLength(2);
+    expect(anchor.index).toBe(novemberIndex);
+    expect(anchor.x).toBeCloseTo(layout.centers[novemberIndex], 9);
+    expect(anchor.y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        november.amountMinor + november.remainder!.base,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    expect(layout.projectionPoints[1].index).toBe(11);
+    expect(layout.projectionPoints[1].x).toBeCloseTo(layout.centers[11], 9);
+    expect(layout.projectionPoints[1].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        report.currentProjection.buckets[0].amountBaseMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    // The remainder whisker pins to the group centre too, never the amount bar.
+    expect(layout.remainderWhisker?.x).toBeCloseTo(layout.centers[novemberIndex], 9);
+  });
+
+  it("draws the year projection without a current-month remainder when currentMonth is absent", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.currentProjection.currentMonth = undefined;
+    const model = buildReportChart(report, []);
+    expect(model.projectedCount).toBe(1);
+    expect(model.hasRemainder).toBe(false);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.projectionPoints).toHaveLength(2);
+    expect(layout.projectionPoints[0].y).toBeCloseTo(
+      scaleY(
+        model.moneyScale,
+        model.buckets[10].amountMinor,
+        layout.plot.y,
+        layout.plot.height
+      ),
+      6
+    );
+    expect(layout.projectionPoints[1].x).toBeCloseTo(layout.centers[11], 9);
+  });
+
+  it("handles no actual periods without inventing a divider or an anchor", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = [];
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(0);
+    expect(model.projectedCount).toBe(11);
+    expect(model.dividerIndex).toBeNull();
+    const layout = layoutReportChart(model, 960);
+
+    expect(layout.dividerX).toBeNull();
+    expect(layout.projectionPoints).toHaveLength(11);
+    expect(layout.projectionPoints[0].index).toBe(0);
+    expect(layout.projectionPoints[0].x).toBeCloseTo(layout.centers[0], 9);
+    const path = layout.projectionPath;
+    expect(path).not.toBeNull();
+    expect(path!.match(/M/g)).toHaveLength(1);
+    expect(path!.match(/L/g)).toHaveLength(10);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("leaves a lone projected point unconnected and finite", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = [];
+    report.currentProjection.buckets = report.currentProjection.buckets.slice(0, 1);
+    const model = buildReportChart(report, []);
+    expect(model.projectedCount).toBe(1);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.projectionPoints).toHaveLength(1);
+    expect(layout.projectionPath).toBeNull();
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps a December year-end with no projected buckets finite and unconnected", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.asOf = "2026-12-31";
+    const decemberMetrics = metrics(1, 10_000_000, 8_000_000, 2_000_000, 2500);
+    report.periods[11] = {
+      ...report.periods[11],
+      partial: false,
+      inProgress: true,
+      ...decemberMetrics,
+    };
+    report.currentProjection.buckets = [];
+    report.currentProjection.currentMonth = {
+      actual: decemberMetrics,
+      remainder: {
+        low: 0,
+        base: 0,
+        high: 0,
+        capital: 0,
+        margin: 0,
+        marginBps: null,
+        sampleSize: 0,
+        source: "elapsed_days",
+      },
+    };
+    const model = buildReportChart(report, []);
+    expect(model.actualCount).toBe(12);
+    expect(model.projectedCount).toBe(0);
+    expect(model.hasRemainder).toBe(true);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.dividerX).toBeNull();
+    expect(layout.projectionPath).toBeNull();
+    expect(layout.projectionPoints).toHaveLength(1);
+    expect(layout.projectionPoints[0].index).toBe(11);
+    expect(layout.projectionPoints[0].x).toBeCloseTo(layout.centers[11], 9);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("draws the connected projection even when every margin percentage is null", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.periods = report.periods.map((period) => ({
+      ...period,
+      marginBps: null,
+    }));
+    report.currentProjection.buckets = report.currentProjection.buckets.map(
+      (bucket) => ({ ...bucket, marginBps: null })
+    );
+    const model = buildReportChart(report, []);
+    expect(model.percentScale).toBeNull();
+    const layout = layoutReportChart(model, 960);
+    expect(layout.marginPath).toBeNull();
+    expect(layout.projectionPath).not.toBeNull();
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps zero and negative projected bases on the zero-inclusive money axis", () => {
+    const report = purchaseOrderReportMonthFixture();
+    report.currentProjection.buckets[0] = {
+      ...report.currentProjection.buckets[0],
+      amountBaseMinor: 0,
+    };
+    report.currentProjection.buckets[1] = {
+      ...report.currentProjection.buckets[1],
+      amountBaseMinor: -20_000_000,
+    };
+    const model = buildReportChart(report, []);
+    expect(model.moneyScale.min).toBeLessThanOrEqual(-20_000_000);
+    const layout = layoutReportChart(model, 960);
+    const zeroPoint = layout.projectionPoints[1];
+    const negativePoint = layout.projectionPoints[2];
+    expect(zeroPoint.y).toBeCloseTo(layout.zeroY, 6);
+    expect(negativePoint.y).toBeGreaterThan(layout.zeroY);
+    expect(svgSafety(layout)).toBe(true);
+  });
+
+  it("keeps the 120-bucket model and layout inside the 8ms budget", () => {
+    const report = monthReport(120);
+    const run = () => layoutReportChart(buildReportChart(report, []), 960);
+    for (let index = 0; index < 4; index += 1) run();
+    const samples: number[] = [];
+    for (let index = 0; index < 15; index += 1) {
+      const start = performance.now();
+      run();
+      samples.push(performance.now() - start);
+    }
+    samples.sort((left, right) => left - right);
+    const median = samples[Math.floor(samples.length / 2)];
+    expect(median).toBeLessThan(8);
+  });
+});
+
+describe("two-panel margin chart (issue #724)", () => {
+  function withCategorySeries(
+    report: PurchaseOrderReportData,
+    values: Record<string, number[]>
+  ): PurchaseOrderReportData {
+    report.categorySeries = Object.entries(values).map(
+      ([businessCategory, marginBps]) => ({ businessCategory, marginBps })
+    );
+    return report;
+  }
+
+  it("stacks a margin panel under the money panel sharing the same x geometry", () => {
+    const report = purchaseOrderReportYearFixture();
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+
+    expect(layout.marginPlot.x).toBe(layout.plot.x);
+    expect(layout.marginPlot.width).toBe(layout.plot.width);
+    // The gap holds the margin panel's own title row (issue #724 review).
+    expect(layout.marginPlot.y - (layout.plot.y + layout.plot.height)).toBeCloseTo(
+      CHART_PANEL_GAP,
+      6
+    );
+    expect(CHART_PANEL_GAP).toBeGreaterThanOrEqual(40);
+    // The chart fills the measured width: no fixed drawing inside a wide card.
+    expect(layout.width).toBe(960);
+    expect(layoutReportChart(model, 1454).width).toBe(1454);
+    expect(layout.plot.height).toBeGreaterThanOrEqual(250);
+    expect(layout.marginPlot.height).toBeGreaterThanOrEqual(160);
+    expect(layout.height).toBeGreaterThanOrEqual(
+      layout.marginPlot.y + layout.marginPlot.height
+    );
+    expect(layout.percentTicks.length).toBeGreaterThan(1);
+    for (const tick of layout.percentTicks) {
+      expect(tick.y).toBeGreaterThanOrEqual(layout.marginPlot.y - 1e-6);
+      expect(tick.y).toBeLessThanOrEqual(
+        layout.marginPlot.y + layout.marginPlot.height + 1e-6
+      );
+    }
+    for (const point of layout.marginPoints) {
+      expect(point.x).toBeCloseTo(layout.centers[point.index], 9);
+      expect(point.y).toBeGreaterThanOrEqual(layout.marginPlot.y - 1e-6);
+      expect(point.y).toBeLessThanOrEqual(
+        layout.marginPlot.y + layout.marginPlot.height + 1e-6
+      );
+    }
+    // Money marks stay in the upper panel.
+    for (const column of layout.columns) {
+      expect(column.amount.y).toBeGreaterThanOrEqual(layout.plot.y - 1e-6);
+      expect(column.amount.y + column.amount.height).toBeLessThanOrEqual(
+        layout.plot.y + layout.plot.height + 1e-6
+      );
+    }
+  });
+
+  it("scales margin % over complete actual periods only and clamps the in-progress 200% month", () => {
+    const report = purchaseOrderReportYearFixture();
+    // Year view reads the current month from currentMonth.actual, so the
+    // partial November figure must be set there too.
+    report.currentProjection.currentMonth!.actual.marginBps = 20_000;
+    const model = buildReportChart(report, []);
+    expect(model.percentScale).not.toBeNull();
+    expect(model.percentScale!.max).toBeLessThan(200);
+
+    const layout = layoutReportChart(model, 960);
+    const complete = layout.marginPoints.filter((point) => point.index < 10);
+    expect(complete.length).toBeGreaterThan(0);
+    for (const point of complete) {
+      expect(point.partial).toBe(false);
+      expect(point.clamped).toBeNull();
+      expect(point.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
+      expect(point.y).toBeLessThanOrEqual(
+        layout.marginPlot.y + layout.marginPlot.height
+      );
+    }
+    const partial = layout.marginPoints.find((point) => point.index === 10)!;
+    expect(partial.partial).toBe(true);
+    expect(partial.value).toBe(200);
+    expect(partial.clamped).toBe("high");
+    expect(partial.y).toBeCloseTo(layout.marginPlot.y, 6);
+
+    // The segment into the partial point is dashed; earlier complete segments
+    // are solid.
+    expect(layout.marginPath).not.toBeNull();
+    expect(layout.marginPath).not.toContain(
+      `${partial.x.toFixed(2)} ${partial.y.toFixed(2)}`
+    );
+    expect(layout.marginDashedPath).not.toBeNull();
+    expect(layout.marginDashedPath).toContain(
+      `${partial.x.toFixed(2)} ${partial.y.toFixed(2)}`
+    );
+    const latest = layout.labels.find((label) => label.kind === "overall");
+    expect(latest?.text).toContain("200%");
+  });
+
+  it("clamps a low outlier to the bottom edge with its true value", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.currentProjection.currentMonth!.actual.marginBps = -50_000;
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const partial = layout.marginPoints.find((point) => point.index === 10)!;
+    expect(model.percentScale!.min).toBeGreaterThan(-500);
+    expect(partial.clamped).toBe("low");
+    expect(partial.y).toBeCloseTo(
+      layout.marginPlot.y + layout.marginPlot.height,
+      6
+    );
+    const latest = layout.labels.find((label) => label.kind === "overall");
+    expect(latest?.text).toContain("−500%");
+  });
+
+  it("falls back to all values when there are no complete actual periods", () => {
+    const report = purchaseOrderReportFixture();
+    report.periods = [
+      { ...report.periods[10], marginBps: 20_000, partial: true, inProgress: true },
+    ];
+    report.categorySeries = [];
+    const model = buildReportChart(report, []);
+    expect(model.percentScale).not.toBeNull();
+    expect(model.percentScale!.max).toBeGreaterThanOrEqual(200);
+    const layout = layoutReportChart(model, 960);
+    expect(layout.marginPoints).toHaveLength(1);
+    expect(layout.marginPoints[0].clamped).toBeNull();
+    expect(layout.marginPoints[0].partial).toBe(true);
+  });
+
+  it("keeps visible category lines on the same scale and clamps partial outliers", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.currentProjection.currentMonth!.actual.marginBps = 20_000;
+    withCategorySeries(report, {
+      FM: report.periods.map((_, index) => (index === 10 ? 25_000 : 2_500)),
+    });
+    const model = buildReportChart(report, ["FM"]);
+    const layout = layoutReportChart(model, 960);
+    const line = layout.categoryLines.find((entry) => entry.code === "FM")!;
+    expect(line).toBeDefined();
+    expect(line.points).toHaveLength(11);
+    const last = line.points.at(-1)!;
+    expect(last.value).toBe(250);
+    expect(last.clamped).toBe("high");
+    expect(last.partial).toBe(true);
+    expect(last.y).toBeCloseTo(layout.marginPlot.y, 6);
+    expect(line.dashedPath).not.toBeNull();
+    expect(line.path).not.toBeNull();
+    // The latest point is named once, in the right gutter, with its true
+    // value; it is not labelled a second time beside its arrow.
+    const end = layout.labels.find((label) => label.code === "FM");
+    expect(end?.text).toBe("FM 250%");
+    expect(end?.x).toBeGreaterThan(layout.plot.x + layout.plot.width);
+    expect(
+      layout.clampedLabels.some((label) => label.key === "FM" && label.index === 10)
+    ).toBe(false);
+  });
+
+  it("labels a clamped earlier point beside its arrow, inside the plot", () => {
+    const report = purchaseOrderReportYearFixture();
+    // A range that starts mid-month: the first period is partial, so it is
+    // outside the complete-period domain and clamps without being the latest
+    // point (which the gutter names).
+    report.periods[0] = { ...report.periods[0], partial: true, marginBps: 25_000 };
+    const model = buildReportChart(report, []);
+    const layout = layoutReportChart(model, 960);
+    const label = layout.clampedLabels.find(
+      (entry) => entry.key === "overall" && entry.index === 0
+    );
+    expect(label?.text).toBe("250%");
+    expect(label?.direction).toBe("high");
+    expect(label?.anchor).toBe("start");
+    expect(label!.x).toBeGreaterThan(layout.centers[0]);
+    expect(label!.x + label!.text.length * 6.4).toBeLessThanOrEqual(
+      layout.dividerX!
+    );
+    expect(label!.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
+  });
+
+  it("names every line once in a right gutter, de-overlapped, never over data", () => {
+    const report = purchaseOrderReportYearFixture();
+    // All four categories end on the same 25% point at the latest month
+    // (November), so their labels must separate vertically.
+    withCategorySeries(report, {
+      FM: report.periods.map(() => 2_500),
+      FAB: report.periods.map(() => 2_500),
+      SUPPLY_GEN: report.periods.map(() => 2_500),
+      OTHERS: report.periods.map(() => 2_500),
+    });
+    const model = buildReportChart(report, [
+      "FM",
+      "FAB",
+      "SUPPLY_GEN",
+      "OTHERS",
+    ]);
+    const layout = layoutReportChart(model, 960);
+    const labels = layout.labels.filter((label) => label.kind === "category");
+    expect(labels.map((label) => label.code).sort()).toEqual([
+      "FAB",
+      "FM",
+      "OTHERS",
+      "SUPPLY_GEN",
+    ]);
+    const plotRight = layout.plot.x + layout.plot.width;
+    for (const label of labels) {
+      expect(label.index).toBe(10);
+      expect(label.text).toMatch(
+        new RegExp(`^${categoryShortName(label.code!)} 25%$`)
+      );
+      // In the gutter: right of every bucket, the divider and the projected
+      // region, and inside the drawing.
+      expect(label.anchor).toBe("start");
+      expect(label.x).toBeGreaterThan(plotRight);
+      expect(label.x + label.text.length * 6.4).toBeLessThanOrEqual(layout.width);
+      expect(label.y).toBeGreaterThanOrEqual(layout.marginPlot.y);
+      expect(label.y).toBeLessThanOrEqual(
+        layout.marginPlot.y + layout.marginPlot.height + 4
+      );
+      expect(label.leader).not.toBeNull();
+      expect(label.leader!.x2).toBeLessThan(label.x);
+    }
+    expect(labels.find((label) => label.code === "SUPPLY_GEN")?.text).toBe(
+      "Supply 25%"
+    );
+    const ys = layout.labels.map((label) => label.y).sort((a, b) => a - b);
+    for (let index = 1; index < ys.length; index += 1) {
+      expect(ys[index] - ys[index - 1]).toBeGreaterThanOrEqual(
+        CHART_LABEL_MIN_GAP - 1e-6
+      );
+    }
+  });
+
+  it("drops the label gutter on a narrow card rather than squeezing the plot", () => {
+    const report = purchaseOrderReportYearFixture();
+    withCategorySeries(report, {
+      FM: report.periods.map(() => 2_500),
+    });
+    const model = buildReportChart(report, ["FM"]);
+    const narrow = layoutReportChart(model, 278);
+    expect(narrow.width).toBe(278);
+    expect(narrow.labels).toHaveLength(0);
+    expect(narrow.plot.x + narrow.plot.width).toBe(278 - CHART_PAD_RIGHT);
+    const wide = layoutReportChart(model, 1174);
+    expect(wide.labels.length).toBeGreaterThan(0);
+    expect(wide.plot.width).toBeGreaterThan(1174 * 0.6);
+  });
+
+  it("never lets two period labels overlap, at 360 or on the desktop", () => {
+    const model = buildReportChart(purchaseOrderReportYearFixture(), []);
+    for (const width of [278, 1174, 1454]) {
+      const layout = layoutReportChart(model, width);
+      const extents = layout.xLabels.map((label) => {
+        const textWidth = label.label.length * 6.2;
+        const left =
+          label.anchor === "start"
+            ? label.x
+            : label.anchor === "end"
+              ? label.x - textWidth
+              : label.x - textWidth / 2;
+        return { left, right: left + textWidth };
+      });
+      for (let index = 1; index < extents.length; index += 1) {
+        expect(extents[index].left).toBeGreaterThanOrEqual(
+          extents[index - 1].right + 4
+        );
+      }
+      expect(extents[0].left).toBeGreaterThanOrEqual(0);
+      expect(extents.at(-1)!.right).toBeLessThanOrEqual(layout.width);
+    }
+  });
+
+  it("shades the projected region across both panels from the divider", () => {
+    const model = buildReportChart(purchaseOrderReportYearFixture(), []);
+    const layout = layoutReportChart(model, 1174);
+    expect(layout.dividerX).not.toBeNull();
+    expect(layout.projectedRegion).toEqual({
+      x: layout.dividerX,
+      width: layout.plot.x + layout.plot.width - layout.dividerX!,
+    });
+    expect(layout.xLabels.find((label) => label.index === 11)?.projected).toBe(
+      true
+    );
+    expect(layout.xLabels.find((label) => label.index === 10)?.partial).toBe(
+      true
+    );
+    const historical = layoutReportChart(
+      buildReportChart(purchaseOrderReportFixture(), []),
+      1174
+    );
+    expect(historical.projectedRegion).toBeNull();
+  });
+
+  it("de-overlaps the overall label with category labels when the last period is complete", () => {
+    const report = purchaseOrderReportYearFixture();
+    report.periods[10] = {
+      ...report.periods[10],
+      partial: false,
+      inProgress: false,
+    };
+    withCategorySeries(report, {
+      FM: report.periods.map(() => 2_500),
+      FAB: report.periods.map(() => 2_500),
+    });
+    const model = buildReportChart(report, ["FM", "FAB"]);
+    const layout = layoutReportChart(model, 960);
+    const samePoint = layout.labels.filter((label) => label.index === 10);
+    expect(samePoint).toHaveLength(3);
+    const ys = samePoint.map((label) => label.y).sort((a, b) => a - b);
+    for (let index = 1; index < ys.length; index += 1) {
+      expect(ys[index] - ys[index - 1]).toBeGreaterThanOrEqual(12 - 1e-6);
+    }
+  });
+});
+
+function svgSafety(layout: ReturnType<typeof layoutReportChart>): boolean {
+  const values: number[] = [layout.width, layout.height, layout.zeroY];
+  for (const point of layout.projectionPoints) {
+    values.push(point.x, point.y);
+  }
+  for (const tick of [...layout.moneyTicks, ...layout.percentTicks]) {
+    values.push(tick.y);
+  }
+  for (const column of layout.columns) {
+    values.push(
+      column.amount.x,
+      column.amount.y,
+      column.capital.y,
+      column.margin.y
+    );
+  }
+  return values.every((value) => Number.isFinite(value));
+}

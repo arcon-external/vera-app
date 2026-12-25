@@ -149,13 +149,17 @@ export const QUOTATION_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     title: "Split a line into priced parts",
     body: (
       <p>
-        <strong>Split into sub-items</strong> turns the line into a package.
-        The parent price moves out, so enter each part&rsquo;s cost, margin and
-        discount. The line becomes their sum at quantity 1. The rail follows
-        along.
+        Open the line&rsquo;s <strong>⠿</strong> menu, left of its number,
+        and choose{" "}
+        <strong>Split into sub-items</strong> to turn it into a package. Each
+        part gets its own cost, margin and discount, and the line becomes
+        their sum at quantity 1. Press <strong>Next</strong> when you are done.
       </p>
     ),
-    advance: "click",
+    // #735: Split lives in the row menu. A click step would advance on the
+    // click that only opens the menu, and an event step would hide Next and
+    // make the split compulsory, so this step explains and waits for Next.
+    advance: "next",
   },
   {
     id: "quotation-totals",

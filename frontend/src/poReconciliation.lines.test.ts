@@ -375,7 +375,7 @@ describe("explainTotalsDifference (R-09)", () => {
 });
 
 describe("sessionBlockers", () => {
-  it("names unresolved items, missing, extra, duplicates and unknown refs", () => {
+  it("treats missing, extra and difference items as advisory evidence (D4) while duplicate and unknown still block", () => {
     const blockers = sessionBlockers({
       items: [lineItem({ Status: "unresolved" })],
       missing: [{ quotationItemNo: 2, quotationSubNo: null, acknowledged: false }],
@@ -386,20 +386,39 @@ describe("sessionBlockers", () => {
       duplicates: [{ reference: "1", lineKeys: ["client:a", "client:c"] }],
       unknown: [{ sessionKey: "client:u", reference: "99", acknowledged: false }],
     });
-    expect(blockers.map((entry) => entry.kind)).toEqual([
-      "unresolved",
-      "missing",
-      "extra",
-      "duplicate",
-      "unknown",
-    ]);
+    expect(blockers.map((entry) => entry.kind)).toEqual(["duplicate", "unknown"]);
     expect(blockers.find((entry) => entry.kind === "unknown")?.label).toContain("99");
-    expect(blockers.find((entry) => entry.kind === "extra")?.label).toContain(
-      "Extra line 3"
+    expect(countBlockingItems(blockers)).toBe(2);
+  });
+
+  it("still blocks an unresolved duplicate_match or unknown-reference item", () => {
+    const duplicate = lineItem({
+      Key: "line:client:a:match",
+      Kind: "duplicate_match",
+      Status: "unresolved",
+      SourceLineRef: "1",
+      POValue: "1",
+      Label: "Duplicate match · Quotation 1",
+    });
+    const unknown = lineItem({
+      Key: "line:client:u:match",
+      Kind: "extra_line",
+      Status: "unresolved",
+      POValue: "99",
+      SourceLineRef: null,
+      Label: "Unknown reference · 99",
+    });
+    const blockers = sessionBlockers({
+      items: [duplicate, unknown],
+      missing: [{ quotationItemNo: 2, quotationSubNo: null, acknowledged: false }],
+      extra: [{ sessionKey: "client:e", label: "Extra line 3", acknowledged: false }],
+      duplicates: [{ reference: "1", lineKeys: ["client:a", "client:c"] }],
+      unknown: [{ sessionKey: "client:u", reference: "99", acknowledged: false }],
+    });
+    expect(new Set(blockers.map((entry) => entry.label))).toEqual(
+      new Set(["Unknown reference · 99", "Duplicate match · Quotation 1"])
     );
-    // An acknowledged plain extra is not a blocker.
-    expect(blockers.filter((entry) => entry.kind === "extra")).toHaveLength(1);
-    expect(countBlockingItems(blockers)).toBe(5);
+    expect(blockers.every((entry) => entry.kind === "unresolved")).toBe(true);
   });
 
   it("an acknowledged unknown reference still blocks", () => {

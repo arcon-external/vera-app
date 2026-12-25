@@ -263,10 +263,14 @@ describe("PurchaseOrderDifferenceReviewView (issue #471)", () => {
     expect(html).toContain("Quotation match");
   });
 
-  it("keeps Continue disabled while a difference is undecided", () => {
+  it("treats an undecided difference as advisory evidence and keeps Continue enabled", () => {
     const html = markup(reviewElement());
-    expect(html).toMatch(/aria-label="Continue final save"[^>]*disabled/);
-    expect(html).toContain("still differs and needs a choice");
+    expect(html).not.toMatch(/aria-label="Continue final save"[^>]*disabled/);
+    expect(html).not.toContain("still differs and needs a choice");
+    expect(html).toContain(
+      "Differences from the quotation (for reports — nothing to resolve)"
+    );
+    expect(html).toContain("Advisory evidence");
   });
 
   it("says the no-PDF confirmation follows this review", () => {

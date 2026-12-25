@@ -20,6 +20,16 @@ type DraftSummaryDTO struct {
 	ItemCount    int
 }
 
+// DraftListPage is one page of the caller's own drafts plus the matching
+// count. A page past the end carries no rows and still reports the true Total.
+type DraftListPage struct {
+	Drafts     []DraftSummaryDTO
+	Page       int
+	PageSize   int
+	Total      int
+	TotalPages int
+}
+
 // DraftDTO is one draft with its editor state, for resuming.
 type DraftDTO struct {
 	Payload      string
@@ -67,17 +77,49 @@ func (q *Quotation) ListDrafts() ([]DraftSummaryDTO, error) {
 	}
 	result := make([]DraftSummaryDTO, 0, len(response.Drafts))
 	for _, row := range response.Drafts {
-		result = append(result, DraftSummaryDTO{
-			ID:           row.ID,
-			Label:        row.Label,
-			Subject:      row.Subject,
-			CustomerName: row.CustomerName,
-			ItemCount:    row.ItemCount,
-			UpdatedAt:    row.UpdatedAt,
-			DisplayName:  row.DisplayName,
-		})
+		result = append(result, draftSummaryDTO(row))
 	}
 	return result, nil
+}
+
+func draftSummaryDTO(row apicontract.DraftSummaryRow) DraftSummaryDTO {
+	return DraftSummaryDTO{
+		ID:           row.ID,
+		Label:        row.Label,
+		Subject:      row.Subject,
+		CustomerName: row.CustomerName,
+		ItemCount:    row.ItemCount,
+		UpdatedAt:    row.UpdatedAt,
+		DisplayName:  row.DisplayName,
+	}
+}
+
+// ListDraftsPage fetches one page of the signed-in user's own drafts. The
+// server receives page and page_size every time and search when non-empty,
+// and answers the paged shape with the matching total.
+func (q *Quotation) ListDraftsPage(query ListPageQuery) (DraftListPage, error) {
+	if err := q.requireUser(q.ctx); err != nil {
+		return DraftListPage{}, err
+	}
+	client, err := api()
+	if err != nil {
+		return DraftListPage{}, err
+	}
+	var response apicontract.DraftListPageResponse
+	if err := client.Get("/v1/drafts?"+pagedListParams(query).Encode(), &response); err != nil {
+		return DraftListPage{}, err
+	}
+	result := make([]DraftSummaryDTO, 0, len(response.Drafts))
+	for _, row := range response.Drafts {
+		result = append(result, draftSummaryDTO(row))
+	}
+	return DraftListPage{
+		Drafts:     result,
+		Page:       response.Page,
+		PageSize:   response.PageSize,
+		Total:      response.Total,
+		TotalPages: response.TotalPages,
+	}, nil
 }
 
 // GetDraft returns one saved draft with its editor state.

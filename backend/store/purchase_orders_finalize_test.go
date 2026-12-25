@@ -355,55 +355,57 @@ func TestFinalizePurchaseOrderNumberRaceHasOneWinner(t *testing.T) {
 	}
 }
 
-func TestFinalizePurchaseOrderRequiresExplicitDifferenceChoices(t *testing.T) {
+func TestFinalizePurchaseOrderTreatsDifferenceChoicesAsAdvisory(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_diff")
-	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Differences")
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
-	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	// A changed payment-term wording is a difference, and no decision blocks
-	// the save.
+	// A changed payment-term wording is a difference and no decision is needed.
+	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Differences")
+	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	changedTerms := finalizeInput(draft, user, "PO-DIFF")
 	changedTerms.PaymentTerms = "30 days after delivery"
-	if _, err := database.FinalizePurchaseOrder(ctx, changedTerms); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("no decision error = %v; want ErrPurchaseOrderUnresolvedDifference", err)
-	}
-
-	// Claiming the quotation while sending a different value is refused.
-	lying := changedTerms
-	lying.Decisions = []PurchaseOrderDecision{
-		{Key: "header:paymentTerms", Choice: PurchaseOrderChoiceQuotation},
-	}
-	if _, err := database.FinalizePurchaseOrder(ctx, lying); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("quotation choice error = %v; want refusal", err)
-	}
-
-	// An explicit PO choice saves the wording change.
-	explicit := changedTerms
-	explicit.Decisions = []PurchaseOrderDecision{
-		{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO},
-	}
-	saved, err := database.FinalizePurchaseOrder(ctx, explicit)
+	saved, err := database.FinalizePurchaseOrder(ctx, changedTerms)
 	if err != nil {
-		t.Fatalf("explicit choice finalize: %v", err)
+		t.Fatalf("advisory difference finalize: %v", err)
 	}
 	if saved.PaymentTerms != "30 days after delivery" {
 		t.Errorf("saved terms = %q; want the entered wording", saved.PaymentTerms)
 	}
+
+	// A malformed choice value is still refused.
+	badQuotation := seedFinalizeQuotation(t, database, 3, "PT. Buyer Two", "Differences bad")
+	bad := createFinalizeDraft(t, database, ctx, user, badQuotation)
+	malformed := finalizeInput(bad, user, "PO-DIFF-BAD")
+	malformed.PaymentTerms = "30 days after delivery"
+	malformed.Decisions = []PurchaseOrderDecision{
+		{Key: "header:paymentTerms", Choice: "bogus"},
+	}
+	if _, err := database.FinalizePurchaseOrder(ctx, malformed); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
+		t.Fatalf("malformed choice error = %v; want ErrPurchaseOrderUnresolvedDifference", err)
+	}
+
+	// A stale or contradictory decision from an older desktop is accepted as
+	// advisory and never blocks the save.
+	legacyQuotation := seedFinalizeQuotation(t, database, 4, "PT. Buyer Three", "Differences legacy")
+	legacy := createFinalizeDraft(t, database, ctx, user, legacyQuotation)
+	legacyInput := finalizeInput(legacy, user, "PO-DIFF-LEGACY")
+	legacyInput.PaymentTerms = "30 days after delivery"
+	legacyInput.Decisions = []PurchaseOrderDecision{
+		{Key: "header:paymentTerms", Choice: PurchaseOrderChoiceQuotation},
+		{Key: "header:incoterms", Choice: PurchaseOrderChoicePO},
+	}
+	if _, err := database.FinalizePurchaseOrder(ctx, legacyInput); err != nil {
+		t.Fatalf("stale legacy decision finalize: %v", err)
+	}
 }
 
-func TestFinalizePurchaseOrderRequiresMissingAndExtraAcknowledgement(t *testing.T) {
+func TestFinalizePurchaseOrderTreatsMissingExtraAndStaleAcknowledgementsAsAdvisory(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_lines")
-	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Lines")
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
-	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	// Drop the free source line and add a zero-priced extra: the printed total
-	// is unchanged, so only the missing/extra review is exercised.
-	input := finalizeInput(draft, user, "PO-LINES")
-	input.Items = []PurchaseOrderItem{{
+	lines := []PurchaseOrderItem{{
 		LineNumber:      1,
 		QuotationItemNo: intPointer(1),
 		Description:     "Priced widget",
@@ -417,13 +419,27 @@ func TestFinalizePurchaseOrderRequiresMissingAndExtraAcknowledgement(t *testing.
 		UoM:            "Lot",
 		UnitPriceMinor: 0,
 	}}
-	if _, err := database.FinalizePurchaseOrder(ctx, input); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
-		t.Fatalf("unacknowledged lines error = %v; want refusal", err)
-	}
-	input.AcknowledgedMissing = []string{"3"}
-	input.AcknowledgedExtra = []int{2}
+
+	// Drop the free source line and add a zero-priced extra: no acknowledgements
+	// are needed.
+	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Lines")
+	draft := createFinalizeDraft(t, database, ctx, user, quotation)
+	input := finalizeInput(draft, user, "PO-LINES")
+	input.Items = lines
 	if _, err := database.FinalizePurchaseOrder(ctx, input); err != nil {
-		t.Fatalf("acknowledged lines finalize: %v", err)
+		t.Fatalf("advisory missing/extra lines finalize: %v", err)
+	}
+
+	// Stale acknowledgements (a missing label no longer missing, an extra number
+	// not on the order) are ignored rather than refused.
+	staleQuotation := seedFinalizeQuotation(t, database, 3, "PT. Buyer Two", "Lines stale")
+	stale := createFinalizeDraft(t, database, ctx, user, staleQuotation)
+	staleInput := finalizeInput(stale, user, "PO-LINES-STALE")
+	staleInput.Items = lines
+	staleInput.AcknowledgedMissing = []string{"99"}
+	staleInput.AcknowledgedExtra = []int{99}
+	if _, err := database.FinalizePurchaseOrder(ctx, staleInput); err != nil {
+		t.Fatalf("stale acknowledgements finalize: %v", err)
 	}
 }
 

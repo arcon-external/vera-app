@@ -6,6 +6,7 @@ import { formatMoney } from "./format";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
 import { purchaseOrderReportMaxFixture } from "./poReportFixtures";
 import {
+  REPORT_KPI_CELL_CLASS,
   REPORT_KPI_GRID_CLASS,
   REPORT_KPI_LAYOUT,
   REPORT_KPI_VALUE_CLASS,
@@ -116,7 +117,10 @@ describe("Reports KPI width guard (issue #630)", () => {
     ]);
     expect(reportKpiCellWidth(360, 1)).toBe(280);
     expect(reportKpiCellWidth(390, 1)).toBe(310);
-    expect(reportKpiCellWidth(1280, 5)).toBeCloseTo(222.4, 1);
+    // gap-0 with per-cell horizontal padding at sm and above.
+    expect(reportKpiCellWidth(1280, 5)).toBeCloseTo(211.2, 1);
+    expect(reportKpiCellWidth(1024, 3)).toBeCloseTo(282.7, 1);
+    expect(reportKpiCellWidth(640, 2)).toBe(256);
   });
 
   it("keeps the exported classes on the same layout the guard measured", () => {
@@ -124,10 +128,15 @@ describe("Reports KPI width guard (issue #630)", () => {
     expect(REPORT_KPI_GRID_CLASS).toContain("sm:grid-cols-2");
     expect(REPORT_KPI_GRID_CLASS).toContain("lg:grid-cols-3");
     expect(REPORT_KPI_GRID_CLASS).toContain("xl:grid-cols-5");
+    expect(REPORT_KPI_GRID_CLASS).toContain("gap-0");
+    expect(REPORT_KPI_GRID_CLASS).not.toContain("gap-4");
+    expect(REPORT_KPI_GRID_CLASS).toContain("xl:divide-x");
+    expect(REPORT_KPI_CELL_CLASS).toContain("sm:px-3");
+    expect(REPORT_KPI_CELL_CLASS).toContain("py-2");
     expect(REPORT_KPI_VALUE_CLASS).toContain("whitespace-nowrap");
     expect(REPORT_KPI_VALUE_CLASS).toContain("tnum");
     expect(REPORT_KPI_VALUE_CLASS).toContain("sm:text-[17px]");
-    expect(REPORT_KPI_VALUE_CLASS).toContain("xl:text-lead");
+    expect(REPORT_KPI_VALUE_CLASS).toContain("xl:text-[14px]");
   });
 
   it("renders the complete maximum amount, not a rounded stand-in", () => {

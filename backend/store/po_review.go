@@ -33,8 +33,9 @@ import (
 // value (enabled + percent), so 0% disabled and 5% enabled are different while
 // 0% disabled and 0% enabled are not.
 
-// The two explicit choices a difference review can record. There is no third
-// "unset" choice: a difference without one of these blocks the final save.
+// The two explicit choices a difference review can record. Under D4 the
+// choices are advisory evidence on Final Save and draft link, while the admin
+// source repair still requires one for every observed difference.
 const (
 	PurchaseOrderChoicePO        = "po"
 	PurchaseOrderChoiceQuotation = "quotation"
@@ -262,18 +263,44 @@ func (comparison *PurchaseOrderComparison) addValueDifference(key, label, entere
 	})
 }
 
-// ValidatePurchaseOrderDecisions holds the final-save rule: every difference
-// has exactly one recorded choice, a "Use Quotation" choice cannot accompany a
-// value that still differs, and every missing or extra line is explicitly
-// acknowledged. Missing or extra lines that are not named are refused with the
-// line numbers in the message, so the caller can show them.
+// ValidatePurchaseOrderDecisions is the relaxed Final Save and draft-link rule
+// under D4: duplicate quotation matches still block, while differences (header,
+// line values and tax basis), missing quotation lines and extra PO lines are
+// advisory evidence. Decisions and acknowledgements from older desktops are
+// accepted; stale ones are ignored, but a malformed choice is still refused.
 func ValidatePurchaseOrderDecisions(
 	comparison PurchaseOrderComparison,
 	decisions []PurchaseOrderDecision,
 	acknowledgedMissing []string,
 	acknowledgedExtra []int,
 ) error {
-	if len(comparison.DuplicateLineNumbers) > 0 {
+	return validatePurchaseOrderDecisions(
+		comparison, decisions, acknowledgedMissing, acknowledgedExtra, false)
+}
+
+// validatePurchaseOrderDecisionsStrict is the admin source repair rule: it
+// keeps the explicit review gate (every difference decided, the quotation
+// choice matching the submitted value, and every missing or extra line
+// acknowledged) because a repair can rewrite saved report evidence.
+func validatePurchaseOrderDecisionsStrict(
+	comparison PurchaseOrderComparison,
+	decisions []PurchaseOrderDecision,
+	acknowledgedMissing []string,
+	acknowledgedExtra []int,
+) error {
+	return validatePurchaseOrderDecisions(
+		comparison, decisions, acknowledgedMissing, acknowledgedExtra, true)
+}
+
+func validatePurchaseOrderDecisions(
+	comparison PurchaseOrderComparison,
+	decisions []PurchaseOrderDecision,
+	acknowledgedMissing []string,
+	acknowledgedExtra []int,
+	strict bool,
+) error {
+	if len(comparison.DuplicateLineNumbers) > 0 &&
+		reconciliationKindBlocks(POReconciliationKindDuplicateMatch) {
 		return fmt.Errorf(
 			"%w: purchase order lines %s match the same quotation line",
 			ErrPurchaseOrderUnresolvedDifference, joinInts(comparison.DuplicateLineNumbers))
@@ -298,52 +325,58 @@ func ValidatePurchaseOrderDecisions(
 	}
 
 	problems := make([]string, 0, len(comparison.Differences))
-	for _, difference := range comparison.Differences {
-		choice, decided := chosen[difference.Key]
-		if !decided {
-			problems = append(problems, fmt.Sprintf("%q still differs and has no choice", difference.Key))
-			continue
-		}
-		if choice == PurchaseOrderChoiceQuotation {
-			problems = append(problems,
-				fmt.Sprintf("%q chose the quotation but the saved value still differs", difference.Key))
-		}
-	}
-
-	missingWanted := make(map[string]bool, len(comparison.Missing))
-	for _, line := range comparison.Missing {
-		missingWanted[line.Label()] = true
-	}
-	missingGiven := make(map[string]bool, len(acknowledgedMissing))
-	for _, label := range acknowledgedMissing {
-		trimmed := strings.TrimSpace(label)
-		if !missingWanted[trimmed] {
-			return fmt.Errorf("%w: quotation line %q is not missing", ErrPurchaseOrderUnresolvedDifference, label)
-		}
-		missingGiven[trimmed] = true
-	}
-	for _, line := range comparison.Missing {
-		if !missingGiven[line.Label()] {
-			problems = append(problems,
-				fmt.Sprintf("quotation line %s is not on the purchase order and was not acknowledged", line.Label()))
+	if strict || reconciliationKindBlocks(POReconciliationKindDifference) {
+		for _, difference := range comparison.Differences {
+			choice, decided := chosen[difference.Key]
+			if !decided {
+				problems = append(problems, fmt.Sprintf("%q still differs and has no choice", difference.Key))
+				continue
+			}
+			if choice == PurchaseOrderChoiceQuotation {
+				problems = append(problems,
+					fmt.Sprintf("%q chose the quotation but the saved value still differs", difference.Key))
+			}
 		}
 	}
 
-	extraWanted := make(map[int]bool, len(comparison.ExtraLineNumbers))
-	for _, lineNumber := range comparison.ExtraLineNumbers {
-		extraWanted[lineNumber] = true
-	}
-	extraGiven := make(map[int]bool, len(acknowledgedExtra))
-	for _, lineNumber := range acknowledgedExtra {
-		if !extraWanted[lineNumber] {
-			return fmt.Errorf("%w: line %d is not an extra line", ErrPurchaseOrderUnresolvedDifference, lineNumber)
+	if strict || reconciliationKindBlocks(POReconciliationKindMissingLine) {
+		missingWanted := make(map[string]bool, len(comparison.Missing))
+		for _, line := range comparison.Missing {
+			missingWanted[line.Label()] = true
 		}
-		extraGiven[lineNumber] = true
+		missingGiven := make(map[string]bool, len(acknowledgedMissing))
+		for _, label := range acknowledgedMissing {
+			trimmed := strings.TrimSpace(label)
+			if !missingWanted[trimmed] {
+				return fmt.Errorf("%w: quotation line %q is not missing", ErrPurchaseOrderUnresolvedDifference, label)
+			}
+			missingGiven[trimmed] = true
+		}
+		for _, line := range comparison.Missing {
+			if !missingGiven[line.Label()] {
+				problems = append(problems,
+					fmt.Sprintf("quotation line %s is not on the purchase order and was not acknowledged", line.Label()))
+			}
+		}
 	}
-	for _, lineNumber := range comparison.ExtraLineNumbers {
-		if !extraGiven[lineNumber] {
-			problems = append(problems,
-				fmt.Sprintf("line %d has no quotation match and was not acknowledged", lineNumber))
+
+	if strict || reconciliationKindBlocks(POReconciliationKindExtraLine) {
+		extraWanted := make(map[int]bool, len(comparison.ExtraLineNumbers))
+		for _, lineNumber := range comparison.ExtraLineNumbers {
+			extraWanted[lineNumber] = true
+		}
+		extraGiven := make(map[int]bool, len(acknowledgedExtra))
+		for _, lineNumber := range acknowledgedExtra {
+			if !extraWanted[lineNumber] {
+				return fmt.Errorf("%w: line %d is not an extra line", ErrPurchaseOrderUnresolvedDifference, lineNumber)
+			}
+			extraGiven[lineNumber] = true
+		}
+		for _, lineNumber := range comparison.ExtraLineNumbers {
+			if !extraGiven[lineNumber] {
+				problems = append(problems,
+					fmt.Sprintf("line %d has no quotation match and was not acknowledged", lineNumber))
+			}
 		}
 	}
 	if len(problems) > 0 {
@@ -471,14 +504,13 @@ func checkPurchaseOrderSourceMatches(order PurchaseOrder, source PurchaseOrderSo
 }
 
 // FinalizePurchaseOrder is the one-way draft -> saved transition. It re-reads
-// the source, recomputes the calculation from the submitted values, requires
-// the difference review to be explicitly decided, and asks for the no-PDF
+// the source, recomputes the calculation from the submitted values, treats
+// comparison outcomes as advisory evidence (D4), and asks for the no-PDF
 // confirmation while no attachment exists. Only purchase_orders and
 // purchase_order_items are written; the Quotation revision is never touched.
 //
 // The saved grand total belongs to the purchase order, not to the quotation.
-// The explicit per-field choices explain how the order differs from its
-// source; missing and extra lines are acknowledged rather than cancelled. The
+// Differences, missing and extra lines are recorded as advisory evidence; the
 // source's printed total stays available as document evidence, and the signed
 // adjustment is optional: it reconciles what the customer's PO document
 // actually printed, and is never required to reverse an accepted difference
@@ -695,7 +727,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	}
 
 	// #502 ticket 04: freeze the live reconciliation session before the PO
-	// leaves draft. The gate above has already refused unresolved items. The
+	// leaves draft. The gate above has already refused blocking items. The
 	// session update runs while the PO is still a draft so the 041 immutability
 	// guard allows the readonly transition; pre-041 records have no session and
 	// this is a no-op (R-07, no backfill).

@@ -149,7 +149,7 @@ func TestEveryAcceptedPercentageFitsItsColumn(t *testing.T) {
 		pointer(-poreport.MaxExactMinor),
 		nil,
 	} {
-		text := formatPct(value)
+		text := formatSignedPct(value)
 		for _, width := range widths {
 			available := width - 2*tableCellPadX
 			lines := faces.wrapCell(text, tableBodySize, available, true)
@@ -166,7 +166,7 @@ func TestEveryAcceptedPercentageFitsItsColumn(t *testing.T) {
 
 func TestUnknownPercentageFitsTheActualMarginColumn(t *testing.T) {
 	faces := testFonts()
-	text := formatPct(nil)
+	text := formatSignedPct(nil)
 	width := contentWidth - 444 - 2*tableCellPadX
 	lines := faces.wrapCell(text, tableBodySize, width, true)
 	assertLinesFit(t, "unknown pct "+text, lines, tableBodySize, width, true)
@@ -257,7 +257,7 @@ func TestExtremeCurrentProjectionSummaryAndGhostRender(t *testing.T) {
 	requireText(t, text,
 		"Current-period projection",
 		"Rp9.007.199.254.740.991",
-		"Rp-9.007.199.254.740.991",
+		"−Rp9.007.199.254.740.991",
 		"Actual and projected months  ·  2026",
 	)
 	pdf, err := renderer.canvas.render("Purchase Order Performance Report")

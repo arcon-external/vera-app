@@ -18,6 +18,10 @@ type POSourceQuery struct {
 	Search   string
 	Page     int
 	HideUsed bool
+	// Queue selects the dedicated awaiting-for-a-PO population (#741): issued
+	// quotations with remaining leaves and no draft PO. Empty is the ordinary
+	// selector query; "awaiting" is the only server-accepted value.
+	Queue string
 	// ExcludePOID is the repair-mode exemption (#475): the one saved record
 	// being repaired keeps its own Quotation selectable. Zero is the ordinary
 	// PO-entry path; a non-zero value is an admin operation server-side.
@@ -183,6 +187,9 @@ func (q *Quotation) ListPOSourceQuotations(query POSourceQuery) (POSourcePageDTO
 	}
 	if query.HideUsed {
 		params.Set("hideUsed", "true")
+	}
+	if query.Queue != "" {
+		params.Set("queue", query.Queue)
 	}
 	if query.ExcludePOID > 0 {
 		params.Set("excludePOId", strconv.FormatInt(query.ExcludePOID, 10))

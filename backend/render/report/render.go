@@ -92,7 +92,7 @@ func (r *reportRenderer) draw() {
 	} else {
 		r.drawCategoryTable()
 	}
-	if r.view != nil {
+	if r.periodsScope() == ViewPeriodsScopeSelection {
 		r.drawSelectedMonthSections()
 	} else {
 		r.drawPeriodTable()
@@ -103,12 +103,25 @@ func (r *reportRenderer) draw() {
 	r.drawFooters()
 }
 
+// periodsScope resolves the PDF's period composition. A legacy snapshot (no
+// view) prints the bucket-following actual table, exactly like an overview
+// scope; only an explicit view selection prints the selected-month section.
+func (r *reportRenderer) periodsScope() string {
+	if r.resolved == nil {
+		return ViewPeriodsScopeOverview
+	}
+	if r.resolved.PeriodsScope == ViewPeriodsScopeOverview {
+		return ViewPeriodsScopeOverview
+	}
+	return ViewPeriodsScopeSelection
+}
+
 func (r *reportRenderer) currency() string {
 	return r.snapshot.Filter.Currency
 }
 
 func (r *reportRenderer) money(minor int64) string {
-	return formatMoney(r.currency(), minor)
+	return formatSignedMoney(r.currency(), minor)
 }
 
 func (r *reportRenderer) signedMoney(minor int64) string {
@@ -209,7 +222,7 @@ func (r *reportRenderer) drawKPIs() {
 		{"PO AMOUNT", r.money(totals.AmountMinor), pal.emphasis},
 		{"CAPITAL", r.money(totals.CapitalMinor), pal.emphasis},
 		{"PO MARGIN", r.signedMoney(totals.MarginMinor), marginColor(pal, totals.MarginMinor)},
-		{"PO MARGIN %", formatPct(totals.MarginBps), marginColor(pal, totals.MarginMinor)},
+		{"PO MARGIN %", formatSignedPct(totals.MarginBps), marginColor(pal, totals.MarginMinor)},
 	}
 	linesByKPI := make([][]string, len(kpis))
 	maxLines := 1
@@ -248,7 +261,7 @@ func (r *reportRenderer) drawKPIs() {
 		// the gross amount would quote a percentage the server did not compute.
 		nonExtra := totals.AmountMinor - totals.ExtraExpenseMinor
 		coverage = fmt.Sprintf("Costed %s of %s (%s) of the non-extra amount",
-			r.money(totals.CostedMinor), r.money(nonExtra), formatPct(totals.CoverageBps))
+			r.money(totals.CostedMinor), r.money(nonExtra), formatSignedPct(totals.CoverageBps))
 		if totals.UncostedMinor != 0 {
 			coverage += fmt.Sprintf("  ·  Uncosted %s", r.money(totals.UncostedMinor))
 		} else {
@@ -260,14 +273,14 @@ func (r *reportRenderer) drawKPIs() {
 		// The non-extra denominator is zero: coverage is unknown, never 0% or
 		// 100% profit.
 		coverage = fmt.Sprintf("This range carries only extra expense  ·  Coverage %s  ·  Extra expense %s is pass-through: no cost and no margin",
-			formatPct(totals.CoverageBps), r.money(totals.ExtraExpenseMinor))
+			formatSignedPct(totals.CoverageBps), r.money(totals.ExtraExpenseMinor))
 	case totals.UncostedMinor != 0:
 		coverage = fmt.Sprintf("Costed %s of %s (%s)  ·  Uncosted %s",
 			r.money(totals.CostedMinor), r.money(totals.AmountMinor),
-			formatPct(totals.CoverageBps), r.money(totals.UncostedMinor))
+			formatSignedPct(totals.CoverageBps), r.money(totals.UncostedMinor))
 	case totals.AmountMinor != 0:
 		coverage = fmt.Sprintf("Costed %s of %s (%s)  ·  every amount in this range has a known source cost",
-			r.money(totals.CostedMinor), r.money(totals.AmountMinor), formatPct(totals.CoverageBps))
+			r.money(totals.CostedMinor), r.money(totals.AmountMinor), formatSignedPct(totals.CoverageBps))
 	}
 	if coverage != "" {
 		for _, line := range r.faces.wrap(coverage, 7.5, contentWidth, false) {
@@ -352,7 +365,7 @@ func (r *reportRenderer) drawDefinitions() {
 	// month rows, so the legacy partial/in-progress marker sentence would be
 	// false there. The legacy composition keeps it unchanged.
 	periodDefinition := "Partial and in-progress periods are marked in the period table. They should not be compared with complete periods as if the same amount of time had passed."
-	if r.view != nil {
+	if r.view != nil && r.periodsScope() == ViewPeriodsScopeSelection {
 		periodDefinition = "Selected-month rows are not marked partial or in progress. The current month is actual to date (month-to-date); a future month is recorded evidence or a forecast, not a complete month."
 	}
 	definitions := []string{

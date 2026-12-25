@@ -4,8 +4,10 @@ import { Children, isValidElement, type JSX, type ReactNode } from "react";
 //
 // It is presentation only. Callers supply cards in canonical selection order;
 // this module never sorts, sums or reads report data. One column below the
-// existing `lg` breakpoint and two above, with an odd final card spanning both
-// columns only when the two-column layout is active.
+// existing `lg` breakpoint and two above. Every card fills its row's shared
+// height (`items-stretch`), so paired cards line up without forcing separate
+// rows to match each other. An odd final card keeps its own column width; it
+// never spans both columns.
 
 export function PurchaseOrderReportComparisonGrid({
   children,
@@ -16,21 +18,15 @@ export function PurchaseOrderReportComparisonGrid({
   return (
     <div
       data-comparison-grid
-      className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2"
+      className="grid min-w-0 grid-cols-1 items-stretch gap-4 lg:grid-cols-2"
     >
       {cards.map((card, index) => {
-        const oddFinal = index === cards.length - 1 && cards.length % 2 === 1;
         const key =
           isValidElement(card) && card.key !== null
             ? String(card.key)
             : `comparison-card-${index}`;
         return (
-          <div
-            key={key}
-            data-comparison-card
-            {...(oddFinal ? { "data-comparison-last-odd": "" } : {})}
-            className={oddFinal ? "min-w-0 lg:col-span-2" : "min-w-0"}
-          >
+          <div key={key} data-comparison-card className="h-full min-w-0">
             {card}
           </div>
         );

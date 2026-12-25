@@ -250,6 +250,16 @@ describe("poListReducer (issue #469)", () => {
     expect(initialPOListState.error).toBeNull();
   });
 
+  it("changing rows per page returns to page 1 and ignores a bad size", () => {
+    const base = { ...initialPOListStateFor("archive", 15), page: 3, totalPages: 5 };
+    const next = poListReducer(base, { type: "pageSizeChanged", pageSize: 50 });
+    expect(next.pageSize).toBe(50);
+    expect(next.page).toBe(1);
+    expect(poListReducer(base, { type: "pageSizeChanged", pageSize: 0 })).toBe(base);
+    expect(poListReducer(base, { type: "pageSizeChanged", pageSize: 101 })).toBe(base);
+    expect(poListReducer(base, { type: "pageSizeChanged", pageSize: 15 })).toBe(base);
+  });
+
   it("uses the remembered page size for a tab's initial state, never below one", () => {
     // Issue #492: the preference seeds the initial state only. The loaded page
     // stays authoritative, and a bad preference cannot make PageSize zero.

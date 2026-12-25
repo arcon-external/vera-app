@@ -20,7 +20,7 @@
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRef, type ReactElement } from "react";
+import { createRef, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { backend, poreport } from "@backend/models";
@@ -28,8 +28,14 @@ import { DetailsPanel } from "./components/DetailsPanel";
 import type { DetailsState } from "./components/DetailsPanel";
 import { QuotationHero } from "./components/QuotationHero";
 import { QuotationTutorialWorkspace } from "./featuresTutorial/QuotationTutorialWorkspace";
-import type { EditorItem } from "./components/ItemEditor";
+import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { ItemEditor } from "./components/ItemEditor";
+import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
+import { PurchaseOrderSelectionBar } from "./components/PurchaseOrderGhostPanel";
+import { buildSelectionTree, rowSelectionStates } from "./selectionTree";
+import { fitDescriptionHeight } from "./components/DescriptionField";
+import { SummaryRail } from "./components/SummaryRail";
+import { SectionHeading } from "./components/ui";
 import { CompanyGeneralPanel } from "./components/CompanyGeneralPanel";
 import { CompanyPortalTab } from "./components/CompanyPortalTab";
 import { CompanyQuotationTab } from "./components/CompanyQuotationTab";
@@ -37,11 +43,33 @@ import { CompanyTemplatePanel } from "./components/CompanyTemplatePanel";
 import { CompanyUnitsPanel } from "./components/CompanyUnitsPanel";
 import { LoginPage, LoginUpdateNotice, loginUpdateNotice } from "./components/LoginPage";
 import { SessionRenewBanner } from "./components/SessionRenewBanner";
-import { DocumentHomePage } from "./components/DocumentHomePage";
+import { HOME_IDR, HomePage, type HomePageProps } from "./components/home/HomePage";
+import {
+  HOME_DATA_ADMIN,
+  HOME_DATA_ADMIN_EMPTY,
+  HOME_DATA_EMPTY,
+  HOME_DATA_STAFF,
+  HOME_FIXTURE_AS_OF,
+  homePartial,
+  HOME_DATA_MANY_FIXES,
+  HOME_DATA_MANY_FIXES_STAFF,
+} from "./components/home/homeFixtures";
+import type { HomeData } from "./useHomeData";
+import { ArchiveView } from "./components/ArchivePage";
+import { DraftsView } from "./components/DraftsPage";
+import type { PagedListState } from "./usePagedList";
+import type { ArchivedQuotationSummary } from "./archive";
+import type { DraftSummaryDTO } from "./drafts";
 import { AppShell } from "./components/AppShell";
 import { AdminDashboard } from "./components/AdminDashboard";
 import { PurchaseOrderReportsView } from "./components/PurchaseOrderReportsPage";
+import {
+  PurchaseOrderReportChart,
+  ReportChartInitialWidthContext,
+} from "./components/PurchaseOrderReportChart";
 import { PurchaseOrderFulfillmentCardView } from "./components/PurchaseOrderFulfillmentCard";
+import { PurchaseOrderSourceCard } from "./components/PurchaseOrderSourceCard";
+import type { POComparison } from "./poFinalize";
 import { PurchaseOrderReportPickerView } from "./components/PurchaseOrderReportPicker";
 import {
   normalizePurchaseOrderReport,
@@ -70,6 +98,16 @@ import {
 } from "./poReportComparison";
 import { ToastProvider } from "./toast";
 import { PurchaseOrderListView } from "./components/PurchaseOrderListPage";
+import { SearchField } from "./components/search/SearchField";
+import { ListToolbar } from "./components/search/ListToolbar";
+import { FilterChips } from "./components/search/FilterChips";
+import { FilterField, FiltersPopover } from "./components/search/FiltersPopover";
+import { FacetChecklist } from "./components/search/FacetChecklist";
+import { DateRangeField } from "./components/search/DateRangeField";
+import { SearchEmptyState } from "./components/search/SearchEmptyState";
+import { HighlightMatches } from "./components/search/match";
+import { Select } from "./components/Select";
+import { Button, SaveRow } from "./components/ui";
 import { ReconciliationPaneContent, ReconciliationSheetTrigger } from "./components/ReconciliationPane";
 import { ReconciliationTotalsStrip } from "./components/ReconciliationTotalsStrip";
 import {
@@ -100,6 +138,11 @@ import {
   PurchaseOrderSourceChange,
 } from "./components/PurchaseOrderRepair";
 import { QuotationDetailHeader } from "./components/QuotationDetailPage";
+import { PurchaseOrderAggregateHeader } from "./components/PurchaseOrderAggregateHeader";
+import {
+  PurchaseOrderLineMatch,
+  type LineMatchOption,
+} from "./components/PurchaseOrderLineMatch";
 import { QuotationCloseDialog } from "./components/QuotationCloseDialog";
 import {
   deletionReducer,
@@ -136,6 +179,7 @@ import {
 } from "./workspaceSettings";
 import type { CompanyLabelEntry } from "./companyLabels";
 import { DEFAULT_THEME, EMPTY_THEME } from "./company";
+import { FinalSaveButton } from "./components/FinalSaveButton";
 import { TAX_TYPE_OPTIONS, TAX_ZONE_OPTIONS } from "./tax";
 import { UPDATE_NEWER, UPDATE_REQUIRED } from "./updateFixture";
 import {
@@ -192,6 +236,60 @@ interface SnapshotCase {
    * changes the screenshot's viewport position only, never the rendered page.
    */
   cropToHeading?: string;
+  /**
+   * Issue #724: the Reports chart measures its container in the browser, which
+   * a static page cannot do. A case that sets this is also written once per
+   * viewport (`<name>-w360.html`, `-w1280.html`, `-w1600.html`) with the chart
+   * laid out at the card's real content width for that viewport; the plain
+   * `<name>.html` uses the 1280 width.
+   */
+  chartViewports?: boolean;
+  /**
+   * Issue #741: the case renders its own AppShell, so the page skips the
+   * harness's copy of the main container (one header, one content width).
+   */
+  bare?: boolean;
+}
+
+// The page shell below is `max-w-[1560px] px-5 lg:px-8`, and the chart sits in
+// a Card with `p-5` and a 1px border on each side. This is the width the
+// chart's surface measures in the browser at a given viewport.
+const CHART_SNAPSHOT_VIEWPORTS = [360, 1280, 1600] as const;
+
+// #732: the Pipeline / Realized Variance pair with the reviewer's own figures,
+// so a net loss, a price loss and a closed loss all print with a true minus.
+function reportWithLossCards() {
+  const report = purchaseOrderReportFixture();
+  report.pipeline = {
+    ...report.pipeline,
+    unsoldAmountMinor: 634_246_800,
+    unsoldMarginMinor: 71_746_800,
+    fulfillmentBps: 7_491,
+  };
+  report.variance = {
+    ...report.variance!,
+    quantityExtraIncomeAmountMinor: 2_127_500,
+    quantityExtraIncomeMarginMinor: 277_500,
+    priceExtraIncomeMinor: 22_659_375,
+    priceLossMinor: 10_915_000,
+    closedLossAmountMinor: 62_100_000,
+    netRealizedVarianceAmountMinor: -48_228_125,
+    netRealizedVarianceMarginMinor: 3_921_875,
+  };
+  return report;
+}
+
+function chartSurfaceWidth(viewport: number): number {
+  const shellPadding = viewport >= 1024 ? 64 : 40;
+  return Math.min(viewport, 1560) - shellPadding - 2 * 20 - 2;
+}
+
+function withChartWidth(element: ReactElement, viewport: number): ReactElement {
+  return (
+    <ReportChartInitialWidthContext.Provider value={chartSurfaceWidth(viewport)}>
+      {element}
+    </ReportChartInitialWidthContext.Provider>
+  );
 }
 
 // The PO source selector fixture (issue #467): two available Quotations and
@@ -268,6 +366,21 @@ const PO_SELECTOR_STEP_ONE = {
   total: 17,
   totalPages: 2,
 };
+// Issue #730: a full page (15 rows) as the reviewer's real data showed it, so
+// the case proves rows keep their natural height and the pager stays pinned.
+const PO_SELECTOR_FULL_PAGE = {
+  ...PO_SELECTOR_STEP_ONE,
+  rows: Array.from({ length: 15 }, (_, i) => ({
+    ...PO_SELECTOR_ROWS[0],
+    id: 200 + i,
+    quoteNumber: `15${90 + (i % 6)}26000${(i % 9) + 1}`,
+    activePO: null,
+    latestRevision: 0,
+    issuedRevisionCount: 1,
+  })),
+  total: 40,
+  totalPages: 3,
+};
 const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
   poSourceSelectorReducer(PO_SELECTOR_STEP_ONE, {
     type: "quotationSelected",
@@ -282,13 +395,6 @@ const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
       { revision: 0, issuedAt: "2026-10-15T10:00:00+07:00" },
     ],
   }
-);
-const PO_SELECTOR_STEP_THREE = poSourceSelectorReducer(
-  poSourceSelectorReducer(PO_SELECTOR_STEP_TWO, {
-    type: "revisionSelected",
-    revision: 2,
-  }),
-  { type: "continue" }
 );
 
 // The manual PO draft editor (issue #468): the copied quotation lines, the
@@ -410,6 +516,36 @@ const PO_EDITOR_INITIAL = initialPurchaseOrderEditorState(
   PO_EDITOR_ORDER,
   PO_EDITOR_USD
 );
+// #739: the same order with 200-character descriptions on the plain line,
+// the split parent and its first sub-item, plus an empty extra line.
+const PO_WRAP_DESCRIPTION =
+  "Supply, delivery and installation of LV distribution panels with ACB incomers, metering, " +
+  "busbar trunking, cable glands and labelling, factory tested and commissioned on site with reports";
+const PO_WRAP_ORDER: PurchaseOrderDTO = {
+  ...PO_EDITOR_ORDER,
+  Items: [
+    ...PO_EDITOR_ORDER.Items.map((item, index) => ({
+      ...item,
+      Description: index <= 1 ? PO_WRAP_DESCRIPTION : item.Description,
+      ...(item.ParentDescription !== undefined ? { ParentDescription: PO_WRAP_DESCRIPTION } : {}),
+    })),
+    {
+      ...PO_EDITOR_ORDER.Items[0],
+      QuotationItemNo: null,
+      QuotationSubNo: null,
+      LineNumber: PO_EDITOR_ORDER.Items.length + 1,
+      Description: "",
+      QuantityScaled: 10000,
+      UnitPriceMinor: 0,
+      DiscountEnabled: false,
+      DiscountPercent: 0,
+      GrossMinor: 0,
+      DiscountMinor: 0,
+      NetMinor: 0,
+    },
+  ],
+};
+const PO_WRAP_STATE = initialPurchaseOrderEditorState(PO_WRAP_ORDER, PO_EDITOR_USD);
 // #654: one aggregate line over the plain line and the split package. The
 // header's derived total is the sum of all three child rows and its derived
 // unit price divides that by the display quantity of 2; the children keep their
@@ -887,6 +1023,81 @@ const PO_LIST_CUSTOMERS = [
 ];
 const PO_DRAFT_ROWS = PO_LIST_ROWS.filter((row) => row.State === "draft");
 const PO_SAVED_ROWS = PO_LIST_ROWS.filter((row) => row.State === "saved");
+
+// rc4 (#725): the quotation Archive and Drafts rendered inside the real AppShell
+// (the page grid and width the reviewer sees), with a hand-built list state
+// because renderToString runs no effects. Searching, paging and stale-dimming
+// are asserted in ListPaging.dom.test.tsx; this shows composition only.
+function harnessList<T>(
+  rows: T[],
+  over: Partial<PagedListState<T>> = {}
+): PagedListState<T> {
+  return {
+    rows,
+    page: 2,
+    pageSize: 10,
+    total: 57,
+    totalPages: 6,
+    searchText: "",
+    setSearchText: () => undefined,
+    committed: "",
+    commitNow: () => undefined,
+    clearSearch: () => undefined,
+    setPage: () => undefined,
+    setPageSize: () => undefined,
+    reload: () => undefined,
+    removed: () => undefined,
+    loading: false,
+    loaded: true,
+    error: "",
+    ...over,
+  };
+}
+const QUOTATION_ARCHIVE_ROWS: ArchivedQuotationSummary[] = [
+  ["1502260042", "PT. Infineon Technologies Batam", "Annual HVAC maintenance for the cleanroom, level 2 plant and the utility building", 1, "12.450.000", false],
+  ["1502260041", "PT. Datalec Global Solution", "Chiller overhaul", 0, "184.200.000", false],
+  ["1505260038", "PT. H-Tech Oilfield Equipment, NOV XL Systems", "Pump skid replacement parts", 3, "1.250.675.000", true],
+  ["1503260037", "PT. Sat Nusapersada Tbk", "Spare parts, filters and belts", 0, "9.870.000", false],
+  ["1502260036", "PT. Infineon Technologies Batam", "Cooling tower repair", 2, "76.300.000", false],
+  ["1504260035", "PT. Panasonic Manufacturing", "Compressor service", 0, "22.100.000", false],
+  ["1502260034", "PT. Datalec Global Solution", "Switchgear inspection", 1, "5.440.000", false],
+  ["1502260033", "PT. Infineon Technologies Batam", "Control panel upgrade, phase 2", 0, "310.000.000", false],
+  ["1503260032", "PT. Sat Nusapersada Tbk", "Boiler tube replacement", 4, "98.760.000", false],
+  ["1502260031", "PT. Datalec Global Solution", "Air handling unit coils", 0, "41.050.000", false],
+].map(([QuoteNumber, CustomerName, Subject, RevisionNumber, DisplayGrand, Closed], index) => ({
+  ID: 90 - index,
+  QuoteNumber: String(QuoteNumber),
+  RevisionNumber: Number(RevisionNumber),
+  CustomerName: String(CustomerName),
+  Subject: String(Subject),
+  Currency: "IDR",
+  CreatedAt: `2026-10-${String(20 - index).padStart(2, "0")}T09:00:00Z`,
+  GrandTotal: 0,
+  DisplayGrand: String(DisplayGrand),
+  Closed: Boolean(Closed),
+}));
+const QUOTATION_DRAFT_ROWS = [
+  ["Cooling tower repair", "", "", "PT. Infineon Technologies Batam", 12],
+  ["Q3 filters", "Spare parts, filters and belts", "Filters", "PT. Sat Nusapersada Tbk", 4],
+  ["Untitled draft", "", "", "", 0],
+  ["Pump skid replacement parts for the offshore platform and the shore base", "", "", "PT. H-Tech Oilfield Equipment, NOV XL Systems", 31],
+  ["Switchgear inspection", "", "", "PT. Datalec Global Solution", 2],
+].map(([DisplayName, Subject, Label, CustomerName, ItemCount], index) => ({
+  ID: 20 - index,
+  DisplayName: String(DisplayName),
+  Subject: String(Subject),
+  Label: String(Label),
+  CustomerName: String(CustomerName),
+  ItemCount: Number(ItemCount),
+  UpdatedAt: new Date(Date.now() - (index + 1) * 3600_000 * 5).toISOString(),
+})) as unknown as DraftSummaryDTO[];
+const listShell = (page: "drafts" | "archive" | "po-drafts" | "po-archive", children: ReactNode) => (
+  <ToastProvider>
+    <AppShell page={page} onNavigate={() => undefined}>
+      {children}
+    </AppShell>
+  </ToastProvider>
+);
 const PO_LIST_DRAFTS: POListState = {
   ...initialPOListStateFor("drafts"),
   rows: PO_DRAFT_ROWS,
@@ -964,6 +1175,18 @@ const PO_LIST_SOURCE_MISSING_496: POListState = {
   total: 3,
   totalPages: 1,
 };
+// rc5 (#733): enough customers for the Filters panel's checklist to grow
+// its own search field (more than six).
+const SEARCH_GALLERY_CUSTOMERS = [
+  { ID: 1, Name: "PT. Infineon Technologies Batam" },
+  { ID: 2, Name: "PT. Datalec Global Solution" },
+  { ID: 3, Name: "PT. H-Tech Oilfield Equipment, NOV XL Systems" },
+  { ID: 4, Name: "PT. Sat Nusapersada Tbk" },
+  { ID: 5, Name: "PT. Panasonic Manufacturing" },
+  { ID: 6, Name: "PT. Contoh Bahari Nusantara" },
+  { ID: 7, Name: "PT. Contoh Konstruksi Prima" },
+  { ID: 8, Name: "PT. Contoh Layanan Teknik" },
+];
 const PO_LIST_NO_MATCH: POListState = {  ...initialPOListStateFor("archive"),
   filters: {
     ...initialPOListFilters,
@@ -1230,6 +1453,188 @@ const EDITOR_ITEMS: EditorItem[] = [
     ],
   },
 ];
+
+// #735: a realistic quotation for the composed editor page — ten lines with
+// one split into three priced sub-items, two row discounts, one row
+// discounted below cost (line 7: +15% then −20%), one line without margin,
+// one with description lines, and a bought count.
+function quoteLine(
+  key: number,
+  description: string,
+  qty: string,
+  uom: string,
+  unitPrice: string,
+  margin: number | null,
+  discount: number | null = null,
+  bullets: string[] = []
+): EditorItem {
+  return {
+    key,
+    no: key + 1,
+    description,
+    bullets,
+    qty,
+    uom,
+    unitPrice,
+    marginEnabled: margin !== null,
+    marginPercent: String(margin ?? 0),
+    discountEnabled: discount !== null,
+    discountPercent: String(discount ?? 0),
+    subItems: [],
+    showSubPrices: false,
+  };
+}
+
+function quoteSub(
+  id: number,
+  description: string,
+  qty: string,
+  uom: string,
+  unitCost: string,
+  margin: number | null,
+  discount: number | null = null
+): EditorSubItem {
+  return {
+    id,
+    no: id,
+    description,
+    qty,
+    uom,
+    unitCost,
+    marginEnabled: margin !== null,
+    marginPercent: String(margin ?? 0),
+    discountEnabled: discount !== null,
+    discountPercent: String(discount ?? 0),
+    bullets: [],
+  };
+}
+
+const QUOTE_PAGE_ITEMS: EditorItem[] = [
+  quoteLine(0, "Cable tray 300 mm hot-dip galvanised, 2.4 m lengths", "24", "m", "185000", 20),
+  quoteLine(1, "Installation labour — cable tray and support brackets", "1", "Lot", "12500000", 15),
+  {
+    ...quoteLine(2, "Main distribution panel MDP 400 A, complete", "1", "Lot", "", null),
+    showSubPrices: true,
+    subItems: [
+      quoteSub(1, "Enclosure IP54, 2000 × 800 × 600", "1", "Pc", "18750000", 18),
+      { ...quoteSub(2, "Air circuit breaker 400 A, 3P", "1", "Pc", "42300000", 12, 5), bullets: ["Motorised operator, 220 V"] },
+      quoteSub(3, "Copper busbar set, tinned", "1", "Lot", "6400000", 20),
+    ],
+  },
+  quoteLine(3, "Cable NYY 4 × 95 mm²", "120", "m", "412500", 18, 10),
+  quoteLine(4, "Grounding system", "1", "Lot", "8900000", 25, null, [
+    'Copper rod 5/8" × 3 m, 4 pcs',
+    "Bare copper 50 mm², 40 m",
+  ]),
+  quoteLine(5, "Commissioning test and report", "1", "Lot", "4500000", 30),
+  quoteLine(6, "Cable termination kit, heat-shrink", "16", "Pc", "275000", 15, 20),
+  quoteLine(7, "Scaffolding rental", "2", "Lot", "3250000", null),
+  quoteLine(8, "Transport and mobilisation", "1", "Lot", "2750000", 10),
+  quoteLine(9, "As-built drawings", "1", "Lot", "1800000", 35),
+];
+
+const QUOTE_PAGE_UOMS = [
+  { value: "Lot", label: "Lot" },
+  { value: "Pc", label: "Pc" },
+  { value: "m", label: "m" },
+  { value: "m2", label: "m²" },
+];
+
+// #739: a 200-character description on a plain line, a split parent and one
+// of its sub-items, plus an empty row, so the screenshots show wrapping rows
+// growing and an empty row keeping today's single-row height.
+const WRAP_DESCRIPTION_200 =
+  "Supply, delivery and installation of cable tray 300 mm hot-dip galvanised with covers, brackets, " +
+  "splice plates and earthing bonding at every joint, tested and handed over with as-built drawings";
+const QUOTE_WRAP_ITEMS: EditorItem[] = [
+  quoteLine(0, WRAP_DESCRIPTION_200, "24", "m", "185000", 20),
+  quoteLine(1, "Commissioning test and report", "1", "Lot", "4500000", 30),
+  {
+    ...quoteLine(2, WRAP_DESCRIPTION_200, "1", "Lot", "", null),
+    subItems: [
+      quoteSub(1, WRAP_DESCRIPTION_200, "1", "Pc", "18750000", 18),
+      quoteSub(2, "Copper busbar set, tinned", "1", "Lot", "6400000", 20),
+    ],
+  },
+  quoteLine(3, "", "1", "Lot", "", null),
+];
+
+/** App.tsx's quotation page frame (max-w-[1280px], editor beside the rail),
+ *  with the real ItemEditor and SummaryRail. */
+function QuotationEditorPageFrame({
+  items = QUOTE_PAGE_ITEMS,
+  selected,
+  undoNotice = false,
+}: {
+  items?: EditorItem[];
+  /** #740: keys shown selected, with the selection bar above the lines. */
+  selected?: number[];
+  /** #740: show the "N lines deleted · Undo" notice above the lines. */
+  undoNotice?: boolean;
+}) {
+  return (
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <div>
+            <SectionHeading
+              title="Line items"
+              action={<span className="text-caption text-ink-500">Toggle margin per line</span>}
+            />
+            {selected === undefined ? null : (
+              <LineSelectionBar
+                count={selected.length}
+                onDelete={() => undefined}
+                onClear={() => undefined}
+              />
+            )}
+            {undoNotice ? (
+              <LineDeleteNotice
+                notice={{ message: "2 lines deleted", restore: () => undefined }}
+                onUndo={() => undefined}
+                onDismiss={() => undefined}
+              />
+            ) : null}
+            <ItemEditor
+              items={items}
+              uomOptions={QUOTE_PAGE_UOMS}
+              {...(selected === undefined
+                ? {}
+                : { selectedItemKeys: new Set(selected), onItemSelect: () => undefined })}
+              boughtQuantities={new Map([["2:0", 10000]])}
+              onAddItem={() => undefined}
+              onRemoveItem={() => undefined}
+              onChange={() => undefined}
+              onAddBullet={() => undefined}
+              onRemoveBullet={() => undefined}
+              onBulletChange={() => undefined}
+              onEnableSubItems={() => undefined}
+              onDisableSubItems={() => undefined}
+              onAddSubRow={() => undefined}
+              onRemoveSubRow={() => undefined}
+              onPatchSubRow={() => undefined}
+              onMoveSubRow={() => undefined}
+              onPasteSubRows={() => undefined}
+              onAddSubBullet={() => undefined}
+              onRemoveSubBullet={() => undefined}
+              onSubBulletChange={() => undefined}
+              onPasteItems={() => undefined}
+            />
+          </div>
+        </div>
+        <div className="xl:sticky xl:top-[80px] xl:self-start">
+          <SummaryRail
+            items={items}
+            discountPercent={0}
+            taxZone="NonFTZ"
+            taxType="Goods"
+            serviceCategory=""
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // The served label set for the Template panel case: the 26 entries in document
 // order, each carrying its built-in default. Two entries are served as a
@@ -1637,10 +2042,9 @@ function monthReportView(
 // to a string and screenshots at 360 and 1280 only (there is no 390 viewport).
 //
 // What the static render cannot show: the chart's measured container width is a
-// client effect. The SSR fallback is 960px, so the 360 screenshot shows the
-// scroll container and the first columns rather than the measured 360 layout;
-// the real browser measures and reflows. The 1280 read is the desktop chart.
-// Hover, keyboard and entry motion remain hand-driven/DOM-tested.
+// client effect, so chart cases set `chartViewports` and are written once per
+// viewport with the card's real content width (chartSurfaceWidth). Hover,
+// keyboard and entry motion remain hand-driven/DOM-tested.
 const REPORT_CATALOGUE: CurrencyInfo[] = [
   {
     code: "IDR",
@@ -1662,14 +2066,17 @@ const REPORT_CATALOGUE: CurrencyInfo[] = [
   },
 ];
 
-// Issue #657: the Fulfillment drill-down's settled page. It is the view's own
-// shape, not the server type, because the harness renders the presentational
-// View. The facts are chosen to exercise every block a reader must judge at
-// both widths: an open quotation with a grouped depth-1 child and a depth-3
-// child under one title, a closed quotation whose remainder is Closed Loss and
-// whose Unsold is exactly zero, a standalone extra expense line, saved PO
-// contributions on every priced leaf, and one price loss beside one price
-// extra so the variance column is not a single sample.
+// Issue #657: the Fulfillment drill-down's settled page with rc3 pagination,
+// search summary and collapsible quotation rows. It is the view's own shape,
+// not the server type, because the harness renders the presentational View.
+// The view sends the default 10-row page size and echoes 10 in the page. The
+// facts are chosen to exercise every block a reader must judge at both widths:
+// an open quotation with an added subject, a grouped depth-1 child and a
+// depth-3 child under one title, a closed quotation whose remainder is Closed
+// Loss and whose Unsold is exactly zero, a standalone extra expense line, saved
+// PO contributions on every priced leaf, and one price loss beside one price
+// extra so the variance column is not a single sample. Rows are collapsed by
+// default; one case expands quotation 7 through expandedQuotationIds.
 const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
   asOf: "2026-11-19",
   filter: {
@@ -1677,13 +2084,14 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
     status: "all",
     search: "",
     page: 1,
-    pageSize: 25,
+    pageSize: 10,
   },
   quotations: [
     {
       quotationId: 7,
       quoteNumber: "1502260007",
       customerName: "PT. Infineon Technologies Batam",
+      subject: "Supply and installation of electrical and mechanical systems",
       currency: "IDR",
       latestRevision: 2,
       issuedAt: "2026-10-20",
@@ -1777,6 +2185,7 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
       quotationId: 8,
       quoteNumber: "1502260008",
       customerName: "PT. Datalec Global Solution",
+      subject: "Cooling package delivery and installation",
       currency: "IDR",
       latestRevision: 0,
       issuedAt: "2026-09-15",
@@ -1819,7 +2228,7 @@ const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
     },
   ],
   page: 1,
-  pageSize: 25,
+  pageSize: 10,
   total: 2,
   totalPages: 1,
 };
@@ -2093,7 +2502,743 @@ function SharedReportChartView(): ReactElement {
   return reportChartView(sharedReportSnapshot());
 }
 
+// #722: the two rc4 PO row surfaces. The aggregate header is wrapped in a
+// @container sized like the editor column (~852px at 1280, 320px at 360), so
+// the shared PO_LINE_GRID columns are exercised at the grid breakpoint and
+// the stacked card layout below it. The line-match case shows every status
+// chip, the read-only form, variance/legacy badges and the suggestion,
+// ambiguous and just-auto-matched chip family.
+const SNAPSHOT_AGGREGATE_HEADER_ELEMENT = (
+  <div className="@container mx-auto flex w-full max-w-[852px] flex-col gap-3">
+    <div className="overflow-hidden rounded-xl border border-accent-200 bg-accent-50/25">
+      <PurchaseOrderAggregateHeader
+        group={{
+          key: 0,
+          title: "Combined items",
+          orderedQuantity: "1",
+          orderedUoM: "Lot",
+          showChildrenToCustomer: false,
+        }}
+        index={0}
+        childCount={2}
+        totalMinor={87700000}
+        displayUnitPriceMinor={43850000}
+        currency={PO_EDITOR_IDR}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        onChange={() => undefined}
+        onUngroup={() => undefined}
+      />
+    </div>
+    <div className="overflow-hidden rounded-xl border border-dashed border-rule bg-white">
+      <PurchaseOrderAggregateHeader
+        group={{
+          key: 1,
+          title: "",
+          orderedQuantity: "1",
+          orderedUoM: "Lot",
+          showChildrenToCustomer: false,
+        }}
+        index={1}
+        childCount={0}
+        totalMinor={0}
+        displayUnitPriceMinor={null}
+        currency={PO_EDITOR_IDR}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        onChange={() => undefined}
+        onUngroup={() => undefined}
+        invalid
+      />
+    </div>
+  </div>
+);
+
+// #722: the PO line states the editor fixtures do not reach -- a long
+// description, a variance chip, a bought count, a row whose quantity and price
+// fail validation, a selected row and the 3-digit row numbers of a long PO.
+// The wrapper is the editor column of the real page (max 1216px at 1280), so
+// the grid renders at its real width; 360 shows the stacked cards.
+function snapshotPoLine(
+  key: number,
+  overrides: Partial<EditorItem> = {}
+): EditorItem {
+  return {
+    key,
+    no: key + 1,
+    description: "Supply of panel enclosure",
+    bullets: [],
+    qty: "1",
+    uom: "Unit",
+    unitPrice: "1250000",
+    marginEnabled: false,
+    marginPercent: "0",
+    discountEnabled: false,
+    discountPercent: "0",
+    subItems: [],
+    showSubPrices: false,
+    ...overrides,
+  };
+}
+
+const SNAPSHOT_PO_LINE_NOOPS = {
+  onAddItem: () => undefined,
+  onRemoveItem: () => undefined,
+  onChange: () => undefined,
+  onAddBullet: () => undefined,
+  onRemoveBullet: () => undefined,
+  onBulletChange: () => undefined,
+  onEnableSubItems: () => undefined,
+  onDisableSubItems: () => undefined,
+  onAddSubRow: () => undefined,
+  onRemoveSubRow: () => undefined,
+  onPatchSubRow: () => undefined,
+  onMoveSubRow: () => undefined,
+  onPasteSubRows: () => undefined,
+  onAddSubBullet: () => undefined,
+  onRemoveSubBullet: () => undefined,
+  onSubBulletChange: () => undefined,
+  onPasteItems: () => undefined,
+  onItemSelect: () => undefined,
+};
+
+const SNAPSHOT_PO_STATE_ITEMS: EditorItem[] = [
+  snapshotPoLine(0, {
+    description:
+      "Supply, delivery and installation of 20kV medium-voltage switchgear panels including busbar trunking, protection relays and commissioning",
+    qty: "3",
+    uom: "Lot",
+    unitPrice: "312500000",
+  }),
+  snapshotPoLine(1, { qty: "0", unitPrice: "", description: "Cable tray 300mm" }),
+  snapshotPoLine(2, {
+    description: "Earthing and lightning protection",
+    uom: "Lot",
+    unitPrice: "48750000",
+    bullets: ["Copper tape 25×3mm", "Test pits with inspection covers"],
+  }),
+  snapshotPoLine(3, { description: "Site supervision", uom: "Lot", qty: "1", unitPrice: "15000000" }),
+];
+
+function snapshotPoLineMeta(item: EditorItem, index: number): ReactNode {
+  if (item.key === 0) {
+    return (
+      <PurchaseOrderLineMatch
+        lineLabel={`Line ${index + 1}`}
+        state={{ kind: "matched", ref: "1", origin: "manual" }}
+        options={SNAPSHOT_LINE_MATCH_OPTIONS}
+        variance={["Price −Rp12.500.000 below quotation (Loss)"]}
+        onChoose={() => undefined}
+      />
+    );
+  }
+  if (item.key === 1) {
+    return (
+      <PurchaseOrderLineMatch
+        lineLabel={`Line ${index + 1}`}
+        state={{ kind: "extra" }}
+        options={SNAPSHOT_LINE_MATCH_OPTIONS}
+        onChoose={() => undefined}
+      />
+    );
+  }
+  return (
+    <PurchaseOrderLineMatch
+      lineLabel={`Line ${index + 1}`}
+      state={{ kind: "matched", ref: String(index + 1), origin: "auto" }}
+      options={SNAPSHOT_LINE_MATCH_OPTIONS}
+      onChoose={() => undefined}
+    />
+  );
+}
+
+const SNAPSHOT_PO_LINE_STATES_ELEMENT = (
+  <div className="mx-auto w-full max-w-[1216px]">
+    <ItemEditor
+      {...SNAPSHOT_PO_LINE_NOOPS}
+      mode="purchase-order"
+      allowEmpty
+      items={SNAPSHOT_PO_STATE_ITEMS}
+      currency={PO_EDITOR_IDR}
+      uomOptions={PO_EDITOR_UOM_OPTIONS}
+      renderItemMeta={snapshotPoLineMeta}
+      boughtQuantities={new Map([["3:0", 10000]])}
+      selectedItemKeys={new Set([3])}
+      itemTone={(item) =>
+        item.key === 1 ? "error" : item.key === 0 ? "warning" : "matched"
+      }
+      fieldError={(item, _sub, field) =>
+        item.key !== 1
+          ? null
+          : field === "quantity"
+            ? "Enter a quantity greater than 0."
+            : field === "unitPrice"
+              ? "Enter a unit price."
+              : null
+      }
+    />
+  </div>
+);
+
+const SNAPSHOT_PO_LONG_ELEMENT = (
+  <div className="mx-auto w-full max-w-[1216px]">
+    <ItemEditor
+      {...SNAPSHOT_PO_LINE_NOOPS}
+      mode="purchase-order"
+      allowEmpty
+      items={Array.from({ length: 101 }, (_, index) =>
+        snapshotPoLine(index, {
+          description: `Bolt set M${12 + (index % 8)} galvanised`,
+          qty: String(4 + (index % 5)),
+          unitPrice: String(185000 + index * 1500),
+        })
+      ).map((item, index) =>
+        index === 100
+          ? {
+              ...item,
+              description: "Spare parts package",
+              unitPrice: "",
+              subItems: [
+                {
+                  id: 9001,
+                  no: 1,
+                  description: "Gasket kit",
+                  qty: "12",
+                  uom: "Lot",
+                  unitCost: "425000",
+                  marginEnabled: false,
+                  marginPercent: "0",
+                  discountEnabled: false,
+                  discountPercent: "0",
+                  bullets: [],
+                },
+                {
+                  id: 9002,
+                  no: 2,
+                  description: "Seal rings",
+                  qty: "40",
+                  uom: "Unit",
+                  unitCost: "37500",
+                  marginEnabled: false,
+                  marginPercent: "0",
+                  discountEnabled: false,
+                  discountPercent: "0",
+                  bullets: [],
+                },
+              ],
+            }
+          : item
+      )}
+      currency={PO_EDITOR_IDR}
+      uomOptions={PO_EDITOR_UOM_OPTIONS}
+    />
+  </div>
+);
+
+const SNAPSHOT_LINE_MATCH_OPTIONS: LineMatchOption[] = [
+  {
+    ref: "1",
+    label: "1",
+    description: "Supply and installation of electrical panels",
+    claimedByLine: null,
+  },
+  {
+    ref: "2",
+    label: "2",
+    description: "Mounting and cable termination",
+    claimedByLine: 4,
+  },
+  {
+    ref: "3",
+    label: "3",
+    description: "Cable termination and labelling",
+    claimedByLine: null,
+  },
+];
+
+function LineMatchChipRow({
+  caption,
+  children,
+}: {
+  caption: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-rule/70 px-4 py-2.5 last:border-b-0">
+      <span className="w-full shrink-0 text-caption text-ink-400 sm:w-44">
+        {caption}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function LineMatchChipSnapshot() {
+  const options = SNAPSHOT_LINE_MATCH_OPTIONS;
+  const noop = () => undefined;
+  return (
+    <div className="@container mx-auto w-full max-w-[852px] overflow-hidden rounded-xl border border-rule bg-white shadow-card">
+      <div className="border-b border-rule bg-paper-subtle px-4 py-2 text-caption font-medium text-ink-500">
+        Purchase order line match — chip states
+      </div>
+      <LineMatchChipRow caption="Matched · manual">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 1"
+          state={{ kind: "matched", ref: "1", origin: "manual" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Matched · auto">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 2"
+          state={{ kind: "matched", ref: "2", origin: "auto" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Extra expense">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 3"
+          state={{ kind: "extra" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Unknown reference">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 4"
+          state={{ kind: "unknown", ref: "9.9" }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Duplicate reference">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 5"
+          state={{ kind: "duplicate", ref: "2", otherLines: [4] }}
+          options={options}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Read-only matched">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 6"
+          state={{ kind: "matched", ref: "1", origin: "manual" }}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Read-only variance + legacy discount">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 7"
+          state={{ kind: "extra" }}
+          variance={["−Rp1.000.000/unit vs quoted (Price loss)"]}
+          legacyDiscountPercent={5}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Suggestion">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 8"
+          state={{ kind: "extra" }}
+          options={options}
+          suggestion={{ ref: "1", score: 0.9, reason: "description" }}
+          onChoose={noop}
+          onAcceptSuggestion={noop}
+          onDismissSuggestion={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Ambiguous">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 9"
+          state={{ kind: "extra" }}
+          options={options}
+          ambiguous={[
+            { ref: "1", score: 1, reason: "exact" },
+            { ref: "3", score: 1, reason: "exact" },
+          ]}
+          onChoose={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Just auto-matched">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 10"
+          state={{ kind: "matched", ref: "1", origin: "auto" }}
+          options={options}
+          justAutoMatched
+          onChoose={noop}
+          onUndoAutoMatch={noop}
+        />
+      </LineMatchChipRow>
+      <LineMatchChipRow caption="Legacy">
+        <PurchaseOrderLineMatch
+          lineLabel="Line 11"
+          state={{ kind: "legacy" }}
+          legacyDiscountPercent={5}
+        />
+      </LineMatchChipRow>
+    </div>
+  );
+}
+
+// Issue #724: reproduces the review's all-categories year view. Four category
+// lines are visible in the lower margin panel; the partial current month
+// (November) is at 200% and clamps to the top edge instead of flattening every
+// other value into the bottom 10% of the scale.
+function categoryLinesReport(): PurchaseOrderReportData {
+  const report = purchaseOrderReportYearFixture();
+  report.currentProjection.currentMonth!.actual.marginBps = 20_000;
+  const series: Array<[string, number[]]> = [
+    [
+      "FM",
+      [2200, 2400, 2300, 2600, 2450, 2520, 2380, 2500, 2440, 2500, 2300, 2400],
+    ],
+    [
+      "FAB",
+      [1900, 1700, 2150, 1800, 2350, 1950, 2400, 2050, 2450, 2450, 2200, 2300],
+    ],
+    [
+      "SUPPLY_GEN",
+      [1400, 1600, 1250, 1750, 1300, 1850, 1350, 2000, 1500, 2550, 1800, 1700],
+    ],
+    [
+      "OTHERS",
+      [3100, 3300, 2900, 3500, 3000, 3250, 3050, 3350, 2950, 3150, 3050, 3100],
+    ],
+  ];
+  report.categorySeries = series.map(([businessCategory, marginBps]) => ({
+    businessCategory,
+    marginBps,
+  }));
+  return report;
+}
+
+
+// #723: the source card in its real home — the editor's sticky 320/340px rail
+// beside a stand-in editor column (the real editor needs its whole reducer).
+function sourceRailComparison(): POComparison {
+  return {
+    matched: [],
+    missing: [
+      {
+        QuotationItemNo: 3,
+        QuotationSubNo: 1,
+        LineLabel: "3.1",
+        Description: "Cooling package delivery and installation",
+        UoM: "Unit",
+        QuantityScaled: 10000,
+        UnitPriceMinor: 5000,
+        DiscountEnabled: false,
+        DiscountPercent: 0,
+      },
+      {
+        QuotationItemNo: 4,
+        QuotationSubNo: null,
+        LineLabel: "4",
+        Description: "Commissioning",
+        UoM: "Lot",
+        QuantityScaled: 10000,
+        UnitPriceMinor: 5000,
+        DiscountEnabled: false,
+        DiscountPercent: 0,
+      },
+    ],
+    extraLineNumbers: [5],
+    duplicateLineNumbers: [],
+    differences: [
+      { key: "header:paymentTerms", label: "Payment terms", poValue: "", sourceValue: "30 days" },
+      { key: "line:1:unitPrice", label: "Line 1 unit price", poValue: "Rp10.000", sourceValue: "Rp12.000" },
+    ],
+    suggestions: [],
+    blocking: [],
+  } as unknown as POComparison;
+}
+
+function SourceCardInRail({ open }: { open: boolean }): ReactElement {
+  return (
+    <div className="w-full">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-h-[420px] rounded-xl border border-rule bg-white p-4 text-small text-ink-500 shadow-card">
+          Editor column stand-in
+        </div>
+        <aside className="lg:sticky lg:top-[88px] lg:flex lg:flex-col lg:gap-4 lg:self-start">
+          <PurchaseOrderSourceCard
+            sourceState="live"
+            quoteNumber="1502260007"
+            sourceRevision={2}
+            customerName="PT. Infineon Technologies Batam"
+            lines={[{ description: "A" }, { description: "B" }, { description: "C" }, { description: "D" }, { description: "Freight surcharge" }]}
+            quoteComparison={sourceRailComparison()}
+            onLinkQuotation={() => undefined}
+            initiallyOpenGroups={open ? ["differences", "missing", "extra"] : []}
+          />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+
+// rc5 (#733): the search pattern's gallery. Each block is a list card as the
+// pages render it, so spacing and widths are the real ones.
+function GalleryCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-2">
+      <h2 className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">{title}</h2>
+      <div className="rounded-xl border border-rule bg-white shadow-card">{children}</div>
+    </section>
+  );
+}
+const noop = () => undefined;
+const GALLERY_ROWS = [
+  ["1502260042", "PT. Infineon Technologies Batam", "Cooling tower repair, level 2"],
+  ["1502260036", "PT. Infineon Technologies Batam", "Cooling tower fan motor"],
+];
+function GalleryRows({ query }: { query: string }) {
+  return (
+    <ul className="divide-y divide-rule">
+      {GALLERY_ROWS.map(([number, customer, subject]) => (
+        <li key={number} className="grid gap-x-4 gap-y-0.5 px-5 py-3 text-body sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)]">
+          <span className="tnum font-medium text-ink-900"><HighlightMatches text={number} query={query} /></span>
+          <span className="text-ink-700"><HighlightMatches text={customer} query={query} /></span>
+          <span className="text-ink-600"><HighlightMatches text={subject} query={query} /></span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+function SearchGallery() {
+  const search = (value: string, extra: Partial<Parameters<typeof SearchField>[0]> = {}) => (
+    <SearchField
+      label="Search quotations"
+      placeholder="Number, customer, subject"
+      value={value}
+      onChange={noop}
+      shortcutHint="/"
+      {...extra}
+    />
+  );
+  const filters = (count: number, open = false) => (
+    <FiltersPopover id={`gallery-filters-${count}-${open}`} activeCount={count} onClear={noop} defaultOpen={open}>
+      <DateRangeField label="Received" from="2026-09-01" to="2026-09-30" onChange={noop} />
+      <FacetChecklist
+        label="Customers"
+        noun="customers"
+        options={SEARCH_GALLERY_CUSTOMERS.map((customer) => ({ value: customer.ID, label: customer.Name }))}
+        selected={[3]}
+        onToggle={noop}
+        onClear={noop}
+      />
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-3">
+        <FilterField label="Business category">
+          <Select ariaLabel="Business category" value="SUPPLY_GEN" options={[{ value: "SUPPLY_GEN", label: "Goods Supply & General" }]} onChange={noop} />
+        </FilterField>
+        <FilterField label="Source">
+          <Select ariaLabel="Source" value="any" options={[{ value: "any", label: "Any source" }]} onChange={noop} />
+        </FilterField>
+      </div>
+    </FiltersPopover>
+  );
+  const chips = [
+    { key: "received", label: "Received 1–30 Sep 2026", onRemove: noop },
+    { key: "category", label: "Category: Goods Supply & General", onRemove: noop },
+    { key: "customer", label: "Customer: PT. H-Tech Oilfield Equipment, NOV XL Systems", onRemove: noop },
+  ];
+  return (
+    <div className="flex flex-col gap-6">
+      <header>
+        <h1 className="text-title font-semibold text-ink-950">Search pattern</h1>
+        <p className="mt-1 text-body text-ink-500">One field, one toolbar, one no-match state.</p>
+      </header>
+      <GalleryCard title="Idle · / focuses search">
+        <ListToolbar search={search("")} actions={<Button className="h-10 min-h-10 py-0">Refresh</Button>} />
+        <GalleryRows query="" />
+      </GalleryCard>
+      <GalleryCard title="Typing · matches highlighted">
+        <ListToolbar search={search("tower infineon")} />
+        <GalleryRows query="tower infineon" />
+      </GalleryCard>
+      <GalleryCard title="Server search in flight">
+        <ListToolbar search={search("tower", { busy: true })} />
+        <div className="opacity-60"><GalleryRows query="" /></div>
+      </GalleryCard>
+      <GalleryCard title="Filters active · chips">
+        <ListToolbar search={search("", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(3)} chips={<FilterChips chips={chips} onClearAll={noop} />} />
+        <GalleryRows query="" />
+      </GalleryCard>
+      <GalleryCard title="No results">
+        <ListToolbar search={search("jakarta")} />
+        <SearchEmptyState noun="quotations" query="jakarta" onClearSearch={noop} />
+      </GalleryCard>
+      <GalleryCard title="No results with filters">
+        <ListToolbar search={search("datalec", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(2)} chips={<FilterChips chips={chips.slice(0, 2)} onClearAll={noop} />} />
+        <SearchEmptyState noun="purchase orders" query="datalec" onClearSearch={noop} filtersActive onClearFilters={noop} />
+      </GalleryCard>
+      <GalleryCard title="Picker size · pinned at the top of a panel">
+        <div className="p-4">
+          <div className="mx-auto max-w-xl overflow-hidden rounded-xl border border-rule shadow-pop">
+            <div className="border-b border-rule p-3">
+              <SearchField size="picker" label="Search quotations" placeholder="Number, subject, customer, item" value="pump skid" onChange={noop} autoFocus={false} />
+            </div>
+            <SearchEmptyState density="compact" noun="quotations" query="pump skid" onClearSearch={noop} />
+          </div>
+        </div>
+      </GalleryCard>
+      <GalleryCard title="Filters open">
+        <div className="min-h-[640px]">
+          <ListToolbar search={search("", { label: "Search purchase orders", placeholder: "PO, quotation, customer" })} filters={filters(3, true)} chips={<FilterChips chips={chips} onClearAll={noop} />} />
+        </div>
+      </GalleryCard>
+    </div>
+  );
+}
+
+const HOME_NAV: Omit<HomePageProps, "data" | "asOf" | "displayName" | "isAdmin" | "currency"> = {
+  onRetry: () => undefined,
+  onAction: () => undefined,
+  onNewQuotation: () => undefined,
+  onNewPurchaseOrder: () => undefined,
+  onOpenQuotation: () => undefined,
+  onOpenPurchaseOrders: () => undefined,
+  onOpenReports: () => undefined,
+  onOpenAdmin: () => undefined,
+  onViewDrafts: () => undefined,
+  onViewPODrafts: () => undefined,
+  onOpenArchive: () => undefined,
+  onOpenRecent: () => undefined,
+};
+const HOME_VARIANTS: [string, HomeData, boolean, boolean?, ("quotation" | "po")?][] = [
+  ["Admin", HOME_DATA_ADMIN, true],
+  ["Staff", HOME_DATA_STAFF, false],
+  ["Empty", HOME_DATA_EMPTY, false],
+  ["AdminEmpty", HOME_DATA_ADMIN_EMPTY, true],
+  ["Partial", homePartial(HOME_DATA_ADMIN), true],
+  ["StaffPartial", homePartial(HOME_DATA_STAFF), false],
+  // Issue #748: seven PO fixes beside quotation work, collapsed and expanded.
+  ["ManyFixes", HOME_DATA_MANY_FIXES, true],
+  ["ManyFixesStaff", HOME_DATA_MANY_FIXES_STAFF, false],
+  ["ManyFixesExpanded", HOME_DATA_MANY_FIXES, true, true],
+  ["AdminExpanded", HOME_DATA_ADMIN, true, true],
+  ["ManyFixesQuotationChip", HOME_DATA_MANY_FIXES, true, true, "quotation"],
+];
+const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, startExpanded, startFilter]) => ({
+  name: `Home-${variant}`,
+  bare: true,
+  element: (
+    <ToastProvider>
+      <AppShell
+        page="home"
+        onNavigate={() => undefined}
+        companyName="PT Arcon Penta Persada"
+        user={{
+          ID: isAdmin ? 1 : 7,
+          Email: isAdmin ? "tristan@example.com" : "rina@example.com",
+          DisplayName: isAdmin ? "Tristan" : "Rina",
+          Role: isAdmin ? "admin" : "staff",
+        }}
+      >
+        <HomePage
+          {...HOME_NAV}
+          data={data}
+          asOf={HOME_FIXTURE_AS_OF}
+          displayName={isAdmin ? "Tristan" : "Rina"}
+          isAdmin={isAdmin}
+          currency={HOME_IDR}
+          startPage={startExpanded ? 6 : undefined}
+          startFilter={startFilter}
+        />
+      </AppShell>
+    </ToastProvider>
+  ),
+}));
+
+// #747: sub-item selection in both editors -- a selected parent (every
+// descendant checked) and children only (the parent mixed). Static pages show
+// the checked state; the live menu proof is shot from a real browser session.
+function snapshotSelSub(id: number, description: string, bullets: string[] = []): EditorSubItem {
+  return {
+    id,
+    no: id,
+    description,
+    qty: "2",
+    uom: "Pc",
+    unitCost: "1250000",
+    marginEnabled: true,
+    marginPercent: "15",
+    discountEnabled: false,
+    discountPercent: "0",
+    bullets,
+  };
+}
+const SNAPSHOT_SEL_ITEMS: EditorItem[] = [
+  snapshotPoLine(0, { description: "Supply and install of 3-phase distribution panel", uom: "Lot", unitPrice: "4500000" }),
+  snapshotPoLine(1, {
+    description: "Panel accessories",
+    unitPrice: "",
+    subItems: [
+      snapshotSelSub(10, "Molded case circuit breaker 250A", ["Shunt trip coil", "Auxiliary contact"]),
+      snapshotSelSub(11, "Copper busbar 40x5 mm"),
+      snapshotSelSub(12, "Powder-coated enclosure"),
+    ],
+  }),
+  snapshotPoLine(2, { description: "Testing and commissioning", uom: "Lot", unitPrice: "4500000" }),
+];
+function snapshotSelectionElement(
+  mode: "quotation" | "purchase-order",
+  keys: string[],
+  summary: string
+): ReactElement {
+  const states = rowSelectionStates(new Set(keys), buildSelectionTree(SNAPSHOT_SEL_ITEMS));
+  const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+  void _legacy;
+  return (
+    <div className="@container mx-auto flex w-full max-w-[1216px] flex-col gap-3">
+      {mode === "quotation" ? (
+        <LineSelectionBar count={keys.length} summary={summary} onDelete={() => undefined} onClear={() => undefined} />
+      ) : (
+        <PurchaseOrderSelectionBar
+          count={keys.length}
+          summary={summary}
+          canAggregate={false}
+          aggregateDisabledReason="Aggregate combines whole lines; clear the sub-item selection"
+          matchedCount={0}
+          ghostCount={0}
+          onAggregate={() => undefined}
+          onDelete={() => undefined}
+          onClear={() => undefined}
+        />
+      )}
+      <ItemEditor
+        items={SNAPSHOT_SEL_ITEMS}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        currency={PO_EDITOR_IDR}
+        mode={mode}
+        rowSelection={states}
+        onRowSelect={() => undefined}
+        {...noops}
+      />
+    </div>
+  );
+}
+
 const CASES: SnapshotCase[] = [
+  {
+    // #743: cursor states the cursor audit reads and no other page renders —
+    // a control whose own request is running, and a refused one.
+    name: "CursorStates",
+    element: (
+      <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 p-6">
+        <div className="flex gap-3">
+          <Button variant="primary" busy>
+            Saving…
+          </Button>
+          <Button variant="secondary" disabled>
+            Cancel
+          </Button>
+        </div>
+        <SaveRow label="Save wording" busyLabel="Saving…" busy state="saving" onSave={() => undefined} />
+        <SaveRow label="Save wording" busyLabel="Saving…" busy={false} invalid="Fix the highlighted field" state="dirty" onSave={() => undefined} />
+      </div>
+    ),
+  },
+  { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
+  { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
   {
     // Ticket #536: the "Stay signed in" window, idle and with the last
     // operational failure shown. The 360 render is the informative one: the
@@ -2321,40 +3466,11 @@ const CASES: SnapshotCase[] = [
     name: "LoginPage",
     element: <LoginPage onSignedIn={() => undefined} />,
   },
-  {
-    // The document home (issue #466, now the global workspace dashboard in
-    // #491/#630): six destinations for an admin. Quotation, Purchase Order,
-    // Reports and Admin are enabled; Delivery Order and Invoice render
-    // disabled with their Coming later badges. Reports and Admin both use the
-    // wide two-column pattern and stack at 360.
-    //
-    // What this case cannot show, stated so it is not assumed: the clicks
-    // behind the enabled buttons, keyboard order, and focus visibility
-    // stay hand-driven.
-    name: "DocumentHome",
-    element: (
-      <DocumentHomePage
-        isAdmin
-        onOpenQuotation={() => undefined}
-        onOpenPurchaseOrder={() => undefined}
-        onOpenReports={() => undefined}
-        onOpenAdmin={() => undefined}
-      />
-    ),
-  },
-  {
-    // Issue #630 Home for a staff member; #683 made Reports admin-only, so
-    // only the four document workspaces render. The screenshot proves the gate:
-    // neither Reports nor Admin is present.
-    name: "DocumentHomeStaff",
-    element: (
-      <DocumentHomePage
-        onOpenQuotation={() => undefined}
-        onOpenPurchaseOrder={() => undefined}
-        onOpenReports={() => undefined}
-      />
-    ),
-  },
+  // Issue #741: the home dashboard ("Desk") inside the real AppShell for an
+  // admin, a staff member, an empty organisation (staff and admin) and a
+  // loading + partial-failure page. Clicks, the chart's hover readout and
+  // keyboard order stay hand-driven; HomePage.dom.test.tsx drives the rows.
+  ...HOME_CASES,
   {
     // Issue #491: the shell on Home — Vera + Business Suite, no workspace tabs,
     // no back arrow.
@@ -2413,8 +3529,10 @@ const CASES: SnapshotCase[] = [
     //
     // What this case cannot show: loading, error and empty states (covered by
     // the DOM suite), filter interactions, and the chart's measured width and
-    // motion (covered by the DOM suite; the static chart uses its 960 fallback).
+    // motion (covered by the DOM suite; chartViewports lays the static chart
+    // out at each viewport's real card width).
     name: "Reports",
+    chartViewports: true,
     element: (
       <PurchaseOrderReportsView
         filters={{
@@ -2428,7 +3546,7 @@ const CASES: SnapshotCase[] = [
           category: "all",
           currency: "IDR",
         }}
-        report={purchaseOrderReportFixture()}
+        report={reportWithLossCards()}
         loading={false}
         stale={false}
         error=""
@@ -2555,17 +3673,72 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // v0.24.0-rc3: the Reports toolbar and Performance | Fulfillment tabs with
+    // both export actions enabled. The same presentational view carries the
+    // one filter toolbar (preset dates, bucket, category, currency and the
+    // exports at the right) above the Performance overview; the tablist sits
+    // above both panels. Interaction, tab switching and keyboard focus remain
+    // hand/DOM-driven and are covered by PurchaseOrderReportsPage.shell.test.
+    name: "ReportsToolbarTabs",
+    element: (
+      <PurchaseOrderReportsView
+        filters={{
+          preset: "this-year",
+          period: null,
+          from: "2026-01-01",
+          to: "2026-11-19",
+          bucket: "month",
+          category: "all",
+          currency: "IDR",
+        }}
+        report={purchaseOrderReportFixture()}
+        loading={false}
+        stale={false}
+        error=""
+        validation=""
+        catalogue={REPORT_CATALOGUE}
+        exporting={false}
+        canExport
+        onPresetChange={() => undefined}
+        onPeriodChange={() => undefined}
+        onFromChange={() => undefined}
+        onToChange={() => undefined}
+        onBucketChange={() => undefined}
+        onCategoryChange={() => undefined}
+        onCurrencyChange={() => undefined}
+        onRetry={() => undefined}
+        onExport={() => undefined}
+        onExportXLSX={() => undefined}
+        monthBrowser={{
+          months: ["2026-11"],
+          activeMonth: "2026-11",
+          allYear: null,
+          layout: "individual",
+          notice: "",
+          readouts: [REPORT_MONTH_CURRENT_READOUT],
+          aggregate: null,
+          triggerRef: createRef<HTMLButtonElement>(),
+          onOpenPicker: () => undefined,
+          onLayoutChange: () => undefined,
+          onPrevious: () => undefined,
+          onNext: () => undefined,
+          onRetryMonth: () => undefined,
+        }}
+      />
+    ),
+  },
+  {
     // #657: the Fulfillment drill-down with a settled page, rendered through
-    // the presentational View because renderToString runs no effects. The 360
-    // read shows the stacked per-item layout: every quantity and value is in
-    // the card, no horizontal table. The 1280 read shows the fixed-column
-    // table with both quotations, the group heading above its two children,
-    // the standalone extra and the closed loss.
+    // the presentational View because renderToString runs no effects. Rows are
+    // collapsed by default (rc3), so this case shows the quotation header
+    // summary rows: quote number, status, customer, subject, leaf progress and
+    // realized/unsold/closed-loss totals. The closed quotation sits below the
+    // 900px fold at 360; the 1280 read is the evidence for it.
     //
     // What this case cannot show: loading, error and empty states, status and
-    // search interactions, paging, and the epoch-driven refresh (all covered by
-    // the card and page DOM suites). The closed quotation sits below the 900px
-    // fold at 360; the 1280 read is the evidence for it.
+    // search interactions, paging controls, row expansion and the refresh
+    // epoch (all covered by the card and page DOM suites). The separate
+    // ReportsFulfillmentAdmin case covers expanded rows and closure actions.
     name: "ReportsFulfillment",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -2588,8 +3761,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #648: the admin variant, so the Close/Reopen actions are visible at
-    // both widths beside the open and closed quotations.
+    // #648 + rc3: the admin variant with quotation 7 expanded through
+    // expandedQuotationIds, so one screenshot shows both an expanded row (the
+    // grouped children, standalone extra and per-leaf purchase orders) and the
+    // still-collapsed closed quotation beneath it. The Close/Reopen actions are
+    // visible on the header rows at both widths.
     name: "ReportsFulfillmentAdmin",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -2608,6 +3784,8 @@ const CASES: SnapshotCase[] = [
         onPreviousPage={() => undefined}
         onNextPage={() => undefined}
         onRetry={() => undefined}
+        expandedQuotationIds={new Set([7])}
+        onToggleQuotation={() => undefined}
         isAdmin
         onCloseQuotation={() => undefined}
         onReopenQuotation={() => undefined}
@@ -2645,10 +3823,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: three selected months, chronological, with the odd final card
-    // spanning the last row above the lg breakpoint. The same vertical metric
-    // table is used as the single-month table. Cropped to its heading so the
-    // screenshot frames the section, not the report's top.
+    // Issue #642: three selected months, chronological, in the shared grid;
+    // every row shares one height and the odd final card keeps its own column
+    // width. The same vertical metric table is used as the single-month
+    // table. Cropped to its heading so the screenshot frames the section, not
+    // the report's top.
     name: "ReportsMonthComparisonGrid",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -2738,8 +3917,9 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: three independently selected Business categories: the
-    // two-column grid's pair plus the full-width odd final card. Cropped to the
-    // section heading so the screenshot frames By category, not the report top.
+    // two-column grid's pair plus the odd final card in its own column. Cropped
+    // to the section heading so the screenshot frames By category, not the
+    // report top.
     name: "ReportsCategoryComparisonGrid",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -2751,8 +3931,8 @@ const CASES: SnapshotCase[] = [
   },
   {
     // Issue #643: All categories in the remembered Individual display: five
-    // vertical cards, two pairs and the full-width fifth card. The 360 render
-    // is the narrow-window read of the one-column grid and exact money.
+    // vertical cards, two pairs and the fifth card in its own column. The 360
+    // render is the narrow-window read of the one-column grid and exact money.
     name: "ReportsCategoryAllIndividual",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -2812,6 +3992,7 @@ const CASES: SnapshotCase[] = [
     // Performance heading so the grouped money columns, zero baseline, margin %
     // line, compact legend and one forecast status are legible.
     name: "ReportsChartActual",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportFixture()),
   },
@@ -2820,6 +4001,7 @@ const CASES: SnapshotCase[] = [
     // is not the current month or year, so it draws actuals only and the
     // compact forecast status states the no-ghost reason.
     name: "ReportsChartForecastNegative",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: <SharedReportChartView />,
   },
@@ -2828,6 +4010,7 @@ const CASES: SnapshotCase[] = [
     // states "Current month to date", keeps one period toggle and draws the
     // daily ghost view; the independent month browser sits below it.
     name: "ReportsCurrentMonth",
+    chartViewports: true,
     element: reportChartView(
       purchaseOrderReportMonthFixture(),
       "month",
@@ -2839,6 +4022,7 @@ const CASES: SnapshotCase[] = [
     // states "Current year to date" and the chart shows November's remainder
     // stack plus the December ghost month.
     name: "ReportsCurrentYear",
+    chartViewports: true,
     element: reportChartView(
       purchaseOrderReportYearFixture(),
       "year",
@@ -2851,6 +4035,7 @@ const CASES: SnapshotCase[] = [
     // compact forecast status is visible and the full basis/range prose is in
     // the closed Details region.
     name: "ReportsChartCurrentMonth",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(
       purchaseOrderReportMonthFixture(),
@@ -2863,6 +4048,7 @@ const CASES: SnapshotCase[] = [
     // stacked projected remainder; December is the one ghost month. Both are
     // visibly outside the actual totals.
     name: "ReportsChartCurrentYear",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(
       purchaseOrderReportYearFixture(),
@@ -2871,10 +4057,82 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // Issue #724 review reproduction, on the real Reports page: the
+    // all-categories year view draws every category line by default, names
+    // each line at its latest value in the right gutter, and clamps the partial
+    // current month (November, 200%) to the top edge of the margin panel.
+    name: "ReportsChartCategoryLines",
+    chartViewports: true,
+    cropToHeading: "Performance",
+    element: reportChartView(
+      categoryLinesReport(),
+      "year",
+      REPORT_YEAR_PAGE_READOUT
+    ),
+  },
+  {
+    // Issue #734: margin line visibility (Default).
+    name: "ReportsChartLinesDefault",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded
+      />
+    ),
+  },
+  {
+    // Issue #734: margin line visibility (AllOn).
+    name: "ReportsChartLinesAllOn",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded initialVisibleCategories={["FM", "FAB", "SUPPLY_GEN", "OTHERS", "UNASSIGNED"]}
+      />
+    ),
+  },
+  {
+    // Issue #734: margin line visibility (AllOff).
+    name: "ReportsChartLinesAllOff",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+        embedded initialOverallVisible={false}
+      />
+    ),
+  },
+  {
+    // The standalone chart card (heading, period toggle, projection card) on
+    // the same review data. Nothing in the app renders it today, but it is the
+    // component's default mode and the reviewer read it.
+    name: "ReportsChartCategoryLinesStandalone",
+    chartViewports: true,
+    element: (
+      <PurchaseOrderReportChart
+        report={categoryLinesReport()}
+        currency={REPORT_CATALOGUE[0]}
+        period="year"
+        onPeriodChange={() => undefined}
+      />
+    ),
+  },
+  {
     // Issue #631, JavaScript's largest exact money range: the money axis must
     // keep a finite compact domain at this magnitude, and the negative margin
     // space must remain below zero.
     name: "ReportsChartMaxRange",
+    chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportMaxFixture()),
   },
@@ -3030,7 +4288,8 @@ const CASES: SnapshotCase[] = [
     // focus order and the real breakpoint behavior stay hand-driven and are
     // read from the PNGs, not asserted here.
     name: "PurchaseOrderDrafts",
-    element: (
+    element: listShell(
+      "po-drafts",
       <PurchaseOrderListView
         mode="drafts"
         state={PO_LIST_DRAFTS}
@@ -3042,10 +4301,226 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // rc4 (#725): the quotation Archive inside the real shell: search field,
+    // table, pager. Row 3 is closed with a long customer name; row 1 has the
+    // longest subject.
+    name: "QuotationArchive",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        isAdmin
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList(QUOTATION_ARCHIVE_ROWS)}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc4 (#725): the quotation Drafts list, including an unnamed draft and one
+    // long name.
+    name: "QuotationDrafts",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList(QUOTATION_DRAFT_ROWS, { page: 1, total: 5, totalPages: 1, pageSize: 25 })}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Quotation Drafts mid-search: highlights in the rows.
+    name: "QuotationDraftsSearch",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList(
+          QUOTATION_DRAFT_ROWS.filter((row) => row.CustomerName.includes("Infineon")),
+          { searchText: "infineon tower", committed: "infineon tower", page: 1, total: 1, totalPages: 1, pageSize: 25 }
+        )}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Quotation Drafts' shared no-match state.
+    name: "QuotationDraftsNoMatch",
+    element: listShell(
+      "drafts",
+      <DraftsView
+        onNewQuotation={() => undefined}
+        onOpenDraft={() => undefined}
+        list={harnessList<DraftSummaryDTO>([], {
+          searchText: "jakarta",
+          committed: "jakarta",
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Fulfillment with a typed search, status filter and the
+    // shared pager below the rows.
+    name: "ReportsFulfillmentSearch",
+    element: (
+      <PurchaseOrderFulfillmentCardView
+        page={{
+          ...FULFILLMENT_SNAPSHOT_PAGE,
+          filter: { ...FULFILLMENT_SNAPSHOT_PAGE.filter, search: "infineon", status: "open" },
+        }}
+        currency="IDR"
+        catalogue={REPORT_CATALOGUE}
+        status="open"
+        searchDraft="infineon"
+        search="infineon"
+        pageNumber={1}
+        loading={false}
+        error=""
+        onStatusChange={() => undefined}
+        onSearchDraftChange={() => undefined}
+        onSearchSubmit={() => undefined}
+        onClearFilters={() => undefined}
+        onPreviousPage={() => undefined}
+        onNextPage={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): Fulfillment's shared no-match state with a status filter.
+    name: "ReportsFulfillmentNoMatch",
+    element: (
+      <PurchaseOrderFulfillmentCardView
+        page={{
+          ...FULFILLMENT_SNAPSHOT_PAGE,
+          quotations: [],
+          total: 0,
+          totalPages: 1,
+          filter: { ...FULFILLMENT_SNAPSHOT_PAGE.filter, search: "zzz", status: "closed" },
+        }}
+        currency="IDR"
+        catalogue={REPORT_CATALOGUE}
+        status="closed"
+        searchDraft="zzz"
+        search="zzz"
+        pageNumber={1}
+        loading={false}
+        error=""
+        onStatusChange={() => undefined}
+        onSearchDraftChange={() => undefined}
+        onSearchSubmit={() => undefined}
+        onClearFilters={() => undefined}
+        onPreviousPage={() => undefined}
+        onNextPage={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the PO source selector with a typed search (the field and
+    // the used-filter share the pinned row), and its compact no-match state.
+    name: "POSelectorSearch",
+    element: (
+      <POQuotationSelectorView
+        state={{ ...PO_SELECTOR_STEP_ONE, search: "infineon" }}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+        onOpenDraft={() => undefined}
+      />
+    ),
+  },
+  {
+    name: "POSelectorNoMatch",
+    element: (
+      <POQuotationSelectorView
+        state={{ ...PO_SELECTOR_STEP_ONE, rows: [], total: 0, totalPages: 1, search: "zzz" }}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): every state of the shared search pattern on one page, in
+    // list cards at the real shell width: idle with the / hint, typing,
+    // in-flight, filters with chips, no match, picker size, Filters open.
+    name: "SearchGallery",
+    element: listShell("po-archive", <SearchGallery />),
+  },
+  {
+    // rc5 (#733): the quotation Archive mid-search: highlights in the rows.
+    name: "QuotationArchiveSearch",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        isAdmin
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList(
+          QUOTATION_ARCHIVE_ROWS.filter((row) => row.CustomerName.includes("Infineon")),
+          { searchText: "infineon", committed: "infineon", page: 1, total: 3, totalPages: 1 }
+        )}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the quotation Archive's shared no-match state.
+    name: "QuotationArchiveNoMatch",
+    element: listShell(
+      "archive",
+      <ArchiveView
+        onNewQuotation={() => undefined}
+        onOpenQuotation={() => undefined}
+        list={harnessList<ArchivedQuotationSummary>([], {
+          searchText: "jakarta",
+          committed: "jakarta",
+          page: 1,
+          total: 0,
+          totalPages: 1,
+        })}
+        catalogue={null}
+      />
+    ),
+  },
+  {
+    // rc5 (#733): the PO archive with three filter dimensions active: the
+    // chips row under the toolbar and the Filters panel open over the list.
+    name: "PurchaseOrderArchiveFilters",
+    element: listShell(
+      "po-archive",
+      <PurchaseOrderListView
+        mode="archive"
+        filtersDefaultOpen
+        state={{
+          ...PO_LIST_ARCHIVE,
+          customers: SEARCH_GALLERY_CUSTOMERS,
+          filters: {
+            ...PO_LIST_ARCHIVE.filters,
+            receivedFrom: "2026-09-01",
+            receivedTo: "2026-09-30",
+            category: "SUPPLY_GEN",
+            customerIds: [3],
+          },
+        }}
+        dispatch={() => undefined}
+        onOpen={() => undefined}
+        onAdd={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  },
+  {
     // Issue #491: the Archive tab. The state is pinned to saved records, so the
     // State control is gone while search, dates, customers and source remain.
     name: "PurchaseOrderArchive",
-    element: (
+    element: listShell(
+      "po-archive",
       <PurchaseOrderListView
         mode="archive"
         state={PO_LIST_ARCHIVE}
@@ -3100,7 +4575,7 @@ const CASES: SnapshotCase[] = [
     element: (
       <>
         <ReconciliationSheetTrigger
-          unresolvedCount={1}
+          blockingCount={1}
           sourceLabel="QT-2026-018 · revision 02"
           expanded={false}
           onOpen={() => undefined}
@@ -3231,7 +4706,7 @@ const CASES: SnapshotCase[] = [
   {
     // Ticket 04: the live reconciliation pane with an unresolved difference,
     // a kept resolution and the link-time tax basis. Unresolved first, then
-    // resolved; the count reads 1 to resolve. What this case cannot show is
+    // resolved; under D4 the count reads 1 for reports. What this case cannot show is
     // committing, keep/use and the Final Save gate: those are interaction and
     // stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationPane",
@@ -3291,8 +4766,6 @@ const CASES: SnapshotCase[] = [
         onUse={() => undefined}
         onRetry={() => undefined}
         onAddLineFromSource={() => undefined}
-        onAcknowledgeMissing={() => undefined}
-        onAcknowledgeExtra={() => undefined}
         onFixMatch={() => undefined}
         currency={PO_EDITOR_IDR}
         actorNameFor={() => null}
@@ -3428,8 +4901,22 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // Issue #730: a full page of 15 rows inside the dialog. Rows must keep their
+    // natural height, the dialog body is the one scroll region and the pager
+    // sits in the dialog footer.
+    name: "POSelectorFullPage",
+    element: (
+      <POQuotationSelectorView
+        state={PO_SELECTOR_FULL_PAGE}
+        dispatch={() => undefined}
+        onClose={() => undefined}
+        onConfirm={() => undefined}
+      />
+    ),
+  },
+  {
     // Step 2 (issue #467): three issued revisions, newest first, with the
-    // Continue action disabled until one is chosen.
+    // Link revision action disabled until one is chosen.
     name: "POSelectorStepTwo",
     element: (
       <POQuotationSelectorView
@@ -3442,21 +4929,7 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Step 3 (issue #467): the exact pair, with Confirm enabled because the
-    // reducer produced a complete selection.
-    name: "POSelectorStepThree",
-    element: (
-      <POQuotationSelectorView
-        state={PO_SELECTOR_STEP_THREE}
-        dispatch={() => undefined}
-        onClose={() => undefined}
-        onConfirm={() => undefined}
-        onOpenDraft={() => undefined}
-      />
-    ),
-  },
-  {
-    // The selector in repair mode (issue #475): the same three steps with the
+    // The selector in repair mode (issue #475): the same two steps with the
     // repair wording. The server has already exempted the repaired record's
     // own Quotation, so the remaining occupied rows are still disabled and no
     // "Open draft" shortcut is offered.
@@ -3558,6 +5031,33 @@ const CASES: SnapshotCase[] = [
         finalSaving={false}
       />
     ),
+  },
+  {
+    // #722: the aggregate header alone on the shared line grid, plus the
+    // invalid childless card. The @container wrapper matches the editor
+    // column width, so 1280 shows the column grid and 360 the stacked layout.
+    name: "PurchaseOrderAggregateHeader",
+    element: SNAPSHOT_AGGREGATE_HEADER_ELEMENT,
+  },
+  {
+    // #722: every line-match chip state in the same compact 24px chip family:
+    // interactive status triggers, read-only chips, variance/legacy badges,
+    // suggestion, ambiguous and just-auto-matched chips.
+    name: "PurchaseOrderLineMatch",
+    element: <LineMatchChipSnapshot />,
+  },
+  {
+    // #722: PO line states inside the real editor-column width -- long
+    // description, variance and bought chips, an invalid row (errors under
+    // the inputs), a selected row and a line with detail lines.
+    name: "PurchaseOrderLineStates",
+    element: SNAPSHOT_PO_LINE_STATES_ELEMENT,
+  },
+  {
+    // #722: a 101-line PO, so the lead column is proven with 3-digit row and
+    // sub-item numbers ("101", "101.2"). The screenshot is read at its foot.
+    name: "PurchaseOrderLinesLong",
+    element: SNAPSHOT_PO_LONG_ELEMENT,
   },
   {
     // Inline quotation values: a differing Payment terms field is blue until
@@ -4558,6 +6058,90 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
+    // #735: the quotation editor in its real page frame — ten lines, one
+    // split, discounts, a below-cost row — beside the real Summary rail.
+    name: "QuotationEditorPage",
+    element: <QuotationEditorPageFrame />,
+  },
+  {
+    // #740: two quotation lines selected, with the selection bar.
+    name: "QuotationEditorSelection",
+    element: <QuotationEditorPageFrame selected={[1, 3]} />,
+  },
+  {
+    // #740: after a delete — the Undo notice above the lines.
+    name: "QuotationEditorUndo",
+    element: <QuotationEditorPageFrame undoNotice />,
+  },
+  {
+    // #740: the PO line grid with a selection, the PO bar and the shared Undo notice.
+    name: "PurchaseOrderSelectionUndo",
+    element: (
+      <div className="mx-auto flex w-full max-w-[1216px] flex-col gap-2">
+        <LineDeleteNotice
+          notice={{ message: "1 line deleted · 1 quotation item hidden", restore: () => undefined }}
+          onUndo={() => undefined}
+          onDismiss={() => undefined}
+        />
+        <PurchaseOrderSelectionBar
+          count={2}
+          canAggregate
+          matchedCount={0}
+          ghostCount={0}
+          onAggregate={() => undefined}
+          onDelete={() => undefined}
+          onClear={() => undefined}
+        />
+        <div className="@container">
+          <ItemEditor
+            {...SNAPSHOT_PO_LINE_NOOPS}
+            mode="purchase-order"
+            allowEmpty
+            items={SNAPSHOT_PO_STATE_ITEMS}
+            currency={PO_EDITOR_IDR}
+            uomOptions={PO_EDITOR_UOM_OPTIONS}
+            renderItemMeta={snapshotPoLineMeta}
+            selectedItemKeys={new Set([1, 3])}
+          />
+        </div>
+      </div>
+    ),
+  },
+  {
+    // #739: long descriptions wrap and their rows grow; the empty line keeps
+    // today's single-row height. The page runs the real fitDescriptionHeight
+    // (injected below), so the heights are measured by the browser.
+    name: "QuotationEditorWrap",
+    element: <QuotationEditorPageFrame items={QUOTE_WRAP_ITEMS} />,
+  },
+  {
+    // #739: the PO editor with the same treatment, in its real page.
+    name: "PurchaseOrderEditorWrap",
+    cropToHeading: "Line items",
+    element: (
+      <PurchaseOrderEditorView
+        state={PO_WRAP_STATE}
+        dispatch={() => undefined}
+        currency={PO_EDITOR_USD}
+        uomOptions={PO_EDITOR_UOM_OPTIONS}
+        incotermOptions={INCOTERM_OPTIONS}
+        onSave={() => undefined}
+        onCancel={() => undefined}
+        onFinalSave={() => undefined}
+        finalSaving={false}
+      />
+    ),
+  },
+  {
+    // #735: the same page inside the app shell, as staff see it.
+    name: "AppShellQuotationEditor",
+    element: (
+      <AppShell page="create" onNavigate={() => undefined}>
+        <QuotationEditorPageFrame />
+      </AppShell>
+    ),
+  },
+  {
     // Issue #492: the Quotation defaults surface, at both widths. A
     // representative saved set (Services with a category, a default subject)
     // shows every control the page can render, including the conditional
@@ -4598,6 +6182,92 @@ const CASES: SnapshotCase[] = [
       />
     ),
   },
+  {
+    name: "o747-quotation-parent-selected",
+    element: snapshotSelectionElement("quotation", ["item:1", "sub:1:10", "sub:1:11", "sub:1:12", "subsub:1:10:0", "subsub:1:10:1"], "1 line"),
+  },
+  {
+    name: "o747-quotation-children-mixed",
+    element: snapshotSelectionElement("quotation", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
+  },
+  {
+    name: "o747-po-parent-selected",
+    element: snapshotSelectionElement("purchase-order", ["item:1", "sub:1:10", "sub:1:11", "sub:1:12", "subsub:1:10:0", "subsub:1:10:1"], "1 line"),
+  },
+  {
+    name: "o747-po-children-mixed",
+    element: snapshotSelectionElement("purchase-order", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
+  },
+  {
+    // #749: the blocked Final Save as the shell bar shows it (badge, no strip).
+    name: "s749-final-save-blocked",
+    element: (
+      <div className="flex items-center gap-3 border-b border-rule bg-white px-4 py-3">
+        <span className="text-caption text-ink-500">All changes saved</span>
+        <div className="ml-auto">
+          <FinalSaveButton
+            blockers={[
+              { key: "header:businessCategory", label: "Business category", onFocus: () => {} },
+              { key: "header:poNumber", label: "Customer PO number", onFocus: () => {} },
+            ]}
+            busyLabel="Loading review…"
+            onFinalSave={() => {}}
+          />
+        </div>
+      </div>
+    ),
+  },
+  {
+    // #746: the row grips and the batch move buttons. At a narrow container
+    // the grip is always shown (no hover on touch-width screens), so the
+    // cursor audit reads its grab cursor; the bar carries Move up / down.
+    name: "o746-rows-narrow-grips-quotation",
+    element: (
+      <div className="mx-auto w-[360px]">
+        <LineSelectionBar
+          count={2}
+          summary="2 sub-items"
+          onDelete={() => undefined}
+          onClear={() => undefined}
+          canMoveUp
+          canMoveDown={false}
+          onMoveUp={() => undefined}
+          onMoveDown={() => undefined}
+        />
+        <ItemEditor
+          items={SNAPSHOT_SEL_ITEMS}
+          uomOptions={PO_EDITOR_UOM_OPTIONS}
+          currency={PO_EDITOR_IDR}
+          mode="quotation"
+          onMoveItem={() => undefined}
+          {...(() => {
+            const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+            void _legacy;
+            return noops;
+          })()}
+        />
+      </div>
+    ),
+  },
+  {
+    name: "o746-rows-narrow-grips-po",
+    element: (
+      <div className="mx-auto w-[360px]">
+        <ItemEditor
+          items={SNAPSHOT_SEL_ITEMS}
+          uomOptions={PO_EDITOR_UOM_OPTIONS}
+          currency={PO_EDITOR_IDR}
+          mode="purchase-order"
+          onMoveItem={() => undefined}
+          {...(() => {
+            const { onItemSelect: _legacy, ...noops } = SNAPSHOT_PO_LINE_NOOPS;
+            void _legacy;
+            return noops;
+          })()}
+        />
+      </div>
+    ),
+  },
 ];
 
 // newestBuiltCss reads the most recently written frontend/dist/assets/*.css.
@@ -4635,10 +6305,11 @@ function fontFace(): string {
 function buildPage(
   name: string,
   markup: string,
-  cropToHeading?: string
+  cropToHeading?: string,
+  bare = false
 ): string {
   const css = newestBuiltCss();
-  const shell = [
+  const shell = bare ? ['<div id="root">', markup, "</div>"].join("\n") : [
     '<div id="root">',
     '  <div class="flex min-h-full flex-col bg-paper">',
     '    <main class="flex-1">',
@@ -4689,6 +6360,18 @@ function buildPage(
           "});",
           "</script>",
         ]),
+    "<!-- #739: description fields size themselves in a client effect. This is",
+    "     the component's own fitDescriptionHeight, serialised, so the static",
+    "     page measures with the real function against real layout. -->",
+    "<script>",
+    `const fitDescriptionHeight = ${fitDescriptionHeight.toString()};`,
+    "const fitDescriptions = () => document",
+    "  .querySelectorAll('textarea[aria-label^=\"Description for\"]')",
+    "  .forEach((node) => fitDescriptionHeight(node));",
+    'window.addEventListener("load", fitDescriptions);',
+    'window.addEventListener("resize", fitDescriptions);',
+    "document.fonts.ready.then(fitDescriptions);",
+    "</script>",
     "<!-- The scroll-linked ghost reveal is a client effect; the static",
     "     snapshot shows its settled layout so the ghost row can be reviewed. -->",
     "<script>",
@@ -4711,11 +6394,16 @@ const OUT_DIR = process.env.UI_SNAPSHOT_DIR ?? "/tmp/opencode/ui-snap";
 describe.skipIf(!ENABLED)("UI snapshot harness", () => {
   for (const snapshotCase of CASES) {
     it(`writes ${snapshotCase.name}.html`, () => {
-      const markup = renderToString(snapshotCase.element);
+      const markup = renderToString(
+        snapshotCase.chartViewports === true
+          ? withChartWidth(snapshotCase.element, 1280)
+          : snapshotCase.element
+      );
       const page = buildPage(
         snapshotCase.name,
         markup,
-        snapshotCase.cropToHeading
+        snapshotCase.cropToHeading,
+        snapshotCase.bare
       );
 
       mkdirSync(OUT_DIR, { recursive: true });
@@ -4728,6 +6416,21 @@ describe.skipIf(!ENABLED)("UI snapshot harness", () => {
       expect(page).toContain("@font-face");
       expect(page).toContain("data:font/ttf;base64,");
       expect(page.length).toBeGreaterThan(100_000);
+
+      if (snapshotCase.chartViewports === true) {
+        for (const viewport of CHART_SNAPSHOT_VIEWPORTS) {
+          const sized = buildPage(
+            `${snapshotCase.name}-w${viewport}`,
+            renderToString(withChartWidth(snapshotCase.element, viewport)),
+            snapshotCase.cropToHeading
+          );
+          writeFileSync(
+            path.join(OUT_DIR, `${snapshotCase.name}-w${viewport}.html`),
+            sized,
+            "utf8"
+          );
+        }
+      }
     });
   }
 });

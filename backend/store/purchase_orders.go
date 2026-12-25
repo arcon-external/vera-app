@@ -114,9 +114,9 @@ var (
 	// partial unique index is what decides it under concurrency; the store
 	// maps that violation here.
 	ErrPurchaseOrderNumberTaken = errors.New("this customer already has a purchase order with that number")
-	// ErrPurchaseOrderUnresolvedDifference means the final-save review still
-	// holds a differing value with no explicit choice, a missing or extra line
-	// with no acknowledgement, or two lines claiming one quotation line.
+	// ErrPurchaseOrderUnresolvedDifference means the review still holds a
+	// duplicate quotation match, an invalid recorded choice, or (for an admin
+	// source repair) an undecided difference or unacknowledged line.
 	ErrPurchaseOrderUnresolvedDifference = errors.New("purchase order differences are unresolved")
 	// ErrPurchaseOrderPDFConfirmationRequired is the deliberate confirmation a
 	// final save needs while no customer PDF is attached (#472 has not
@@ -143,11 +143,6 @@ var (
 	// the refusal leaves it editable. The wording is shared by both writes, so
 	// it never names one button.
 	ErrPurchaseOrderBusinessCategoryRequired = errors.New("a business category is required to save a purchase order")
-	// ErrPurchaseOrderBlankDraftRetired is the #658 strict cutover: a purchase
-	// order starts from a quotation, so the source-less blank draft is gone.
-	// It is a compatibility retirement, not a validation error: an old desktop
-	// that still offers the entry receives the message to update.
-	ErrPurchaseOrderBlankDraftRetired = errors.New("starting a purchase order without a quotation has been retired; create it from a quotation")
 	// ErrPurchaseOrderFreeLineRetired is the #658 strict cutover: a quotation
 	// line must name the leaf it bought. A pass-through charge is an explicit
 	// extra line (#655), never a quotation-kind line with no reference.
@@ -670,11 +665,9 @@ func (s *Store) CreatePurchaseOrderBlankDraft(ctx context.Context, input Purchas
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #658: the source-less draft is the entry strict mode retires. The refusal
-	// is before any read or write, so it costs one row nothing.
-	if s.config.StrictPOAllocations {
-		return PurchaseOrder{}, ErrPurchaseOrderBlankDraftRetired
-	}
+	// A source-less draft remains legal in strict mode too (D3); Final Save
+	// still refuses it through requirePurchaseOrderSource until a live source
+	// is linked.
 	if input.CreatedBy < 1 {
 		return PurchaseOrder{}, fmt.Errorf("%w: the creator is required", ErrPurchaseOrderInvalid)
 	}

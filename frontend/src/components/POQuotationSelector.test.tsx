@@ -196,29 +196,16 @@ function atStepTwo(revisionList = TWO_REVISIONS) {
   ]);
 }
 
-function atStepThree(revision = 1) {
-  return reducerState([
-    { type: "rowsLoaded", page: { quotations: [QUOTATION], page: 1, pageSize: 15, total: 1, totalPages: 1 } },
-    { type: "quotationSelected", quotation: QUOTATION },
-    { type: "revisionsLoaded", quotationId: QUOTATION.id, revisions: TWO_REVISIONS },
-    { type: "revisionSelected", revision },
-    { type: "continue" },
-    { type: "availabilityLoading" },
-    {
-      type: "availabilityLoaded",
-      quotationId: QUOTATION.id,
-      revision,
-      availability: { ...AVAILABILITY, revisionNumber: revision },
-    },
-  ]);
-}
-
 function render(
   state: POSourceSelectorState,
-  mode: "entry" | "repair" | "link" = "entry"
+  mode: "entry" | "repair" | "link" = "entry",
+  extra: {
+    revisionAvailability?: Record<number, typeof AVAILABILITY>;
+    availabilityLoading?: boolean;
+  } = {}
 ): string {
   // renderToString inserts comment nodes between dynamic text and its
-  // neighbours ("Step <!-- -->2<!-- --> of 3"). They are not content, so the
+  // neighbours ("Step <!-- -->2<!-- --> of 2"). They are not content, so the
   // assertions read the text as a user would.
   return renderToString(
     <POQuotationSelectorView
@@ -228,6 +215,7 @@ function render(
       onConfirm={() => {}}
       onOpenDraft={() => {}}
       mode={mode}
+      {...extra}
     />
   ).replace(/<!-- -->/g, "");
 }
@@ -246,13 +234,75 @@ function buttonTagFor(html: string, label: string): string {
   return button.slice(0, button.indexOf(">") + 1);
 }
 
+// Issue #730: a grid with a max height and overflow, holding items with
+// overflow-hidden, shrinks every row track to fit (a grid item with non-visible
+// overflow has min size 0), so 15 rows collapsed to ~45px slivers. Rows keep
+// their natural height; the modal body is the only scroll region and the pager
+// sits in the modal footer.
+describe("POQuotationSelectorView layout (issue #730)", () => {
+  const many = Array.from({ length: 15 }, (_, i) => ({
+    ...QUOTATION,
+    id: 100 + i,
+    quoteNumber: `15952600${String(i).padStart(2, "0")}`,
+  }));
+
+  it("lists rows in a plain list, with no nested scroll region or height cap", () => {
+    const html = render(stepOneState({ rows: many, total: 40, totalPages: 3 }));
+    const lists = html.split("<ul").slice(1).map((c) => c.slice(0, c.indexOf(">")));
+    expect(lists.length).toBeGreaterThan(0);
+    for (const tag of lists) {
+      expect(tag).not.toMatch(/max-h-|overflow-/);
+      expect(tag).not.toContain("grid");
+    }
+    expect(html.split("overflow-y-auto").length - 1).toBe(1);
+  });
+
+  it("renders the pager in the modal footer, after the scroll region", () => {
+    const html = render(stepOneState({ rows: many, total: 40, totalPages: 3 }));
+    const scrollEnd = html.indexOf("overflow-y-auto");
+    expect(html.indexOf('aria-label="Previous page"')).toBeGreaterThan(
+      html.lastIndexOf("</ul>")
+    );
+    expect(scrollEnd).toBeGreaterThan(-1);
+    expect(html).toContain('data-testid="po-selector-footer"');
+    expect(html.indexOf('data-testid="po-selector-footer"')).toBeLessThan(
+      html.indexOf('aria-label="Previous page"')
+    );
+  });
+
+  it("leaves no empty footer band on step 1 without paging controls", () => {
+    const html = render(stepOneState({ rows: many, total: 15, totalPages: 1 }));
+    expect(html).not.toContain("<div></div><div></div>");
+  });
+
+  it("does not cap the revision list either", () => {
+    const html = render(atStepTwo());
+    const lists = html.split("<ul").slice(1).map((c) => c.slice(0, c.indexOf(">")));
+    for (const tag of lists) expect(tag).not.toMatch(/max-h-|overflow-/);
+  });
+});
+
 describe("POQuotationSelectorView step 1 (issue #467)", () => {
+  it("uses the shared picker search, and the shared no-match state on a miss (#733)", () => {
+    const html = render(stepOneState());
+    expect(html).toContain('data-search-size="picker"');
+    expect(html).toContain('placeholder="Number, subject, customer, item"');
+    expect(html).toContain("Hide quotations already used");
+    const miss = render(stepOneState({ rows: [], search: "zzz" }));
+    expect(miss).toContain("data-search-empty");
+    expect(miss).toContain("No issued quotations match “zzz”.");
+    expect(miss).toContain(">Clear search<");
+    const none = render(stepOneState({ rows: [], search: "" }));
+    expect(none).toContain("No issued quotations yet.");
+    expect(none).not.toContain("data-search-empty");
+  });
+
   it("renders a dialog with search, page position and both rows", () => {
     const html = render(stepOneState());
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('aria-label="Select a quotation for the purchase order"');
-    expect(html).toContain("Step 1 of 3");
+    expect(html).toContain("Step 1 of 2");
     expect(html).toContain('aria-label="Search quotations"');
     expect(html).toContain("1502260001");
     expect(html).toContain("PT. Infineon Technologies Batam");
@@ -266,7 +316,7 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     const html = render(stepOneState());
     const partialTag = buttonTagFor(html, "Quotation 1502260002, PT. H-Tech Oilfield Equipment");
     expect(partialTag).not.toContain(" disabled=");
-    expect(partialTag).not.toContain("cursor-not-allowed");
+    expect(partialTag).not.toContain("aria-disabled");
     expect(html).toContain("Partial");
     expect(html).toContain("1 of 2 left");
     expect(html).toContain("1 saved");
@@ -282,7 +332,6 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     const rowTag = buttonTagFor(html, "Quotation 1502260004, PT. Fully Bought");
     expect(rowTag).toContain(" disabled=");
     expect(rowTag).toContain('aria-disabled="true"');
-    expect(rowTag).toContain("cursor-not-allowed");
     const describedBy = /aria-describedby="([^"]+)"/.exec(rowTag)?.[1];
     expect(describedBy).toBeTruthy();
     expect(html).toContain(`id="${describedBy}"`);
@@ -314,6 +363,59 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     expect(draft).toContain("Open");
     expect(draft).not.toContain("Partial");
     expect(draft).toContain("1 in draft");
+  });
+
+  it("keeps the draft action and refusal message inside the row card as a footer", () => {
+    const html = render(stepOneState());
+    const draftCard = html
+      .split("<li")
+      .slice(1)
+      .find((chunk) =>
+        chunk.includes('aria-label="Quotation 1502260003, PT. Datalec Global Solution"')
+      );
+    expect(draftCard).toBeTruthy();
+    // The bordered card is the list item itself, so its footer — action or
+    // refusal — is inside the same self-contained unit, never between cards.
+    const cardTag = "<li" + draftCard!.slice(0, draftCard!.indexOf(">") + 1);
+    expect(cardTag).toContain("rounded-lg border");
+    const rowTag = buttonTagFor(
+      html,
+      "Quotation 1502260003, PT. Datalec Global Solution"
+    );
+    expect(rowTag).not.toContain("rounded-lg border");
+    expect(draftCard).toContain(
+      'aria-label="Open draft for Quotation 1502260003"'
+    );
+    expect(draftCard).toContain("border-t border-rule");
+
+    const blockedWithDraft = ALL_BOUGHT;
+    const withBoth = render(
+      stepOneState({
+        hideUsed: false,
+        rows: [
+          {
+            ...blockedWithDraft,
+            id: 16,
+            quoteNumber: "1502260005",
+            activePO: { id: 23, state: "draft" },
+            draftPoCount: 1,
+          },
+        ],
+      })
+    );
+    const bothCard = withBoth
+      .split("<li")
+      .slice(1)
+      .find((chunk) => chunk.includes('aria-label="Quotation 1502260005'));
+    expect(bothCard).toBeTruthy();
+    expect(bothCard).toContain("Every quoted item is bought.");
+    expect(bothCard).toContain(
+      'aria-label="Open draft for Quotation 1502260005"'
+    );
+    expect(bothCard).toContain("justify-between");
+    expect(bothCard!.indexOf("Every quoted item is bought.")).toBeLessThan(
+      bothCard!.indexOf('aria-label="Open draft for Quotation 1502260005"')
+    );
   });
 
   it("offers Open draft for a draft while the row stays selectable for another PO", () => {
@@ -363,61 +465,66 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
   });
 });
 
-describe("POQuotationSelectorView step 2 (issue #467)", () => {
-  it("disables Continue until a revision is chosen", () => {
+describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
+  it("disables Link revision until a revision is chosen", () => {
     const html = render(atStepTwo());
-    expect(html).toContain("Step 2 of 3");
-    expect(buttonTagFor(html, "Continue to confirmation")).toContain(" disabled=");
+    expect(html).toContain("Step 2 of 2");
+    expect(buttonTagFor(html, "Link revision")).toContain(" disabled=");
 
     const chosen = render(reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo()));
-    expect(buttonTagFor(chosen, "Continue to confirmation")).not.toContain(" disabled=");
+    expect(buttonTagFor(chosen, "Link revision 0")).not.toContain(" disabled=");
   });
 
   it("shows and auto-selects a sole revision", () => {
     const html = render(atStepTwo(SOLE_REVISION));
     expect(html).toContain("Only issued revision");
     expect(html).toContain("selected automatically");
-    expect(buttonTagFor(html, "Continue to confirmation")).not.toContain(" disabled=");
+    expect(html).toContain("Link revision 0");
+    expect(buttonTagFor(html, "Link revision 0")).not.toContain(" disabled=");
   });
 
   it("offers Back to step 1", () => {
     const html = render(atStepTwo());
     expect(buttonTagFor(html, "Back")).not.toContain(" disabled=");
   });
-});
 
-describe("POQuotationSelectorView step 3 (issue #467)", () => {
-  it("shows the exact pair and enables Confirm when complete", () => {
-    const html = render(atStepThree(1));
-    expect(html).toContain("Step 3 of 3");
-    expect(html).toContain("1502260001");
-    expect(html).toContain("Revision 1");
-    expect(buttonTagFor(html, "Confirm source")).not.toContain(" disabled=");
-    expect(buttonTagFor(html, "Back")).not.toContain(" disabled=");
+  it("has no third step and no leaf checklist", () => {
+    const html = render(atStepTwo());
+    expect(html).not.toContain("Step 3");
+    expect(html).not.toContain("Confirm source");
+    expect(html).not.toContain("Continue to confirmation");
+    expect(html).not.toContain("Quotation item 1");
   });
 
-  it("keeps Confirm disabled when the pair is incomplete", () => {
-    // The guard stated directly: a step-3 screen without a revision must not
-    // be able to commit a link.
-    const broken: POSourceSelectorState = { ...atStepThree(1), selectedRevision: null };
-    const html = render(broken);
-    expect(buttonTagFor(html, "Confirm source")).toContain(" disabled=");
-  });
-
-  it("shows the server revalidation failure beside the choice", () => {
-    const failed = reducerState(
-      [
-        { type: "confirmStarted" },
-        {
-          type: "confirmFailed",
-          error: "This quotation no longer exists. Go back and choose another source.",
-        },
-      ],
-      atStepThree(1)
-    );
-    const html = render(failed);
-    expect(html).toContain("no longer exists");
+  it("shows an inline confirm error at step 2", () => {
+    const state: POSourceSelectorState = {
+      ...reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo()),
+      confirmError: "This quotation is closed",
+    };
+    const html = render(state);
+    expect(html).toContain("This quotation is closed");
     expect(html).toContain('role="alert"');
+  });
+
+  it("disables a closed or fully bought revision from its availability", () => {
+    const state = reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo(SOLE_REVISION));
+    const closed = render(state, "link", {
+      revisionAvailability: {
+        0: { ...AVAILABILITY, revisionNumber: 0, closed: true },
+      },
+    });
+    expect(buttonTagFor(closed, "Revision 0")).toContain(" disabled=");
+    expect(closed).toContain("This quotation is closed");
+    expect(buttonTagFor(closed, "Link revision 0")).toContain(" disabled=");
+
+    const bought = render(state, "link", {
+      revisionAvailability: {
+        0: { ...AVAILABILITY, revisionNumber: 0, allBought: true },
+      },
+    });
+    expect(buttonTagFor(bought, "Revision 0")).toContain(" disabled=");
+    expect(bought).toContain("Every item on this revision is already bought");
+    expect(buttonTagFor(bought, "Link revision 0")).toContain(" disabled=");
   });
 });
 
@@ -482,17 +589,22 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
     }
   });
 
-  it("disables Confirm when the availability read says the source is closed", () => {
-    const state = atStepThree();
-    const closed: POSourceSelectorState = {
-      ...state,
-      availability:
-        state.availability === null
-          ? null
-          : { ...state.availability, closed: true, closedReason: "customer cancelled" },
-    };
-    const html = render(closed);
-    expect(html).toContain("This quotation is closed. Reopen it before ordering.");
-    expect(buttonTagFor(html, "Confirm source")).toContain(" disabled=");
+  it("disables Link revision when the availability read says the source is closed", () => {
+    const state = reducerState(
+      [{ type: "revisionSelected", revision: 0 }],
+      atStepTwo(SOLE_REVISION)
+    );
+    const html = render(state, "link", {
+      revisionAvailability: {
+        0: {
+          ...AVAILABILITY,
+          revisionNumber: 0,
+          closed: true,
+          closedReason: "customer cancelled",
+        },
+      },
+    });
+    expect(html).toContain("This quotation is closed");
+    expect(buttonTagFor(html, "Link revision 0")).toContain(" disabled=");
   });
 });

@@ -433,7 +433,7 @@ export function AppShell({
         Skip to main content
       </a>
       <header ref={headerRef} className="sticky top-0 z-30 border-b border-rule bg-paper/90 backdrop-blur">
-        <div className="mx-auto flex min-h-16 max-w-[1560px] flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2 lg:px-8">
+        <div className="mx-auto flex min-h-16 max-w-[1560px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2 sm:gap-x-6 lg:px-8">
           {workspace === null ? (
             <div className="flex items-center gap-2">
               <VeraLogo className="h-9 w-auto" />
@@ -560,13 +560,18 @@ export function AppShell({
           </span>
           {user ? (
             <>
-              <NotificationBell
-                user={user}
-                onOpenTeam={isAdmin ? () => onNavigate("admin-team") : undefined}
-              />
+              {/* #741: below lg the bell leads the right-hand group, so the
+                  bell and the account menu sit together and the header
+                  stays one row at 360. */}
+              <div className="ml-auto lg:ml-0">
+                <NotificationBell
+                  user={user}
+                  onOpenTeam={isAdmin ? () => onNavigate("admin-team") : undefined}
+                />
+              </div>
               <div
                 ref={menuGroupRef}
-                className="relative ml-auto flex items-center gap-2 lg:ml-0"
+                className="relative flex items-center gap-2"
                 onKeyDown={onMenuGroupKeyDown}
                 onBlur={onMenuGroupBlur}
               >

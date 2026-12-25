@@ -1,13 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { errorMessage } from "../errors";
 import type { CurrencyInfo } from "../format";
-import { formatMoney } from "../format";
+import { reportBps, reportMoney } from "../poReportSigned";
 import {
-  formatReportBps,
+  displayedReportPeriod,
   formatReportCount,
   initialReportFilters,
   reportFilterKey,
   reportFilterValidation,
+  reportMarginScopeLabel,
   reportPeriodBucket,
   reportPeriodLabel,
   reportPeriodRange,
@@ -53,7 +62,9 @@ import {
   PurchaseOrderReportCategoryBrowser,
   type PurchaseOrderReportCategoryBrowserProps,
 } from "./PurchaseOrderReportCategoryBrowser";
+import { PurchaseOrderReportChart } from "./PurchaseOrderReportChart";
 import { PurchaseOrderReportOverview } from "./PurchaseOrderReportOverview";
+import { PurchaseOrderReportPipelineVarianceCards } from "./PurchaseOrderReportPipelineVarianceCard";
 import { PurchaseOrderReportPicker } from "./PurchaseOrderReportPicker";
 import { PurchaseOrderFulfillmentCard } from "./PurchaseOrderFulfillmentCard";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
@@ -155,7 +166,7 @@ export interface PurchaseOrderReportsViewProps {
 }
 
 function money(entry: CurrencyInfo | null, minor: number): string {
-  return entry === null ? "-" : formatMoney(entry, minor);
+  return reportMoney(entry, minor);
 }
 
 function negativeClass(value: number): string {
@@ -201,7 +212,7 @@ function MetricCells({
         {money(entry, metrics.marginMinor)}
       </td>
       <td className="tnum whitespace-nowrap py-3 pr-5 text-right align-middle text-ink-700">
-        {formatReportBps(metrics.marginBps)}
+        {reportBps(metrics.marginBps)}
       </td>
     </>
   );
@@ -462,6 +473,52 @@ export function PurchaseOrderReportsView({
       />
     );
 
+  // v0.24.0-rc3: Performance and Fulfillment are independent views. Both
+  // panels stay mounted (the Fulfillment drill-down keeps its own source
+  // cache and the chart keeps its stable SVG mount); the inactive panel is
+  // hidden from sight and accessibility until its tab is selected.
+  const [activeTab, setActiveTab] = useState<"performance" | "fulfillment">(
+    "performance"
+  );
+  const tabRefs = useRef<Record<"performance" | "fulfillment", HTMLButtonElement | null>>({
+    performance: null,
+    fulfillment: null,
+  });
+  const REPORT_TABS: readonly {
+    id: "performance" | "fulfillment";
+    label: string;
+  }[] = [
+    { id: "performance", label: "Performance" },
+    { id: "fulfillment", label: "Fulfillment" },
+  ];
+  const activateTab = (id: "performance" | "fulfillment", focus = false) => {
+    setActiveTab(id);
+    if (focus) tabRefs.current[id]?.focus();
+  };
+  const handleTabKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    current: "performance" | "fulfillment"
+  ) => {
+    const index = REPORT_TABS.findIndex((item) => item.id === current);
+    let next = -1;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      next = (index + 1) % REPORT_TABS.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      next = (index - 1 + REPORT_TABS.length) % REPORT_TABS.length;
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = REPORT_TABS.length - 1;
+    }
+    if (next < 0) return;
+    event.preventDefault();
+    activateTab(REPORT_TABS[next].id, true);
+  };
+  const reportPeriod =
+    report === null
+      ? filters.period
+      : displayedReportPeriod(report, filters, stale);
+
   return (
     <section aria-labelledby="reports-heading" className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -477,54 +534,19 @@ export function PurchaseOrderReportsView({
             Internal use.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {onRefresh === undefined ? null : (
+        {onRefresh === undefined ? null : (
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               aria-label="Refresh report"
               data-report-refresh=""
-              disabled={refreshing}
+              busy={refreshing}
               title="Re-read the report scopes this screen is showing"
               onClick={onRefresh}
             >
               {refreshing ? "Refreshing…" : "Refresh"}
             </Button>
-          )}
-          <Button
-            aria-label="Export PDF"
-            disabled={!canExport || exporting || exportingXLSX}
-            title={
-              canExport
-                ? "Save this visible report as a PDF"
-                : "A valid, current report is required before export."
-            }
-            onClick={onExport}
-          >
-            {exporting ? "Exporting…" : "Export PDF"}
-          </Button>
-          <Button
-            aria-label="Export Excel"
-            disabled={
-              !canExport ||
-              exporting ||
-              exportingXLSX ||
-              onExportXLSX === undefined
-            }
-            title={
-              onExportXLSX === undefined
-                ? "Excel export is not available."
-                : exportingXLSX
-                  ? "The workbook is being saved."
-                  : exporting
-                    ? "Wait for the PDF export to finish."
-                    : canExport
-                      ? "Save this visible report as an Excel workbook"
-                      : "A valid, current report is required before export."
-            }
-            onClick={onExportXLSX}
-          >
-            {exportingXLSX ? "Exporting…" : "Export Excel"}
-          </Button>
-        </div>
+          </div>
+        )}
       </header>
 
       {/*
@@ -550,53 +572,163 @@ export function PurchaseOrderReportsView({
         ) : null}
       </div>
 
-      <PurchaseOrderReportOverview
-        filters={filters}
-        report={report}
-        catalogue={catalogue}
-        loading={loading}
-        stale={stale}
-        validation={validation}
-        onPresetChange={onPresetChange}
-        onPeriodChange={onPeriodChange}
-        onFromChange={onFromChange}
-        onToChange={onToChange}
-        onBucketChange={onBucketChange}
-        onCategoryChange={onCategoryChange}
-        onCurrencyChange={onCurrencyChange}
-      />
+      <div
+        role="tablist"
+        aria-label="Report views"
+        className="inline-flex w-fit items-center gap-1 rounded-lg border border-rule bg-paper-subtle p-1"
+      >
+        {REPORT_TABS.map((item) => {
+          const active = activeTab === item.id;
+          return (
+            <Button
+              key={item.id}
+              ref={(node) => {
+                tabRefs.current[item.id] = node;
+              }}
+              role="tab"
+              id={`report-tab-${item.id}`}
+              aria-controls={`report-tabpanel-${item.id}`}
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              size="sm"
+              variant={active ? "dark" : "ghost"}
+              onClick={() => activateTab(item.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, item.id)}
+            >
+              {item.label}
+            </Button>
+          );
+        })}
+      </div>
 
-      {fulfillment ?? null}
+      <div
+        role="tabpanel"
+        id="report-tabpanel-performance"
+        aria-labelledby="report-tab-performance"
+        data-report-tabpanel="performance"
+        hidden={activeTab !== "performance"}
+        className={
+          activeTab === "performance" ? "flex flex-col gap-6" : "hidden"
+        }
+      >
+        <PurchaseOrderReportOverview
+          filters={filters}
+          report={report}
+          catalogue={catalogue}
+          loading={loading}
+          stale={stale}
+          validation={validation}
+          onPresetChange={onPresetChange}
+          onPeriodChange={onPeriodChange}
+          onFromChange={onFromChange}
+          onToChange={onToChange}
+          onBucketChange={onBucketChange}
+          onCategoryChange={onCategoryChange}
+          onCurrencyChange={onCurrencyChange}
+          exporting={exporting}
+          canExport={canExport}
+          exportingXLSX={exportingXLSX}
+          onExport={onExport}
+          onExportXLSX={onExportXLSX}
+        />
 
-      {showFigures && report !== null ? (
-        <>
-          {monthSection ?? (
-            <PeriodTable
+        {report !== null ? (
+          <PurchaseOrderReportPipelineVarianceCards
+            report={report}
+            currency={entry}
+          />
+        ) : null}
+
+        {showFigures && report !== null ? (
+          <Card
+            className="min-w-0 p-5"
+            data-report-chart-section=""
+            data-report-section="chart"
+          >
+            <SectionHeading title="Chart" />
+            <PurchaseOrderReportChart
               report={report}
-              entry={entry}
-              periods={displayedPeriods}
+              currency={entry}
+              period={reportPeriod}
+              embedded
+              marginScopeLabel={reportMarginScopeLabel(
+                report.filter.category
+              )}
             />
-          )}
-          {categorySection ?? <CategoryTable report={report} entry={entry} />}
-          {report.notes.length > 0 ? (
-            <Card className="min-w-0 p-5">
-              <SectionTitle title="Notes" />
-              <ul className="grid gap-2 text-small leading-relaxed text-ink-600">
-                {report.notes.map((note) => (
-                  <li key={note.code}>{note.text}</li>
-                ))}
-              </ul>
-            </Card>
-          ) : null}
-        </>
-      ) : null}
+          </Card>
+        ) : null}
 
-      {showEmpty && report !== null ? (
-        <>
-          {monthSection}
-          {categorySection}
-        </>
-      ) : null}
+        {showFigures && report !== null ? (
+          <>
+            <section
+              className="min-w-0"
+              data-report-section="periods"
+              aria-label="Periods"
+            >
+              {monthSection ?? (
+                <PeriodTable
+                  report={report}
+                  entry={entry}
+                  periods={displayedPeriods}
+                />
+              )}
+            </section>
+            <section
+              className="min-w-0"
+              data-report-section="categories"
+              aria-label="Categories"
+            >
+              {categorySection ?? (
+                <CategoryTable report={report} entry={entry} />
+              )}
+            </section>
+            {report.notes.length > 0 ? (
+              <Card
+                className="min-w-0 p-5"
+                data-report-notes=""
+                data-report-section="notes"
+              >
+                <SectionTitle title="Notes" />
+                <ul className="grid gap-2 text-small leading-relaxed text-ink-600">
+                  {report.notes.map((note) => (
+                    <li key={note.code}>{note.text}</li>
+                  ))}
+                </ul>
+              </Card>
+            ) : null}
+          </>
+        ) : null}
+
+        {showEmpty && report !== null ? (
+          <>
+            <section
+              className="min-w-0"
+              data-report-section="periods"
+              aria-label="Periods"
+            >
+              {monthSection}
+            </section>
+            <section
+              className="min-w-0"
+              data-report-section="categories"
+              aria-label="Categories"
+            >
+              {categorySection}
+            </section>
+          </>
+        ) : null}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="report-tabpanel-fulfillment"
+        aria-labelledby="report-tab-fulfillment"
+        data-report-tabpanel="fulfillment"
+        hidden={activeTab !== "fulfillment"}
+        className={activeTab === "fulfillment" ? "min-w-0" : "hidden"}
+      >
+        {fulfillment ?? null}
+      </div>
     </section>
   );
 }

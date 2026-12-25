@@ -1025,7 +1025,7 @@ export function FeaturesTutorial({
                   type="button"
                   aria-label="Hide Features Tutorial guide"
                   onClick={() => setCollapsed(true)}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-400 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                  className="rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-400 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                 >
                   Hide
                 </button>
@@ -1033,7 +1033,7 @@ export function FeaturesTutorial({
                   type="button"
                   aria-label="Skip Features Tutorial"
                   onClick={skip}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-400 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                  className="rounded-md px-1.5 py-1 text-[11px] font-medium text-ink-400 hover:bg-paper-muted hover:text-ink-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
                 >
                   Skip
                 </button>
@@ -1070,7 +1070,7 @@ export function FeaturesTutorial({
               <button
                 type="button"
                 onClick={() => onAction?.(step.action?.action ?? "")}
-                className="mt-2.5 block cursor-pointer text-[12px] font-medium text-accent-700 underline underline-offset-2 hover:text-accent-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+                className="mt-2.5 block text-[12px] font-medium text-accent-700 underline underline-offset-2 hover:text-accent-900 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
               >
                 {step.action.label}
               </button>
@@ -1083,7 +1083,7 @@ export function FeaturesTutorial({
               aria-label="Previous step"
               disabled={index === 0}
               onClick={back}
-              className="cursor-pointer rounded-full px-3 py-1.5 text-[12px] font-medium text-ink-500 hover:bg-white hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              className="rounded-full px-3 py-1.5 text-[12px] font-medium text-ink-500 hover:bg-white hover:text-ink-900 disabled:opacity-40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
             >
               Back
             </button>

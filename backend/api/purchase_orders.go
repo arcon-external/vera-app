@@ -355,8 +355,9 @@ func (s *Server) getPurchaseOrderReview(context echo.Context) error {
 }
 
 // finalizePurchaseOrder is the one-way draft -> saved transition. The server
-// revalidates the source, the minimum fields, every difference decision and
-// the printed-total explanation inside one transaction.
+// revalidates the source, the minimum fields, duplicate matches and the
+// printed-total explanation inside one transaction; comparison differences are
+// advisory evidence.
 func (s *Server) finalizePurchaseOrder(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -534,11 +535,6 @@ func purchaseOrderError(context echo.Context, err error) error {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
 			"error": err.Error(),
 			"code":  "po_line_kind_invalid",
-		})
-	case errors.Is(err, store.ErrPurchaseOrderBlankDraftRetired):
-		return context.JSON(http.StatusConflict, map[string]string{
-			"error": err.Error(),
-			"code":  "po_blank_draft_retired",
 		})
 	case errors.Is(err, store.ErrPurchaseOrderFreeLineRetired):
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{

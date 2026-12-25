@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 
@@ -119,6 +118,20 @@ func poReconciliationKindValid(kind string) bool {
 		return true
 	}
 	return false
+}
+
+// reconciliationKindBlocks is the one home of the D4 advisory set. Quotation
+// comparison outcomes (differences, missing lines, extra lines and the tax
+// basis) are evidence only; a duplicate match still blocks Final Save. Every
+// gate reads this predicate so the advisory set cannot drift between them.
+func reconciliationKindBlocks(kind string) bool {
+	switch kind {
+	case POReconciliationKindDifference, POReconciliationKindMissingLine,
+		POReconciliationKindExtraLine, POReconciliationKindTaxBasis:
+		return false
+	default:
+		return true
+	}
 }
 
 func poReconciliationResolutionValid(resolution string) bool {
@@ -606,14 +619,11 @@ func (s *Store) SavePOReconciliation(ctx context.Context, session POReconciliati
 }
 
 // enforceReconciliationFinalGate is the server-side half of the Final Save
-// gate (#502, tickets 04-05). It refuses while any persisted item is
-// unresolved, binds every persisted difference decision to the value actually
-// submitted (a previously kept value is not authority for a newly edited
-// one), and checks every line-set outcome against the recomputed comparison:
-// missing and extra lines need a current acknowledgement or correction,
-// duplicates block, and an unknown non-null source reference must be
-// corrected (R-02) — acknowledgement alone never clears it. A pre-041 record
-// has no session and is unaffected (R-07).
+// gate (#502, tickets 04-05), relaxed by D4. Advisory comparison items
+// (differences, missing lines, extra lines and the tax basis) never block,
+// whether unresolved or stale. A duplicate match still blocks, and an unknown
+// non-null source reference must be corrected (R-02) — acknowledgement alone
+// never clears it. A pre-041 record has no session and is unaffected (R-07).
 func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64, comparison PurchaseOrderComparison, decisions []PurchaseOrderDecision, entered PurchaseOrderReviewState, source PurchaseOrderSource) error {
 	session, _, err := loadReconciliationSession(ctx, q, schema, orgID, poID)
 	if errors.Is(err, ErrPOReconciliationNotFound) {
@@ -623,7 +633,7 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 		return err
 	}
 	for _, item := range session.Items {
-		if item.Status == POReconciliationStatusUnresolved {
+		if item.Status == POReconciliationStatusUnresolved && reconciliationKindBlocks(item.Kind) {
 			return fmt.Errorf("%w: reconciliation item %q is unresolved",
 				ErrPurchaseOrderUnresolvedDifference, item.Key)
 		}
@@ -643,28 +653,16 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 		linesByID[line.ID] = line
 		linesByNumber[line.LineNumber] = line
 	}
-	rowOf := func(lineKey string) (PurchaseOrderItem, bool) {
+	numberOf := func(lineKey string) (int, bool) {
 		id, ok := identities[lineKey]
 		if !ok || id == nil {
-			return PurchaseOrderItem{}, false
+			return 0, false
 		}
 		line, ok := linesByID[*id]
-		return line, ok
-	}
-	numberOf := func(lineKey string) (int, bool) {
-		line, ok := rowOf(lineKey)
 		if !ok {
 			return 0, false
 		}
 		return line.LineNumber, true
-	}
-	missingLabels := make(map[string]bool, len(comparison.Missing))
-	for _, line := range comparison.Missing {
-		missingLabels[line.Label()] = true
-	}
-	extraNumbers := make(map[int]bool, len(comparison.ExtraLineNumbers))
-	for _, number := range comparison.ExtraLineNumbers {
-		extraNumbers[number] = true
 	}
 	duplicateNumbers := make(map[int]bool, len(comparison.DuplicateLineNumbers))
 	for _, number := range comparison.DuplicateLineNumbers {
@@ -674,123 +672,31 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 	for _, line := range source.Lines {
 		sourceLabels[line.Label()] = true
 	}
-	chosen := make(map[string]string, len(decisions))
-	for _, decision := range decisions {
-		chosen[decision.Key] = decision.Choice
-	}
-	differing := make(map[string]PurchaseOrderDifference, len(comparison.Differences))
-	for _, difference := range comparison.Differences {
-		differing[difference.Key] = difference
-	}
-	var poTriple, sourceTriple POReconciliationTaxBasis
-	var triples bool
-	tripleOf := func() (POReconciliationTaxBasis, POReconciliationTaxBasis) {
-		if triples {
-			return poTriple, sourceTriple
-		}
-		triples = true
-		var zone, taxType, service, legacy string
-		if err := q.QueryRow(ctx, fmt.Sprintf(`
-			SELECT tax_zone, tax_type, service_category, tax_category
-			FROM %s.purchase_orders WHERE id = $1`, schema),
-			poID).Scan(&zone, &taxType, &service, &legacy); err == nil {
-			poTriple = reconciliationTaxTriple(zone, taxType, service, legacy)
-		}
-		sourceTriple = reconciliationTaxTriple(source.TaxZone, source.TaxType, source.ServiceCategory, source.TaxCategory)
-		return poTriple, sourceTriple
-	}
 	for _, item := range session.Items {
 		if item.Resolution == nil {
 			continue
 		}
 		resolution := *item.Resolution
-		switch item.Kind {
-		case POReconciliationKindDifference:
-			if resolution == POReconciliationResolutionRemoved {
-				if item.LineKey == nil || !removed[*item.LineKey] {
-					return fmt.Errorf("%w: reconciliation item %q is resolved as removed without a removed line",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-				continue
-			}
-			submitted, ok := reconciliationSubmittedValue(item, entered, rowOf, tripleOf)
-			if !ok {
-				return fmt.Errorf("%w: the recorded decision for %q no longer matches a submitted line",
-					ErrPurchaseOrderUnresolvedDifference, item.Key)
-			}
-			positional := reconciliationPositionalKey(item, numberOf)
-			_, differs := differing[positional]
-			switch resolution {
-			case POReconciliationResolutionKeptPO:
-				if !differs {
-					continue
-				}
-				if chosen[positional] != PurchaseOrderChoicePO {
-					return fmt.Errorf("%w: %q was kept from the purchase order but the final save chose otherwise",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-				if !reconciliationJSONEqual(canonicalStoredValue(item), submitted) {
-					return fmt.Errorf("%w: the recorded decision for %q no longer matches the value submitted for final save",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			case POReconciliationResolutionUsedQuote:
-				if !differs {
-					continue
-				}
-				if chosen[positional] != PurchaseOrderChoiceQuotation {
-					return fmt.Errorf("%w: %q was taken from the quotation but the final save chose otherwise",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-				if !reconciliationJSONEqual(canonicalStoredValue(item), submitted) {
-					return fmt.Errorf("%w: the recorded decision for %q no longer matches the value submitted for final save",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			case POReconciliationResolutionMatched:
-				if differs {
-					return fmt.Errorf("%w: reconciliation item %q claims the values match, but %q still differs",
-						ErrPurchaseOrderUnresolvedDifference, item.Key, positional)
-				}
-			}
-		case POReconciliationKindMissingLine:
-			reference := valueOrEmpty(item.SourceLineRef)
-			switch resolution {
-			case POReconciliationResolutionAckMiss:
-				if !missingLabels[reference] {
-					return fmt.Errorf("%w: reconciliation item %q acknowledges a line that is no longer missing",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			case POReconciliationResolutionCorrected:
-				if missingLabels[reference] {
-					return fmt.Errorf("%w: reconciliation item %q claims a corrected match, but quotation line %s is still missing",
+		if !reconciliationKindBlocks(item.Kind) {
+			// Advisory kinds are evidence only: a stale or contradictory
+			// receipt is ignored, not refused. An acknowledgement that names
+			// an unknown reference still names a blocked reference.
+			if item.Kind == POReconciliationKindExtraLine &&
+				resolution == POReconciliationResolutionAckExtra {
+				if reference := extraLineReference(item); reference != "" && !sourceLabels[reference] {
+					if item.LineKey != nil {
+						if number, ok := numberOf(*item.LineKey); ok {
+							return fmt.Errorf("%w: line %d references an unknown quotation line %q; correct the reference instead of acknowledging it",
+								ErrPurchaseOrderUnresolvedDifference, number, reference)
+						}
+					}
+					return fmt.Errorf("%w: reconciliation item %q references an unknown quotation line %q; correct the reference instead of acknowledging it",
 						ErrPurchaseOrderUnresolvedDifference, item.Key, reference)
 				}
 			}
-		case POReconciliationKindExtraLine:
-			if item.LineKey == nil {
-				return fmt.Errorf("%w: reconciliation item %q names no line", ErrPurchaseOrderUnresolvedDifference, item.Key)
-			}
-			number, ok := numberOf(*item.LineKey)
-			switch resolution {
-			case POReconciliationResolutionAckExtra:
-				if !ok || !extraNumbers[number] {
-					return fmt.Errorf("%w: reconciliation item %q acknowledges a line that is no longer extra",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-				if reference := extraLineReference(item); reference != "" && !sourceLabels[reference] {
-					return fmt.Errorf("%w: line %d references an unknown quotation line %q; correct the reference instead of acknowledging it",
-						ErrPurchaseOrderUnresolvedDifference, number, reference)
-				}
-			case POReconciliationResolutionCorrected:
-				if ok && extraNumbers[number] {
-					return fmt.Errorf("%w: reconciliation item %q claims a corrected match, but line %d is still extra",
-						ErrPurchaseOrderUnresolvedDifference, item.Key, number)
-				}
-			case POReconciliationResolutionRemoved:
-				if !removed[*item.LineKey] {
-					return fmt.Errorf("%w: reconciliation item %q is resolved as removed without a removed line",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			}
+			continue
+		}
+		switch item.Kind {
 		case POReconciliationKindDuplicateMatch:
 			if item.LineKey == nil {
 				return fmt.Errorf("%w: reconciliation item %q names no line", ErrPurchaseOrderUnresolvedDifference, item.Key)
@@ -804,22 +710,6 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 			case POReconciliationResolutionRemoved:
 				if !removed[*item.LineKey] {
 					return fmt.Errorf("%w: reconciliation item %q is resolved as removed without a removed line",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			}
-		case POReconciliationKindTaxBasis:
-			po, src := tripleOf()
-			poRaw, _ := json.Marshal(po)
-			srcRaw, _ := json.Marshal(src)
-			switch resolution {
-			case POReconciliationResolutionKeptPO:
-				if !reconciliationJSONEqual(poRaw, item.POValue) {
-					return fmt.Errorf("%w: the recorded decision for %q no longer matches the value submitted for final save",
-						ErrPurchaseOrderUnresolvedDifference, item.Key)
-				}
-			case POReconciliationResolutionUsedQuote:
-				if !reconciliationJSONEqual(srcRaw, item.SourceValue) || !reconciliationJSONEqual(poRaw, srcRaw) {
-					return fmt.Errorf("%w: the recorded decision for %q no longer matches the value submitted for final save",
 						ErrPurchaseOrderUnresolvedDifference, item.Key)
 				}
 			}
@@ -840,69 +730,6 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 		}
 	}
 	return nil
-}
-
-// reconciliationPositionalKey renders the comparison key for an item: header
-// and tax keys travel as-is, line items resolve through the submitted order.
-func reconciliationPositionalKey(item POReconciliationItem, numberOf func(string) (int, bool)) string {
-	suffix, ok := lineItemKeySuffix(item.Field)
-	if !ok || item.LineKey == nil {
-		return item.Key
-	}
-	number, ok := numberOf(*item.LineKey)
-	if !ok {
-		return item.Key
-	}
-	return "line:" + strconv.Itoa(number) + ":" + suffix
-}
-
-// reconciliationSubmittedValue renders the submitted value for a difference
-// item in canonical stored form. The second result is false when the item's
-// line is absent from the submission.
-func reconciliationSubmittedValue(item POReconciliationItem, entered PurchaseOrderReviewState, rowOf func(string) (PurchaseOrderItem, bool), tripleOf func() (POReconciliationTaxBasis, POReconciliationTaxBasis)) (json.RawMessage, bool) {
-	switch item.Field {
-	case "header:paymentTerms":
-		raw, err := json.Marshal(strings.TrimSpace(entered.PaymentTerms))
-		if err != nil {
-			return nil, false
-		}
-		return raw, true
-	case "header:incoterms":
-		raw, err := json.Marshal(strings.TrimSpace(entered.Incoterms))
-		if err != nil {
-			return nil, false
-		}
-		return raw, true
-	case "link:taxBasis":
-		po, _ := tripleOf()
-		raw, err := json.Marshal(po)
-		if err != nil {
-			return nil, false
-		}
-		return raw, true
-	}
-	if item.LineKey == nil {
-		return nil, false
-	}
-	line, ok := rowOf(*item.LineKey)
-	if !ok {
-		return nil, false
-	}
-	raw, err := canonicalReconciliationLineValue(item.Field, line)
-	if err != nil {
-		return nil, false
-	}
-	return raw, true
-}
-
-// canonicalStoredValue canonicalizes a persisted item value the same way the
-// submitted side is canonicalized, so dormant editor state (a disabled
-// discount's percentage) never reads as a new difference.
-func canonicalStoredValue(item POReconciliationItem) json.RawMessage {
-	if item.Field == "line:discount" {
-		return canonicalReconciliationStoredDiscount(item.POValue)
-	}
-	return item.POValue
 }
 
 // extraLineReference reads the claimed reference off an extra-line item: a

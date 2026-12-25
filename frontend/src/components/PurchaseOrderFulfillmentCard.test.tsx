@@ -49,6 +49,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = "";
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -105,13 +106,14 @@ function page(
       status: "all",
       search: "",
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
     },
     quotations: [
       {
         quotationId: 7,
         quoteNumber: "1502260007",
         customerName: "PT. Infineon Technologies Batam",
+        subject: "Control panel retrofit",
         currency: "IDR",
         latestRevision: 1,
         issuedAt: "2026-10-10",
@@ -133,11 +135,24 @@ function page(
       },
     ],
     page: 1,
-    pageSize: 25,
+    pageSize: 10,
     total: 1,
     totalPages: 1,
     ...overrides,
   };
+}
+
+function echoedPage(
+  query: PurchaseOrderFulfillmentQuery,
+  overrides: Partial<PurchaseOrderFulfillmentPage> = {}
+): PurchaseOrderFulfillmentPage {
+  return page({
+    filter: { ...query },
+    page: query.page,
+    pageSize: query.pageSize,
+    totalPages: Math.max(1, Math.ceil((overrides.total ?? 1) / query.pageSize)),
+    ...overrides,
+  });
 }
 
 function props(
@@ -195,6 +210,72 @@ function buttonOrNull(label: string): HTMLButtonElement | null {
   );
 }
 
+function toggleFor(quoteNumber = "1502260007"): HTMLButtonElement {
+  const found = card().querySelector<HTMLButtonElement>(
+    `[data-fulfillment-toggle="${quoteNumber}"]`
+  );
+  if (found === null) throw new Error(`no toggle for ${quoteNumber}`);
+  return found;
+}
+
+async function expand(quoteNumber = "1502260007"): Promise<void> {
+  await act(async () => {
+    toggleFor(quoteNumber).click();
+  });
+  await flush();
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value"
+  )?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function pressKey(
+  element: HTMLElement,
+  key: string
+): Promise<void> {
+  await act(async () => {
+    element.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+    );
+  });
+}
+
+async function chooseSelect(
+  ariaLabel: string,
+  optionLabel: string
+): Promise<void> {
+  const trigger = card().querySelector<HTMLButtonElement>(
+    `button[aria-label="${ariaLabel}"]`
+  );
+  if (trigger === null) throw new Error(`no select labelled ${ariaLabel}`);
+  await act(async () => {
+    trigger.click();
+  });
+  const option = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="option"]')
+  ).find((candidate) => candidate.textContent?.trim() === optionLabel);
+  if (option === undefined) {
+    throw new Error(`no option labelled ${optionLabel}`);
+  }
+  await act(async () => {
+    option.click();
+  });
+  await flush();
+}
+
+function summary(quoteNumber = "1502260007"): HTMLElement {
+  const found = card().querySelector<HTMLElement>(
+    `[data-fulfillment-quotation="${quoteNumber}"]`
+  );
+  if (found === null) throw new Error(`no quotation ${quoteNumber}`);
+  return found;
+}
+
 describe("PurchaseOrderFulfillmentCard", () => {
   it("renders the status, quantities, figures and contributing saved POs", async () => {
     await render();
@@ -204,8 +285,9 @@ describe("PurchaseOrderFulfillmentCard", () => {
     );
     expect(text()).toContain("1502260007");
     expect(text()).toContain("PT. Infineon Technologies Batam");
-    expect(text()).toContain("No date filter");
+    expect(card().querySelector("p[title^=\"No date filter\"]")).not.toBeNull();
 
+    await expand();
     const row = card().querySelector<HTMLElement>("[data-fulfillment-item]");
     if (row === null) throw new Error("no item row");
     expect(
@@ -232,6 +314,143 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("PO-657-1");
   });
 
+  it("renders one column header above the list and one shared grid on every summary row", async () => {
+    const two = page({
+      quotations: [
+        page().quotations[0],
+        {
+          ...page().quotations[0],
+          quotationId: 8,
+          quoteNumber: "1502260008",
+          customerName: "PT. Datalec Global Solution",
+          status: "open",
+        },
+      ],
+    });
+    await render({ load: vi.fn(async () => two) });
+
+    const header = card().querySelector<HTMLElement>(
+      "[data-fulfillment-column-header]"
+    );
+    expect(header).not.toBeNull();
+    expect(header?.getAttribute("aria-hidden")).toBe("true");
+    expect(header?.className).not.toContain("sticky");
+    expect(header?.className).toContain("@min-[70rem]:grid");
+    expect(header?.className).toContain("@min-[70rem]:gap-x-4");
+    expect(header?.className).toContain(
+      "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem]"
+    );
+    for (const label of [
+      "Quotation",
+      "Fulfillment",
+      "Realized",
+      "Unsold",
+      "Closed loss",
+    ]) {
+      expect(header?.textContent).toContain(label);
+    }
+    expect(header?.textContent).not.toContain("Subject");
+    // Money header captions are right-aligned in their own columns.
+    const headerCells = Array.from(header?.children ?? []) as HTMLElement[];
+    expect(headerCells.map((cell) => cell.textContent)).toEqual([
+      "Quotation",
+      "Fulfillment",
+      "Realized",
+      "Unsold",
+      "Closed loss",
+      "",
+      "",
+    ]);
+    for (const index of [2, 3, 4]) {
+      expect(headerCells[index].className).toContain("text-right");
+    }
+
+    const rows = Array.from(
+      card().querySelectorAll<HTMLElement>("[data-fulfillment-quotation]")
+    );
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const toggle = row.querySelector<HTMLButtonElement>(
+        "[data-fulfillment-toggle]"
+      );
+      expect(toggle?.className).toContain("@min-[70rem]:gap-x-4");
+      expect(toggle?.className).toContain(
+        "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem]"
+      );
+      // The full seven-column template lives on the row header, so the last
+      // 9.5rem action column exists even when a row has no action button.
+      const rowHeader = row.querySelector<HTMLElement>(
+        "[data-fulfillment-row-header]"
+      );
+      expect(rowHeader?.className).toContain(
+        "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem]"
+      );
+      expect(rowHeader?.className).toContain("@min-[70rem]:gap-x-4");
+    }
+    expect(
+      rows[0].querySelector("[data-fulfillment-closure-action]")
+    ).toBeNull();
+
+    const identity = summary()
+      .querySelector<HTMLButtonElement>("[data-fulfillment-toggle]")
+      ?.querySelector<HTMLElement>("[data-fulfillment-status]")
+      ?.closest("span.col-span-5");
+    expect(identity?.className).toContain("@min-[70rem]:col-start-1");
+    const subject = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-subject]"
+    );
+    expect(subject?.className).toContain("@min-[70rem]:col-start-1");
+    expect(subject?.className).toContain("@min-[70rem]:row-start-2");
+    expect(subject?.getAttribute("title")).toBe("Control panel retrofit");
+    const progress = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-leaf-summary]"
+    );
+    expect(progress?.className).toContain("@min-[70rem]:col-start-2");
+    for (const [name, column] of [
+      ["realized", "3"],
+      ["unsold", "4"],
+      ["closed-loss", "5"],
+    ] as const) {
+      const value = summary().querySelector<HTMLElement>(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      expect(value?.parentElement?.className).toContain(
+        `@min-[70rem]:col-start-${column}`
+      );
+    }
+  });
+
+  it("hides per-row money captions visually at the grid breakpoint only", async () => {
+    await render();
+    for (const name of ["realized", "unsold", "closed-loss"]) {
+      const value = summary().querySelector<HTMLElement>(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      const caption = value?.previousElementSibling as HTMLElement | null;
+      expect(caption?.className).toContain("@min-[70rem]:sr-only");
+      expect(caption?.textContent?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps every column in place when a quotation has no subject", async () => {
+    await render({
+      load: vi.fn(async () =>
+        page({
+          quotations: [{ ...page().quotations[0], subject: "" }],
+        })
+      ),
+    });
+    const subject = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-subject]"
+    );
+    expect(subject?.textContent).toBe("");
+    expect(
+      summary()
+        .querySelector<HTMLElement>("[data-fulfillment-leaf-summary]")
+        ?.className
+    ).toContain("@min-[70rem]:col-start-2");
+  });
+
   it("lists extras separately (standalone and grouped) and never inside the item quantities", async () => {
     const extraPage = page({
       quotations: [
@@ -254,6 +473,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       ],
     });
     await render({ load: vi.fn(async () => extraPage) });
+    await expand();
 
     const extras = card().querySelectorAll<HTMLElement>(
       "[data-fulfillment-extra]"
@@ -291,6 +511,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       ],
     });
     await render({ load: vi.fn(async () => groupPage) });
+    await expand();
 
     expect(
       card().querySelectorAll("[data-fulfillment-group-title]").length
@@ -310,10 +531,10 @@ describe("PurchaseOrderFulfillmentCard", () => {
       "[data-fulfillment-narrow]"
     );
     if (narrow === null) throw new Error("no narrow fulfillment layout");
-    expect(narrow.className).toContain("md:hidden");
+    expect(narrow.className).toContain("@min-[70rem]:hidden");
     expect(
       card().querySelector("[data-fulfillment-table]")?.parentElement?.className
-    ).toContain("hidden md:block");
+    ).toContain("hidden @min-[70rem]:block");
     expect(card().querySelector(".overflow-x-auto")).toBeNull();
 
     const narrowItems = narrow.querySelectorAll<HTMLElement>(
@@ -357,6 +578,8 @@ describe("PurchaseOrderFulfillmentCard", () => {
       quotations: [base.quotations[0], secondQuotation],
     });
     await render({ load: vi.fn(async () => twoQuotations) });
+    await expand("1502260007");
+    await expand("1502260008");
 
     const tables = Array.from(
       card().querySelectorAll<HTMLTableElement>("[data-fulfillment-table]")
@@ -364,15 +587,15 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(tables).toHaveLength(2);
     const widths = [
       "5%",
-      "16%",
-      "6%",
-      "6%",
-      "6%",
-      "6%",
-      "12%",
-      "12%",
       "13%",
-      "18%",
+      "6%",
+      "6%",
+      "6%",
+      "6%",
+      "14%",
+      "14%",
+      "16%",
+      "14%",
     ];
     for (const table of tables) {
       expect(table.className).toContain("table-fixed");
@@ -408,6 +631,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       ],
     });
     await render({ load: vi.fn(async () => removedPage) });
+    await expand();
 
     expect(text()).toContain("Removed");
     const row = card().querySelector<HTMLElement>("[data-fulfillment-item]");
@@ -438,6 +662,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
       ],
     });
     await render({ load: vi.fn(async () => closedPage) });
+    await expand();
 
     const row = card().querySelector<HTMLElement>("[data-fulfillment-item]");
     const money = (name: string): string =>
@@ -453,14 +678,17 @@ describe("PurchaseOrderFulfillmentCard", () => {
 
   it("never renders a supplier unit cost or the word supplier", async () => {
     await render();
+    await expand();
     expect(text().toLowerCase()).not.toContain("supplier");
     expect(text().toLowerCase()).not.toContain("unit cost");
     expect(text().toLowerCase()).not.toContain("cost/unit");
     expect(text().toLowerCase()).not.toContain("cost unit");
   });
 
-  it("sends the status, trimmed search and 25-row page the server expects", async () => {
-    const load = vi.fn(async (_query: PurchaseOrderFulfillmentQuery) => page());
+  it("sends the status, trimmed search and explicit 10-row page the server expects through shared controls", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      echoedPage(query)
+    );
     await render({ load });
 
     expect(load).toHaveBeenCalledTimes(1);
@@ -469,81 +697,82 @@ describe("PurchaseOrderFulfillmentCard", () => {
       status: "all",
       search: "",
       page: 1,
-      pageSize: 25,
+      pageSize: 10,
     });
 
-    const select = card().querySelector<HTMLSelectElement>(
-      'select[aria-label="Fulfillment status"]'
-    );
-    if (select === null) throw new Error("no status filter");
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLSelectElement.prototype,
-        "value"
-      )?.set;
-      setter?.call(select, "closed");
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await flush();
-    expect(load.mock.calls[1][0]).toMatchObject({
-      status: "closed",
-      page: 1,
-    });
-
+    expect(card().querySelector("select")).toBeNull();
     const search = card().querySelector<HTMLInputElement>(
       'input[aria-label="Search quotations"]'
     );
     if (search === null) throw new Error("no search input");
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value"
-      )?.set;
-      setter?.call(search, "  infineon  ");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(search.placeholder).toBe("Quote, customer, item, PO");
+
+    await chooseSelect("Fulfillment status", "Closed");
+    expect(load.mock.calls[1][0]).toMatchObject({
+      status: "closed",
+      page: 1,
+      pageSize: 10,
     });
+
     await act(async () => {
-      card()
-        .querySelector<HTMLButtonElement>('button[aria-label="Search fulfillment"]')
-        ?.click();
+      setInputValue(search, "  infineon  ");
     });
+    await pressKey(search, "Enter");
     await flush();
     expect(load.mock.calls[2][0]).toMatchObject({
       search: "infineon",
       page: 1,
+      pageSize: 10,
     });
   });
 
-  it("pages 25 at a time with honest Previous/Next bounds", async () => {
+  it("pages 10 at a time with honest counts and one shared pager below the rows", async () => {
     const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
-      page({
-        filter: query,
-        page: query.page,
-        pageSize: 25,
-        total: 26,
-        totalPages: 2,
-      })
+      echoedPage(query, { total: 134 })
     );
     await render({ load });
-    expect(text()).toContain("Page 1 of 2");
-    expect(text()).toContain("26 quotations");
 
+    expect(load.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 10 });
+    const pagers = Array.from(card().querySelectorAll<HTMLElement>("[data-pager]"));
+    expect(pagers).toHaveLength(1);
+    expect(pagers[0].textContent).toContain("Showing 1–10 of 134 quotations");
+    // Rows per page lives in the pager, never in the toolbar.
+    expect(
+      card().querySelector("[data-fulfillment-toolbar]")?.textContent ?? ""
+    ).not.toContain("Rows per page");
+    expect(text()).toContain("…");
+
+    const next = card().querySelector<HTMLButtonElement>(
+      '[data-pager] button[aria-label="Next page"]'
+    );
+    if (next === null) throw new Error("no top next control");
     await act(async () => {
-      card()
-        .querySelector<HTMLButtonElement>('button[aria-label="Next fulfillment page"]')
-        ?.click();
+      next.click();
     });
     await flush();
-    expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 25 });
-    expect(text()).toContain("Page 2 of 2");
+    expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 10 });
+    expect(text()).toContain("Showing 11–20 of 134");
 
+    const page14 = card().querySelector<HTMLButtonElement>(
+      '[data-pager] button[aria-label="Page 14"]'
+    );
+    if (page14 === null) throw new Error("no page 14 control");
     await act(async () => {
-      card()
-        .querySelector<HTMLButtonElement>('button[aria-label="Previous fulfillment page"]')
-        ?.click();
+      page14.click();
     });
     await flush();
-    expect(load.mock.calls[2][0]).toMatchObject({ page: 1 });
+    expect(load.mock.calls[2][0]).toMatchObject({ page: 14, pageSize: 10 });
+    expect(text()).toContain("Showing 131–134 of 134");
+
+    const previous = card().querySelector<HTMLButtonElement>(
+      '[data-pager] button[aria-label="Previous page"]'
+    );
+    if (previous === null) throw new Error("no bottom previous control");
+    await act(async () => {
+      previous.click();
+    });
+    await flush();
+    expect(load.mock.calls[3][0]).toMatchObject({ page: 13, pageSize: 10 });
   });
 
   it("clears the old figures when a mutation refreshes and shows the new ones", async () => {
@@ -732,9 +961,581 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("1502260007");
   });
 
-  it("states the empty result and the no-date-filter rule", async () => {
-    await render({ load: vi.fn(async () => page({ quotations: [], total: 0, totalPages: 1 })) });
-    expect(text()).toContain("No date filter");
-    expect(text()).toContain("No quotations match these filters");
+  it("states the empty result", async () => {
+    await render({
+      load: vi.fn(async (query) =>
+        echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
+      ),
+    });
+    expect(text()).toContain("No quotations to show");
+  });
+
+  it("sends the explicit default page size, offers 10/25/50, and resets to page 1 on size change", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      echoedPage(query, { total: 90, totalPages: 9 })
+    );
+    await render({ load });
+    expect(load.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 10 });
+
+    const trigger = card().querySelector<HTMLButtonElement>(
+      'button[aria-label="Rows per page"]'
+    );
+    if (trigger === null) throw new Error("no page size control");
+    expect(trigger.textContent).toContain("10");
+    await act(async () => {
+      trigger.click();
+    });
+    expect(
+      Array.from(document.querySelectorAll('[role="option"]')).map((option) =>
+        option.textContent?.trim()
+      )
+    ).toEqual(["10", "25", "50"]);
+    await act(async () => {
+      trigger.click();
+    });
+
+    const next = card().querySelector<HTMLButtonElement>(
+      '[data-pager] button[aria-label="Next page"]'
+    );
+    if (next === null) throw new Error("no next control");
+    await act(async () => {
+      next.click();
+    });
+    await flush();
+    expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 10 });
+
+    await chooseSelect("Rows per page", "25");
+    expect(load.mock.calls[2][0]).toMatchObject({ page: 1, pageSize: 25 });
+  });
+
+  it("collapses rows by default and toggles them with click, Enter and Space", async () => {
+    await render();
+    const initialToggle = toggleFor();
+    expect(initialToggle.getAttribute("aria-expanded")).toBe("false");
+    const panelId = initialToggle.getAttribute("aria-controls");
+    expect(panelId).toBeTruthy();
+    const panel =
+      panelId === null
+        ? null
+        : card().querySelector<HTMLElement>(`#${panelId}`);
+    if (panel === null) throw new Error("aria-controls points nowhere");
+    expect(panel.hidden).toBe(true);
+    expect(card().querySelector("[data-fulfillment-item]")).toBeNull();
+    expect(initialToggle.textContent).toContain("1502260007");
+    expect(initialToggle.textContent).toContain("PT. Infineon Technologies Batam");
+
+    await act(async () => {
+      toggleFor().click();
+    });
+    expect(toggleFor().getAttribute("aria-expanded")).toBe("true");
+    expect(card().querySelector("[data-fulfillment-item]")).not.toBeNull();
+    expect(card().querySelector<HTMLElement>(`#${panelId}`)?.hidden).toBe(false);
+
+    await pressKey(toggleFor(), "Enter");
+    expect(toggleFor().getAttribute("aria-expanded")).toBe("false");
+    expect(card().querySelector("[data-fulfillment-item]")).toBeNull();
+
+    await pressKey(toggleFor(), " ");
+    expect(toggleFor().getAttribute("aria-expanded")).toBe("true");
+    expect(card().querySelector("[data-fulfillment-item]")).not.toBeNull();
+  });
+
+  it("debounces search for 300ms and submits immediately on Enter without a second read", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      echoedPage(query)
+    );
+    await render({ load });
+    vi.useFakeTimers();
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+
+    await act(async () => {
+      setInputValue(search, "  infineon  ");
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(299);
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load.mock.calls[1][0]).toMatchObject({
+      search: "infineon",
+      page: 1,
+      pageSize: 10,
+    });
+
+    await act(async () => {
+      setInputValue(search, "batam");
+    });
+    await pressKey(search, "Enter");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(load.mock.calls[2][0]).toMatchObject({
+      search: "batam",
+      page: 1,
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+      await Promise.resolve();
+    });
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("clears the search draft and applied search, cancelling any pending debounce", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      echoedPage(query)
+    );
+    await render({ load });
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+
+    await act(async () => {
+      setInputValue(search, "infineon");
+    });
+    let clear = card().querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear search"]'
+    );
+    if (clear === null) throw new Error("no clear search button");
+    await act(async () => {
+      clear?.click();
+    });
+    expect(search.value).toBe("");
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      setInputValue(search, "infineon");
+    });
+    await pressKey(search, "Enter");
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load.mock.calls[1][0]).toMatchObject({ search: "infineon", page: 1 });
+
+    clear = card().querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear search"]'
+    );
+    if (clear === null) throw new Error("no clear search button after search");
+    await act(async () => {
+      clear?.click();
+    });
+    await flush();
+    expect(search.value).toBe("");
+    expect(load.mock.calls[2][0]).toMatchObject({
+      search: "",
+      page: 1,
+      status: "all",
+    });
+  });
+
+  it("shows a search-specific empty state with a Clear search action", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      query.search === ""
+        ? echoedPage(query)
+        : echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
+    );
+    await render({ load });
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+    await act(async () => {
+      setInputValue(search, "infineon");
+    });
+    await pressKey(search, "Enter");
+    await flush();
+
+    const empty = card().querySelector<HTMLElement>(
+      '[data-fulfillment-empty="search"]'
+    );
+    if (empty === null) throw new Error("no search empty state");
+    expect(empty.textContent).toContain("No quotations match “infineon”.");
+    expect(text()).not.toContain("match these filters");
+    const clear = Array.from(empty.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.trim() === "Clear search"
+    );
+    if (clear === undefined) throw new Error("no Clear search action");
+    await act(async () => {
+      clear.click();
+    });
+    await flush();
+    expect(search.value).toBe("");
+    expect(load.mock.calls[load.mock.calls.length - 1][0]).toMatchObject({
+      search: "",
+      page: 1,
+    });
+    expect(card().querySelector('[data-fulfillment-empty="search"]')).toBeNull();
+    expect(text()).toContain("1502260007");
+  });
+
+  it("shows a distinct status empty state that is not a search miss", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      query.status === "closed"
+        ? echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
+        : echoedPage(query)
+    );
+    await render({ load });
+    await chooseSelect("Fulfillment status", "Closed");
+
+    const empty = card().querySelector<HTMLElement>(
+      '[data-fulfillment-empty="status"]'
+    );
+    if (empty === null) throw new Error("no status empty state");
+    expect(empty.textContent).toContain("No quotations match these filters.");
+    expect(text()).not.toContain("No quotations match “");
+    expect(text()).not.toContain("past the last page");
+  });
+
+  it("Clear filters resets the status and keeps the search text (#733)", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      query.status === "closed"
+        ? echoedPage(query, { quotations: [], total: 0, totalPages: 1 })
+        : echoedPage(query)
+    );
+    await render({ load });
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+    await act(async () => {
+      setInputValue(search, "infineon");
+    });
+    await pressKey(search, "Enter");
+    await flush();
+    await chooseSelect("Fulfillment status", "Closed");
+    const clear = Array.from(
+      card().querySelectorAll<HTMLButtonElement>("[data-search-empty] button")
+    ).find((button) => button.textContent?.trim() === "Clear filters");
+    if (clear === undefined) throw new Error("no Clear filters action");
+    await act(async () => {
+      clear.click();
+    });
+    await flush();
+    expect(load.mock.calls[load.mock.calls.length - 1][0]).toMatchObject({
+      status: "all",
+      search: "infineon",
+      page: 1,
+    });
+    expect(search.value).toBe("infineon");
+  });
+
+  it("distinguishes a page past the last page and offers the clamped page", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      query.page === 9
+        ? echoedPage(query, { quotations: [], total: 25, totalPages: 3 })
+        : echoedPage(query, { total: 90, totalPages: 9 })
+    );
+    await render({ load });
+    const page9 = card().querySelector<HTMLButtonElement>(
+      'button[aria-label="Page 9"]'
+    );
+    if (page9 === null) throw new Error("no page 9 control");
+    await act(async () => {
+      page9.click();
+    });
+    await flush();
+    expect(load.mock.calls[1][0]).toMatchObject({ page: 9, pageSize: 10 });
+
+    const empty = card().querySelector<HTMLElement>(
+      '[data-fulfillment-empty="page-out-of-range"]'
+    );
+    if (empty === null) throw new Error("no out-of-range empty state");
+    expect(empty.textContent).toContain(
+      "Page 9 is past the last page — Go to page 3"
+    );
+    expect(text()).not.toContain("No quotations in this status");
+    expect(text()).not.toContain("No quotations match");
+
+    const go = Array.from(empty.querySelectorAll("button")).find((candidate) =>
+      candidate.textContent?.includes("Go to page 3")
+    );
+    if (go === undefined) throw new Error("no Go to page 3 action");
+    await act(async () => {
+      go.click();
+    });
+    await flush();
+    expect(load.mock.calls[2][0]).toMatchObject({ page: 3, pageSize: 10 });
+    expect(
+      card().querySelector('[data-fulfillment-empty="page-out-of-range"]')
+    ).toBeNull();
+    expect(text()).toContain("1502260007");
+  });
+
+  it("renders the collapsed summary with leaf count, progress, money totals and token highlights", async () => {
+    const summaryQuotation = {
+      ...page().quotations[0],
+      subject: "Rack enclosure retrofit",
+      status: "open",
+      items: [
+        item({
+          quotationItemNo: 1,
+          label: "1",
+          quotedQuantityScaled: 30000,
+          boughtQuantityScaled: 30000,
+          unsoldQuantityScaled: 0,
+          realizedAmountMinor: 100000,
+          unsoldAmountMinor: 0,
+          closedLossAmountMinor: 0,
+        }),
+        item({
+          quotationItemNo: 2,
+          label: "2",
+          quotedQuantityScaled: 20000,
+          boughtQuantityScaled: 20000,
+          unsoldQuantityScaled: 0,
+          realizedAmountMinor: 50000,
+          unsoldAmountMinor: 0,
+          closedLossAmountMinor: 0,
+        }),
+        item({
+          quotationItemNo: 3,
+          label: "3",
+          quotedQuantityScaled: 10000,
+          boughtQuantityScaled: 10000,
+          unsoldQuantityScaled: 0,
+          realizedAmountMinor: 25000,
+          unsoldAmountMinor: 0,
+          closedLossAmountMinor: 0,
+        }),
+        item({
+          quotationItemNo: 4,
+          label: "4",
+          description: "Partial leaf",
+          quotedQuantityScaled: 40000,
+          boughtQuantityScaled: 10000,
+          unsoldQuantityScaled: 30000,
+          realizedAmountMinor: 0,
+          unsoldAmountMinor: 80000,
+          closedLossAmountMinor: 0,
+        }),
+        item({
+          quotationItemNo: 5,
+          label: "5",
+          description: "Closed remainder leaf",
+          quotedQuantityScaled: 10000,
+          boughtQuantityScaled: 0,
+          unsoldQuantityScaled: 0,
+          realizedAmountMinor: 0,
+          unsoldAmountMinor: 0,
+          closedLossAmountMinor: 70000,
+        }),
+        item({
+          quotationItemNo: 6,
+          quotationSubNo: 2,
+          label: "2.2",
+          removed: true,
+          quotedQuantityScaled: 0,
+          boughtQuantityScaled: 10000,
+          unsoldQuantityScaled: 0,
+          realizedAmountMinor: 20000,
+          unsoldAmountMinor: 0,
+          closedLossAmountMinor: 0,
+        }),
+      ],
+    };
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+      echoedPage(query, { quotations: [summaryQuotation] })
+    );
+    await render({ load });
+    const search = card().querySelector<HTMLInputElement>(
+      'input[aria-label="Search quotations"]'
+    );
+    if (search === null) throw new Error("no search input");
+    await act(async () => {
+      setInputValue(search, "infineon rack 1502");
+    });
+    await pressKey(search, "Enter");
+    await flush();
+
+    const row = summary();
+    expect(row.textContent).toContain("3 of 5 fully bought");
+    expect(
+      row.querySelector<HTMLElement>("[data-fulfillment-progress]")?.style.width
+    ).toBe("60%");
+    expect(
+      row.querySelector('[data-fulfillment-summary-money="realized"]')
+        ?.textContent
+    ).toBe("Rp195.000");
+    expect(
+      row.querySelector('[data-fulfillment-summary-money="unsold"]')
+        ?.textContent
+    ).toBe("Rp80.000");
+    expect(
+      row.querySelector('[data-fulfillment-summary-money="closed-loss"]')
+        ?.textContent
+    ).toBe("−Rp70.000");
+    for (const name of ["realized", "unsold", "closed-loss"]) {
+      const amount = row.querySelector(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      expect(amount?.className).toContain("tabular-nums");
+      expect(amount?.className).toContain("whitespace-nowrap");
+    }
+    expect(row.querySelectorAll("[data-fulfillment-quantity]")).toHaveLength(0);
+    expect(row.textContent).not.toContain("Partial leaf");
+
+    const marks = Array.from(row.querySelectorAll("mark"));
+    expect(marks.map((mark) => mark.textContent)).toEqual(
+      expect.arrayContaining(["1502", "Infineon", "Rack"])
+    );
+    for (const mark of marks) {
+      expect(mark.className).toContain("bg-accent-100");
+    }
+    const subject = row.querySelector<HTMLElement>("[data-fulfillment-subject]");
+    expect(subject?.getAttribute("title")).toBe("Rack enclosure retrofit");
+    expect(subject?.textContent).toBe("Rack enclosure retrofit");
+  });
+
+  it("never sums mixed-UoM quantities in the collapsed summary", async () => {
+    const mixed = page({
+      quotations: [
+        {
+          ...page().quotations[0],
+          status: "open",
+          items: [
+            item({
+              quotationItemNo: 1,
+              label: "1",
+              description: "Cable 7 m",
+              quotedQuantityScaled: 70000,
+              boughtQuantityScaled: 0,
+              unsoldQuantityScaled: 70000,
+              realizedAmountMinor: 0,
+              unsoldAmountMinor: 1000,
+              closedLossAmountMinor: 0,
+            }),
+            item({
+              quotationItemNo: 2,
+              label: "2",
+              description: "Resin 4 kg",
+              quotedQuantityScaled: 40000,
+              boughtQuantityScaled: 0,
+              unsoldQuantityScaled: 40000,
+              realizedAmountMinor: 0,
+              unsoldAmountMinor: 2000,
+              closedLossAmountMinor: 0,
+            }),
+          ],
+        },
+      ],
+    });
+    await render({
+      load: vi.fn(async (query: PurchaseOrderFulfillmentQuery) =>
+        echoedPage(query, { quotations: mixed.quotations })
+      ),
+    });
+    const row = summary();
+    const rowText = row.textContent ?? "";
+    expect(rowText).toContain("0 of 2 fully bought");
+    expect(rowText).toContain("Rp3.000");
+    expect(rowText).not.toContain("11");
+    expect(rowText).not.toContain("Cable 7 m");
+
+    await expand();
+    const rows = Array.from(
+      card().querySelectorAll<HTMLElement>("[data-fulfillment-item]")
+    );
+    expect(rows).toHaveLength(2);
+    expect(
+      rows[0].querySelector('[data-fulfillment-quantity="quoted"]')?.textContent
+    ).toBe("7");
+    expect(
+      rows[1].querySelector('[data-fulfillment-quantity="quoted"]')?.textContent
+    ).toBe("4");
+  });
+
+  it("keeps the previous page visible with a subtle busy indicator while the next page loads", async () => {
+    let releaseSecond: ((value: PurchaseOrderFulfillmentPage) => void) | null =
+      null;
+    const load = vi
+      .fn<(query: PurchaseOrderFulfillmentQuery) => Promise<PurchaseOrderFulfillmentPage>>()
+      .mockImplementationOnce(async (query) =>
+        echoedPage(query, { total: 25, totalPages: 3 })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<PurchaseOrderFulfillmentPage>((resolve) => {
+            releaseSecond = resolve;
+          })
+      );
+    await render({ load });
+    expect(text()).toContain("1502260007");
+    const next = card().querySelector<HTMLButtonElement>(
+      '[data-pager] button[aria-label="Next page"]'
+    );
+    if (next === null) throw new Error("no next control");
+    await act(async () => {
+      next.click();
+    });
+
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(text()).toContain("1502260007");
+    expect(text()).not.toContain("Loading fulfillment");
+    expect(card().querySelector("[data-fulfillment-busy]")).not.toBeNull();
+    expect(
+      card().querySelector("[data-fulfillment-rows]")?.getAttribute("aria-busy")
+    ).toBe("true");
+
+    const secondPage = echoedPage(load.mock.calls[1][0], {
+      total: 25,
+      totalPages: 3,
+      quotations: [
+        {
+          ...page().quotations[0],
+          quotationId: 8,
+          quoteNumber: "1502260008",
+        },
+      ],
+    });
+    await act(async () => {
+      releaseSecond?.(secondPage);
+    });
+    await flush();
+    expect(text()).toContain("1502260008");
+    expect(text()).not.toContain("1502260007");
+    expect(card().querySelector("[data-fulfillment-busy]")).toBeNull();
+  });
+
+  it("syncs the requested page and size from the server's page echo", async () => {
+    const load = vi.fn(async (query: PurchaseOrderFulfillmentQuery) => {
+      if (query.page === 1) {
+        return page({
+          filter: { ...query, page: 2, pageSize: 25 },
+          page: 2,
+          pageSize: 25,
+          total: 60,
+          totalPages: 3,
+        });
+      }
+      return echoedPage(query, { total: 60, totalPages: 3 });
+    });
+    await render({ load });
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 25 });
+    const sizeTrigger = card().querySelector<HTMLButtonElement>(
+      'button[aria-label="Rows per page"]'
+    );
+    expect(sizeTrigger?.textContent).toContain("25");
+    expect(
+      card().querySelector(
+        '[data-pager] button[aria-current="page"]'
+      )?.textContent
+    ).toBe("2");
   });
 });

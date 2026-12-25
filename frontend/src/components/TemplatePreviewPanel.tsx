@@ -265,7 +265,7 @@ export function TemplatePreviewPanel(props: {
         for the same draft.
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button variant="secondary" onClick={() => void download()} disabled={downloading || rendered.current === null}>
+        <Button variant="secondary" onClick={() => void download()} busy={downloading} disabled={rendered.current === null}>
           {downloading ? "Preparing…" : "Download sample"}
         </Button>
         {savedPath ? (

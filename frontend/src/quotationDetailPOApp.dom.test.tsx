@@ -36,6 +36,11 @@ const mocks = vi.hoisted(() => ({
   getRevision: vi.fn(),
   getOccupancy: vi.fn(),
   createDraft: vi.fn(),
+  createBlank: vi.fn(),
+  updateDraft: vi.fn(),
+  previewLink: vi.fn(),
+  linkSource: vi.fn(),
+  getAvailability: vi.fn(),
   getPurchaseOrder: vi.fn(),
   getUnits: vi.fn(),
   getCatalogue: vi.fn(),
@@ -91,11 +96,24 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     SetDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
+    ListDraftsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listDrafts(...args)) as unknown[];
+      return { Drafts: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     ListQuotations: (...args: unknown[]) => mocks.listQuotations(...args),
+    ListQuotationsPage: async (...args: unknown[]) => {
+      const rows = (await mocks.listQuotations(...args)) as unknown[];
+      return { Quotations: rows, Page: 1, PageSize: 25, Total: rows.length, TotalPages: 1 };
+    },
     GetQuotationRevision: (...args: unknown[]) => mocks.getRevision(...args),
     GetPOSourceOccupancy: (...args: unknown[]) => mocks.getOccupancy(...args),
     CreatePurchaseOrderDraft: (...args: unknown[]) => mocks.createDraft(...args),
+    CreatePurchaseOrderBlankDraft: (...args: unknown[]) => mocks.createBlank(...args),
+    UpdatePurchaseOrderDraft: (...args: unknown[]) => mocks.updateDraft(...args),
+    PreviewPurchaseOrderDraftLink: (...args: unknown[]) => mocks.previewLink(...args),
+    LinkPurchaseOrderDraftSource: (...args: unknown[]) => mocks.linkSource(...args),
+    GetQuotationAvailability: (...args: unknown[]) => mocks.getAvailability(...args),
     GetPurchaseOrder: (...args: unknown[]) => mocks.getPurchaseOrder(...args),
     GetPurchaseOrderHistory: vi.fn(async () => []),
     ListPOReconciliationSessions: vi.fn(async () => ({
@@ -276,6 +294,47 @@ function draftFor(revision: number): PurchaseOrderDTO {
   };
 }
 
+function blankRow(): PurchaseOrderDTO {
+  return {
+    ...draftFor(0),
+    ID: 41,
+    UUID: "uuid-po-499-blank",
+    Version: 1,
+    QuoteNumber: "",
+    CustomerName: "",
+    BillingAddress: "",
+    DeliveryAddress: "",
+    PONumber: "",
+    Incoterms: "EXW",
+    QuotationID: 0,
+    SourceRevision: 0,
+    CustomerID: 0,
+    PaymentTerms: "",
+    SourceMissing: true,
+    SourceState: "never",
+    PrintedTotalsKnown: false,
+  };
+}
+
+function sourceFor(revision: number) {
+  return {
+    QuotationID: QUOTATION_ID,
+    RevisionNumber: revision,
+    QuoteNumber: QUOTE_NUMBER,
+    CustomerID: 2,
+    CustomerName: "PT. Infineon Technologies Batam",
+    Currency: "IDR",
+    PaymentTerms: "60 days",
+    Incoterms: "DAP",
+    DiscountPercent: 0,
+    Lines: [],
+    PrintedSubtotalMinor: 0,
+    PrintedDiscountMinor: 0,
+    PrintedPpnMinor: 0,
+    PrintedGrandTotalMinor: 0,
+  };
+}
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -301,6 +360,61 @@ beforeEach(() => {
     async (input: { QuotationID: number; RevisionNumber: number }) =>
       draftFor(input.RevisionNumber)
   );
+  mocks.createBlank.mockImplementation(async () => blankRow());
+  mocks.updateDraft.mockImplementation(
+    async (input: { ExpectedVersion: number; PONumber?: string }) => ({
+      Order: {
+        ...blankRow(),
+        Version: input.ExpectedVersion + 1,
+        PONumber: input.PONumber ?? "",
+      },
+    })
+  );
+  mocks.previewLink.mockImplementation(
+    async (_id: number, _quotationID: number, revision: number) => ({
+      Order: { ...blankRow(), Version: 2 },
+      Source: sourceFor(revision),
+      DocumentState: "none",
+      DraftTax: {
+        TaxZone: "FTZ",
+        TaxType: "Goods",
+        ServiceCategory: "",
+        TaxCategory: "",
+        PpnBps: 0,
+      },
+      SourceTax: {
+        TaxZone: "FTZ",
+        TaxType: "Goods",
+        ServiceCategory: "",
+        TaxCategory: "",
+        PpnBps: 0,
+      },
+      TaxChoiceRequired: false,
+    })
+  );
+  mocks.linkSource.mockImplementation(
+    async (input: { ExpectedVersion: number; TargetRevisionNumber: number }) => ({
+      Order: {
+        ...draftFor(input.TargetRevisionNumber),
+        Version: input.ExpectedVersion + 1,
+      },
+    })
+  );
+  mocks.getAvailability.mockResolvedValue({
+    QuotationID: QUOTATION_ID,
+    RevisionNumber: 2,
+    LatestRevision: 2,
+    AllBought: false,
+    LegacyHeaderDiscount: false,
+    SavedPOCount: 0,
+    DraftPOCount: 0,
+    Closed: false,
+    ClosedAt: null,
+    ClosedReason: "",
+    ValidUntil: null,
+    ExpiredUnclosed: false,
+    Items: [],
+  });
   mocks.getPurchaseOrder.mockImplementation(async () => draftFor(0));
   mocks.getUnits.mockResolvedValue([{ Value: "Lot", Label: "Lot" }]);
   mocks.getCatalogue.mockResolvedValue([IDR]);
@@ -396,16 +510,26 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     act(() => button("Create PO from this Quotation").click());
     await flush();
     await flush();
+    await flush();
+    await flush();
 
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
-    expect(mocks.createDraft.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ QuotationID: QUOTATION_ID, RevisionNumber: 2 })
+    // rc3 C2: the detail action opens the blank editor with the displayed
+    // quotation as the pending link target, so it creates the blank row once
+    // and links that exact revision immediately.
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+    expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.previewLink).toHaveBeenCalledWith(41, QUOTATION_ID, 2);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ TargetQuotationID: QUOTATION_ID, TargetRevisionNumber: 2 })
     );
-    // No selector, no second revision choice: the create path opened the
-    // editor for the record it just made.
     expect(document.body.textContent).toContain(
-      `Purchase order draft created from quotation ${QUOTE_NUMBER}, revision 2.`
+      `Linked to quotation ${QUOTE_NUMBER}, revision 2. Your entered values were kept.`
     );
+    expect(
+      document.querySelector('input[aria-label="Customer PO number"]')
+    ).not.toBeNull();
     expect(document.body.textContent).toContain("Save draft");
     expect(document.body.textContent).not.toContain("Create PO from this Quotation");
   });
@@ -428,10 +552,15 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     act(() => button("Create PO from this Quotation").click());
     await flush();
     await flush();
+    await flush();
+    await flush();
 
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
-    expect(mocks.createDraft.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ QuotationID: QUOTATION_ID, RevisionNumber: 0 })
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+    expect(mocks.previewLink).toHaveBeenCalledWith(41, QUOTATION_ID, 0);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ TargetQuotationID: QUOTATION_ID, TargetRevisionNumber: 0 })
     );
   });
 
@@ -489,48 +618,33 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(document.body.textContent).toContain("Saved record 41");
   });
 
-  it("turns a concurrent create refusal into the open action, never a retry", async () => {
-    mocks.getOccupancy
-      .mockResolvedValueOnce({ QuotationID: QUOTATION_ID, ActivePO: null })
-      .mockResolvedValue({
-        QuotationID: QUOTATION_ID,
-        ActivePO: { ID: 41, State: "draft" },
-        AllBought: false,
-      });
-    mocks.createDraft.mockRejectedValue(
-      new Error("the purchase order could not be created")
+  it("shows a link refusal in the editor without retrying or creating a second row", async () => {
+    mocks.linkSource.mockRejectedValue(
+      new Error("this quotation is closed; reopen it before ordering")
     );
     await openArchivedQuotation();
 
     act(() => button("Create PO from this Quotation").click());
     await flush();
     await flush();
+    await flush();
+    await flush();
 
-    // One attempt only: the refusal is not retried, and the page adopts the
-    // record the server says already exists. Creation stays available because
-    // the quotation still has remaining quantity.
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
-    expect(mocks.getOccupancy).toHaveBeenCalledTimes(2);
-    expect(document.body.textContent).toContain("Open PO draft");
-    expect(document.body.textContent).toContain("Create PO from this Quotation");
-    // The real server error is shown, not the retired single-PO message.
-    expect(document.body.textContent).toContain(
-      "the purchase order could not be created"
-    );
-    expect(document.body.textContent).not.toContain(
-      "This quotation already has a purchase order draft"
-    );
+    // One create, one update, one preview and one refused link attempt: the
+    // blank editor stays editable with the plain refusal message.
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+    expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.previewLink).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("This quotation is closed");
+    expect(
+      document.querySelector('input[aria-label="Customer PO number"]')
+    ).not.toBeNull();
   });
 
-  it("turns a failed create on an exhausted quotation into the All bought state", async () => {
-    mocks.getOccupancy
-      .mockResolvedValueOnce({ QuotationID: QUOTATION_ID, ActivePO: null })
-      .mockResolvedValue({
-        QuotationID: QUOTATION_ID,
-        ActivePO: { ID: 41, State: "saved" },
-        AllBought: true,
-      });
-    mocks.createDraft.mockRejectedValue(
+  it("shows the plain fully bought refusal inline after a link attempt", async () => {
+    mocks.linkSource.mockRejectedValue(
       new Error("this quotation has no remaining quantity to order")
     );
     await openArchivedQuotation();
@@ -538,18 +652,16 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     act(() => button("Create PO from this Quotation").click());
     await flush();
     await flush();
+    await flush();
+    await flush();
 
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain(
-      "Every quoted item is bought. Revise the quotation to order more."
-    );
-    expect(document.body.textContent).not.toContain(
-      "Create PO from this Quotation"
+      "Every item on this revision is already bought"
     );
     expect(
-      document.querySelector(
-        'button[aria-label="All bought — revise the quotation"]'
-      )
+      document.querySelector('input[aria-label="Customer PO number"]')
     ).not.toBeNull();
   });
 
@@ -603,10 +715,15 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     act(() => button("Create PO from this Quotation").click());
     await flush();
     await flush();
+    await flush();
+    await flush();
 
-    expect(mocks.createDraft).toHaveBeenCalledTimes(1);
-    expect(mocks.createDraft.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ QuotationID: QUOTATION_ID, RevisionNumber: 2 })
+    expect(mocks.createBlank).toHaveBeenCalledTimes(1);
+    expect(mocks.createDraft).not.toHaveBeenCalled();
+    expect(mocks.previewLink).toHaveBeenCalledWith(41, QUOTATION_ID, 2);
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ TargetQuotationID: QUOTATION_ID, TargetRevisionNumber: 2 })
     );
   });
 });

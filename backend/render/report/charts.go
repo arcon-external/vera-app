@@ -644,9 +644,12 @@ func percentTick(value float64) string {
 	if magnitude >= 10000 {
 		label := compactNumber(magnitude) + "%"
 		if negative {
-			return "-" + label
+			return trueMinus + label
 		}
 		return label
+	}
+	if negative {
+		return trueMinus + strconv.FormatFloat(magnitude, 'f', -1, 64) + "%"
 	}
 	return strconv.FormatFloat(value, 'f', -1, 64) + "%"
 }
