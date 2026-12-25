@@ -100,18 +100,22 @@ describe("rankNextUp (issue #741)", () => {
     const [row] = rankNextUp({ today: TODAY, drafts: [], poDrafts: [po({ id: 4 })], awaiting: [] });
     expect(row.action).toEqual({ kind: "final-save", poId: 4 });
     expect(row.chip).toEqual({ text: "Ready to save", tone: "success" });
-    expect(row.title).toBe("PO-4");
+    expect(row.title).toBe("PT Sinar Mas");
+    expect(row.titleNumber).toBe("1502260152");
+    expect(row.meta).toBe("Received 20 Dec · PO no. PO-4");
   });
 
-  it("titles a PO draft without a number plainly", () => {
+  it("titles a PO draft by its source quotation and customer; the missing PO number is detail (issue #748)", () => {
     const [row] = rankNextUp({
       today: TODAY,
       drafts: [],
       poDrafts: [po({ id: 5, poNumber: "" })],
       awaiting: [],
     });
-    expect(row.title).toBe("No PO number yet");
-    expect(row.ariaLabel).toBe("Final Save purchase order draft No PO number yet, PT Sinar Mas");
+    expect(row.titleNumber).toBe("1502260152");
+    expect(row.title).toBe("PT Sinar Mas");
+    expect(row.meta).toBe("Received 20 Dec · no PO number yet");
+    expect(row.ariaLabel).toBe("Final Save purchase order draft 1502260152, PT Sinar Mas");
   });
 
   it("puts lapsed offers first (oldest first), then by days left, and re-issues a lapsed one", () => {

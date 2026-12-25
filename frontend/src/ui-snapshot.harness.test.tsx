@@ -50,6 +50,8 @@ import {
   HOME_DATA_STAFF,
   HOME_FIXTURE_AS_OF,
   homePartial,
+  HOME_DATA_MANY_FIXES,
+  HOME_DATA_MANY_FIXES_STAFF,
 } from "./components/home/homeFixtures";
 import type { HomeData } from "./useHomeData";
 import { ArchiveView } from "./components/ArchivePage";
@@ -3099,15 +3101,21 @@ const HOME_NAV: Omit<HomePageProps, "data" | "asOf" | "displayName" | "isAdmin" 
   onOpenArchive: () => undefined,
   onOpenRecent: () => undefined,
 };
-const HOME_VARIANTS: [string, HomeData, boolean][] = [
+const HOME_VARIANTS: [string, HomeData, boolean, boolean?, ("quotation" | "po")?][] = [
   ["Admin", HOME_DATA_ADMIN, true],
   ["Staff", HOME_DATA_STAFF, false],
   ["Empty", HOME_DATA_EMPTY, false],
   ["AdminEmpty", HOME_DATA_ADMIN_EMPTY, true],
   ["Partial", homePartial(HOME_DATA_ADMIN), true],
   ["StaffPartial", homePartial(HOME_DATA_STAFF), false],
+  // Issue #748: seven PO fixes beside quotation work, collapsed and expanded.
+  ["ManyFixes", HOME_DATA_MANY_FIXES, true],
+  ["ManyFixesStaff", HOME_DATA_MANY_FIXES_STAFF, false],
+  ["ManyFixesExpanded", HOME_DATA_MANY_FIXES, true, true],
+  ["AdminExpanded", HOME_DATA_ADMIN, true, true],
+  ["ManyFixesQuotationChip", HOME_DATA_MANY_FIXES, true, true, "quotation"],
 ];
-const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin]) => ({
+const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, startExpanded, startFilter]) => ({
   name: `Home-${variant}`,
   bare: true,
   element: (
@@ -3130,6 +3138,8 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin]) 
           displayName={isAdmin ? "Tristan" : "Rina"}
           isAdmin={isAdmin}
           currency={HOME_IDR}
+          startExpanded={startExpanded}
+          startFilter={startFilter}
         />
       </AppShell>
     </ToastProvider>
