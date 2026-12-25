@@ -442,12 +442,18 @@ describe("PO business category (#628)", () => {
     act(() => root.render(<Workspace />));
     await flush();
 
+    // #749: a blocked click only opens the checklist; its item is the jump.
     click(button("Final Save"));
+    const item = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-final-save-item="open"]'
+      )
+    ).find((entry) => entry.textContent === "Choose a business category");
+    if (item === undefined) throw new Error("no category checklist item");
+    click(item);
 
-    const alerts = Array.from(
-      document.querySelectorAll<HTMLElement>('[role="alert"]')
-    ).map((alert) => alert.textContent ?? "");
-    expect(alerts.join(" ")).toContain(
+    // The field itself carries the message once the jump marks it.
+    expect(document.body.textContent).toContain(
       "Choose a business category before Final Save."
     );
     // Still the editor, still editable: no review opened and no save happened.

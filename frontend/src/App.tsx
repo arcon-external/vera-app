@@ -53,6 +53,7 @@ import { ReviewPanel } from "./components/ReviewPanel";
 import { QuotationHero } from "./components/QuotationHero";
 import { SummaryRail, computePricing } from "./components/SummaryRail";
 import { Button, Card, SectionHeading, StatusBanner } from "./components/ui";
+import { FinalSaveButton } from "./components/FinalSaveButton";
 import { MAX_MARGIN_PERCENT, parseMoneyInput } from "./format";
 import type { CurrencyInfo } from "./format";
 import type { CustomerPreview, InternalBreakdown } from "./preview";
@@ -3318,39 +3319,7 @@ function App() {
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-caption text-ink-500">
                 {poShellActions.dirty ? "Unsaved changes" : "All changes saved"}
-                {poShellActions.sourceLess
-                  ? " · Link a quotation before Final Save."
-                  : ""}
               </span>
-              {poShellActions.finalSaveBlockers !== undefined &&
-              poShellActions.finalSaveBlockers.length > 0 ? (
-                <div
-                  role="group"
-                  aria-label="Final Save blockers"
-                  className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
-                >
-                  <span className="text-caption font-medium text-ink-700">
-                    {poShellActions.finalSaveBlockers.length}{" "}
-                    {poShellActions.finalSaveBlockers.length === 1
-                      ? "thing"
-                      : "things"}{" "}
-                    to fix before Final Save
-                  </span>
-                  <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
-                    {poShellActions.finalSaveBlockers.map((entry) => (
-                      <li key={entry.key} className="min-w-0">
-                        <button
-                          type="button"
-                          onClick={entry.onFocus}
-                          className="text-left text-caption text-accent-700 underline-offset-2 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
-                        >
-                          {entry.message}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : null}
             </div>
             <div
               className="ml-auto flex items-center gap-2.5"
@@ -3385,28 +3354,14 @@ function App() {
                     : "Save draft"}
               </Button>
               {poShellActions.mode === "correction" ? null : (
-                <Button
-                  variant="primary"
-                  aria-label="Final Save"
+                <FinalSaveButton
                   data-tutorial="po-final-save"
-                  aria-disabled={
-                    poShellActions.unresolvedCount > 0 ? true : undefined
-                  }
+                  blockers={poShellActions.finalSaveBlockers ?? []}
                   busy={poShellActions.reviewLoading}
+                  busyLabel="Loading review…"
                   disabled={poShellActions.saving}
-                  title={
-                    poShellActions.unresolvedCount > 0
-                      ? poShellActions.blockedMessage ?? undefined
-                      : poShellActions.sourceLess
-                        ? "Link a quotation before Final Save."
-                        : undefined
-                  }
-                  onClick={() => {
-                    poShellActions?.onFinalSave();
-                  }}
-                >
-                  {poShellActions.reviewLoading ? "Loading review…" : "Final Save"}
-                </Button>
+                  onFinalSave={() => poShellActions?.onFinalSave()}
+                />
               )}
             </div>
           </>
