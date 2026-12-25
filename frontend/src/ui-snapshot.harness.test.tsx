@@ -179,6 +179,7 @@ import {
 } from "./workspaceSettings";
 import type { CompanyLabelEntry } from "./companyLabels";
 import { DEFAULT_THEME, EMPTY_THEME } from "./company";
+import { FinalSaveButton } from "./components/FinalSaveButton";
 import { TAX_TYPE_OPTIONS, TAX_ZONE_OPTIONS } from "./tax";
 import { UPDATE_NEWER, UPDATE_REQUIRED } from "./updateFixture";
 import {
@@ -6196,6 +6197,25 @@ const CASES: SnapshotCase[] = [
   {
     name: "o747-po-children-mixed",
     element: snapshotSelectionElement("purchase-order", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
+  },
+  {
+    // #749: the blocked Final Save as the shell bar shows it (badge, no strip).
+    name: "s749-final-save-blocked",
+    element: (
+      <div className="flex items-center gap-3 border-b border-rule bg-white px-4 py-3">
+        <span className="text-caption text-ink-500">All changes saved</span>
+        <div className="ml-auto">
+          <FinalSaveButton
+            blockers={[
+              { key: "header:businessCategory", label: "Business category", onFocus: () => {} },
+              { key: "header:poNumber", label: "Customer PO number", onFocus: () => {} },
+            ]}
+            busyLabel="Loading review…"
+            onFinalSave={() => {}}
+          />
+        </div>
+      </div>
+    ),
   },
 ];
 
