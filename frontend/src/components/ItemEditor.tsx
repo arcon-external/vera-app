@@ -452,34 +452,33 @@ export function ItemEditor({
     return view;
   };
 
-  const filledLines = useMemo(
-    () =>
-      items.filter(
-        (item) =>
-          item.description.trim() !== "" ||
-          item.bullets.some((line) => line.trim() !== "") ||
-          item.subItems.some((sub) => sub.description.trim() !== "")
-      ).length,
-    [items]
-  );
-
-  const marginedLines = useMemo(
-    () => items.filter((item) => item.subItems.length === 0 && item.marginEnabled).length,
-    [items]
-  );
-
-  const itemizedLines = useMemo(
-    () => items.filter((item) => item.subItems.length > 0).length,
-    [items]
-  );
-  const discountedLines = useMemo(
-    () => items.filter((item) =>
-      item.subItems.length > 0
-        ? item.subItems.some((sub) => sub.discountEnabled)
-        : item.discountEnabled
-    ).length,
-    [items]
-  );
+  const lineCounts = useMemo(() => {
+    let filled = 0;
+    let margined = 0;
+    let itemized = 0;
+    let discounted = 0;
+    for (const item of items) {
+      if (
+        item.description.trim() !== "" ||
+        item.bullets.some((line) => line.trim() !== "") ||
+        item.subItems.some((sub) => sub.description.trim() !== "")
+      ) {
+        filled += 1;
+      }
+      if (item.subItems.length > 0) {
+        itemized += 1;
+        if (item.subItems.some((sub) => sub.discountEnabled)) discounted += 1;
+      } else {
+        if (item.marginEnabled) margined += 1;
+        if (item.discountEnabled) discounted += 1;
+      }
+    }
+    return { filled, margined, itemized, discounted };
+  }, [items]);
+  const filledLines = lineCounts.filled;
+  const marginedLines = lineCounts.margined;
+  const itemizedLines = lineCounts.itemized;
+  const discountedLines = lineCounts.discounted;
 
   const gridRef = useRef<HTMLDivElement>(null);
   const focusCell = (row: number, col: number): boolean => {

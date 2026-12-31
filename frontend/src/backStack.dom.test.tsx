@@ -310,6 +310,24 @@ async function flush(): Promise<void> {
   });
 }
 
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
+async function waitUntil(check: () => boolean, timeout = 8000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    await flush();
+    if (check()) return;
+  }
+  throw new Error("condition was not met");
+}
+
 async function renderApp(): Promise<void> {
   await act(async () => {
     root.render(
@@ -349,17 +367,16 @@ async function openStoredDraft(): Promise<void> {
   await act(async () => {
     button("Open Purchase Orders").click();
   });
-  await flush();
+  await waitForRoute();
   await act(async () => {
     navTab("Drafts").click();
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  });
+  await waitForRoute();
+  await waitUntil(() => document.querySelector('button[aria-label="Open purchase order PO-502"]') !== null);
   await act(async () => {
     button("Open purchase order PO-502").click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 function button(label: string): HTMLButtonElement {
@@ -449,7 +466,7 @@ async function openMenuItem(label: string): Promise<void> {
     if (found === undefined) throw new Error(`no menu item ${label}`);
     found.click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 function actionBar(): HTMLElement {
@@ -719,6 +736,7 @@ describe("Quotation back stack (ticket 02)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     const subject = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'
     );
@@ -754,7 +772,7 @@ describe("Quotation note counts as entered work (#535)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
-    await flush();
+    await waitForRoute();
 
     expect(buttonWithText("Save draft").disabled).toBe(true);
 
@@ -827,8 +845,13 @@ describe("Features Tutorial (issue #595)", () => {
     await act(async () => {
       open.click();
     });
-    await flush();
+    await waitForRoute();
     await waitFor(650);
+    await waitUntil(
+      () =>
+        (document.body.textContent?.includes("One workspace, three views") ?? false) &&
+        document.querySelector("[data-features-tutorial]") !== null
+    );
     expect(document.body.textContent).toContain("Features Tutorial");
     expect(document.body.textContent).toContain("One workspace, three views");
 
@@ -1280,7 +1303,7 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     await act(async () => {
       button("Open Reports").click();
     });
-    await flush();
+    await waitForRoute();
 
     expect(workspace()).toBe("reports");
     expect(document.getElementById("reports-heading")?.textContent).toBe(
@@ -1307,7 +1330,7 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     await act(async () => {
       button("Open Reports").click();
     });
-    await flush();
+    await waitForRoute();
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -1354,7 +1377,7 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     await act(async () => {
       button("Open Reports").click();
     });
-    await flush();
+    await waitForRoute();
     await act(async () => {
       button("Back to Home").click();
     });
@@ -1363,7 +1386,7 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
-    await flush();
+    await waitForRoute();
 
     const subjectField = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'

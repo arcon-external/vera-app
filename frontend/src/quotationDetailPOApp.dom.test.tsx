@@ -454,6 +454,15 @@ function textButton(label: string): HTMLButtonElement {
   return found;
 }
 
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
 async function renderApp(): Promise<void> {
   await act(async () => {
     root.render(
@@ -468,11 +477,11 @@ async function renderApp(): Promise<void> {
 async function openArchivedQuotation(): Promise<void> {
   await renderApp();
   act(() => button("Open Quotation").click());
-  await flush();
+  await waitForRoute();
   act(() => textButton("Archive").click());
-  await flush();
+  await waitForRoute();
   act(() => textButton(QUOTE_NUMBER).click());
-  await flush();
+  await waitForRoute();
   await flush();
 }
 

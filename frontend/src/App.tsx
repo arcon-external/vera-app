@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useMemo } from "react";
+import { Suspense, lazy, useState, useCallback, useRef, useEffect, useMemo } from "react";
 import {
   Prepare,
   Export,
@@ -31,8 +31,6 @@ import {
   profileMenuContext,
   type SettingsOrigin,
 } from "./components/AppShell";
-import { ArchivePage } from "./components/ArchivePage";
-import { DraftsPage } from "./components/DraftsPage";
 import {
   countDraftItems,
   parseDraftPayload,
@@ -42,16 +40,9 @@ import {
   normalizeCurrencyCode,
 } from "./drafts";
 import type { DraftPayload, DraftSummaryDTO } from "./drafts";
-import { QuotationDetailPage } from "./components/QuotationDetailPage";
-import { DetailsPanel } from "./components/DetailsPanel";
 import type { DetailsState } from "./components/DetailsPanel";
-import { parseLeadTimeSegment } from "./components/DetailsPanel";
-import { ItemEditor, newSubItem } from "./components/ItemEditor";
 import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import type { CompanyUnitOption } from "./companyUnits";
-import { ReviewPanel } from "./components/ReviewPanel";
-import { QuotationHero } from "./components/QuotationHero";
-import { SummaryRail, computePricing } from "./components/SummaryRail";
 import { Button, Card, SectionHeading, StatusBanner } from "./components/ui";
 import { FinalSaveButton } from "./components/FinalSaveButton";
 import { MAX_MARGIN_PERCENT, parseMoneyInput } from "./format";
@@ -90,9 +81,6 @@ import type { SignedInUser } from "./components/LoginPage";
 import { HomeDashboard } from "./components/home/HomePage";
 import { createHomeSource } from "./homeSource";
 import type { NextUpAction } from "./home";
-import { PurchaseOrderReportsPage } from "./components/PurchaseOrderReportsPage";
-import { AdminDashboard, adminTabForPage } from "./components/AdminDashboard";
-import { POQuotationSelector } from "./components/POQuotationSelector";
 import type {
   POSourceAvailability,
   POSourcePage,
@@ -102,13 +90,8 @@ import type {
   POSourceSelectionItem,
   POSourceValidation,
 } from "./poSelector";
-import { PurchaseOrderDiscardPrompt } from "./components/PurchaseOrderEditor";
+import { PurchaseOrderDiscardPrompt } from "./components/PurchaseOrderDiscardPrompt";
 import type { POEditorShellActions } from "./components/PurchaseOrderEditor";
-import { PurchaseOrderWorkspacePage } from "./components/PurchaseOrderWorkspace";
-import {
-  FeaturesTutorial,
-  emitFeaturesTutorialAdvance,
-} from "./components/FeaturesTutorial";
 import {
   EMPTY_FEATURES_TUTORIAL,
   markFeaturesTutorialComplete,
@@ -116,9 +99,6 @@ import {
   type FeaturesTutorialCompletion,
   type FeaturesTutorialWorkspace,
 } from "./featuresTutorial";
-import { PURCHASE_ORDER_TUTORIAL_STEPS } from "./featuresTutorial/purchaseOrderSteps";
-import { QUOTATION_TUTORIAL_STEPS } from "./featuresTutorial/quotationSteps";
-import { QuotationTutorialWorkspace } from "./featuresTutorial/QuotationTutorialWorkspace";
 import {
   TUTORIAL_PRACTICE_COPY,
   TUTORIAL_RECONCILIATION_TRANSPORT,
@@ -143,9 +123,6 @@ import { usePurchaseOrderWorkspace } from "./poWorkspace";
 import { blankPurchaseOrderDraft } from "./purchaseOrder";
 import type { PurchaseOrderLinkTaxPrompt } from "./poDraftLink";
 import { UpdateBanner, useUpdateState } from "./components/UpdateBanner";
-import { EXPORT_DIR_KEY, SettingsPage } from "./components/SettingsPage";
-import { QuotationSettingsPage } from "./components/QuotationSettingsPage";
-import { PurchaseOrderSettingsPage } from "./components/PurchaseOrderSettingsPage";
 import {
   DEFAULT_WORKSPACE_SETTINGS,
   clearPurchaseOrderSettings,
@@ -165,7 +142,6 @@ import { GetCompanyUnits, GetCurrencyCatalogue } from "@backend/backend/AdminAPI
 import { loadBindings, matchShortcut } from "./shortcuts";
 import { useQuotationLineSelection } from "./useQuotationLineSelection";
 import { lineRowKey, planBlockMove } from "./selectionTree";
-import { LineDeleteNotice, LineSelectionBar } from "./components/LineSelectionBar";
 import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { WhatsNewModal, useWhatsNew } from "./components/WhatsNew";
 import { errorMessage } from "./errors";
@@ -186,6 +162,101 @@ import {
   type RecoverySnapshot,
 } from "./recovery";
 import { useToast } from "./toast";
+import { emitFeaturesTutorialAdvance } from "./tutorialAnchors";
+import { EXPORT_DIR_KEY } from "./exportDir";
+import { adminTabForPage } from "./adminTabs";
+import { CurrencyUnknownCard } from "./components/CurrencyUnknownCard";
+
+const QuotationCreateWorkspace = lazy(() =>
+  import("./components/QuotationCreateWorkspace").then((module) => ({
+    default: module.QuotationCreateWorkspace,
+  }))
+);
+const ArchivePage = lazy(() =>
+  import("./components/ArchivePage").then((module) => ({
+    default: module.ArchivePage,
+  }))
+);
+const DraftsPage = lazy(() =>
+  import("./components/DraftsPage").then((module) => ({
+    default: module.DraftsPage,
+  }))
+);
+const QuotationDetailPage = lazy(() =>
+  import("./components/QuotationDetailPage").then((module) => ({
+    default: module.QuotationDetailPage,
+  }))
+);
+const PurchaseOrderReportsPage = lazy(() =>
+  import("./components/PurchaseOrderReportsPage").then((module) => ({
+    default: module.PurchaseOrderReportsPage,
+  }))
+);
+const AdminDashboard = lazy(() =>
+  import("./components/AdminDashboard").then((module) => ({
+    default: module.AdminDashboard,
+  }))
+);
+const POQuotationSelector = lazy(() =>
+  import("./components/POQuotationSelector").then((module) => ({
+    default: module.POQuotationSelector,
+  }))
+);
+const PurchaseOrderWorkspacePage = lazy(() =>
+  import("./components/PurchaseOrderWorkspace").then((module) => ({
+    default: module.PurchaseOrderWorkspacePage,
+  }))
+);
+const QuotationTutorialWorkspace = lazy(() =>
+  import("./featuresTutorial/QuotationTutorialWorkspace").then((module) => ({
+    default: module.QuotationTutorialWorkspace,
+  }))
+);
+const TutorialOverlay = lazy(() =>
+  import("./components/TutorialOverlay").then((module) => ({
+    default: module.TutorialOverlay,
+  }))
+);
+const SettingsPage = lazy(() =>
+  import("./components/SettingsPage").then((module) => ({
+    default: module.SettingsPage,
+  }))
+);
+const QuotationSettingsPage = lazy(() =>
+  import("./components/QuotationSettingsPage").then((module) => ({
+    default: module.QuotationSettingsPage,
+  }))
+);
+const PurchaseOrderSettingsPage = lazy(() =>
+  import("./components/PurchaseOrderSettingsPage").then((module) => ({
+    default: module.PurchaseOrderSettingsPage,
+  }))
+);
+
+function parseLeadTimeSegment(raw: string): number {
+  return Math.min(Number.parseInt(raw.replace(/\D/g, "").slice(0, 3), 10) || 0, 255);
+}
+
+function newSubItem(
+  id: number,
+  description = "",
+  uom = "",
+  no = 0
+): EditorSubItem {
+  return {
+    id,
+    no,
+    description,
+    qty: "1",
+    uom,
+    unitCost: "",
+    marginEnabled: false,
+    marginPercent: "0",
+    discountEnabled: false,
+    discountPercent: "0",
+    bullets: [],
+  };
+}
 
 interface StatusState {
   type: "idle" | "loading" | "error";
@@ -314,37 +385,6 @@ const CURRENCY_UNKNOWN_TOAST =
   "The currency list could not be loaded, so amounts cannot be shown or used. " +
   "Choose Try again to reload it.";
 
-function CurrencyUnknownCard({
-  code,
-  onRetry,
-}: {
-  code: string;
-  onRetry: () => void;
-}) {
-  return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-        <span className="flex h-11 w-11 items-center justify-center rounded-lg border border-rule bg-paper-subtle text-ink-400">
-          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-            <path d="M8 1.333l5.333 10H2.667z" />
-            <path d="M8 6v2.667M8 10.667h.007" />
-          </svg>
-        </span>
-        <p className="text-lead font-medium text-ink-900">Amounts are hidden</p>
-        <p className="max-w-md text-body text-ink-500">
-          The company currency is {code}, but the currency list could not be
-          loaded, so Vera cannot tell which denomination these figures are in.
-          Nothing is shown rather than the wrong symbol. Saved work is not
-          affected.
-        </p>
-        <Button variant="primary" onClick={onRetry} className="mt-1">
-          Try again
-        </Button>
-      </div>
-    </Card>
-  );
-}
-
 export function parsePastedLeadTimeDays(cell: string | undefined): number {
   return parseLeadTimeSegment(cell ?? "");
 }
@@ -452,6 +492,19 @@ export function purchaseOrderTab(page: AppPage): "editor" | "drafts" | "archive"
 
 export function isAdminPage(page: AppPage): boolean {
   return page === "reports" || page.startsWith("admin-");
+}
+
+
+function RouteLoading() {
+  return (
+    <div
+      className="flex min-h-[240px] items-center justify-center px-5"
+      aria-label="Loading"
+      data-route-loading=""
+    >
+      <div className="h-8 w-48 animate-pulse rounded-md bg-paper-muted" />
+    </div>
+  );
 }
 
 function App() {
@@ -2092,23 +2145,6 @@ function App() {
   }, [activeDraftId, clearPreview, pushToast, liveEntry, clearRecoverySnapshot, activeTutorial]);
 
   const ready = customerPreview !== null && breakdown !== null && quotationHTML !== null;
-  const quotationPricing = useMemo(
-    () =>
-      computePricing(
-        items,
-        details.discountPercent,
-        details.taxZone,
-        details.taxType,
-        details.serviceCategory
-      ),
-    [
-      items,
-      details.discountPercent,
-      details.taxZone,
-      details.taxType,
-      details.serviceCategory,
-    ]
-  );
   const hasRenderableItems = items.some(
     (item) =>
       item.description.trim() !== "" ||
@@ -2468,6 +2504,8 @@ function App() {
       {user !== null ? (
         <WhatsNewModal notes={whatsNew} onDismiss={dismissWhatsNew} />
       ) : null}
+      {poSelectorOpen ? (
+        <Suspense fallback={null}>
       <POQuotationSelector
         open={poSelectorOpen}
         mode={
@@ -2530,6 +2568,10 @@ function App() {
         loadAvailability={loadPOSourceAvailability}
         currency={liveEntry ?? IDR_FALLBACK_ENTRY}
       />
+        </Suspense>
+      ) : null}
+      {tutorialSelectorOpen ? (
+        <Suspense fallback={null}>
       <POQuotationSelector
         open={tutorialSelectorOpen}
         tutorial
@@ -2544,6 +2586,8 @@ function App() {
         validate={async () => TUTORIAL_SELECTOR_VALIDATION}
         loadAvailability={async () => TUTORIAL_SELECTOR_AVAILABILITY}
       />
+        </Suspense>
+      ) : null}
       {checkingSession ? (
         <div className="flex min-h-full items-center justify-center px-5">
           <div className="h-8 w-48 animate-pulse rounded-md bg-paper-muted" aria-label="Checking session" />
@@ -2779,6 +2823,7 @@ function App() {
         ) : null
       }
     >
+      <Suspense fallback={<RouteLoading />}>
       {visiblePage === "home" ? (
         <HomeDashboard
           key={user?.ID ?? 0}
@@ -2957,168 +3002,57 @@ function App() {
           taxTypeOptions={TAX_TYPE_OPTIONS}
         />
       ) : (visiblePage === "create" || preservedQuotationPage === "create") ? (
-        <div
-          className="mx-auto flex w-full max-w-[1280px] flex-col gap-6"
+        <QuotationCreateWorkspace
           hidden={visiblePage !== "create"}
+          liveEntry={liveEntry}
+          companyCurrency={companyCurrency}
+          loading={loading}
+          status={status}
+          details={details}
+          onDetailsChange={(patch) =>
+            setDetails((current) => ({ ...current, ...patch }))
+          }
+          selectedCustomerName={selectedCustomerName}
+          editingQuote={editingQuote}
+          draftSavedAt={draftSavedAt}
+          ready={ready}
+          customerId={customerId}
+          customerOptions={customerOptions}
+          incotermOptions={INCOTERM_OPTIONS}
+          taxZoneOptions={TAX_ZONE_OPTIONS}
+          taxTypeOptions={TAX_TYPE_OPTIONS}
+          onCustomerChange={setCustomerId}
+          onPasteDetails={handlePasteDetails}
+          loadCatalogue={loadCatalogue}
+          loadUnits={loadUnits}
+          unitsError={unitsError}
+          storedUoMs={storedUoMs}
+          items={items}
+          boughtQuantities={boughtQuantities}
+          lineSelection={lineSelection}
+          onAddItem={handleAddItem}
+          onRemoveItem={handleRemoveItem}
+          onChangeItem={handleItemChange}
+          onAddBullet={handleAddBullet}
+          onRemoveBullet={handleRemoveBullet}
+          onBulletChange={handleBulletChange}
+          onEnableSubItems={handleEnableSubItems}
+          onDisableSubItems={handleDisableSubItems}
+          onAddSubRow={handleAddSubRow}
+          onRemoveSubRow={handleRemoveSubRow}
+          onPatchSubRow={handlePatchSubRow}
+          onMoveSubRow={handleMoveSubRow}
+          onPasteSubRows={handleSubRowPaste}
+          onAddSubBullet={handleAddSubBullet}
+          onRemoveSubBullet={handleRemoveSubBullet}
+          onSubBulletChange={handleSubBulletChange}
+          onMoveItem={handleMoveItem}
+          onPasteItems={handlePaste}
           onPasteCapture={handleCopyPasteCapture}
-        >
-          {status.type !== "idle" ? (
-            <StatusBanner tone={status.type === "error" ? "danger" : "info"}>
-              {loading ? (
-                <span className="inline-flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-accent-500" />
-                  {status.message}
-                </span>
-              ) : (
-                status.message
-              )}
-            </StatusBanner>
-          ) : null}
-
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="flex min-w-0 flex-col gap-6">
-              <QuotationHero
-                customerName={selectedCustomerName}
-                details={details}
-                currencyCode={liveEntry?.code ?? companyCurrency}
-                currency={liveEntry}
-                customerGrand={quotationPricing.customerGrand}
-                ppnAmount={quotationPricing.ppnAmount}
-                quoteNumber={editingQuote?.number ?? null}
-                nextRevision={editingQuote?.revision ?? null}
-                draftSavedLabel={
-                  draftSavedAt === null ? null : relativeSavedAt(draftSavedAt)
-                }
-                ready={ready}
-              />
-
-              <DetailsPanel
-                value={details}
-                customerId={customerId}
-                customerOptions={customerOptions}
-                incotermOptions={INCOTERM_OPTIONS}
-                taxZoneOptions={TAX_ZONE_OPTIONS}
-                taxTypeOptions={TAX_TYPE_OPTIONS}
-                onChange={(patch) => setDetails((current) => ({ ...current, ...patch }))}
-                onCustomerChange={setCustomerId}
-                onPaste={handlePasteDetails}
-              />
-
-              {liveEntry === null ? (
-                <CurrencyUnknownCard
-                  code={companyCurrency}
-                  onRetry={() => void loadCatalogue()}
-                />
-              ) : (
-                <div>
-                  {unitsError && storedUoMs === null ? (
-                    <div className="mb-4">
-                      <StatusBanner tone="danger">
-                        <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                          <span>
-                            The unit list couldn't be loaded, so units can't be
-                            chosen yet. New lines use the company's canonical unit.
-                          </span>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => void loadUnits()}
-                          >
-                            Try again
-                          </Button>
-                        </span>
-                      </StatusBanner>
-                    </div>
-                  ) : null}
-                  <div data-tutorial="quotation-lines-header">
-                    <SectionHeading
-                      title="Line items"
-                      action={
-                        <span className="text-caption text-ink-500">
-                          Toggle margin per line
-                        </span>
-                      }
-                    />
-                  </div>
-                  <LineSelectionBar
-                    count={lineSelection.count}
-                    summary={lineSelection.summary}
-                    onDelete={lineSelection.deleteSelected}
-                    onClear={lineSelection.clear}
-                    canMoveUp={lineSelection.selectionActions.canMoveUp}
-                    canMoveDown={lineSelection.selectionActions.canMoveDown}
-                    onMoveUp={lineSelection.selectionActions.moveUp}
-                    onMoveDown={lineSelection.selectionActions.moveDown}
-                  />
-                  <LineDeleteNotice
-                    notice={lineSelection.notice}
-                    onUndo={lineSelection.undo}
-                    onDismiss={lineSelection.dismissNotice}
-                  />
-                  <ItemEditor
-                    items={items}
-                    currency={liveEntry}
-                    rowSelection={lineSelection.rowSelection}
-                    onRowSelect={lineSelection.onRowSelect}
-                    selectionActions={lineSelection.selectionActions}
-                    onMoveItem={handleMoveItem}
-                    boughtQuantities={boughtQuantities}
-                    uomOptions={storedUoMs ?? []}
-                    uomPendingLabel={
-                      storedUoMs === null
-                        ? unitsError
-                          ? "Units unavailable"
-                          : "Loading units…"
-                        : undefined
-                    }
-                    onAddItem={handleAddItem}
-                    onRemoveItem={handleRemoveItem}
-                    onChange={handleItemChange}
-                    onAddBullet={handleAddBullet}
-                    onRemoveBullet={handleRemoveBullet}
-                    onBulletChange={handleBulletChange}
-                    onEnableSubItems={handleEnableSubItems}
-                    onDisableSubItems={handleDisableSubItems}
-                    onAddSubRow={handleAddSubRow}
-                    onRemoveSubRow={handleRemoveSubRow}
-                    onPatchSubRow={handlePatchSubRow}
-                    onMoveSubRow={handleMoveSubRow}
-                    onPasteSubRows={handleSubRowPaste}
-                    onAddSubBullet={handleAddSubBullet}
-                    onRemoveSubBullet={handleRemoveSubBullet}
-                    onSubBulletChange={handleSubBulletChange}
-                    onPasteItems={handlePaste}
-                  />
-                </div>
-              )}
-            </div>
-
-            
-            {liveEntry === null ? null : (
-              <div className="xl:sticky xl:top-[80px] xl:self-start">
-                <SummaryRail
-                  items={items}
-                  currency={liveEntry}
-                  pricing={quotationPricing}
-                  discountPercent={details.discountPercent}
-                  taxZone={details.taxZone}
-                  taxType={details.taxType}
-                  serviceCategory={details.serviceCategory}
-                />
-              </div>
-            )}
-          </div>
-
-          
-          {ready && liveEntry !== null ? (
-            <ReviewPanel
-              customer={customerPreview}
-              currency={liveEntry}
-              internal={breakdown}
-              quotationHTML={quotationHTML}
-            />
-          ) : null}
-        </div>
+          customerPreview={customerPreview}
+          breakdown={breakdown}
+          quotationHTML={quotationHTML}
+        />
       ) : null}
 
       {(visiblePage === "drafts" || preservedQuotationPage === "drafts") ? (
@@ -3219,6 +3153,7 @@ function App() {
           onClear={clearSavedPurchaseOrderSettings}
         />
       ) : null}
+      </Suspense>
     </AppShell>
     {poLeave.pendingPage !== null ? (
       <PurchaseOrderDiscardPrompt
@@ -3229,24 +3164,21 @@ function App() {
       />
     ) : null}
     {activeTutorial !== null ? (
-      <FeaturesTutorial
-        workspace={activeTutorial}
-        steps={
-          activeTutorial === "quotation"
-            ? QUOTATION_TUTORIAL_STEPS
-            : PURCHASE_ORDER_TUTORIAL_STEPS
-        }
-        onNavigate={(page) => setPage(page)}
-        onClose={finishFeaturesTutorial}
-        onReveal={setTutorialReveal}
-        onAction={(action) => {
-          if (action === "open-tutorial-selector") {
-            setTutorialSelectorOpen(true);
-          } else if (action === "close-tutorial-selector") {
-            setTutorialSelectorOpen(false);
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        <TutorialOverlay
+          workspace={activeTutorial}
+          onNavigate={(page) => setPage(page)}
+          onClose={finishFeaturesTutorial}
+          onReveal={setTutorialReveal}
+          onAction={(action) => {
+            if (action === "open-tutorial-selector") {
+              setTutorialSelectorOpen(true);
+            } else if (action === "close-tutorial-selector") {
+              setTutorialSelectorOpen(false);
+            }
+          }}
+        />
+      </Suspense>
     ) : null}
     </>
       )}

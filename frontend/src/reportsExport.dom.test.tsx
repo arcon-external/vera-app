@@ -338,12 +338,21 @@ async function renderApp(): Promise<void> {
   await flush();
 }
 
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 30000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
 async function openReports(): Promise<void> {
   await renderApp();
   await act(async () => {
     button("Open Reports").click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 async function choose(control: string, option: string): Promise<void> {
@@ -861,7 +870,7 @@ describe("report freshness through the real App (issue #645)", () => {
     await act(async () => {
       node.click();
     });
-    await flush();
+    await waitForRoute();
   }
 
   async function selectMonth(month: string, previousPages = 0): Promise<void> {

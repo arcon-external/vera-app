@@ -260,27 +260,25 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 		ORDER BY q.id DESC, r.revision_number DESC`, schema)
 	where := " WHERE TRUE" + searchClause
 
-	var total int
-	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM ("+latest+") latest"+where, args...).
-		Scan(&total); err != nil {
-		return QuotationListPage{}, fmt.Errorf("count quotations: %w", err)
-	}
-
+	pageArgs := append(append([]any(nil), args...), pageSize, offset)
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, quote_number, revision_number, customer_name, subject,
-		       created_at, customer_grand_total, currency, closed
+		       created_at, customer_grand_total, currency, closed,
+		       COUNT(*) OVER() AS total_count
 		FROM (%s) latest%s
 		ORDER BY id DESC
 		LIMIT $%d OFFSET $%d`, latest, where, len(args)+1, len(args)+2),
-		append(args, pageSize, offset)...)
+		pageArgs...)
 	if err != nil {
 		return QuotationListPage{}, fmt.Errorf("list quotations page: %w", err)
 	}
 	defer rows.Close()
 
+	var total int
 	quotations := make([]QuotationSummary, 0, pageSize)
 	for rows.Next() {
 		var quotation QuotationSummary
+		var rowTotal int
 		if err := rows.Scan(
 			&quotation.ID,
 			&quotation.QuoteNumber,
@@ -291,13 +289,21 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 			&quotation.GrandTotal,
 			&quotation.Currency,
 			&quotation.Closed,
+			&rowTotal,
 		); err != nil {
 			return QuotationListPage{}, fmt.Errorf("scan quotation summary page: %w", err)
 		}
+		total = rowTotal
 		quotations = append(quotations, quotation)
 	}
 	if err := rows.Err(); err != nil {
 		return QuotationListPage{}, fmt.Errorf("iterate quotation summary page: %w", err)
+	}
+	if len(quotations) == 0 && offset > 0 {
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM ("+latest+") latest"+where, args...).
+			Scan(&total); err != nil {
+			return QuotationListPage{}, fmt.Errorf("count quotations: %w", err)
+		}
 	}
 	return QuotationListPage{
 		Quotations: quotations,

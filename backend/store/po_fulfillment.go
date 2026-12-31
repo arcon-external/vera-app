@@ -57,34 +57,16 @@ func (s *Store) ReportPurchaseOrderFulfillment(
 	filterSQL := purchaseOrderFulfillmentFilterSQL(s.configSchema())
 	filterArgs := []any{org.ID, query.Currency, query.Status, searchTokens, asOfText}
 
-	var total int
-	if err := tx.QueryRow(ctx, filterSQL+`
-SELECT COUNT(*) FROM filtered`, filterArgs...).Scan(&total); err != nil {
-		return poreport.FulfillmentPage{}, fmt.Errorf("count purchase order fulfillment: %w", err)
-	}
-
 	page := poreport.FulfillmentPage{
 		AsOf:       asOfText,
 		Filter:     query,
 		Quotations: []poreport.FulfillmentQuotation{},
 		Page:       query.Page,
 		PageSize:   query.PageSize,
-		Total:      total,
 	}
-	page.TotalPages = total / query.PageSize
-	if total%query.PageSize != 0 {
-		page.TotalPages++
-	}
-	if page.TotalPages < 1 {
-		page.TotalPages = 1
-	}
-	if total == 0 || offset >= int64(total) {
-		return page, nil
-	}
-
 	rows, err := tx.Query(ctx, filterSQL+`
 SELECT quotation_id, quote_number, customer_name, subject, currency, latest_revision,
-       issued_at, valid_until, status
+       issued_at, valid_until, status, COUNT(*) OVER() AS total_count
 FROM filtered
 ORDER BY issued_at DESC, quotation_id DESC
 LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
@@ -92,14 +74,17 @@ LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
 		return poreport.FulfillmentPage{}, fmt.Errorf("read purchase order fulfillment page: %w", err)
 	}
 	var quotationIDs []int64
+	var total int
 	for rows.Next() {
 		var row fulfillmentQuotationRow
+		var rowTotal int
 		if err := rows.Scan(&row.QuotationID, &row.QuoteNumber, &row.CustomerName,
 			&row.Subject, &row.Currency, &row.LatestRevision, &row.IssuedAt,
-			&row.ValidUntil, &row.Status); err != nil {
+			&row.ValidUntil, &row.Status, &rowTotal); err != nil {
 			rows.Close()
 			return poreport.FulfillmentPage{}, fmt.Errorf("scan purchase order fulfillment quotation: %w", err)
 		}
+		total = rowTotal
 		page.Quotations = append(page.Quotations, poreport.FulfillmentQuotation{
 			QuotationID:    row.QuotationID,
 			QuoteNumber:    row.QuoteNumber,
@@ -120,7 +105,23 @@ LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
 		return poreport.FulfillmentPage{}, fmt.Errorf("iterate purchase order fulfillment quotations: %w", err)
 	}
 	rows.Close()
-
+	if len(page.Quotations) == 0 && offset > 0 {
+		if err := tx.QueryRow(ctx, filterSQL+`
+SELECT COUNT(*) FROM filtered`, filterArgs...).Scan(&total); err != nil {
+			return poreport.FulfillmentPage{}, fmt.Errorf("count purchase order fulfillment: %w", err)
+		}
+	}
+	page.Total = total
+	page.TotalPages = total / query.PageSize
+	if total%query.PageSize != 0 {
+		page.TotalPages++
+	}
+	if page.TotalPages < 1 {
+		page.TotalPages = 1
+	}
+	if total == 0 || offset >= int64(total) {
+		return page, nil
+	}
 	if err := s.fillPurchaseOrderFulfillment(ctx, tx, org.ID, query.Currency, quotationIDs, page.Quotations); err != nil {
 		return poreport.FulfillmentPage{}, err
 	}
@@ -204,9 +205,15 @@ func (s *Store) fillPurchaseOrderFulfillment(
 	groupTitles := make(map[fulfillmentLeafKey]string)
 	descriptions := make(map[fulfillmentLeafKey]string)
 
-	rows, err := tx.Query(ctx, purchaseOrderFulfillmentContributionsSQL(schema),
-		orgID, currency, quotationIDs)
+	batch := &pgx.Batch{}
+	batch.Queue(purchaseOrderFulfillmentContributionsSQL(schema), orgID, currency, quotationIDs)
+	batch.Queue(purchaseOrderFulfillmentItemsSQL(schema), orgID, currency, quotationIDs)
+	batch.Queue(purchaseOrderFulfillmentExtrasSQL(schema), orgID, currency, quotationIDs)
+	batchResults := tx.SendBatch(ctx, batch)
+
+	rows, err := batchResults.Query()
 	if err != nil {
+		_ = batchResults.Close()
 		return fmt.Errorf("read purchase order fulfillment contributions: %w", err)
 	}
 	for rows.Next() {
@@ -216,11 +223,13 @@ func (s *Store) fillPurchaseOrderFulfillment(
 			&row.AllocatedQuantityScaled, &row.GroupTitle,
 			&row.Description); err != nil {
 			rows.Close()
+			_ = batchResults.Close()
 			return fmt.Errorf("scan purchase order fulfillment contribution: %w", err)
 		}
 		key := fulfillmentLeafKey{QuotationID: row.QuotationID, ItemNo: row.ItemNo, SubNo: row.SubNo}
 		if err := checkFulfillmentExact("contribution quantity", row.AllocatedQuantityScaled); err != nil {
 			rows.Close()
+			_ = batchResults.Close()
 			return err
 		}
 		contributions[key] = append(contributions[key], poreport.FulfillmentContribution{
@@ -239,13 +248,14 @@ func (s *Store) fillPurchaseOrderFulfillment(
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
+		_ = batchResults.Close()
 		return fmt.Errorf("iterate purchase order fulfillment contributions: %w", err)
 	}
 	rows.Close()
 
-	itemRows, err := tx.Query(ctx, purchaseOrderFulfillmentItemsSQL(schema),
-		orgID, currency, quotationIDs)
+	itemRows, err := batchResults.Query()
 	if err != nil {
+		_ = batchResults.Close()
 		return fmt.Errorf("read purchase order fulfillment items: %w", err)
 	}
 	for itemRows.Next() {
@@ -256,6 +266,7 @@ func (s *Store) fillPurchaseOrderFulfillment(
 			&row.BoughtQuantityScaled, &row.RevenueMinor, &row.CostedRevenueMinor,
 			&row.CapitalScaled, &row.BoughtAtQuotedMinor, &row.Removed); err != nil {
 			itemRows.Close()
+			_ = batchResults.Close()
 			return fmt.Errorf("scan purchase order fulfillment item: %w", err)
 		}
 		position, ok := index[row.QuotationID]
@@ -267,19 +278,21 @@ func (s *Store) fillPurchaseOrderFulfillment(
 			contributions[key], groupTitles[key], descriptions[key])
 		if err != nil {
 			itemRows.Close()
+			_ = batchResults.Close()
 			return err
 		}
 		quotations[position].Items = append(quotations[position].Items, item)
 	}
 	if err := itemRows.Err(); err != nil {
 		itemRows.Close()
+		_ = batchResults.Close()
 		return fmt.Errorf("iterate purchase order fulfillment items: %w", err)
 	}
 	itemRows.Close()
 
-	extraRows, err := tx.Query(ctx, purchaseOrderFulfillmentExtrasSQL(schema),
-		orgID, currency, quotationIDs)
+	extraRows, err := batchResults.Query()
 	if err != nil {
+		_ = batchResults.Close()
 		return fmt.Errorf("read purchase order fulfillment extra expenses: %w", err)
 	}
 	for extraRows.Next() {
@@ -288,6 +301,7 @@ func (s *Store) fillPurchaseOrderFulfillment(
 			&row.PONumber, &row.LineNumber, &row.Description,
 			&row.QuantityScaled, &row.UoM, &row.AmountMinor, &row.GroupTitle); err != nil {
 			extraRows.Close()
+			_ = batchResults.Close()
 			return fmt.Errorf("scan purchase order fulfillment extra expense: %w", err)
 		}
 		position, ok := index[row.QuotationID]
@@ -296,10 +310,12 @@ func (s *Store) fillPurchaseOrderFulfillment(
 		}
 		if err := checkFulfillmentExact("extra expense amount", row.AmountMinor); err != nil {
 			extraRows.Close()
+			_ = batchResults.Close()
 			return err
 		}
 		if err := checkFulfillmentExact("extra expense quantity", row.QuantityScaled); err != nil {
 			extraRows.Close()
+			_ = batchResults.Close()
 			return err
 		}
 		quotations[position].ExtraExpenses = append(quotations[position].ExtraExpenses,
@@ -316,9 +332,13 @@ func (s *Store) fillPurchaseOrderFulfillment(
 	}
 	if err := extraRows.Err(); err != nil {
 		extraRows.Close()
+		_ = batchResults.Close()
 		return fmt.Errorf("iterate purchase order fulfillment extra expenses: %w", err)
 	}
 	extraRows.Close()
+	if err := batchResults.Close(); err != nil {
+		return fmt.Errorf("close purchase order fulfillment batch: %w", err)
+	}
 	return nil
 }
 
@@ -423,26 +443,30 @@ func buildFulfillmentItem(
 		}
 	}
 
-	for name, value := range map[string]int64{
-		"quoted quantity":              item.QuotedQuantityScaled,
-		"bought quantity":              item.BoughtQuantityScaled,
-		"unsold quantity":              item.UnsoldQuantityScaled,
-		"expired unbought quantity":    item.ExpiredUnboughtQuantityScaled,
-		"over-bought quantity":         item.OverBoughtQuantityScaled,
-		"realized amount":              item.RealizedAmountMinor,
-		"realized margin":              item.RealizedMarginMinor,
-		"unsold amount":                item.UnsoldAmountMinor,
-		"unsold margin":                item.UnsoldMarginMinor,
-		"expired unbought amount":      item.ExpiredUnboughtAmountMinor,
-		"expired unbought margin":      item.ExpiredUnboughtMarginMinor,
-		"quantity extra income amount": item.QuantityExtraIncomeAmountMinor,
-		"quantity extra income margin": item.QuantityExtraIncomeMarginMinor,
-		"price extra income":           item.PriceExtraIncomeMinor,
-		"price loss":                   item.PriceLossMinor,
-		"closed loss amount":           item.ClosedLossAmountMinor,
-		"closed loss margin":           item.ClosedLossMarginMinor,
-	} {
-		if err := checkFulfillmentExact(name+" of "+item.Label, value); err != nil {
+	checks := [...]struct {
+		field string
+		value int64
+	}{
+		{"quoted quantity", item.QuotedQuantityScaled},
+		{"bought quantity", item.BoughtQuantityScaled},
+		{"unsold quantity", item.UnsoldQuantityScaled},
+		{"expired unbought quantity", item.ExpiredUnboughtQuantityScaled},
+		{"over-bought quantity", item.OverBoughtQuantityScaled},
+		{"realized amount", item.RealizedAmountMinor},
+		{"realized margin", item.RealizedMarginMinor},
+		{"unsold amount", item.UnsoldAmountMinor},
+		{"unsold margin", item.UnsoldMarginMinor},
+		{"expired unbought amount", item.ExpiredUnboughtAmountMinor},
+		{"expired unbought margin", item.ExpiredUnboughtMarginMinor},
+		{"quantity extra income amount", item.QuantityExtraIncomeAmountMinor},
+		{"quantity extra income margin", item.QuantityExtraIncomeMarginMinor},
+		{"price extra income", item.PriceExtraIncomeMinor},
+		{"price loss", item.PriceLossMinor},
+		{"closed loss amount", item.ClosedLossAmountMinor},
+		{"closed loss margin", item.ClosedLossMarginMinor},
+	}
+	for _, check := range checks {
+		if err := checkFulfillmentItemExact(check.field, item.Label, check.value); err != nil {
 			return poreport.FulfillmentItem{}, err
 		}
 	}
@@ -463,6 +487,13 @@ func fulfillmentMulDiv(left, right, denominator int64) (int64, error) {
 func checkFulfillmentExact(field string, value int64) error {
 	if err := poreport.CheckExact(value); err != nil {
 		return fmt.Errorf("purchase order fulfillment %s: %w", field, err)
+	}
+	return nil
+}
+
+func checkFulfillmentItemExact(field, label string, value int64) error {
+	if err := poreport.CheckExact(value); err != nil {
+		return fmt.Errorf("purchase order fulfillment %s of %s: %w", field, label, err)
 	}
 	return nil
 }
@@ -552,30 +583,30 @@ leaves AS (
     JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
     WHERE i.show_sub_prices
 ),
+bought AS (
+    SELECT a.quotation_id, a.quotation_item_no AS item_no,
+           COALESCE(a.quotation_sub_no, 0) AS sub_no,
+           SUM(a.quantity_scaled::numeric) AS bought_qty_scaled
+    FROM %[1]s.purchase_order_allocations a
+    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
+    JOIN candidates c ON c.quotation_id = a.quotation_id
+    WHERE a.org_id = $1
+      AND po.org_id = $1
+      AND po.state = 'saved'
+      AND po.currency = $2
+    GROUP BY 1, 2, 3
+),
 leaf_state AS (
-    -- Each leaf's bought quantity is a scalar lookup on the allocation index.
-    -- Joining the whole bought set to every leaf makes the planner multiply
-    -- leaf count by bought rows before aggregating; a broad search estimates
-    -- very few candidates and turns that join into a quadratic nested loop.
-    -- One correlated lookup per leaf keeps the status cheap however many
-    -- quotations the search matches.
     SELECT l.quotation_id,
            COUNT(*) AS leaf_count,
            COUNT(*) FILTER (
-               WHERE COALESCE((
-                   SELECT SUM(a.quantity_scaled::numeric)
-                   FROM %[1]s.purchase_order_allocations a
-                   JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-                   WHERE a.org_id = $1
-                     AND a.quotation_id = l.quotation_id
-                     AND a.quotation_item_no = l.item_no
-                     AND COALESCE(a.quotation_sub_no, 0) = COALESCE(l.sub_no, 0)
-                     AND po.org_id = $1
-                     AND po.state = 'saved'
-                     AND po.currency = $2
-               ), 0) < l.quoted_qty_scaled
+               WHERE COALESCE(b.bought_qty_scaled, 0) < l.quoted_qty_scaled
            ) AS unbought_count
     FROM leaves l
+    LEFT JOIN bought b
+      ON b.quotation_id = l.quotation_id
+     AND b.item_no = l.item_no
+     AND b.sub_no = COALESCE(l.sub_no, 0)
     GROUP BY l.quotation_id
 ),
 statused AS (

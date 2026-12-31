@@ -255,17 +255,19 @@ async function openStoredDraft(): Promise<void> {
   await act(async () => {
     button("Open Purchase Orders").click();
   });
-  await flush();
+  await waitForRoute();
   await act(async () => {
     navTab("Drafts").click();
   });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  });
+  await waitForRoute();
+  await waitUntil(
+    () =>
+      document.querySelector('button[aria-label="Open purchase order PO-GUARD-655"]') !== null
+  );
   await act(async () => {
     button("Open purchase order PO-GUARD-655").click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 function signInButton(): HTMLButtonElement | null {
@@ -281,6 +283,24 @@ async function openMenuAndSignOut(): Promise<void> {
   await act(async () => {
     menuItem("Sign out").click();
   });
+}
+
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
+async function waitUntil(check: () => boolean, timeout = 8000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    await flush();
+    if (check()) return;
+  }
+  throw new Error("condition was not met");
 }
 
 async function renderApp(): Promise<void> {
@@ -312,6 +332,7 @@ describe("Sign out is guarded (issue #491 follow-up)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     const subject = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'
     );
@@ -349,11 +370,11 @@ describe("Sign out is guarded (issue #491 follow-up)", () => {
     await act(async () => {
       button("Open Admin Dashboard").click();
     });
-    await flush();
+    await waitForRoute();
     await act(async () => {
       navTab("Company").click();
     });
-    await flush();
+    await waitForRoute();
 
     const legalName = document.querySelector<HTMLInputElement>(
       'input[placeholder="PT Arcon Penta Persada"]'

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -157,12 +158,9 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 		where += " AND q.id IS NOT NULL"
 	}
 
-	var total int
-	if err := pool.QueryRow(ctx, "SELECT COUNT(*) "+fromClause+where, args...).Scan(&total); err != nil {
-		return PurchaseOrderListPage{}, fmt.Errorf("count purchase orders: %w", err)
-	}
-
-	rows, err := pool.Query(ctx, fmt.Sprintf(`
+	pageArgs := append(append([]any(nil), args...), pageSize, offset)
+	batch := &pgx.Batch{}
+	batch.Queue(fmt.Sprintf(`
 		SELECT po.id, po.uuid::text, po.state, COALESCE(po.po_number, ''),
 		       COALESCE(q.quote_number, po.former_quote_number, ''), po.source_revision,
 		       po.customer_id, po.customer_name, po.received_date, po.currency,
@@ -170,21 +168,34 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 		       CASE WHEN po.quotation_id IS NOT NULL THEN 'live'
 		            WHEN po.former_quotation_id IS NOT NULL THEN 'former'
 		            ELSE 'never' END,
-		       po.business_category
+		       po.business_category,
+		       COUNT(*) OVER() AS total_count
 		%s%s
 		ORDER BY po.received_date DESC, po.id DESC
 		LIMIT $%d OFFSET $%d`, fromClause, where, len(args)+1, len(args)+2),
-		append(args, pageSize, offset)...)
+		pageArgs...)
+	batch.Queue(fmt.Sprintf(`
+		SELECT customer_id, customer_name FROM (
+			SELECT DISTINCT ON (customer_id) customer_id, customer_name
+			FROM %s.purchase_orders
+			WHERE org_id = $1 AND customer_id IS NOT NULL
+			ORDER BY customer_id, received_date DESC, id DESC
+		) latest
+		ORDER BY customer_name, customer_id`, schema), org.ID)
+	batchResults := pool.SendBatch(ctx, batch)
+	rows, err := batchResults.Query()
 	if err != nil {
+		_ = batchResults.Close()
 		return PurchaseOrderListPage{}, fmt.Errorf("list purchase orders: %w", err)
 	}
-	defer rows.Close()
 
+	var total int
 	result := make([]PurchaseOrderListRow, 0, pageSize)
 	for rows.Next() {
 		var row PurchaseOrderListRow
 		var sourceRevision pgtype.Int2
 		var customerID pgtype.Int8
+		var rowTotal int
 		if err := rows.Scan(
 			&row.ID,
 			&row.UUID,
@@ -199,9 +210,13 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 			&row.SourceMissing,
 			&row.SourceState,
 			&row.BusinessCategory,
+			&rowTotal,
 		); err != nil {
+			rows.Close()
+			_ = batchResults.Close()
 			return PurchaseOrderListPage{}, fmt.Errorf("scan purchase order row: %w", err)
 		}
+		total = rowTotal
 		if sourceRevision.Valid {
 			row.SourceRevision = sourceRevision.Int16
 		}
@@ -211,12 +226,41 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 		result = append(result, row)
 	}
 	if err := rows.Err(); err != nil {
+		rows.Close()
+		_ = batchResults.Close()
 		return PurchaseOrderListPage{}, fmt.Errorf("iterate purchase orders: %w", err)
 	}
+	rows.Close()
 
-	customers, err := listPurchaseOrderCustomers(ctx, pool, schema, org.ID)
+	customerRows, err := batchResults.Query()
 	if err != nil {
-		return PurchaseOrderListPage{}, err
+		_ = batchResults.Close()
+		return PurchaseOrderListPage{}, fmt.Errorf("list purchase order customers: %w", err)
+	}
+	customers := make([]PurchaseOrderListCustomer, 0)
+	for customerRows.Next() {
+		var customer PurchaseOrderListCustomer
+		if err := customerRows.Scan(&customer.ID, &customer.Name); err != nil {
+			customerRows.Close()
+			_ = batchResults.Close()
+			return PurchaseOrderListPage{}, fmt.Errorf("scan purchase order customer: %w", err)
+		}
+		customers = append(customers, customer)
+	}
+	if err := customerRows.Err(); err != nil {
+		customerRows.Close()
+		_ = batchResults.Close()
+		return PurchaseOrderListPage{}, fmt.Errorf("iterate purchase order customers: %w", err)
+	}
+	customerRows.Close()
+	if err := batchResults.Close(); err != nil {
+		return PurchaseOrderListPage{}, fmt.Errorf("close purchase order list batch: %w", err)
+	}
+
+	if len(result) == 0 && offset > 0 {
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*) "+fromClause+where, args...).Scan(&total); err != nil {
+			return PurchaseOrderListPage{}, fmt.Errorf("count purchase orders: %w", err)
+		}
 	}
 
 	totalPages := total / pageSize

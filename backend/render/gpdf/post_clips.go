@@ -82,10 +82,9 @@ func injectClippedFills(doc []byte, clips []clippedFill, page int, sent [3]uint8
 	if err != nil {
 		return nil, err
 	}
-	for _, c := range clips {
-		if content, err = swapSentinelForClippedRect(content, c, sent); err != nil {
-			return nil, err
-		}
+	content, err = injectClipOutlines(content, clips, sent)
+	if err != nil {
+		return nil, err
 	}
 
 	maxObj := 0
@@ -97,38 +96,44 @@ func injectClippedFills(doc []byte, clips []clippedFill, page int, sent [3]uint8
 	return rebuildPDF(doc, offsets, contentObj, content, maxObj+1, nil, page)
 }
 
-func swapSentinelForClippedRect(content []byte, c clippedFill, sent [3]uint8) ([]byte, error) {
+func injectClipOutlines(content []byte, clips []clippedFill, sent [3]uint8) ([]byte, error) {
 	sr := float64(sent[0]) / 255
 	sg := float64(sent[1]) / 255
 	sb := float64(sent[2]) / 255
-
-	head := sentinelFillEnd(content, 0, sr, sg, sb)
-	if head < 0 {
-		return nil, fmt.Errorf("%w: no clip sentinel fill %.6f %.6f %.6f in content stream",
-			errNoSentinel, sr, sg, sb)
-	}
-
-	rgAt := strings.LastIndex(string(content[:head]), " rg")
-	if rgAt < 0 {
-		return nil, fmt.Errorf("%w: colour operator for clip sentinel not found",
-			errNoSentinel)
-	}
-	lineStart := strings.LastIndex(string(content[:rgAt]), "\n")
-	if lineStart < 0 {
-		return nil, fmt.Errorf("%w: colour operator for clip sentinel has no line start",
-			errNoSentinel)
-	}
-
-	outline := c.outline
-
-	fr, fg, fb := parseHex(c.fill)
 	var out bytes.Buffer
-	out.Write(content[:lineStart+1])
-	fmt.Fprintf(&out, "%.6f %.6f %.6f rg\n",
-		float64(fr)/255, float64(fg)/255, float64(fb)/255)
-	out.WriteString(outline)
-	out.WriteString("W n\n")
-	out.Write(content[head:])
+	out.Grow(len(content) + len(clips)*256)
+	cursor := 0
+	searchFrom := 0
+	for _, c := range clips {
+		head := sentinelFillEnd(content, searchFrom, sr, sg, sb)
+		if head < 0 {
+			return nil, fmt.Errorf("%w: no clip sentinel fill %.6f %.6f %.6f in content stream",
+				errNoSentinel, sr, sg, sb)
+		}
+		rgAt := bytes.LastIndex(content[:head], []byte(" rg"))
+		if rgAt < 0 {
+			return nil, fmt.Errorf("%w: colour operator for clip sentinel not found",
+				errNoSentinel)
+		}
+		lineStart := bytes.LastIndex(content[:rgAt], []byte("\n"))
+		if lineStart < 0 {
+			return nil, fmt.Errorf("%w: colour operator for clip sentinel has no line start",
+				errNoSentinel)
+		}
+		if lineStart+1 < cursor {
+			return nil, fmt.Errorf("%w: clip sentinel fill overlaps previous fill",
+				errNoSentinel)
+		}
+		out.Write(content[cursor : lineStart+1])
+		fr, fg, fb := parseHex(c.fill)
+		fmt.Fprintf(&out, "%.6f %.6f %.6f rg\n",
+			float64(fr)/255, float64(fg)/255, float64(fb)/255)
+		out.WriteString(c.outline)
+		out.WriteString("W n\n")
+		cursor = head
+		searchFrom = head
+	}
+	out.Write(content[cursor:])
 	return out.Bytes(), nil
 }
 

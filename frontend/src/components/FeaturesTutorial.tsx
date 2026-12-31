@@ -8,14 +8,12 @@ import {
 import type { ReactNode, WheelEvent } from "react";
 import type { AppPage } from "../poLeaveGuard";
 import type { FeaturesTutorialWorkspace } from "../featuresTutorial";
+import {
+  FEATURES_TUTORIAL_ADVANCE_EVENT,
+  emitFeaturesTutorialAdvance,
+} from "../tutorialAnchors";
 
-export const FEATURES_TUTORIAL_ADVANCE_EVENT = "vera:features-tutorial-advance";
-
-export function emitFeaturesTutorialAdvance(key: string): void {
-  window.dispatchEvent(
-    new CustomEvent(FEATURES_TUTORIAL_ADVANCE_EVENT, { detail: { key } })
-  );
-}
+export { FEATURES_TUTORIAL_ADVANCE_EVENT, emitFeaturesTutorialAdvance };
 
 export interface FeaturesTutorialAction {
   label: string;

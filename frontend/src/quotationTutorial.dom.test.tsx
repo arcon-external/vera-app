@@ -177,6 +177,24 @@ async function waitFor(ms: number): Promise<void> {
   });
 }
 
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 15000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
+async function waitUntil(check: () => boolean, timeout = 15000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    await flush();
+    if (check()) return;
+  }
+  throw new Error("condition was not met");
+}
+
 async function renderApp(): Promise<void> {
   await act(async () => {
     root.render(
@@ -227,7 +245,7 @@ async function openMenuItem(label: string): Promise<void> {
     if (found === undefined) throw new Error(`no menu item ${label}`);
     found.click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 function input(ariaLabel: string): HTMLInputElement {
@@ -318,8 +336,13 @@ async function openQuotationTour(): Promise<void> {
   await act(async () => {
     open.click();
   });
-  await flush();
+  await waitForRoute();
   await waitFor(650);
+  await waitUntil(
+    () =>
+      practiceWorkspace() !== null &&
+      document.querySelector("[data-features-tutorial]") !== null
+  );
 }
 
 function tutorialStep(): string | null {
@@ -462,8 +485,13 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await act(async () => {
         button("Open Quotation").click();
       });
-      await flush();
+      await waitForRoute();
       await waitFor(650);
+      await waitUntil(
+        () =>
+          practiceWorkspace() !== null &&
+          document.querySelector("[data-features-tutorial]") !== null
+      );
       expect(practiceWorkspace()).not.toBeNull();
       expect(subjectInput().value).toBe(TUTORIAL_SUBJECT);
       expect(input("Quantity for line 1").value).toBe("2");
@@ -477,9 +505,13 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
 
       await openMenuItem("Quotation settings");
       act(() => button("Replay Features Tutorial").click());
-      await flush();
+      await waitForRoute();
       await waitFor(650);
-
+      await waitUntil(
+        () =>
+          practiceWorkspace() !== null &&
+          document.querySelector("[data-features-tutorial]") !== null
+      );
       expect(practiceWorkspace()).not.toBeNull();
       expect(subjectInput().value).toBe(TUTORIAL_SUBJECT);
       expect(input("Description for line 1").value).toBe(
@@ -716,7 +748,11 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       expect(mocks.exportPdf).not.toHaveBeenCalled();
 
       await act(async () => button("Next step").click());
-      await waitFor(700);
+      await waitUntil(
+        () =>
+          tutorialStep() === "quotation-drafts" &&
+          practiceWorkspace() === null
+      );
       expect(tutorialStep()).toBe("quotation-drafts");
       expect(practiceWorkspace()).toBeNull();
       expect(mocks.saveDraft).not.toHaveBeenCalled();

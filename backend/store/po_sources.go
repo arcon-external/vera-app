@@ -275,11 +275,6 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 		args = append(args, pattern)
 	}
 
-	var total int
-	if err := pool.QueryRow(ctx, availability+" SELECT COUNT(*) "+from+where, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count po source quotations: %w", err)
-	}
-
 	pageArgs := append([]any{}, args...)
 	orderBy := "q.id DESC"
 	limitPlaceholder := len(pageArgs) + 1
@@ -306,7 +301,8 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 		       COALESCE(po_counts.draft_count, 0),
 		       COALESCE(ss.all_bought, FALSE),
 		       (l.discount_percent > 0),
-		       q.closed_at, q.closed_reason, l.created_at, l.validity_days
+		       q.closed_at, q.closed_reason, l.created_at, l.validity_days,
+		       COUNT(*) OVER() AS total_count
 		%s%s
 		ORDER BY %s
 		LIMIT $%d OFFSET $%d`, from, where, orderBy, limitPlaceholder, offsetPlaceholder),
@@ -316,6 +312,7 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	}
 	defer rows.Close()
 
+	var total int
 	quotations := make([]POSourceQuotation, 0, POSourcePageSize)
 	for rows.Next() {
 		var quotation POSourceQuotation
@@ -325,6 +322,7 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 		var closedReason string
 		var issuedAt time.Time
 		var validityDays int16
+		var rowTotal int
 		if err := rows.Scan(
 			&quotation.ID,
 			&quotation.QuoteNumber,
@@ -344,9 +342,11 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 			&closedReason,
 			&issuedAt,
 			&validityDays,
+			&rowTotal,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan po source quotation: %w", err)
 		}
+		total = rowTotal
 		quotation.Closed = closedAt != nil
 		quotation.ClosedAt = closedAt
 		quotation.ClosedReason = closedReason
@@ -363,6 +363,11 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, fmt.Errorf("iterate po source quotations: %w", err)
+	}
+	if len(quotations) == 0 && offset > 0 {
+		if err := pool.QueryRow(ctx, availability+" SELECT COUNT(*) "+from+where, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count po source quotations: %w", err)
+		}
 	}
 	return quotations, total, nil
 }
