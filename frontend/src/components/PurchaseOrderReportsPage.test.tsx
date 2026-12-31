@@ -22,7 +22,11 @@ import {
 } from "../poReportPage";
 import type { PurchaseOrderReportData } from "../poReport";
 import type { PurchaseOrderReportView } from "../poReportExport";
-import { nextMonthStart } from "../poReportComparison";
+import {
+  monthKeyFromDate,
+  monthLabel,
+  nextMonthStart,
+} from "../poReportComparison";
 import type { CurrencyInfo } from "../format";
 import { todayWIB } from "../workspaceSettings";
 import { ToastProvider } from "../toast";
@@ -66,11 +70,12 @@ type Query = ReturnType<typeof toReportQuery>;
 
 function reportFor(query: Query): PurchaseOrderReportData {
   const report = purchaseOrderReportFixture();
+  report.asOf = todayWIB();
   report.filter = { ...query };
   const month = report.asOf.slice(0, 7);
-  const period = report.periods.find(
-    (row) => row.periodStart === `${month}-01`
-  );
+  const period =
+    report.periods.find((row) => row.periodStart === `${month}-01`) ??
+    report.periods.at(-1);
   if (period !== undefined && report.monthSummary === undefined) {
     report.monthSummary = {
       month,
@@ -538,7 +543,7 @@ describe("Reports filters (issue #630)", () => {
     expect(reportMock).toHaveBeenCalledTimes(5);
     expect(calls()[4]).toMatchObject({
       from: "2025-12-01",
-      to: "2027-01-01",
+      to: toReportQuery(initialReportFilters(todayWIB(), "IDR")).to,
       bucket: "year",
       category: "all",
       currency: "USD",
@@ -547,22 +552,24 @@ describe("Reports filters (issue #630)", () => {
 
   it("translates the inclusive end date into the API's exclusive to", async () => {
     await renderPage();
-    await typeDate("To date", "2026-12-31");
+    const initial = initialReportFilters(todayWIB(), "IDR");
+    await typeDate("To date", initial.to);
     await flush();
 
-    expect(calls().at(-1)?.to).toBe("2027-01-01");
+    expect(calls().at(-1)?.to).toBe(toReportQuery(initial).to);
   });
 
   it("keeps the previous snapshot while a filter loads and marks it stale", async () => {
     const pending = deferred<PurchaseOrderReportData>();
     reportMock.mockImplementationOnce(async (query: Query) => reportFor(query));
     reportMock.mockImplementationOnce(() => pending.promise);
+    const month = monthLabel(monthKeyFromDate(todayWIB()));
     await renderPage({ onExport: async () => "/tmp/opencode/x.pdf" });
-    expect(document.body.textContent).toContain("November 2026");
+    expect(document.body.textContent).toContain(month);
 
     await choose("Bucket", "Year");
 
-    expect(document.body.textContent).toContain("November 2026");
+    expect(document.body.textContent).toContain(month);
     expect(document.body.textContent).toContain("Updating the report");
     expect(button("Export PDF").disabled).toBe(true);
 
@@ -573,7 +580,7 @@ describe("Reports filters (issue #630)", () => {
 
     expect(document.body.textContent).not.toContain("Updating the report");
     expect(button("Export PDF").disabled).toBe(false);
-    expect(document.body.textContent).toContain("November 2026");
+    expect(document.body.textContent).toContain(month);
   });
 
   it("drops a late response from the previous filter", async () => {
@@ -5104,7 +5111,6 @@ describe("WIB midnight freshness (issue #645)", () => {
         category: "all",
         currency: "IDR",
       },
-      toReportQuery(initialReportFilters("2026-11-30", "IDR")),
     ]);
   });
 
@@ -5133,6 +5139,7 @@ describe("WIB midnight freshness (issue #645)", () => {
         currency: "IDR",
       },
       toReportQuery(initialReportFilters("2026-12-31", "IDR")),
+      toReportQuery(initialReportFilters(todayWIB(), "IDR")),
     ]);
   });
 

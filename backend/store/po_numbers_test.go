@@ -371,7 +371,11 @@ func TestConfirmationNumberCannotBeChangedClearedOrRegenerated(t *testing.T) {
 	if saved.ConfirmationNumber == nil {
 		t.Fatal("no confirmation number was assigned")
 	}
+	if saved.ConfirmationYear == nil {
+		t.Fatal("no confirmation year was assigned")
+	}
 	number := *saved.ConfirmationNumber
+	movedYear := (int(*saved.ConfirmationYear) % 99) + 1
 
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -385,7 +389,7 @@ func TestConfirmationNumberCannotBeChangedClearedOrRegenerated(t *testing.T) {
 		{"clear the number", `SET confirmation_number = NULL`},
 		{"replace the number", `SET confirmation_number = '2302260099'`},
 		{"move the customer code", `SET confirmation_customer_code = 3`},
-		{"move the year", `SET confirmation_year = 27`},
+		{"move the year", fmt.Sprintf(`SET confirmation_year = %d`, movedYear)},
 		{"move the sequence", `SET confirmation_sequence = 99`},
 		{"clear the actor", `SET confirmation_assigned_by = NULL`},
 		{"move the time", `SET confirmation_assigned_at = NOW() + interval '1 day'`},
