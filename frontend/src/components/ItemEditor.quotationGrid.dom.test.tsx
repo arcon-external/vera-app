@@ -131,7 +131,7 @@ describe("quotation line grid (#735)", () => {
     const header = host.querySelector<HTMLElement>("[data-quote-line-header]");
     expect(header?.className).toContain(QUOTE_LINE_GRID);
     expect(header?.textContent).toBe(
-      "#UoMQtyUnit costMarginDiscountProfitSells for"
+      "#UoMQtyUnit costMarginDiscountSells for"
     );
     expect(rowOf("Description for line 1").className).toContain(QUOTE_LINE_GRID);
     const subRow = labelled("Description for sub-item 1 of line 2").closest(
@@ -144,19 +144,22 @@ describe("quotation line grid (#735)", () => {
     expect(column("Unit cost for sub-item 1 of line 2")).toContain("@3xl:col-start-4");
   });
 
-  it("shows the line total profit and the sell total, with the per-unit price in a tooltip", () => {
+  it("shows the sell total in a neutral readout box and reveals profit and sell unit on focus", () => {
     mount();
     const row = rowOf("Description for line 1");
-    expect(row.textContent).toContain("+Rp888.000");
-    const sells = Array.from(row.querySelectorAll<HTMLElement>("[title]")).find(
-      (node) => node.textContent === "Rp5.328.000"
-    );
-    expect(sells?.getAttribute("title")).toBe("Rp222.000 per unit");
+    expect(row.textContent).not.toContain("+Rp888.000");
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]");
+    expect(sells?.textContent).toBe("Rp5.328.000");
     expect(row.hasAttribute("data-below-cost")).toBe(false);
     expect(row.querySelector("[data-quote-was]")).toBeNull();
+    act(() => sells?.focus());
+    const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(card?.textContent).toContain("Sell unit");
+    expect(card?.textContent).toContain("Rp222.000");
+    expect(card?.textContent).toContain("+Rp888.000");
   });
 
-  it("marks a row discounted below cost and keeps a quiet was-caption", () => {
+  it("marks a row discounted below cost and moves discount breakdown and loss profit into popovers", () => {
     mount({
       items: [
         line({
@@ -171,16 +174,31 @@ describe("quotation line grid (#735)", () => {
     const row = rowOf("Description for line 1");
     expect(row.hasAttribute("data-below-cost")).toBe(true);
     expect(row.className).toContain("bg-danger-50/50");
-    expect(row.textContent).toContain("−Rp352.000");
-    expect(row.textContent).toContain("Rp4.048.000");
-    expect(row.querySelector("[data-quote-was]")?.textContent).toBe(
-      "was Rp5.060.000"
-    );
+    expect(row.querySelector("[data-quote-was]")).toBeNull();
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]");
+    expect(sells?.textContent).toBe("Rp4.048.000");
+    expect(sells?.className).not.toContain("danger");
+    expect(sells?.className).not.toContain("success");
+    act(() => sells?.focus());
+    const sellsCard = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(sellsCard?.textContent).toContain("−Rp352.000");
+    const discountInput = labelled<HTMLInputElement>("Discount percentage for line 1");
+    act(() => discountInput.focus());
+    const discountCard = row.querySelector<HTMLElement>('[data-line-detail-card="discount"]');
+    expect(discountCard?.textContent).toContain("List total (16 Lot)");
+    expect(discountCard?.textContent).toContain("Rp5.060.000");
+    expect(discountCard?.textContent).toContain("After discount");
+    expect(discountCard?.textContent).toContain("Rp4.048.000");
   });
 
-  it("shows a dash, not +Rp0, when a line makes no profit", () => {
+  it("shows break-even in the sells-for popover instead of +Rp0 when a line makes no profit", () => {
     mount({ items: [line({ marginEnabled: false })] });
-    expect(rowOf("Description for line 1").textContent).not.toContain("Rp0");
+    const row = rowOf("Description for line 1");
+    expect(row.textContent).not.toContain("Rp0");
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]");
+    act(() => sells?.focus());
+    const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(card?.textContent).toContain("Rp0 · Break-even");
   });
 
   it("splits a line from the row menu by the old action name", () => {
@@ -383,14 +401,17 @@ describe("quotation split line on the grid (#735)", () => {
       ],
     });
 
-  it("summarises the sub-items: count, customer-copy switch, overall margin, profit and total", () => {
+  it("summarises the sub-items: count, customer-copy switch, overall margin chip, total and popover profit", () => {
     const onChange = vi.fn();
     mount({ items: [split()], onChange });
     const row = rowOf("Description for line 1");
     expect(row.textContent).toContain("2 sub-items");
     expect(row.textContent).toContain("≈10% overall");
-    expect(row.textContent).toContain("+Rp6.082.200");
     expect(row.textContent).toContain("Rp67.132.200");
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]");
+    act(() => sells?.focus());
+    const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(card?.textContent).toContain("+Rp6.082.200");
     const show = labelled<HTMLButtonElement>(
       "Show sub-item prices to the customer on line 1"
     );
@@ -405,11 +426,16 @@ describe("quotation split line on the grid (#735)", () => {
       "[data-quote-sub-row]"
     );
     expect(subRow?.textContent).toContain("2.2");
-    expect(subRow?.textContent).toContain("+Rp2.707.200");
     expect(subRow?.textContent).toContain("Rp45.007.200");
-    expect(subRow?.querySelector("[data-quote-was]")?.textContent).toBe(
-      "was Rp47.376.000"
-    );
+    expect(subRow?.querySelector("[data-quote-was]")).toBeNull();
+    const sells = subRow?.querySelector<HTMLElement>("[data-quote-sells-for]");
+    act(() => sells?.focus());
+    const sellsCard = subRow?.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(sellsCard?.textContent).toContain("+Rp2.707.200");
+    const discountInput = labelled<HTMLInputElement>("Discount percentage for sub-item 2 of line 2");
+    act(() => discountInput.focus());
+    const discountCard = subRow?.querySelector<HTMLElement>('[data-line-detail-card="discount"]');
+    expect(discountCard?.textContent).toContain("Rp47.376.000");
     expect(
       labelled<HTMLTextAreaElement>("Sub-sub-item 1 for sub-item 2 of line 2").value
     ).toBe("Motorised operator");
