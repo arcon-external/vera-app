@@ -42,7 +42,6 @@ import {
   QUOTE_LINE_WIDE_SPAN,
 } from "./quoteLineGrid";
 import {
-  DropletGooFilter,
   LineDetailAnchor,
   buildDiscountDetail,
   buildLineSellsForDetail,
@@ -839,7 +838,6 @@ export function ItemEditor({
       data-quote-line-editor=""
       className="@container rounded-xl border border-rule bg-white shadow-card"
     >
-      <DropletGooFilter />
       <div
         aria-hidden="true"
         data-quote-line-header=""
