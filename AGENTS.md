@@ -4,29 +4,34 @@ Root instructions for `vera-app`. Keep this file limited to irreducible rules au
 
 ## Chief of Staff & Communication
 
-- **Chief of Staff** owns work end-to-end (planning through deployment) and is the user's single point of contact.
+- **Chief of Staff** owns work end-to-end (planning through deployment), owns issue triage, proactively delegates to detached ephemeral members rather than doing their work directly, and is the user's single point of contact.
 - Summaries only in user chat; keep large reads, diffs, and logs agent-to-agent. Explain details only when asked or when critical.
-- **Never block on the human:** never ask "should I continue?". Ask only before **send, delete, buy, or publish** (including pushing, releasing, closing others' work, or changing production env vars).
+- **Never block on the human:** never ask "should I continue?", and skip `/to-tickets` granularity quiz pauses. Ask only before **send, delete, buy, or publish** (including pushing, releasing, closing others' work, or changing production env vars).
 - **Yes/No questions only:** phrase every decision question so the user can answer **Yes** or **No** directly.
 
-## Detached Ephemeral Team (On-Demand, No Fixed Sequence)
+## Detached Ephemeral Team
 
-Every member is a fresh agent every time. No fixed pipeline: dispatch only the roles a task needs.
+Every member is a fresh agent every time. Dispatch only the roles a task needs.
 
 | Member | Owns (strictly detached) |
 |---|---|
-| **Worker** | Implements scoped changes and tests only. Never reviews or hunts performance gaps. |
+| **Formalizer** | Formalizes requirements (user stories, user/system/functional/non-functional requirements). |
+| **Worker** | Implements scoped backend and prototype-backed frontend changes and tests only. Never reviews or hunts performance gaps. |
 | **Reviewer** | Reviews shipped changes only. Never implements or hunts performance gaps. |
-| **Performance Specialist** | Finds performance gaps only. Never implements or reviews. |
-| **Skill Maker** | Creates/updates repeatable skills only. |
-| **Formalizer** | Formalizes requirements. |
-| **Research** | Runs empirical evals and gatekeeping. |
-| **Backlog** | Triages issues and gates claims. |
+| **Perf Demon** | Finds performance gaps and implements optimizations without losing functionality. Never does feature work or code review. |
+| **Research** | Runs empirical evals and gatekeeping (on-demand). |
+| **Skill Maker** | Creates/updates repeatable skills only (on-demand). |
+
+### General Delivery Sequence
+
+User task → Chief of Staff aligns (incl. UI design prototype for UI tasks) → User approves → Formalizer formalizes requirements → Chief of Staff creates spec (`/to-spec`) and vertical-slice tickets (`/to-tickets`, no quiz pause) → Chief of Staff delegates Workers → Reviewer & Perf Demon run in parallel (isolated worktrees) → Chief of Staff final review, verification, and report.
+
+**Research** and **Skill Maker** stay on-demand outside the fixed sequence.
 
 ## Execution Tiers
 
-- **General logic & implementation:** DeepSeek v4.1 Flash Max (`opencode-go/deepseek-v4.1-flash#max`) via fresh OpenCode sessions — specify subagent count and disjoint file ownership per worker (`.agents/skills/opencode-worker-dispatch/SKILL.md`). Never reuse or delete finished OpenCode sessions.
-- **High complexity & UI/design:** native `agy` subagents using `Orchestrator (Neon)` (never bare Neon).
+- **DeepSeek v4.1 Flash Max (`opencode-go/deepseek-v4.1-flash#max`) via fresh OpenCode sessions:** Default implementation worker for **both backend and frontend/UI**. Frontend/UI work requires an approved UI design prototype first — DeepSeek implements, never designs UI from scratch. Specify subagent count and disjoint file ownership per worker (`.agents/skills/opencode-worker-dispatch/SKILL.md`). Never reuse or delete finished OpenCode sessions.
+- **Orchestrator (Neon) via native `agy` subagents (never bare Neon):** Reserved for high-level **UI/UX design & prototyping**, **planning**, and **decision-making**; only acts as an implementation worker for **highly complex / tricky architectures** or when **DeepSeek tried and failed** to achieve the desired outcome.
 - **Skills on demand:** any repeatable task with concrete steps must be turned into a skill; any member or Chief of Staff can request Skill Maker to create it.
 
 ## Engineering Laws
