@@ -399,6 +399,40 @@ describe("HomePage routes every action (issue #741)", () => {
     expect(container.querySelector('button[aria-label="Open Admin Dashboard"]')).toBeNull();
   });
 
+  it("places Workspaces above Next up and the monthly and recent cards", () => {
+    const { nav } = renderPage(HOME_DATA_ADMIN, true);
+    const header = container.querySelector("header")!;
+    const workspaces = container.querySelector('nav[aria-label="Workspaces"]')!;
+    const heading = (text: string) => [...container.querySelectorAll("h2")].find((entry) => entry.textContent === text)!;
+    expect(header.compareDocumentPosition(workspaces) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(workspaces.compareDocumentPosition(heading("Next up")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(workspaces.compareDocumentPosition(heading("December")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(workspaces.compareDocumentPosition(heading("Recent quotations")) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    const grid = workspaces.querySelector("ul")!;
+    expect(grid.className).toContain("grid-cols-2");
+    expect(grid.className).toContain("xl:grid-cols-6");
+    expect([...workspaces.querySelectorAll("button")].map((entry) => entry.getAttribute("aria-label"))).toEqual([
+      "Open Quotation",
+      "Open Purchase Orders",
+      "Open Reports",
+      "Open Admin Dashboard",
+      "Delivery Order (coming later)",
+      "Invoice (coming later)",
+    ]);
+    act(() => button("Open Quotation").click());
+    act(() => button("Open Purchase Orders").click());
+    act(() => button("Open Reports").click());
+    act(() => button("Open Admin Dashboard").click());
+    expect(nav.onOpenQuotation).toHaveBeenCalledTimes(1);
+    expect(nav.onOpenPurchaseOrders).toHaveBeenCalledTimes(1);
+    expect(nav.onOpenReports).toHaveBeenCalledTimes(1);
+    expect(nav.onOpenAdmin).toHaveBeenCalledTimes(1);
+    for (const label of ["Delivery Order (coming later)", "Invoice (coming later)"]) {
+      expect(button(label).disabled).toBe(true);
+      expect(button(label).getAttribute("aria-disabled")).toBe("true");
+    }
+  });
+
   it("wires the header, the list links and the recent rows", () => {
     const { nav } = renderPage(HOME_DATA_STAFF, false);
     act(() => button("New quotation").click());

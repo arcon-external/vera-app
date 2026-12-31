@@ -1,6 +1,7 @@
 import type { poreport } from "@backend/models";
 import type { CurrencyInfo } from "./format";
 import { formatMoney } from "./format";
+import { daysBetween, shortDate } from "./home";
 import { formatQuantityScaled } from "./purchaseOrder";
 
 export const FULFILLMENT_DEFAULT_PAGE_SIZE = 10;
@@ -51,14 +52,17 @@ export type FulfillmentStatusTone =
   | "neutral"
   | "success"
   | "accent"
+  | "internal"
   | "danger";
 
 export function fulfillmentStatusTone(status: string): FulfillmentStatusTone {
   switch (status) {
     case "open":
+      return "accent";
+    case "all_bought":
       return "success";
     case "expired_unclosed":
-      return "accent";
+      return "internal";
     case "closed":
       return "danger";
     default:
@@ -346,27 +350,190 @@ export function formatFulfillmentQuantity(scaled: number): string {
   return formatQuantityScaled(scaled);
 }
 
-export interface FulfillmentLeafSummary {
-  leaves: number;
-  fullyBought: number;
+export interface FulfillmentProgressSummary {
+  activeItems: number;
+  atTargetItems: number;
+  targetLabel: string;
+  progressPercent: number;
+  overBoughtItemCount: number;
+  overBoughtQuantityScaled: number;
+  extraLabel: string;
 }
 
-export function fulfillmentLeafSummary(
+function itemQuotedTargetValueMinor(
+  item: PurchaseOrderFulfillmentItem
+): number {
+  const boughtAtQuoted =
+    item.realizedAmountMinor -
+    item.priceExtraIncomeMinor +
+    item.priceLossMinor;
+  const quotedBoughtAtQuoted = Math.max(
+    boughtAtQuoted - item.quantityExtraIncomeAmountMinor,
+    0
+  );
+  const unbought =
+    item.unsoldAmountMinor +
+    item.expiredUnboughtAmountMinor +
+    item.closedLossAmountMinor;
+  const total = quotedBoughtAtQuoted + unbought;
+  return total > 0 ? total : Math.max(unbought, 0);
+}
+
+export function fulfillmentProgressSummary(
   items: readonly PurchaseOrderFulfillmentItem[]
-): FulfillmentLeafSummary {
-  let leaves = 0;
-  let fullyBought = 0;
+): FulfillmentProgressSummary {
+  let activeItems = 0;
+  let atTargetItems = 0;
+  let overBoughtItemCount = 0;
+  let overBoughtQuantityScaled = 0;
+  let totalWeight = 0n;
+  let completedWeight = 0n;
   for (const item of items) {
     if (item.removed) continue;
-    leaves += 1;
-    if (
-      item.quotedQuantityScaled > 0 &&
-      item.boughtQuantityScaled >= item.quotedQuantityScaled
-    ) {
-      fullyBought += 1;
+    activeItems += 1;
+    const quoted = item.quotedQuantityScaled;
+    const bought = item.boughtQuantityScaled;
+    if (bought >= quoted) atTargetItems += 1;
+    if (item.overBoughtQuantityScaled > 0) {
+      overBoughtItemCount += 1;
+      overBoughtQuantityScaled += item.overBoughtQuantityScaled;
+    }
+    const weight = itemQuotedTargetValueMinor(item);
+    if (weight > 0 && quoted > 0 && bought > 0) {
+      const weightBig = BigInt(Math.trunc(weight));
+      const quotedBig = BigInt(Math.trunc(quoted));
+      const cappedBought = BigInt(Math.trunc(Math.min(bought, quoted)));
+      totalWeight += weightBig;
+      completedWeight += (weightBig * cappedBought) / quotedBig;
+    } else if (weight > 0 && quoted > 0) {
+      totalWeight += BigInt(Math.trunc(weight));
     }
   }
-  return { leaves, fullyBought };
+  let progressPercent = 0;
+  if (activeItems > 0) {
+    if (totalWeight > 0n) {
+      const rounded =
+        (completedWeight * 100n + totalWeight / 2n) / totalWeight;
+      progressPercent = Number(
+        rounded < 0n ? 0n : rounded > 100n ? 100n : rounded
+      );
+    } else {
+      progressPercent = Math.min(
+        100,
+        Math.max(0, Math.round((atTargetItems * 100) / activeItems))
+      );
+    }
+  }
+  const targetLabel =
+    activeItems === 0
+      ? "No active items"
+      : `${atTargetItems}/${activeItems} target`;
+  let extraLabel = "";
+  if (overBoughtItemCount === 1) {
+    extraLabel = `+${formatQuantityScaled(overBoughtQuantityScaled)} extra`;
+  } else if (overBoughtItemCount > 1) {
+    extraLabel = `+${overBoughtItemCount} items extra`;
+  }
+  return {
+    activeItems,
+    atTargetItems,
+    targetLabel,
+    progressPercent,
+    overBoughtItemCount,
+    overBoughtQuantityScaled,
+    extraLabel,
+  };
+}
+
+export interface FulfillmentValiditySummary {
+  daysLeft: number;
+  text: string;
+  expired: boolean;
+}
+
+export function fulfillmentValiditySummary(
+  status: string,
+  validUntil: string,
+  asOf: string
+): FulfillmentValiditySummary {
+  const trimmed = validUntil.trim();
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const short = validDate ? shortDate(trimmed) : trimmed;
+  const daysLeft =
+    validDate && /^\d{4}-\d{2}-\d{2}$/.test(asOf.trim())
+      ? daysBetween(asOf.trim(), trimmed)
+      : 0;
+  if (status === "closed") {
+    return {
+      daysLeft,
+      text: `Closed early · valid until ${short}`,
+      expired: daysLeft < 0,
+    };
+  }
+  if (status === "expired_unclosed") {
+    return {
+      daysLeft,
+      text: `Expired ${short}`,
+      expired: true,
+    };
+  }
+  if (daysLeft > 0) {
+    return {
+      daysLeft,
+      text: `Valid until ${short} · ${daysLeft}d left`,
+      expired: false,
+    };
+  }
+  if (daysLeft === 0) {
+    return {
+      daysLeft,
+      text: `Valid until ${short} · Last valid day`,
+      expired: false,
+    };
+  }
+  return {
+    daysLeft,
+    text: `Validity ended ${short}`,
+    expired: true,
+  };
+}
+
+export function fulfillmentTargetMetBanner(
+  status: string,
+  validUntil: string,
+  asOf: string
+): string {
+  if (status !== "all_bought") return "";
+  const validity = fulfillmentValiditySummary(status, validUntil, asOf);
+  return validity.expired
+    ? "Original target reached · validity has ended"
+    : "Original target reached · still orderable for repurchases";
+}
+
+export function fulfillmentCloseDescription(status: string): string {
+  switch (status) {
+    case "expired_unclosed":
+      return "The expired unbought remainder becomes Closed loss. Reopening restores Expired status with its expired unbought remainder; the who, when and why stay in the record.";
+    case "all_bought":
+      return "The original target is already met. Closing stops further repurchase orders before validity ends; the who, when and why stay in the record.";
+    default:
+      return "The unbought remainder stops being Unsold and becomes Closed loss. Reopening restores it; the who, when and why stay in the record.";
+  }
+}
+
+export function fulfillmentCloseToastMessage(): string {
+  return "Quotation closed. Unbought remainder, if any, is Closed loss and ordering is halted until it is reopened.";
+}
+
+export function fulfillmentReopenToastMessage(updated: unknown): string {
+  const expired =
+    typeof updated === "object" &&
+    updated !== null &&
+    (updated as { ExpiredUnclosed?: unknown }).ExpiredUnclosed === true;
+  if (expired) {
+    return "Quotation reopened. It is Expired again with its remaining unbought quantity as Expired unbought.";
+  }
+  return "Quotation reopened. It returns to its validity-derived status; saved purchase orders are unchanged.";
 }
 
 export interface FulfillmentMoneySummary {

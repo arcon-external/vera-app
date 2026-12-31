@@ -136,6 +136,8 @@ function emptyFulfillment(query: FulfillmentQueryInput = {}) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-19T03:00:00Z"));
   reportMock.mockReset();
   reportMock.mockImplementation(async (query: Query) => reportFor(query));
   fulfillmentMock.mockReset();
@@ -152,6 +154,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 async function flush(): Promise<void> {
@@ -448,6 +451,108 @@ describe("Reports filters (issue #630)", () => {
     expect(
       document.querySelector('button[aria-label="Close quotation 1502260007"]')
     ).toBeNull();
+  });
+
+  it("keeps close and reopen feedback honest for an expired quotation (#771)", async () => {
+    fulfillmentMock.mockReset().mockImplementation(async (query: FulfillmentQueryInput) => ({
+      ...emptyFulfillment(query),
+      quotations: [
+        {
+          quotationId: 9,
+          quoteNumber: "1502260099",
+          customerName: "PT. Expired Remainder",
+          currency: "IDR",
+          latestRevision: 1,
+          issuedAt: "2026-10-01",
+          validUntil: "2026-10-31",
+          status: "expired_unclosed",
+          items: [],
+          extraExpenses: [],
+        },
+      ],
+      total: 1,
+    }));
+    const closeQuotation = vi.fn(async () => undefined);
+    const reopenQuotation = vi.fn(async () => ({ ExpiredUnclosed: true }));
+    await renderPage({
+      isAdmin: true,
+      onCloseQuotation: closeQuotation,
+      onReopenQuotation: reopenQuotation,
+    });
+
+    const close = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Close quotation 1502260099"]'
+    );
+    if (close === null) throw new Error("an admin must see the expired close action");
+    await act(async () => {
+      close.click();
+    });
+    const dialog = document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Close quotation 1502260099"]'
+    );
+    expect(dialog?.textContent).toContain(
+      "expired unbought remainder becomes Closed loss"
+    );
+    expect(dialog?.textContent).not.toContain("stops being Unsold");
+    const reason = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Close reason"]'
+    );
+    if (reason === null) throw new Error("no close reason field");
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )?.set;
+      setter?.call(reason, "Expired remainder written off");
+      reason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      button("Confirm close quotation").click();
+    });
+    await flush();
+    expect(closeQuotation).toHaveBeenCalledWith(9, "Expired remainder written off");
+    expect(document.body.textContent).toContain(
+      "Quotation closed. Unbought remainder, if any, is Closed loss"
+    );
+    expect(document.body.textContent).not.toContain("Unsold again");
+
+    fulfillmentMock.mockReset().mockImplementation(async (query: FulfillmentQueryInput) => ({
+      ...emptyFulfillment(query),
+      quotations: [
+        {
+          quotationId: 9,
+          quoteNumber: "1502260099",
+          customerName: "PT. Expired Remainder",
+          currency: "IDR",
+          latestRevision: 1,
+          issuedAt: "2026-10-01",
+          validUntil: "2026-10-31",
+          status: "closed",
+          items: [],
+          extraExpenses: [],
+        },
+      ],
+      total: 1,
+    }));
+    await renderPage({
+      isAdmin: true,
+      mutationEpoch: 1,
+      onCloseQuotation: closeQuotation,
+      onReopenQuotation: reopenQuotation,
+    });
+    const reopen = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reopen quotation 1502260099"]'
+    );
+    if (reopen === null) throw new Error("an admin must see the reopen action");
+    await act(async () => {
+      reopen.click();
+    });
+    await flush();
+    expect(reopenQuotation).toHaveBeenCalledWith(9);
+    expect(document.body.textContent).toContain(
+      "Quotation reopened. It is Expired again"
+    );
+    expect(document.body.textContent).not.toContain("Unsold again");
   });
 
   it("follows the report's selected currency into the drill-down", async () => {
