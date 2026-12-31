@@ -67,6 +67,20 @@ flock -o "$LOCK" scripts/ui-snapshot.sh
 
 Read both the `360` and `1280` PNGs generated under `/home/tristan/dev/vera-agent/ui-snap/` before signing off.
 
+## 5. CI Watch (Zero-Token)
+
+Never poll CI in a loop. After pushing a PR head SHA, launch one blocking background command and end your turn to wait for wakeup:
+
+```bash
+gh pr checks <pr> --repo arcon-external/vera-app --watch --interval 20
+```
+
+If any check fails, inspect only the decisive failure lines:
+
+```bash
+gh run view <run-id> --repo arcon-external/vera-app --log-failed
+```
+
 ## Completion Criterion
 
 Every gate above exited `0` (verified via direct `$?`), `gofmt -l .` printed nothing, `VERA_POSTGRES_TEST_DSN` was exported during `go-race`, and any layout change has inspected `360` and `1280` PNGs.
