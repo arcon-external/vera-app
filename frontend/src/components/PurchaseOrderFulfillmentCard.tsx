@@ -323,6 +323,7 @@ function ItemRow({
   quotationStatus: string;
   entry: CurrencyInfo | null;
 }) {
+  const isExpired = quotationStatus === "expired_unclosed";
   return (
     <tr
       data-fulfillment-item={item.label}
@@ -351,10 +352,17 @@ function ItemRow({
         name="bought"
         value={formatFulfillmentQuantity(item.boughtQuantityScaled)}
       />
-      <QuantityCell
-        name="unsold"
-        value={formatFulfillmentQuantity(item.unsoldQuantityScaled)}
-      />
+      {isExpired ? (
+        <QuantityCell
+          name="expired-unbought"
+          value={formatFulfillmentQuantity(item.expiredUnboughtQuantityScaled)}
+        />
+      ) : (
+        <QuantityCell
+          name="unsold"
+          value={formatFulfillmentQuantity(item.unsoldQuantityScaled)}
+        />
+      )}
       <QuantityCell
         name="over-bought"
         value={formatFulfillmentQuantity(item.overBoughtQuantityScaled)}
@@ -376,17 +384,35 @@ function ItemRow({
       </td>
       <td className={TABLE_BODY_CELL}>
         <dl className="space-y-1">
-          <MoneyLine
-            label="Amount"
-            name="unsold-amount"
-            value={money(entry, item.unsoldAmountMinor)}
-          />
-          <MoneyLine
-            label="Margin"
-            name="unsold-margin"
-            value={money(entry, item.unsoldMarginMinor)}
-            negative={item.unsoldMarginMinor < 0}
-          />
+          {isExpired ? (
+            <>
+              <MoneyLine
+                label="Amount"
+                name="expired-unbought-amount"
+                value={money(entry, item.expiredUnboughtAmountMinor)}
+              />
+              <MoneyLine
+                label="Margin"
+                name="expired-unbought-margin"
+                value={money(entry, item.expiredUnboughtMarginMinor)}
+                negative={item.expiredUnboughtMarginMinor < 0}
+              />
+            </>
+          ) : (
+            <>
+              <MoneyLine
+                label="Amount"
+                name="unsold-amount"
+                value={money(entry, item.unsoldAmountMinor)}
+              />
+              <MoneyLine
+                label="Margin"
+                name="unsold-margin"
+                value={money(entry, item.unsoldMarginMinor)}
+                negative={item.unsoldMarginMinor < 0}
+              />
+            </>
+          )}
         </dl>
       </td>
       <td className={TABLE_BODY_CELL}>
@@ -436,6 +462,7 @@ function NarrowItem({
   quotationStatus: string;
   entry: CurrencyInfo | null;
 }) {
+  const isExpired = quotationStatus === "expired_unclosed";
   return (
     <div
       data-fulfillment-narrow-item={item.label}
@@ -472,11 +499,19 @@ function NarrowItem({
           label="Bought"
           value={formatFulfillmentQuantity(item.boughtQuantityScaled)}
         />
-        <NarrowQuantity
-          name="unsold"
-          label="Unsold"
-          value={formatFulfillmentQuantity(item.unsoldQuantityScaled)}
-        />
+        {isExpired ? (
+          <NarrowQuantity
+            name="expired-unbought"
+            label="Expired unbought"
+            value={formatFulfillmentQuantity(item.expiredUnboughtQuantityScaled)}
+          />
+        ) : (
+          <NarrowQuantity
+            name="unsold"
+            label="Unsold"
+            value={formatFulfillmentQuantity(item.unsoldQuantityScaled)}
+          />
+        )}
         <NarrowQuantity
           name="over-bought"
           label="Over-bought"
@@ -507,22 +542,42 @@ function NarrowItem({
         </div>
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-normal text-ink-500">
-            Unsold value
+            {isExpired ? "Expired unbought" : "Unsold value"}
           </p>
           <dl className="mt-1 space-y-1">
-            <MoneyLine
-              narrow
-              label="Amount"
-              name="unsold-amount"
-              value={money(entry, item.unsoldAmountMinor)}
-            />
-            <MoneyLine
-              narrow
-              label="Margin"
-              name="unsold-margin"
-              value={money(entry, item.unsoldMarginMinor)}
-              negative={item.unsoldMarginMinor < 0}
-            />
+            {isExpired ? (
+              <>
+                <MoneyLine
+                  narrow
+                  label="Amount"
+                  name="expired-unbought-amount"
+                  value={money(entry, item.expiredUnboughtAmountMinor)}
+                />
+                <MoneyLine
+                  narrow
+                  label="Margin"
+                  name="expired-unbought-margin"
+                  value={money(entry, item.expiredUnboughtMarginMinor)}
+                  negative={item.expiredUnboughtMarginMinor < 0}
+                />
+              </>
+            ) : (
+              <>
+                <MoneyLine
+                  narrow
+                  label="Amount"
+                  name="unsold-amount"
+                  value={money(entry, item.unsoldAmountMinor)}
+                />
+                <MoneyLine
+                  narrow
+                  label="Margin"
+                  name="unsold-margin"
+                  value={money(entry, item.unsoldMarginMinor)}
+                  negative={item.unsoldMarginMinor < 0}
+                />
+              </>
+            )}
           </dl>
         </div>
       </div>
@@ -625,6 +680,7 @@ function QuotationBlock({
   const groups = groupFulfillmentItems(quotation.items);
   const leafSummary = fulfillmentLeafSummary(quotation.items);
   const moneySummary = fulfillmentMoneySummary(quotation.items);
+  const isExpired = quotation.status === "expired_unclosed";
   const progress =
     leafSummary.leaves === 0
       ? 0
@@ -760,15 +816,31 @@ function QuotationBlock({
               </span>
             </span>
             <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-4 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
-              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
-                Unsold
-              </span>
-              <span
-                data-fulfillment-summary-money="unsold"
-                className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
-              >
-                {money(entry, moneySummary.unsoldMinor)}
-              </span>
+              {isExpired ? (
+                <>
+                  <span className="text-caption text-ink-500">
+                    Expired unbought
+                  </span>
+                  <span
+                    data-fulfillment-summary-money="expired-unbought"
+                    className="tnum whitespace-nowrap text-small font-medium text-ink-950"
+                  >
+                    {money(entry, moneySummary.expiredUnboughtMinor)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
+                    Unsold
+                  </span>
+                  <span
+                    data-fulfillment-summary-money="unsold"
+                    className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
+                  >
+                    {money(entry, moneySummary.unsoldMinor)}
+                  </span>
+                </>
+              )}
             </span>
             <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-5 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
               <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
@@ -851,7 +923,7 @@ function QuotationBlock({
           className="w-full table-fixed border-collapse text-left text-body"
         >
           <caption className="sr-only">
-            Quoted, bought, unsold and variance figures for quotation{" "}
+            Quoted, bought, {isExpired ? "expired unbought" : "unsold"} and variance figures for quotation{" "}
             {quotation.quoteNumber}
           </caption>
           <FulfillmentColgroup />
@@ -861,10 +933,14 @@ function QuotationBlock({
               <th scope="col" className={TABLE_HEAD_CELL}>Description</th>
               <th scope="col" className={TABLE_HEAD_QUANTITY}>Quoted</th>
               <th scope="col" className={TABLE_HEAD_QUANTITY}>Bought</th>
-              <th scope="col" className={TABLE_HEAD_QUANTITY}>Unsold</th>
+              <th scope="col" className={TABLE_HEAD_QUANTITY}>
+                {isExpired ? "Expired unbought" : "Unsold"}
+              </th>
               <th scope="col" className={TABLE_HEAD_QUANTITY}>Over</th>
               <th scope="col" className={TABLE_HEAD_CELL}>Realized</th>
-              <th scope="col" className={TABLE_HEAD_CELL}>Unsold value</th>
+              <th scope="col" className={TABLE_HEAD_CELL}>
+                {isExpired ? "Expired unbought" : "Unsold value"}
+              </th>
               <th scope="col" className={TABLE_HEAD_CELL}>Variance</th>
               <th scope="col" className={TABLE_HEAD_CELL}>Saved POs</th>
             </tr>

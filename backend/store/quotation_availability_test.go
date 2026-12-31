@@ -145,12 +145,40 @@ func TestQuotationAvailabilityOneToManyBoughtState(t *testing.T) {
 			afterSecond.AllBought, afterSecond.SavedPOCount)
 	}
 
-	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+	third, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: quotation.RevisionNumber,
 		CreatedBy:      user.ID,
-	}); !errors.Is(err, ErrQuotationFullyBought) {
-		t.Fatalf("create on an exhausted quotation = %v; want ErrQuotationFullyBought", err)
+	})
+	if err != nil {
+		t.Fatalf("create a repurchase draft on a valid all-bought quotation: %v", err)
+	}
+	if len(third.Items) != 1 || third.Items[0].QuantityScaled != 10*QuantityScale {
+		t.Fatalf("repurchase draft items = %+v; want all leaves pre-filled with original quoted 10 units", third.Items)
+	}
+	thirdInput := finalizeInput(third, user, "PO-651-C")
+	if _, err := database.FinalizePurchaseOrder(ctx, thirdInput); err != nil {
+		t.Fatalf("finalize the repurchase PO: %v", err)
+	}
+	afterThird := availabilityFor(t, database, ctx, quotation.ID)
+	item = availabilityItem(t, afterThird, 1)
+	if item.BoughtQuantityScaled != 20*QuantityScale || item.RemainingQuantityScaled != 0 ||
+		item.OverBoughtQuantityScaled != 10*QuantityScale {
+		t.Errorf("after repurchase = bought %d / remaining %d / over-bought %d; want 20/0/10 units",
+			item.BoughtQuantityScaled, item.RemainingQuantityScaled, item.OverBoughtQuantityScaled)
+	}
+	if !afterThird.AllBought || afterThird.SavedPOCount != 3 {
+		t.Errorf("after repurchase = allBought %v / saved %d; want true / 3",
+			afterThird.AllBought, afterThird.SavedPOCount)
+	}
+	report := mustReport(t, database, ctx,
+		reportQuery("2026-01-01", "2027-01-01", "year", "all", "IDR"))
+	if report.Variance.QuantityExtraIncomeAmountMinor != 10*250 ||
+		report.Variance.QuantityExtraIncomeMarginMinor != 10*(250-100) {
+		t.Errorf("repurchase quantity extra income = %d/%d; want %d/%d",
+			report.Variance.QuantityExtraIncomeAmountMinor,
+			report.Variance.QuantityExtraIncomeMarginMinor,
+			10*250, 10*(250-100))
 	}
 }
 
@@ -303,7 +331,7 @@ func TestQuotationAvailabilityDeletingASavedPORestoresTheGhost(t *testing.T) {
 	}
 }
 
-func TestFinalizeRefusesAnItemExhaustedByAConcurrentSave(t *testing.T) {
+func TestFinalizeAllowsConcurrentRepurchaseOfValidQuotation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_finalize_race")
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
@@ -345,27 +373,23 @@ func TestFinalizeRefusesAnItemExhaustedByAConcurrentSave(t *testing.T) {
 	close(start)
 	wait.Wait()
 
-	successes, exhausted := 0, 0
-	for _, err := range results {
-		switch {
-		case err == nil:
-			successes++
-		case errors.Is(err, ErrPurchaseOrderItemAlreadyBought):
-			exhausted++
-		case errors.Is(err, context.DeadlineExceeded):
-			t.Fatalf("finalize timed out under the quotation lock: %v", err)
-		default:
-			t.Errorf("concurrent finalize error = %v; want success or ErrPurchaseOrderItemAlreadyBought", err)
+	for index, err := range results {
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("finalize %d timed out under the quotation lock: %v", index+1, err)
+		}
+		if err != nil {
+			t.Errorf("concurrent finalize %d error = %v; want success", index+1, err)
 		}
 	}
-	if successes != 1 || exhausted != 1 {
-		t.Fatalf("concurrent finalizes = %d winners / %d exhausted; want one of each",
-			successes, exhausted)
-	}
 	availability := availabilityFor(t, database, ctx, quotation.ID)
-	if !availability.AllBought || availability.SavedPOCount != 1 {
-		t.Errorf("after the race = allBought %v / saved %d; want exactly one ten-unit PO",
+	item := availabilityItem(t, availability, 1)
+	if !availability.AllBought || availability.SavedPOCount != 2 {
+		t.Errorf("after the race = allBought %v / saved %d; want true / 2",
 			availability.AllBought, availability.SavedPOCount)
+	}
+	if item.BoughtQuantityScaled != 20*QuantityScale || item.OverBoughtQuantityScaled != 10*QuantityScale {
+		t.Errorf("after concurrent repurchase = bought %d / over-bought %d; want 20/10 units",
+			item.BoughtQuantityScaled, item.OverBoughtQuantityScaled)
 	}
 }
 
@@ -546,12 +570,32 @@ func TestQuotationAvailabilitySplitPackageBoughtBySubItem(t *testing.T) {
 	if !final.AllBought {
 		t.Errorf("split package after both sub-items = %+v; want All bought", final.Items)
 	}
-	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+	repurchase, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: quotation.RevisionNumber,
 		CreatedBy:      user.ID,
-	}); !errors.Is(err, ErrQuotationFullyBought) {
-		t.Errorf("create on the exhausted split package = %v; want ErrQuotationFullyBought", err)
+	})
+	if err != nil {
+		t.Fatalf("create a repurchase draft on the all-bought split package: %v", err)
+	}
+	if len(repurchase.Items) != 2 ||
+		repurchase.Items[0].QuantityScaled != 2*QuantityScale ||
+		repurchase.Items[1].QuantityScaled != 3*QuantityScale {
+		t.Errorf("split package repurchase items = %+v; want 1.1 x 2 and 1.2 x 3", repurchase.Items)
+	}
+	pickedRepurchase, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		Items:          []PurchaseOrderCreateItem{firstPick},
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("pick an already-bought sub-item for repurchase: %v", err)
+	}
+	if len(pickedRepurchase.Items) != 1 || pickedRepurchase.Items[0].QuotationSubNo == nil ||
+		*pickedRepurchase.Items[0].QuotationSubNo != 1 ||
+		pickedRepurchase.Items[0].QuantityScaled != 2*QuantityScale {
+		t.Errorf("picked sub-item repurchase = %+v; want 1.1 x 2", pickedRepurchase.Items)
 	}
 }
 
@@ -702,9 +746,10 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 	}
 }
 
-func TestQuotationAvailabilityExpiryFollowsTheLatestIssuedRevision(t *testing.T) {
+func TestQuotationAvailabilityExpiryFollowsTheSelectedRevision(t *testing.T) {
 	database := openTestSchema(t, "vera_po_656_availability_expiry_latest")
 	ctx := poContext(t, database)
+	user := poTestUser(t, database)
 	quotation := seedReportQuotation(t, database, 2, "PT. Reissued", "Reissue source",
 		"IDR", "FTZ", []reportQuotationLine{{
 			Description: "One unit line", UoM: "Pc", Qty: 1, Cost: 6_000, Sell: 10_000,
@@ -752,7 +797,177 @@ func TestQuotationAvailabilityExpiryFollowsTheLatestIssuedRevision(t *testing.T)
 	if err != nil {
 		t.Fatalf("GetQuotationAvailabilityForRevision: %v", err)
 	}
-	if older.ExpiredUnclosed {
-		t.Error("asking for an older revision reported the quotation expired; expiry follows the latest revision")
+	if !older.ExpiredUnclosed {
+		t.Error("asking for an older expired revision did not report it expired")
+	}
+	if older.ValidUntil == nil || !older.ValidUntil.Equal(time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("older revision validUntil = %v; want 2020-01-31", older.ValidUntil)
+	}
+
+	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: 0,
+		CreatedBy:      user.ID,
+	}); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("create against the expired revision 0 = %v; want ErrQuotationExpired", err)
+	}
+	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: 1,
+		CreatedBy:      user.ID,
+	}); err != nil {
+		t.Fatalf("create against the fresh revision 1 = %v; want success", err)
+	}
+}
+
+func TestCreatePurchaseOrderDraftPreFillsPartialAndRepurchaseQuantities(t *testing.T) {
+	database := openTestSchema(t, "vera_po_764_prefill")
+	ctx := poContext(t, database)
+	user := poTestUser(t, database)
+	quotation := seedReportQuotation(t, database, 2, "PT. Prefill", "Two leaf prefill",
+		"IDR", "FTZ", []reportQuotationLine{
+			{Description: "Leaf one", UoM: "Pc", Qty: 5, Cost: 6_000, Sell: 10_000},
+			{Description: "Leaf two", UoM: "Pc", Qty: 4, Cost: 3_000, Sell: 8_000},
+		})
+
+	firstDraft, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create initial draft: %v", err)
+	}
+	firstFinalize := finalizeInput(firstDraft, user, "PO-764-PART-1")
+	firstFinalize.Items[0].QuantityScaled = 5 * QuantityScale
+	firstFinalize.Items[1].QuantityScaled = 1 * QuantityScale
+	firstFinalize.Decisions = []PurchaseOrderDecision{{
+		Key: "line:2:quantity", Choice: PurchaseOrderChoicePO,
+	}}
+	if _, err := database.FinalizePurchaseOrder(ctx, firstFinalize); err != nil {
+		t.Fatalf("finalize partial PO: %v", err)
+	}
+
+	autoPartial, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create auto partial draft: %v", err)
+	}
+	if len(autoPartial.Items) != 1 || autoPartial.Items[0].QuotationItemNo == nil ||
+		*autoPartial.Items[0].QuotationItemNo != 2 ||
+		autoPartial.Items[0].QuantityScaled != 3*QuantityScale {
+		t.Fatalf("auto partial draft = %+v; want only item 2 with remaining 3 units", autoPartial.Items)
+	}
+
+	pickedMixed, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		Items: []PurchaseOrderCreateItem{
+			{QuotationItemNo: 1},
+			{QuotationItemNo: 2},
+		},
+		CreatedBy: user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create mixed explicit draft: %v", err)
+	}
+	if len(pickedMixed.Items) != 2 ||
+		pickedMixed.Items[0].QuantityScaled != 5*QuantityScale ||
+		pickedMixed.Items[1].QuantityScaled != 3*QuantityScale {
+		t.Fatalf("mixed explicit draft = %+v; want item 1 original 5 and item 2 remaining 3", pickedMixed.Items)
+	}
+
+	secondFinalize := finalizeInput(autoPartial, user, "PO-764-PART-2")
+	secondFinalize.AcknowledgedMissing = []string{"1"}
+	secondFinalize.Decisions = []PurchaseOrderDecision{{
+		Key: "line:1:quantity", Choice: PurchaseOrderChoicePO,
+	}}
+	if _, err := database.FinalizePurchaseOrder(ctx, secondFinalize); err != nil {
+		t.Fatalf("finalize remaining item 2: %v", err)
+	}
+
+	autoRepurchase, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create auto repurchase draft: %v", err)
+	}
+	if len(autoRepurchase.Items) != 2 ||
+		autoRepurchase.Items[0].QuantityScaled != 5*QuantityScale ||
+		autoRepurchase.Items[1].QuantityScaled != 4*QuantityScale {
+		t.Fatalf("auto repurchase draft = %+v; want all leaves with original quoted 5 and 4", autoRepurchase.Items)
+	}
+}
+
+func TestPurchaseOrderValidityChecksReceivedDateAtCreateAndFinalize(t *testing.T) {
+	database := openTestSchema(t, "vera_po_764_validity")
+	ctx := poContext(t, database)
+	user := poTestUser(t, database)
+	quotation := seedReportQuotation(t, database, 2, "PT. Validity Gate", "Validity source",
+		"IDR", "FTZ", []reportQuotationLine{{
+			Description: "Valid line", UoM: "Pc", Qty: 2, Cost: 6_000, Sell: 10_000,
+		}})
+	setQuotationIssueWindow(t, database, quotation.ID,
+		time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC), 30)
+
+	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		CreatedBy:      user.ID,
+	}); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("create with default today on expired quotation = %v; want ErrQuotationExpired", err)
+	}
+
+	dayAfter := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		ReceivedDate:   &dayAfter,
+		CreatedBy:      user.ID,
+	}); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("create with receivedDate > validUntil = %v; want ErrQuotationExpired", err)
+	}
+
+	boundary := time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)
+	draft, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		ReceivedDate:   &boundary,
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create on the exact validUntil boundary = %v; want success", err)
+	}
+
+	expiredFinalize := finalizeInput(draft, user, "PO-764-LATE")
+	expiredFinalize.ReceivedDate = &dayAfter
+	if _, err := database.FinalizePurchaseOrder(ctx, expiredFinalize); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("finalize with receivedDate > validUntil = %v; want ErrQuotationExpired", err)
+	}
+
+	validFinalize := finalizeInput(draft, user, "PO-764-BOUNDARY")
+	validFinalize.ReceivedDate = &boundary
+	if _, err := database.FinalizePurchaseOrder(ctx, validFinalize); err != nil {
+		t.Fatalf("finalize on exact validUntil boundary = %v; want success", err)
+	}
+
+	earlier := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	backdated, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
+		QuotationID:    quotation.ID,
+		RevisionNumber: quotation.RevisionNumber,
+		ReceivedDate:   &earlier,
+		CreatedBy:      user.ID,
+	})
+	if err != nil {
+		t.Fatalf("create with backdated receivedDate < validUntil = %v; want success", err)
+	}
+	backdatedFinalize := finalizeInput(backdated, user, "PO-764-EARLY")
+	if _, err := database.FinalizePurchaseOrder(ctx, backdatedFinalize); err != nil {
+		t.Fatalf("finalize backdated PO = %v; want success", err)
 	}
 }

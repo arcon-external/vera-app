@@ -125,9 +125,11 @@ type Note struct {
 }
 
 type PipelineSummary struct {
-	UnsoldAmountMinor int64 `json:"unsoldAmountMinor"`
-	UnsoldMarginMinor int64 `json:"unsoldMarginMinor"`
-	FulfillmentBps    int64 `json:"fulfillmentBps"`
+	UnsoldAmountMinor          int64 `json:"unsoldAmountMinor"`
+	UnsoldMarginMinor          int64 `json:"unsoldMarginMinor"`
+	ExpiredUnboughtAmountMinor int64 `json:"expiredUnboughtAmountMinor"`
+	ExpiredUnboughtMarginMinor int64 `json:"expiredUnboughtMarginMinor"`
+	FulfillmentBps             int64 `json:"fulfillmentBps"`
 }
 
 type VarianceSummary struct {

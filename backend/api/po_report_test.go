@@ -620,6 +620,9 @@ func TestPurchaseOrderReportCarriesPopulationCountersAndFulfillmentOverHTTP(t *t
 	if got := pipeline["fulfillmentBps"]; got != float64(6000) {
 		t.Errorf("pipeline.fulfillmentBps = %v; want 6000 (3 of 5 bought)", got)
 	}
+	if got := pipeline["expiredUnboughtAmountMinor"]; got != float64(2*100_000) {
+		t.Errorf("pipeline.expiredUnboughtAmountMinor = %v; want %d", got, 2*100_000)
+	}
 	t.Logf("HTTP population = %v, fulfillmentBps = %v", population, pipeline["fulfillmentBps"])
 
 	report := decodeReport(t, body)
@@ -634,9 +637,13 @@ func TestPurchaseOrderReportCarriesPopulationCountersAndFulfillmentOverHTTP(t *t
 	if report.Pipeline.FulfillmentBps != 6000 {
 		t.Errorf("typed fulfillment = %d bps; want 6000", report.Pipeline.FulfillmentBps)
 	}
-	if report.Pipeline.UnsoldAmountMinor != 2*100_000 {
-		t.Errorf("pipeline unsold = %d; want the two unbought units at 100.000",
+	if report.Pipeline.UnsoldAmountMinor != 0 {
+		t.Errorf("pipeline unsold = %d; want 0 for the lapsed quotation",
 			report.Pipeline.UnsoldAmountMinor)
+	}
+	if report.Pipeline.ExpiredUnboughtAmountMinor != 2*100_000 {
+		t.Errorf("pipeline expired unbought = %d; want the two unbought units at 100.000",
+			report.Pipeline.ExpiredUnboughtAmountMinor)
 	}
 }
 

@@ -395,8 +395,24 @@ func TestPOSourceListReportsTheActivePOAndHonoursTheHideFilter(t *testing.T) {
 	if !saved.Quotations[0].AllBought || saved.Quotations[0].SavedPOCount != 1 {
 		t.Errorf("saved row badges = %+v; want All bought by one saved PO", saved.Quotations[0])
 	}
+	if visible := listPOSources(t, server, token, "?hideUsed=true"); len(visible.Quotations) != 1 {
+		t.Errorf("hideUsed rows = %d; want the valid all-bought quotation still selectable", len(visible.Quotations))
+	}
+
+	ageFulfillmentRevision(t, "vera_api_po_sources_eligibility", quotationID, 45)
 	if hidden := listPOSources(t, server, token, "?hideUsed=true"); len(hidden.Quotations) != 0 {
-		t.Errorf("hideUsed rows = %d; want the fully bought quotation hidden", len(hidden.Quotations))
+		t.Errorf("hideUsed rows = %d; want the expired-unclosed quotation hidden", len(hidden.Quotations))
+	}
+	unfiltered := listPOSources(t, server, token, "")
+	if len(unfiltered.Quotations) != 1 || !unfiltered.Quotations[0].ExpiredUnclosed {
+		t.Errorf("unfiltered expired row = %+v; want expiredUnclosed", unfiltered.Quotations)
+	}
+	code, body = closeQuotationOverHTTP(t, server, token, quotationID, "closed after expiry")
+	if code != http.StatusOK {
+		t.Fatalf("close expired quotation = %d (%v); want 200", code, body)
+	}
+	if closedVisible := listPOSources(t, server, token, "?hideUsed=true"); len(closedVisible.Quotations) != 1 || !closedVisible.Quotations[0].Closed {
+		t.Errorf("hideUsed rows after close = %+v; want the closed quotation visible", closedVisible.Quotations)
 	}
 }
 

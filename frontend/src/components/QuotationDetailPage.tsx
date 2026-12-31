@@ -178,7 +178,9 @@ export function QuotationDetailHeader({
           {closure.closed ? (
             <Badge tone="danger">Closed</Badge>
           ) : closure.expiredUnclosed ? (
-            <Badge tone="danger">Expired (unclosed)</Badge>
+            <Badge tone="danger">Expired</Badge>
+          ) : purchaseOrderAllBought ? (
+            <Badge tone="success">Target met</Badge>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -190,13 +192,13 @@ export function QuotationDetailHeader({
             >
               Closed — reopen to order
             </Button>
-          ) : purchaseOrderAllBought ? (
+          ) : closure.expiredUnclosed ? (
             <Button
               variant="secondary"
-              aria-label="All bought — revise the quotation"
+              aria-label="Expired — revise to order"
               disabled
             >
-              All bought — revise the quotation
+              Expired — revise to order
             </Button>
           ) : (
             <Button
@@ -417,7 +419,7 @@ export function QuotationDetailPage({
   const handleCreatePurchaseOrder = useCallback(async () => {
     if (quotation === null || quotation.RevisionNumber !== activeRevision) return;
     if (creatingPurchaseOrder) return;
-    if (quotation.Closed) return;
+    if (quotation.Closed || quotation.ExpiredUnclosed) return;
     setCreatingPurchaseOrder(true);
     try {
       await onCreatePurchaseOrder(quotation.ID, quotation.RevisionNumber);
@@ -439,9 +441,7 @@ export function QuotationDetailPage({
           "error",
           found.closed
             ? "This quotation is closed. Reopen it before ordering."
-            : found.allBought
-              ? "Every quoted item is bought. Revise the quotation to order more."
-              : errorMessage(error, "The purchase order could not be created.")
+            : errorMessage(error, "The purchase order could not be created.")
         );
       } else {
         pushToast(

@@ -486,20 +486,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
-	for index, item := range input.Items {
-		if item.QuotationItemNo == nil {
-			continue
-		}
-		leaf, ok := availabilityLeaf(availability, *item.QuotationItemNo, item.QuotationSubNo)
-		if !ok {
-			continue
-		}
-		if leaf.RemainingQuantityScaled <= 0 {
-			return PurchaseOrder{}, fmt.Errorf(
-				"%w: line %d names quotation item %s, which is fully bought",
-				ErrPurchaseOrderItemAlreadyBought, index+1, leaf.Label)
-		}
-	}
 	if err := checkPurchaseOrderSourceMatches(PurchaseOrder{
 		CustomerID: customerID,
 		Currency:   currency,
@@ -513,6 +499,9 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	}
 	if received.IsZero() {
 		return PurchaseOrder{}, fmt.Errorf("%w: a received date is required", ErrPurchaseOrderIncomplete)
+	}
+	if availability.ValidUntil != nil && received.After(*availability.ValidUntil) {
+		return PurchaseOrder{}, ErrQuotationExpired
 	}
 	if customerID < 1 || strings.TrimSpace(customerName) == "" {
 		return PurchaseOrder{}, fmt.Errorf("%w: the customer is missing", ErrPurchaseOrderIncomplete)

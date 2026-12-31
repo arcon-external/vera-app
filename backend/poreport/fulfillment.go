@@ -57,15 +57,18 @@ type FulfillmentItem struct {
 	GroupTitle      string `json:"groupTitle,omitempty"`
 	Removed         bool   `json:"removed,omitempty"`
 
-	QuotedQuantityScaled     int64 `json:"quotedQuantityScaled"`
-	BoughtQuantityScaled     int64 `json:"boughtQuantityScaled"`
-	UnsoldQuantityScaled     int64 `json:"unsoldQuantityScaled"`
-	OverBoughtQuantityScaled int64 `json:"overBoughtQuantityScaled"`
+	QuotedQuantityScaled          int64 `json:"quotedQuantityScaled"`
+	BoughtQuantityScaled          int64 `json:"boughtQuantityScaled"`
+	UnsoldQuantityScaled          int64 `json:"unsoldQuantityScaled"`
+	ExpiredUnboughtQuantityScaled int64 `json:"expiredUnboughtQuantityScaled"`
+	OverBoughtQuantityScaled      int64 `json:"overBoughtQuantityScaled"`
 
-	RealizedAmountMinor int64 `json:"realizedAmountMinor"`
-	RealizedMarginMinor int64 `json:"realizedMarginMinor"`
-	UnsoldAmountMinor   int64 `json:"unsoldAmountMinor"`
-	UnsoldMarginMinor   int64 `json:"unsoldMarginMinor"`
+	RealizedAmountMinor        int64 `json:"realizedAmountMinor"`
+	RealizedMarginMinor        int64 `json:"realizedMarginMinor"`
+	UnsoldAmountMinor          int64 `json:"unsoldAmountMinor"`
+	UnsoldMarginMinor          int64 `json:"unsoldMarginMinor"`
+	ExpiredUnboughtAmountMinor int64 `json:"expiredUnboughtAmountMinor"`
+	ExpiredUnboughtMarginMinor int64 `json:"expiredUnboughtMarginMinor"`
 
 	QuantityExtraIncomeAmountMinor int64 `json:"quantityExtraIncomeAmountMinor"`
 	QuantityExtraIncomeMarginMinor int64 `json:"quantityExtraIncomeMarginMinor"`

@@ -96,6 +96,34 @@ export function PurchaseOrderReportPipelineVarianceCards({
             )}
           </p>
         </div>
+        <div
+          className="border-t border-rule py-3"
+          data-expired-unbought=""
+        >
+          <dl className="space-y-1">
+            <AmountRow
+              label="Expired unbought"
+              value={money(currency, pipeline.expiredUnboughtAmountMinor)}
+            />
+          </dl>
+          <p
+            className={`tnum mt-1 whitespace-nowrap text-caption ${
+              pipeline.expiredUnboughtMarginMinor < 0
+                ? "text-danger-700"
+                : "text-ink-500"
+            }`}
+            data-expired-unbought-margin=""
+          >
+            margin {money(currency, pipeline.expiredUnboughtMarginMinor)} ·{" "}
+            {reportBps(
+              ratioBps(
+                pipeline.expiredUnboughtMarginMinor,
+                pipeline.expiredUnboughtAmountMinor
+              )
+            )}{" "}
+            · past validity, not closed
+          </p>
+        </div>
         <CardSummary>
           <AmountRow
             label="Fulfillment"
@@ -126,7 +154,7 @@ export function PurchaseOrderReportPipelineVarianceCards({
       <Card className="flex min-w-0 flex-col p-5" data-report-variance-card="">
         <SectionHeading title="Realized Variance" hint="vs quotation" />
         <p className="text-small text-ink-500">
-          A comparison, not revenue. Open Unsold is excluded.
+          A comparison, not revenue. Unsold and expired unbought are excluded.
         </p>
         <dl className="mt-4 space-y-1.5 pb-4">
           <AmountRow

@@ -8,6 +8,7 @@ import {
   PO_SOURCE_SEARCH_PAUSE_MS,
   poSourceQueryDelay,
   poSourceSelectorReducer,
+  quotationBlocked,
   selectionOf,
   tabStopIndex,
   visibleRows,
@@ -190,7 +191,7 @@ describe("PO source selector state machine (issue #467)", () => {
     );
   });
 
-  it("selects a partly bought Quotation and refuses an All bought one", () => {
+  it("selects both partly bought and valid Target met (allBought) Quotations", () => {
     const partial = quotation({
       activePO: { id: 21, state: "saved" },
       savedPoCount: 1,
@@ -209,35 +210,71 @@ describe("PO source selector state machine (issue #467)", () => {
       remainingLeafCount: 0,
       savedPoCount: 2,
     });
-    const refused = run([
+    const repurchased = run([
       { type: "rowsLoaded", page: pageOf(allBought) },
       { type: "quotationSelected", quotation: allBought },
     ]);
-    expect(refused.step).toBe(1);
-    expect(refused.selected).toBeNull();
+    expect(repurchased.step).toBe(2);
+    expect(repurchased.selected).toEqual(allBought);
   });
 
-  it("lets repair and link select an All bought quotation", () => {
-    const allBought = quotation({
-      allBought: true,
-      remainingLeafCount: 0,
-      savedPoCount: 2,
+  it("blocks expired quotations in entry mode, allows in link when receivedDate <= validUntil, and never blocks repair", () => {
+    const expired = quotation({
+      id: 19,
+      quoteNumber: "1502260019",
+      validUntil: "2026-01-10",
+      expiredUnclosed: true,
     });
+    expect(quotationBlocked(expired)).toBe(true);
+    expect(quotationBlocked(expired, { mode: "entry" })).toBe(true);
+    expect(quotationBlocked(expired, { mode: "repair" })).toBe(false);
+    expect(
+      quotationBlocked(expired, { mode: "link", receivedDate: "2026-01-10" })
+    ).toBe(false);
+    expect(
+      quotationBlocked(expired, { mode: "link", receivedDate: "2026-01-05" })
+    ).toBe(false);
+    expect(
+      quotationBlocked(expired, { mode: "link", receivedDate: "2026-01-11" })
+    ).toBe(true);
+
     const entry = run([
-      { type: "rowsLoaded", page: pageOf(allBought) },
-      { type: "quotationSelected", quotation: allBought },
+      { type: "rowsLoaded", page: pageOf(expired) },
+      { type: "quotationSelected", quotation: expired },
     ]);
     expect(entry.step).toBe(1);
     expect(entry.selected).toBeNull();
 
-    for (const allowUnavailable of [true]) {
-      const repair = run([
-        { type: "rowsLoaded", page: pageOf(allBought) },
-        { type: "quotationSelected", quotation: allBought, allowUnavailable },
-      ]);
-      expect(repair.step).toBe(2);
-      expect(repair.selected).toEqual(allBought);
-    }
+    const linkOnTime = run([
+      { type: "rowsLoaded", page: pageOf(expired) },
+      {
+        type: "quotationSelected",
+        quotation: expired,
+        mode: "link",
+        receivedDate: "2026-01-05",
+      },
+    ]);
+    expect(linkOnTime.step).toBe(2);
+    expect(linkOnTime.selected).toEqual(expired);
+
+    const linkLate = run([
+      { type: "rowsLoaded", page: pageOf(expired) },
+      {
+        type: "quotationSelected",
+        quotation: expired,
+        mode: "link",
+        receivedDate: "2026-01-15",
+      },
+    ]);
+    expect(linkLate.step).toBe(1);
+    expect(linkLate.selected).toBeNull();
+
+    const repair = run([
+      { type: "rowsLoaded", page: pageOf(expired) },
+      { type: "quotationSelected", quotation: expired, mode: "repair" },
+    ]);
+    expect(repair.step).toBe(2);
+    expect(repair.selected).toEqual(expired);
   });
 
   it("offers the draft action but never for a saved record", () => {
@@ -249,7 +286,7 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(draftOf(quotation())).toBeNull();
   });
 
-  it("filters All bought rows when the filter is on and keeps partial rows visible", () => {
+  it("hides only expired-unclosed rows under hideUsed, keeping valid allBought and closed rows visible", () => {
     const available = quotation({ id: 1, quoteNumber: "1502260001" });
     const partial = quotation({
       id: 2,
@@ -266,15 +303,25 @@ describe("PO source selector state machine (issue #467)", () => {
       savedPoCount: 2,
       remainingLeafCount: 0,
     });
-    expect(visibleRows([available, partial, allBought], false)).toEqual([
-      available,
-      partial,
-      allBought,
-    ]);
-    expect(visibleRows([available, partial, allBought], true)).toEqual([
-      available,
-      partial,
-    ]);
+    const expired = quotation({
+      id: 4,
+      quoteNumber: "1502260004",
+      validUntil: "2026-01-01",
+      expiredUnclosed: true,
+    });
+    const closed = quotation({
+      id: 5,
+      quoteNumber: "1502260005",
+      closed: true,
+      validUntil: "2026-01-01",
+      expiredUnclosed: false,
+    });
+    expect(
+      visibleRows([available, partial, allBought, expired, closed], false)
+    ).toEqual([available, partial, allBought, expired, closed]);
+    expect(
+      visibleRows([available, partial, allBought, expired, closed], true)
+    ).toEqual([available, partial, allBought, closed]);
     const state = run([
       { type: "rowsLoaded", page: pageOf(available, partial) },
       { type: "hideUsedChanged", hideUsed: true },
@@ -399,7 +446,7 @@ describe("PO source selector closure and expiry (issue #656)", () => {
     validUntil: "2026-12-01",
   });
 
-  it("refuses a closed quotation in entry mode but lets repair and link select it", () => {
+  it("refuses a closed quotation in entry and link modes, and lets repair select it", () => {
     const entry = run([
       { type: "rowsLoaded", page: pageOf(CLOSED) },
       { type: "quotationSelected", quotation: CLOSED },
@@ -407,15 +454,27 @@ describe("PO source selector closure and expiry (issue #656)", () => {
     expect(entry.step).toBe(1);
     expect(entry.selected).toBeNull();
 
+    const link = run([
+      { type: "rowsLoaded", page: pageOf(CLOSED) },
+      {
+        type: "quotationSelected",
+        quotation: CLOSED,
+        mode: "link",
+        receivedDate: "2026-11-15",
+      },
+    ]);
+    expect(link.step).toBe(1);
+    expect(link.selected).toBeNull();
+
     const repair = run([
       { type: "rowsLoaded", page: pageOf(CLOSED) },
-      { type: "quotationSelected", quotation: CLOSED, allowUnavailable: true },
+      { type: "quotationSelected", quotation: CLOSED, mode: "repair" },
     ]);
     expect(repair.step).toBe(2);
     expect(repair.selected).toEqual(CLOSED);
   });
 
-  it("keeps a closed row under the used filter even when it is fully bought", () => {
+  it("keeps closed and valid allBought rows under hideUsed, and hides expired-unclosed rows", () => {
     const closedAndBought = quotation({ ...CLOSED, allBought: true, remainingLeafCount: 0 });
     const plainBought = quotation({
       id: 22,
@@ -423,24 +482,44 @@ describe("PO source selector closure and expiry (issue #656)", () => {
       allBought: true,
       remainingLeafCount: 0,
     });
-    expect(visibleRows([closedAndBought], true)).toEqual([closedAndBought]);
-    expect(visibleRows([plainBought], true)).toEqual([]);
-  });
-
-  it("allows an expired-unclosed quotation: expiry is a badge, never a block", () => {
     const expired = quotation({
-      id: 23,
-      quoteNumber: "1502260023",
+      id: 24,
+      quoteNumber: "1502260024",
       validUntil: "2026-01-01",
       expiredUnclosed: true,
     });
-    const selected = run([
+    expect(visibleRows([closedAndBought, plainBought, expired], true)).toEqual([
+      closedAndBought,
+      plainBought,
+    ]);
+  });
+
+  it("blocks an expired-unclosed quotation in entry mode and allows it when linking an earlier draft", () => {
+    const expired = quotation({
+      id: 23,
+      quoteNumber: "1502260023",
+      validUntil: "2026-01-10",
+      expiredUnclosed: true,
+    });
+    const entry = run([
       { type: "rowsLoaded", page: pageOf(expired) },
       { type: "quotationSelected", quotation: expired },
+    ]);
+    expect(entry.step).toBe(1);
+    expect(entry.selected).toBeNull();
+
+    const linked = run([
+      { type: "rowsLoaded", page: pageOf(expired) },
+      {
+        type: "quotationSelected",
+        quotation: expired,
+        mode: "link",
+        receivedDate: "2026-01-10",
+      },
       { type: "revisionsLoaded", quotationId: 23, revisions: revisions(1) },
     ]);
-    expect(selected.step).toBe(2);
-    expect(selected.selected).toEqual(expired);
-    expect(canConfirm(selected)).toBe(true);
+    expect(linked.step).toBe(2);
+    expect(linked.selected).toEqual(expired);
+    expect(canConfirm(linked)).toBe(true);
   });
 });

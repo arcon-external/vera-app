@@ -871,6 +871,49 @@ describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
     );
     expect(actual?.textContent).not.toContain("Rp20.000.000");
   });
+
+  it("renders Expired unbought in the Pipeline card separately from active Unsold and outside Realized Variance (#764)", async () => {
+    const report = purchaseOrderReportYearFixture();
+    report.pipeline = {
+      unsoldAmountMinor: 42_000_000,
+      unsoldMarginMinor: 15_000_000,
+      expiredUnboughtAmountMinor: 12_000_000,
+      expiredUnboughtMarginMinor: 4_200_000,
+      fulfillmentBps: 6000,
+    };
+    report.variance = {
+      ...report.variance,
+      closedLossAmountMinor: 0,
+      closedLossMarginMinor: 0,
+    };
+    await renderView({ report });
+
+    const pipeline = container.querySelector<HTMLElement>(
+      "[data-report-pipeline-card]"
+    )!;
+    const unsoldKpi = pipeline.querySelector<HTMLElement>("[data-unsold-kpi]")!;
+    expect(unsoldKpi.textContent).toContain("Rp42.000.000");
+    expect(unsoldKpi.textContent).not.toContain("Rp12.000.000");
+
+    const expiredBlock = pipeline.querySelector<HTMLElement>(
+      "[data-expired-unbought]"
+    )!;
+    expect(expiredBlock).not.toBeNull();
+    expect(expiredBlock.textContent).toContain("Expired unbought");
+    expect(expiredBlock.textContent).toContain("Rp12.000.000");
+    expect(
+      expiredBlock.querySelector("[data-expired-unbought-margin]")?.textContent
+    ).toContain("margin Rp4.200.000 · 35.00%");
+
+    const variance = container.querySelector<HTMLElement>(
+      "[data-report-variance-card]"
+    )!;
+    expect(variance.textContent).not.toContain("Rp12.000.000");
+    const closedLossRow = Array.from(
+      variance.querySelectorAll<HTMLElement>("dl > div")
+    ).find((node) => node.querySelector("dt")?.textContent === "Closed loss");
+    expect(closedLossRow?.querySelector("dd")?.textContent).toBe("Rp0");
+  });
 });
 
 describe("PurchaseOrderReportOverview extra expense (issue #655)", () => {

@@ -284,10 +284,10 @@ func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 	if len(normal) != 1 || !normal[0].AllBought {
 		t.Fatalf("normal rows = %+v; want the quotation All bought", normal)
 	}
-	if hidden, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0); err != nil {
-		t.Fatalf("normal hidden selector: %v", err)
-	} else if len(hidden) != 0 {
-		t.Fatalf("normal hideUsed rows = %d; want the bought quotation hidden", len(hidden))
+	if visible, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0); err != nil {
+		t.Fatalf("normal hideUsed selector: %v", err)
+	} else if len(visible) != 1 {
+		t.Fatalf("normal hideUsed rows = %d; want the valid all-bought quotation visible", len(visible))
 	}
 
 	repair, _, err := database.ListPOSourceQuotations(ctx, 1, "", false, repairedPO.ID)
@@ -430,7 +430,7 @@ func TestListPOSourceQuotationsPropagatesClosureAndExpiry(t *testing.T) {
 		t.Fatalf("CloseQuotation: %v", err)
 	}
 
-	rows, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0)
+	rows, _, err := database.ListPOSourceQuotations(ctx, 1, "", false, 0)
 	if err != nil {
 		t.Fatalf("ListPOSourceQuotations: %v", err)
 	}
@@ -455,5 +455,13 @@ func TestListPOSourceQuotationsPropagatesClosureAndExpiry(t *testing.T) {
 	}
 	if expiredRow.ValidUntil == nil {
 		t.Error("expired selector row has no ValidUntil")
+	}
+
+	filtered, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0)
+	if err != nil {
+		t.Fatalf("ListPOSourceQuotations hideUsed: %v", err)
+	}
+	if len(filtered) != 1 || filtered[0].ID != closedQuotation.ID {
+		t.Errorf("hideUsed rows = %+v; want only the closed quotation (expired-unclosed hidden)", filtered)
 	}
 }

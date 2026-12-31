@@ -117,8 +117,8 @@ export function draftLinkTaxChoiceFor(
 
 export function draftLinkRefusalMessage(message: string): string {
   if (/closed/i.test(message)) return "This quotation is closed";
-  if (/bought|no remaining quantity/i.test(message)) {
-    return "Every item on this revision is already bought";
+  if (/quotation_expired|validity date|quotation expired/i.test(message)) {
+    return "This quotation has passed its validity date";
   }
   return message;
 }

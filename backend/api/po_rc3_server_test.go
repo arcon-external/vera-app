@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"vera-app/backend/store"
 )
 
-func TestDraftLinkRefusesClosedAndFullyBoughtTargetsOverHTTP(t *testing.T) {
-	server, adminToken := testQuotationServer(t, "vera_api_po_rc3_link_safe")
+func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargetsOverHTTP(t *testing.T) {
+	const identity = "vera_api_po_rc3_link_safe"
+	server, adminToken := testQuotationServer(t, identity)
 	seedStaff(t, server.database, "safe-link-staff@example.com", "staff-password")
 	staffToken := doLogin(t, server, "safe-link-staff@example.com", "staff-password")
 
@@ -31,13 +33,31 @@ func TestDraftLinkRefusesClosedAndFullyBoughtTargetsOverHTTP(t *testing.T) {
 	path := "/v1/purchase-orders/" + strconv.FormatInt(linkDraft.ID, 10)
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-link/review", staffToken,
 		draftLinkReviewRequest(fullID, 0))
-	if code != http.StatusConflict || body["code"] != "quotation_fully_bought" {
-		t.Errorf("review a fully bought target = %d %v; want 409 quotation_fully_bought", code, body)
+	if code != http.StatusOK {
+		t.Errorf("review a valid fully bought target = %d %v; want 200", code, body)
 	}
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-link", staffToken,
 		draftLinkRequestBody(linkDraft, fullID, 0, nil, nil, nil, ""))
-	if code != http.StatusConflict || body["code"] != "quotation_fully_bought" {
-		t.Errorf("link a fully bought target = %d %v; want 409 quotation_fully_bought", code, body)
+	if code != http.StatusOK {
+		t.Errorf("link a valid fully bought target = %d %v; want 200", code, body)
+	}
+
+	expiredID, _ := exportForSelector(t, server, adminToken, quotationInput())
+	setPOSourceRevisionIssue(t, identity, expiredID,
+		time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC), 30)
+	expiredDraft := prepareSourceLessDraft(t, server, staffToken, map[string]any{
+		"receivedDate": "2026-04-01",
+	})
+	expiredPath := "/v1/purchase-orders/" + strconv.FormatInt(expiredDraft.ID, 10)
+	code, body = doJSON(t, server, http.MethodPost, expiredPath+"/source-link/review", staffToken,
+		draftLinkReviewRequest(expiredID, 0))
+	if code != http.StatusConflict || body["code"] != "quotation_expired" {
+		t.Errorf("review an expired target = %d %v; want 409 quotation_expired", code, body)
+	}
+	code, body = doJSON(t, server, http.MethodPost, expiredPath+"/source-link", staffToken,
+		draftLinkRequestBody(expiredDraft, expiredID, 0, nil, nil, nil, ""))
+	if code != http.StatusConflict || body["code"] != "quotation_expired" {
+		t.Errorf("link an expired target = %d %v; want 409 quotation_expired", code, body)
 	}
 
 	closedID, _ := exportForSelector(t, server, adminToken, quotationInput())

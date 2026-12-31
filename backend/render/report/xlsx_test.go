@@ -215,7 +215,11 @@ func summaryValue(t *testing.T, workbook *excelize.File, label string) []string 
 func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 	snapshot := sampleReport()
 	snapshot.Pipeline = poreport.PipelineSummary{
-		UnsoldAmountMinor: 4_000_000, UnsoldMarginMinor: 1_000_000, FulfillmentBps: 6_250,
+		UnsoldAmountMinor:          4_000_000,
+		UnsoldMarginMinor:          1_000_000,
+		ExpiredUnboughtAmountMinor: 1_500_000,
+		ExpiredUnboughtMarginMinor: 350_000,
+		FulfillmentBps:             6_250,
 	}
 	snapshot.Variance = poreport.VarianceSummary{
 		QuantityExtraIncomeAmountMinor: 2_000_000,
@@ -260,7 +264,17 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 
 	assertNumber(t, "Unsold amount", labelNumber(t, workbook, "Unsold amount"), 4_000_000)
 	assertNumber(t, "Unsold margin", labelNumber(t, workbook, "Unsold margin"), 1_000_000)
+	assertNumber(t, "Expired unbought amount", labelNumber(t, workbook, "Expired unbought amount"), 1_500_000)
+	assertNumber(t, "Expired unbought margin", labelNumber(t, workbook, "Expired unbought margin"), 350_000)
 	assertNumber(t, "Fulfillment %", labelNumber(t, workbook, "Fulfillment %"), 0.625)
+	pipelineRow := rowNumberWithLabel(t, workbook, "Summary", "Pipeline")
+	varianceRow := rowNumberWithLabel(t, workbook, "Summary", "Variance")
+	expiredAmountRow := rowNumberWithLabel(t, workbook, "Summary", "Expired unbought amount")
+	expiredMarginRow := rowNumberWithLabel(t, workbook, "Summary", "Expired unbought margin")
+	if !(pipelineRow < expiredAmountRow && expiredAmountRow < expiredMarginRow && expiredMarginRow < varianceRow) {
+		t.Errorf("expired unbought rows (%d, %d) must sit under Pipeline (%d) and before Variance (%d)",
+			expiredAmountRow, expiredMarginRow, pipelineRow, varianceRow)
+	}
 	assertNumber(t, "Quantity extra amount", labelNumber(t, workbook, "Quantity extra amount"), 2_000_000)
 	assertNumber(t, "Price loss", labelNumber(t, workbook, "Price loss"), -250_000)
 	assertNumber(t, "Closed loss amount", labelNumber(t, workbook, "Closed loss amount"), -1_000_000)

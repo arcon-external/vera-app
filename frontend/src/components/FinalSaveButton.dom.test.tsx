@@ -163,7 +163,7 @@ describe("FinalSaveButton popover (#749)", () => {
   it("maps every rule in finalSaveBlockersFor to a short label", () => {
     expect(finalSaveShortLabel({ key: "quotationLink", label: "x" })).toBe("Link a quotation");
     expect(finalSaveShortLabel({ key: "quotationClosed", label: "x" })).toBe("Choose an open quotation");
-    expect(finalSaveShortLabel({ key: "quotationAllBought", label: "x" })).toBe("Choose a quotation with items left");
+    expect(finalSaveShortLabel({ key: "quotationExpired", label: "x" })).toBe("Received date is past validity");
     expect(finalSaveShortLabel({ key: "lines:none", label: "x" })).toBe("Add a line");
     expect(finalSaveShortLabel({ key: "line:3:description", label: "x" })).toBe("Describe line 3");
     expect(finalSaveShortLabel({ key: "line:3:quantity", label: "x" })).toBe("Fix quantity on line 3");

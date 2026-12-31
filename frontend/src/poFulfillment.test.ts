@@ -64,11 +64,14 @@ function wirePage(): poreport.FulfillmentPage {
             quotedQuantityScaled: 50000,
             boughtQuantityScaled: 30000,
             unsoldQuantityScaled: 0,
+            expiredUnboughtQuantityScaled: 0,
             overBoughtQuantityScaled: 0,
             realizedAmountMinor: 60000,
             realizedMarginMinor: 30000,
             unsoldAmountMinor: 0,
             unsoldMarginMinor: 0,
+            expiredUnboughtAmountMinor: 0,
+            expiredUnboughtMarginMinor: 0,
             quantityExtraIncomeAmountMinor: 0,
             quantityExtraIncomeMarginMinor: 0,
             priceExtraIncomeMinor: 0,
@@ -96,11 +99,14 @@ function wirePage(): poreport.FulfillmentPage {
             quotedQuantityScaled: 20000,
             boughtQuantityScaled: 0,
             unsoldQuantityScaled: 20000,
+            expiredUnboughtQuantityScaled: 0,
             overBoughtQuantityScaled: 0,
             realizedAmountMinor: 0,
             realizedMarginMinor: 0,
             unsoldAmountMinor: 40000,
             unsoldMarginMinor: 20000,
+            expiredUnboughtAmountMinor: 0,
+            expiredUnboughtMarginMinor: 0,
             quantityExtraIncomeAmountMinor: 0,
             quantityExtraIncomeMarginMinor: 0,
             priceExtraIncomeMinor: 0,
@@ -203,14 +209,15 @@ describe("status vocabulary", () => {
     expect(FULFILLMENT_STATUS_OPTIONS.map((option) => option.label)).toEqual([
       "All statuses",
       "Open",
-      "Expired (unclosed)",
-      "All bought",
+      "Expired",
+      "Target met",
       "Closed",
     ]);
   });
 
   it("labels a known status and echoes an unknown one rather than inventing a name", () => {
-    expect(fulfillmentStatusLabel("expired_unclosed")).toBe("Expired (unclosed)");
+    expect(fulfillmentStatusLabel("expired_unclosed")).toBe("Expired");
+    expect(fulfillmentStatusLabel("all_bought")).toBe("Target met");
     expect(fulfillmentStatusLabel("mystery")).toBe("mystery");
     expect(fulfillmentStatusTone("open")).toBe("success");
     expect(fulfillmentStatusTone("expired_unclosed")).toBe("accent");
@@ -230,11 +237,14 @@ describe("groupFulfillmentItems", () => {
       quotedQuantityScaled: 10000,
       boughtQuantityScaled: 0,
       unsoldQuantityScaled: 10000,
+      expiredUnboughtQuantityScaled: 0,
       overBoughtQuantityScaled: 0,
       realizedAmountMinor: 0,
       realizedMarginMinor: 0,
       unsoldAmountMinor: 10000,
       unsoldMarginMinor: 5000,
+      expiredUnboughtAmountMinor: 0,
+      expiredUnboughtMarginMinor: 0,
       quantityExtraIncomeAmountMinor: 0,
       quantityExtraIncomeMarginMinor: 0,
       priceExtraIncomeMinor: 0,
@@ -410,11 +420,14 @@ describe("summary totals and token highlighting", () => {
     quotedQuantityScaled: 50000,
     boughtQuantityScaled: 30000,
     unsoldQuantityScaled: 20000,
+    expiredUnboughtQuantityScaled: 0,
     overBoughtQuantityScaled: 0,
     realizedAmountMinor: 60000,
     realizedMarginMinor: 30000,
     unsoldAmountMinor: 40000,
     unsoldMarginMinor: 20000,
+    expiredUnboughtAmountMinor: 0,
+    expiredUnboughtMarginMinor: 0,
     quantityExtraIncomeAmountMinor: 0,
     quantityExtraIncomeMarginMinor: 0,
     priceExtraIncomeMinor: 0,
@@ -450,22 +463,25 @@ describe("summary totals and token highlighting", () => {
     });
   });
 
-  it("sums page-currency realized, unsold and closed loss exactly, never quantities", () => {
+  it("sums page-currency realized, unsold, expired unbought and closed loss exactly, never quantities", () => {
     const items = [
       leaf({
         realizedAmountMinor: 60000,
         unsoldAmountMinor: 40000,
+        expiredUnboughtAmountMinor: 0,
         closedLossAmountMinor: 0,
       }),
       leaf({
         realizedAmountMinor: 250000,
         unsoldAmountMinor: 0,
+        expiredUnboughtAmountMinor: 35000,
         closedLossAmountMinor: 100000,
       }),
     ];
     expect(fulfillmentMoneySummary(items)).toEqual({
       realizedMinor: 310000,
       unsoldMinor: 40000,
+      expiredUnboughtMinor: 35000,
       closedLossMinor: 100000,
     });
   });

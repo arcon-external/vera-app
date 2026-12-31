@@ -543,8 +543,13 @@ func TestPurchaseOrderOccupancyFeedsTheSelector(t *testing.T) {
 	if !list.Quotations[0].AllBought || list.Quotations[0].SavedPOCount != 1 {
 		t.Errorf("saved row badges = %+v; want All bought by one saved PO", list.Quotations[0])
 	}
+	if visible := listPOSources(t, server, token, "?hideUsed=true"); len(visible.Quotations) != 1 {
+		t.Errorf("hideUsed rows = %d; want the valid all-bought quotation still selectable", len(visible.Quotations))
+	}
+
+	ageFulfillmentRevision(t, "vera_api_po_occupancy", quotationID, 45)
 	if hidden := listPOSources(t, server, token, "?hideUsed=true"); len(hidden.Quotations) != 0 {
-		t.Errorf("hideUsed rows = %d; want the fully bought quotation hidden", len(hidden.Quotations))
+		t.Errorf("hideUsed rows = %d; want the expired-unclosed quotation hidden", len(hidden.Quotations))
 	}
 }
 

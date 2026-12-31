@@ -3,7 +3,6 @@ package store
 import (
 	"fmt"
 	"testing"
-	"time"
 )
 
 func assertClosedLossReport(
@@ -159,10 +158,11 @@ func TestPurchaseOrderReportReopenRestoresUnsold(t *testing.T) {
 	}
 }
 
-func TestPurchaseOrderReportExpiredUnclosedStaysUnsold(t *testing.T) {
+func TestPurchaseOrderReportExpiredUnclosedMovesToExpiredUnbought(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_expired_unclosed")
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
+	admin := quotationClosureAdmin(t, database)
 	quotation := seedVarianceQuotation(t, database, 2, "PT. Expired", "Expired source")
 
 	finalizeReportPO(t, database, ctx, user, quotation, "PO-EXPIRED-3", "2026-03-10",
@@ -178,7 +178,7 @@ func TestPurchaseOrderReportExpiredUnclosedStaysUnsold(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revisions SET created_at = $2 WHERE quotation_id = $1`,
-		database.configSchema()), quotation.ID, time.Now().AddDate(0, 0, -45)); err != nil {
+		database.configSchema()), quotation.ID, reportNow().AddDate(0, 0, -45)); err != nil {
 		t.Fatalf("age the issued revision: %v", err)
 	}
 
@@ -189,7 +189,23 @@ func TestPurchaseOrderReportExpiredUnclosedStaysUnsold(t *testing.T) {
 	}
 
 	report := varianceReport(t, database)
-	assertClosedLossReport(t, report, 20_000, 8_000, 0, 0, 0, 0)
+	assertClosedLossReport(t, report, 0, 0, 0, 0, 0, 0)
+	if report.Pipeline.ExpiredUnboughtAmountMinor != 20_000 ||
+		report.Pipeline.ExpiredUnboughtMarginMinor != 8_000 {
+		t.Errorf("pipeline expired unbought = %d/%d; want 20000/8000",
+			report.Pipeline.ExpiredUnboughtAmountMinor, report.Pipeline.ExpiredUnboughtMarginMinor)
+	}
+
+	if _, err := database.CloseQuotation(ctx, quotation.ID, "customer declined after expiry", admin.ID); err != nil {
+		t.Fatalf("CloseQuotation: %v", err)
+	}
+	closed := varianceReport(t, database)
+	assertClosedLossReport(t, closed, 0, 0, 20_000, 8_000, -20_000, -8_000)
+	if closed.Pipeline.ExpiredUnboughtAmountMinor != 0 ||
+		closed.Pipeline.ExpiredUnboughtMarginMinor != 0 {
+		t.Errorf("closed expired unbought = %d/%d; want 0/0 after manual close",
+			closed.Pipeline.ExpiredUnboughtAmountMinor, closed.Pipeline.ExpiredUnboughtMarginMinor)
+	}
 }
 
 func TestPurchaseOrderReportClosedLossAndQuantityExtraDoNotDoubleCount(t *testing.T) {

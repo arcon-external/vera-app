@@ -7,9 +7,11 @@ import {
   type PurchaseOrderDTO,
 } from "../purchaseOrder";
 import {
+  finalSaveBlockersFor,
   PurchaseOrderDiscardPrompt,
   PurchaseOrderEditorView,
 } from "./PurchaseOrderEditor";
+import type { POSourceAvailability } from "../poSelector";
 
 const USD: CurrencyInfo = {
   code: "USD",
@@ -295,5 +297,61 @@ describe("PurchaseOrderEditorView dirty guard (issue #468)", () => {
     const html = render(failed);
     expect(html).toContain("Line 1: quantity must be positive");
     expect(html).toContain("Edited widget");
+  });
+});
+
+describe("finalSaveBlockersFor validity and repurchase (issue #764)", () => {
+  const readyState = initialPurchaseOrderEditorState(
+    { ...ORDER, BusinessCategory: "FM", ReceivedDate: "2026-10-15" },
+    USD
+  );
+  const baseAvailability: POSourceAvailability = {
+    quotationId: 12,
+    revisionNumber: 1,
+    latestRevision: 1,
+    allBought: false,
+    legacyHeaderDiscount: false,
+    savedPoCount: 0,
+    draftPoCount: 0,
+    closed: false,
+    closedAt: null,
+    closedReason: "",
+    validUntil: "2026-10-10",
+    expiredUnclosed: true,
+    items: [],
+  };
+
+  it("blocks Final Save with quotationExpired when receivedDate > validUntil", () => {
+    const blockers = finalSaveBlockersFor(readyState, [], [], baseAvailability);
+    expect(blockers).toEqual([
+      {
+        key: "quotationExpired",
+        label: "Received date",
+        message:
+          "Received date (2026-10-15) is past the quotation validity date (2026-10-10).",
+        fieldLabel: "Received date",
+        target: "field",
+      },
+    ]);
+  });
+
+  it("allows Final Save when receivedDate <= validUntil even if the quotation is expired today", () => {
+    const onTime = initialPurchaseOrderEditorState(
+      { ...ORDER, BusinessCategory: "FM", ReceivedDate: "2026-10-10" },
+      USD
+    );
+    expect(finalSaveBlockersFor(onTime, [], [], baseAvailability)).toEqual([]);
+  });
+
+  it("never blocks Final Save when allBought is true on a valid quotation", () => {
+    const validAllBought: POSourceAvailability = {
+      ...baseAvailability,
+      allBought: true,
+      validUntil: "2026-12-31",
+      expiredUnclosed: false,
+    };
+    expect(finalSaveBlockersFor(readyState, [], [], validAllBought)).toEqual(
+      []
+    );
   });
 });

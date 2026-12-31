@@ -97,24 +97,23 @@ func getQuotationAvailabilityAt(
 	revision int16,
 	now time.Time,
 ) (QuotationAvailability, error) {
-	var latestRevision, latestValidityDays int16
-	var latestIssuedAt time.Time
+	var latestRevision int16
 	var closedAt *time.Time
 	var closedReason, closedByName string
 	err := q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT r.revision_number, r.created_at, r.validity_days,
+		SELECT r.revision_number,
 		       q.closed_at, q.closed_reason, COALESCE(cb.display_name, '')
 		FROM %s.quotations q
 		LEFT JOIN %s.users cb ON cb.id = q.closed_by
 		JOIN LATERAL (
-			SELECT revision_number, created_at, validity_days
+			SELECT revision_number
 			FROM %s.quotation_revisions
 			WHERE quotation_id = q.id
 			ORDER BY revision_number DESC
 			LIMIT 1
 		) r ON TRUE
 		WHERE q.id = $1`, schema, schema, schema), quotationID).Scan(
-		&latestRevision, &latestIssuedAt, &latestValidityDays,
+		&latestRevision,
 		&closedAt, &closedReason, &closedByName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return QuotationAvailability{}, ErrPOSourceNotFound
@@ -128,13 +127,14 @@ func getQuotationAvailabilityAt(
 	}
 
 	var revisionID int64
-	var revisionNumber, discountPercent int16
+	var revisionNumber, discountPercent, revValidityDays int16
+	var revIssuedAt time.Time
 	err = q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT r.id, r.revision_number, r.discount_percent
+		SELECT r.id, r.revision_number, r.discount_percent, r.created_at, r.validity_days
 		FROM %s.quotation_revisions r
 		WHERE r.quotation_id = $1 AND r.revision_number = $2`, schema),
 		quotationID, revision).Scan(
-		&revisionID, &revisionNumber, &discountPercent)
+		&revisionID, &revisionNumber, &discountPercent, &revIssuedAt, &revValidityDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return QuotationAvailability{}, ErrPurchaseOrderSourceNotFound
 	}
@@ -184,7 +184,7 @@ func getQuotationAvailabilityAt(
 			"iterate quotation %d bought quantities: %w", quotationID, err)
 	}
 
-	validUntil, expired := quotationExpiryAt(latestIssuedAt, latestValidityDays, now)
+	validUntil, expired := quotationExpiryAt(revIssuedAt, revValidityDays, now)
 	availability := QuotationAvailability{
 		QuotationID:          quotationID,
 		RevisionNumber:       revisionNumber,

@@ -37,6 +37,8 @@ export interface PurchaseOrderReportMetrics {
 export interface PurchaseOrderReportPipeline {
   unsoldAmountMinor: number;
   unsoldMarginMinor: number;
+  expiredUnboughtAmountMinor: number;
+  expiredUnboughtMarginMinor: number;
   fulfillmentBps: number;
 }
 
@@ -197,12 +199,16 @@ function readPopulationCount(
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-function readFulfillmentBps(
-  pipeline: poreport.PipelineSummary | null | undefined
+function readPipelineNumber(
+  pipeline: poreport.PipelineSummary | null | undefined,
+  field:
+    | "expiredUnboughtAmountMinor"
+    | "expiredUnboughtMarginMinor"
+    | "fulfillmentBps"
 ): number {
   const value = (
-    pipeline as { fulfillmentBps?: unknown } | null | undefined
-  )?.fulfillmentBps;
+    pipeline as unknown as Record<string, unknown> | null | undefined
+  )?.[field];
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
@@ -455,7 +461,15 @@ export function normalizePurchaseOrderReport(input: poreport.Report): PurchaseOr
     pipeline: {
       unsoldAmountMinor: input.pipeline?.unsoldAmountMinor ?? 0,
       unsoldMarginMinor: input.pipeline?.unsoldMarginMinor ?? 0,
-      fulfillmentBps: readFulfillmentBps(input.pipeline),
+      expiredUnboughtAmountMinor: readPipelineNumber(
+        input.pipeline,
+        "expiredUnboughtAmountMinor"
+      ),
+      expiredUnboughtMarginMinor: readPipelineNumber(
+        input.pipeline,
+        "expiredUnboughtMarginMinor"
+      ),
+      fulfillmentBps: readPipelineNumber(input.pipeline, "fulfillmentBps"),
     },
     variance: {
       quantityExtraIncomeAmountMinor:
