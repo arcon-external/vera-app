@@ -167,7 +167,6 @@ func (q *Quotation) templateSampleScratch(entries []CompanyLabelEntry, deep, acc
 	scratch.Data.HtmlTemplate = q.Data.HtmlTemplate
 	scratch.Data.CustomCSS = q.Data.CustomCSS
 	scratch.Data.LogoBase64 = q.Data.LogoBase64
-	scratch.Data.SignatureBase64 = q.Data.SignatureBase64
 	scratch.Data.FontRegularBase64 = q.Data.FontRegularBase64
 	scratch.Data.FontBoldBase64 = q.Data.FontBoldBase64
 

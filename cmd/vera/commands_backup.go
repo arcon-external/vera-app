@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,26 +34,28 @@ func backupDownloadCommand() *command {
 			if err != nil {
 				return err
 			}
-			filename, data, err := client.Download("/v1/admin/backup/latest", "vera-backup.dump")
+			filename, _, body, err := client.OpenDownload("/v1/admin/backup/latest", "vera-backup.dump")
 			if err != nil {
 				if strings.Contains(err.Error(), "no backups available") {
 					return fmt.Errorf("the server has no backups yet")
 				}
 				return err
 			}
+			defer body.Close()
 			destination := out
 			if destination == "" {
 				destination = filename
 			}
-			if err := writeFile(destination, data); err != nil {
+			written, err := writeBackupStream(destination, body)
+			if err != nil {
 				return err
 			}
 			if err := a.emitJSON(map[string]any{
-				"out": destination, "bytes": len(data), "serverFilename": filename,
+				"out": destination, "bytes": written, "serverFilename": filename,
 			}); err != nil {
 				return err
 			}
-			a.line("Wrote %s (%s).", destination, humanBytes(int64(len(data))))
+			a.line("Wrote %s (%s).", destination, humanBytes(written))
 			a.note("This is a Postgres custom-format dump: restore it with `vera backup restore --file %s`.", destination)
 			return nil
 		},
@@ -84,18 +87,27 @@ func backupRestoreCommand() *command {
 			if info.IsDir() {
 				return usagef(a.cmd, "%s is a directory", file)
 			}
-			data, err := os.ReadFile(file)
+			upload, err := os.Open(file)
 			if err != nil {
 				return fmt.Errorf("read %s: %w", file, err)
 			}
-			if len(data) == 0 {
+			defer upload.Close()
+			var header [5]byte
+			n, err := io.ReadFull(upload, header[:])
+			if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+				return fmt.Errorf("read %s: %w", file, err)
+			}
+			if n == 0 {
 				return fmt.Errorf("%s is empty", file)
 			}
-			if !bytes.HasPrefix(data, []byte("PGDMP")) {
+			if !bytes.HasPrefix(header[:n], []byte("PGDMP")) {
 				return fmt.Errorf("%s is not a Postgres custom-format dump (it should start with PGDMP); a plain .sql file will not restore", file)
 			}
-			if !force && len(data) < 4096 {
+			if !force && info.Size() < 4096 {
 				return fmt.Errorf("%s is only %s, too small to be a real backup; pass --force if you are sure", file, humanBytes(info.Size()))
+			}
+			if _, err := upload.Seek(0, io.SeekStart); err != nil {
+				return fmt.Errorf("read %s: %w", file, err)
 			}
 
 			if !a.assumeYes {
@@ -119,7 +131,7 @@ func backupRestoreCommand() *command {
 				AuditWarning    string `json:"auditWarning"`
 			}
 			a.note("Uploading %s…", humanBytes(info.Size()))
-			if err := client.Upload("/v1/admin/backup/restore", "dump", filepath.Base(file), data, &response); err != nil {
+			if err := client.UploadFile("/v1/admin/backup/restore", "dump", filepath.Base(file), upload, info.Size(), &response); err != nil {
 				return err
 			}
 
@@ -141,6 +153,39 @@ func backupRestoreCommand() *command {
 			return nil
 		},
 	}
+}
+
+func writeBackupStream(path string, reader io.Reader) (int64, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".vera-backup-*.tmp")
+	if err != nil {
+		return 0, fmt.Errorf("write %s: %w", path, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpPath) }
+	mode := os.FileMode(0o600)
+	if existing, err := os.Stat(path); err == nil && existing.Mode().IsRegular() && existing.Mode().Perm()&0o077 == 0 {
+		mode = existing.Mode().Perm()
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return 0, fmt.Errorf("write %s: %w", path, err)
+	}
+	written, copyErr := io.Copy(tmp, reader)
+	if copyErr != nil {
+		_ = tmp.Close()
+		cleanup()
+		return written, fmt.Errorf("write %s: %w", path, copyErr)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return written, fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		cleanup()
+		return written, fmt.Errorf("write %s: %w", path, err)
+	}
+	return written, nil
 }
 
 func humanBytes(size int64) string {

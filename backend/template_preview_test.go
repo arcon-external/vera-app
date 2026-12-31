@@ -142,7 +142,6 @@ func TestPreviewTemplateDocumentMarksTheSample(t *testing.T) {
 	scratch.Data.HtmlTemplate = q.Data.HtmlTemplate
 	scratch.Data.CustomCSS = q.Data.CustomCSS
 	scratch.Data.LogoBase64 = q.Data.LogoBase64
-	scratch.Data.SignatureBase64 = q.Data.SignatureBase64
 	scratch.Data.FontRegularBase64 = q.Data.FontRegularBase64
 	scratch.Data.FontBoldBase64 = q.Data.FontBoldBase64
 	if err := scratch.Prepare(templateSampleInput(2)); err != nil {
@@ -295,6 +294,24 @@ func TestPreviewTemplateHTMLMatchesRenderInput(t *testing.T) {
 	}
 }
 
+func TestPreviewTemplateHTMLIsCompactAndSelfContained(t *testing.T) {
+	q := newAdminSampleQuotation(t)
+	page := sampleHTML(t, q, nil, "", "", "", "")
+	if len(page) > 256<<10 {
+		t.Errorf("snapshot is %d bytes; want under 256 KiB with subset fonts", len(page))
+	}
+	for _, want := range []string{
+		"<!DOCTYPE html>",
+		"<style>",
+		"data:image/png;base64,",
+		"data:font/ttf;base64,",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("snapshot does not contain %q", want)
+		}
+	}
+}
+
 func TestPreviewTemplateHTMLAppliesTheDraft(t *testing.T) {
 	q := newAdminSampleQuotation(t)
 	plain := sampleHTML(t, q, nil, "", "", "", "")
@@ -381,6 +398,35 @@ func TestPreviewTemplateHTMLRequiresAdmin(t *testing.T) {
 	}
 	if _, err := q.PreviewTemplateHTML(nil, "", "", "", ""); err == nil {
 		t.Errorf("staff reached the sample: the binding is company settings and must be admin-only")
+	}
+}
+
+func TestSnapshotFontSubsetIncludesCustomUnitLabels(t *testing.T) {
+	q := newAdminSampleQuotation(t)
+	set, err := loadSnapshotFonts()
+	if err != nil {
+		t.Fatalf("loadSnapshotFonts: %v", err)
+	}
+	q.Data = QuotationData{}
+	q.units = map[string]string{"unit": "Ω㎡"}
+	if err := q.updateSnapshotFonts(); err != nil {
+		t.Fatalf("updateSnapshotFonts: %v", err)
+	}
+	runes := make(map[rune]bool, len(set.baseRunes)+2)
+	for r := range set.baseRunes {
+		runes[r] = true
+	}
+	runes['Ω'] = true
+	runes['㎡'] = true
+	wantRegular := snapshotFontBase64(set.regular, runes)
+	if wantRegular == set.baseRegular {
+		t.Fatal("custom unit label glyphs are already in the base subset; choose glyphs outside the base set")
+	}
+	if q.Data.FontRegularBase64 != wantRegular {
+		t.Error("regular snapshot font subset is missing custom unit label runes")
+	}
+	if wantBold := snapshotFontBase64(set.bold, runes); q.Data.FontBoldBase64 != wantBold {
+		t.Error("bold snapshot font subset is missing custom unit label runes")
 	}
 }
 

@@ -20,6 +20,7 @@ create-dmg \
   --volname "Vera $VERSION" \
   --window-size 540 380 \
   --app-drop-link 380 180 \
+  --format ULFO \
   "$DMG" "$APP"
 ls "$DMG"
 echo -e "Done."

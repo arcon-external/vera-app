@@ -424,3 +424,97 @@ func (c *Client) Download(path, defaultName string) (filename string, data []byt
 	}
 	return filename, data, nil
 }
+
+func (c *Client) OpenDownload(path, defaultName string) (filename string, size int64, body io.ReadCloser, err error) {
+	request, err := http.NewRequest(http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("build API request: %w", err)
+	}
+	if token := c.token(); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return "", 0, nil, &TransportError{Err: err}
+	}
+	if response.StatusCode == http.StatusUnauthorized {
+		response.Body.Close()
+		return "", 0, nil, &StatusError{StatusCode: response.StatusCode, Message: "signed out; sign in again"}
+	}
+	if response.StatusCode != http.StatusOK {
+		statusErr := decodeStatusError(response, "server request failed")
+		response.Body.Close()
+		return "", 0, nil, statusErr
+	}
+	filename = defaultName
+	if _, params, parseErr := mime.ParseMediaType(response.Header.Get("Content-Disposition")); parseErr == nil {
+		if name := params["filename"]; name != "" {
+			filename = filepath.Base(name)
+		}
+	}
+	return filename, response.ContentLength, response.Body, nil
+}
+
+func (c *Client) UploadFile(path, fieldName, filename string, data io.Reader, size int64, out any) error {
+	reader, writer := io.Pipe()
+	multipartWriter := multipart.NewWriter(writer)
+	contentType := multipartWriter.FormDataContentType()
+	done := make(chan error, 1)
+	go func() {
+		part, err := multipartWriter.CreateFormFile(fieldName, filename)
+		if err == nil {
+			var written int64
+			written, err = io.Copy(part, data)
+			if err == nil && size >= 0 && written != size {
+				err = fmt.Errorf("expected %d bytes, read %d", size, written)
+			}
+		}
+		if closeErr := multipartWriter.Close(); err == nil {
+			err = closeErr
+		}
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	request, err := http.NewRequest(http.MethodPost, c.baseURL+path, reader)
+	if err != nil {
+		reader.Close()
+		<-done
+		return fmt.Errorf("build API request: %w", err)
+	}
+	request.ContentLength = -1
+	request.Header.Set("Content-Type", contentType)
+	if token := c.token(); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		reader.Close()
+		<-done
+		return &TransportError{Err: err}
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		reader.Close()
+		<-done
+		return &StatusError{StatusCode: response.StatusCode, Message: "signed out; sign in again"}
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		message := apiError(response, "server request failed")
+		reader.Close()
+		<-done
+		return &StatusError{StatusCode: response.StatusCode, Message: message}
+	}
+	var decodeErr error
+	if out != nil {
+		decodeErr = json.NewDecoder(response.Body).Decode(out)
+	}
+	reader.Close()
+	writeErr := <-done
+	if decodeErr != nil {
+		return fmt.Errorf("decode server response: %w", decodeErr)
+	}
+	if writeErr != nil {
+		return fmt.Errorf("build upload: %w", writeErr)
+	}
+	return nil
+}

@@ -20,9 +20,11 @@ func boolPtr(b bool) *bool { return &b }
 
 type renderer struct{}
 
-func New() quotation.Named { return renderer{} }
+func New() renderer { return renderer{} }
 
 func (renderer) Name() string { return "chromedp" }
+
+func (renderer) NeedsHTML() bool { return true }
 
 func (r renderer) Render(ctx context.Context, in quotation.Input) ([]byte, error) {
 	if in.HTML == "" {

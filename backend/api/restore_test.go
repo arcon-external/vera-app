@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -316,9 +317,16 @@ type fakeBackupSink struct {
 	err   error
 }
 
-func (f *fakeBackupSink) put(ctx context.Context, name string, data []byte) error {
+func (f *fakeBackupSink) put(_ context.Context, name string, body io.Reader, size int64) error {
 	if f.err != nil {
 		return f.err
+	}
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	if size >= 0 && int64(len(data)) != size {
+		return fmt.Errorf("uploaded %d bytes; want %d", len(data), size)
 	}
 	if f.files == nil {
 		f.files = make(map[string][]byte)

@@ -10,7 +10,7 @@ if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   exit 1
 fi
 
-export LDFLAGS="-X vera-app/backend.AppVersion=$VERSION"
+export LDFLAGS="-s -w -X vera-app/backend.AppVersion=$VERSION"
 
 export BUILD_TAGS=""
 if [ "${VERA_RENDER_ENGINE:-}" = "chromedp" ]; then
@@ -20,9 +20,9 @@ fi
 wails_build() {
   if [ -n "$BUILD_TAGS" ]; then
     echo "building with engine tag: $BUILD_TAGS"
-    wails build "$@" -tags "$BUILD_TAGS"
+    wails build --trimpath "$@" -tags "$BUILD_TAGS"
   else
-    wails build "$@"
+    wails build --trimpath "$@"
   fi
 }
 

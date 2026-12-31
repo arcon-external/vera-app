@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/labstack/echo/v4"
 )
 
 func writeDump(t *testing.T, dir, name, content string, modTime time.Time) {
@@ -92,11 +96,11 @@ type fakeBackupSource struct {
 	err  error
 }
 
-func (f *fakeBackupSource) latest(_ context.Context) (string, []byte, error) {
+func (f *fakeBackupSource) latest(_ context.Context) (string, io.ReadCloser, int64, error) {
 	if f.err != nil {
-		return "", nil, f.err
+		return "", nil, 0, f.err
 	}
-	return f.name, f.data, nil
+	return f.name, io.NopCloser(bytes.NewReader(f.data)), int64(len(f.data)), nil
 }
 
 func TestDownloadBackupFromSourceStreamsBytes(t *testing.T) {
@@ -136,4 +140,59 @@ func TestDownloadBackupSourceEmptyIs404(t *testing.T) {
 	if message, _ := body["error"].(string); message == "" {
 		t.Error("empty source should explain that no backups are available")
 	}
+}
+
+func TestWriteBackupDownloadRejectsUnknownLengthOverLimit(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/backup/latest", nil)
+	recorder := httptest.NewRecorder()
+	context := echo.New().NewContext(request, recorder)
+	err := writeBackupDownload(context, "vera-20260101-000000.dump", strings.NewReader(strings.Repeat("x", 33)), -1, 32)
+	if err != nil {
+		t.Fatalf("writeBackupDownload: %v", err)
+	}
+	if recorder.Code != http.StatusBadGateway {
+		t.Fatalf("unknown-length overflow = %d; want clean 502 (body %q)", recorder.Code, recorder.Body.String())
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+	if !strings.Contains(payload["error"], "exceeds") {
+		t.Errorf("error = %q; want size limit explanation", payload["error"])
+	}
+}
+
+func TestWriteBackupDownloadStagesUnknownLengthWithinLimit(t *testing.T) {
+	content := strings.Repeat("dump", 8)
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/backup/latest", nil)
+	recorder := httptest.NewRecorder()
+	context := echo.New().NewContext(request, recorder)
+	if err := writeBackupDownload(context, "vera-20260101-000000.dump", strings.NewReader(content), -1, int64(len(content))); err != nil {
+		t.Fatalf("writeBackupDownload: %v", err)
+	}
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("staged unknown-length download = %d; want 200", recorder.Code)
+	}
+	if recorder.Body.String() != content {
+		t.Errorf("staged bytes differ: got %d bytes, want %d", recorder.Body.Len(), len(content))
+	}
+	if got := recorder.Header().Get("Content-Length"); got != "32" {
+		t.Errorf("Content-Length = %q; want 32", got)
+	}
+	if disposition := recorder.Header().Get("Content-Disposition"); !strings.Contains(disposition, "vera-20260101-000000.dump") {
+		t.Errorf("Content-Disposition = %q; want filename", disposition)
+	}
+}
+
+func TestWriteBackupDownloadAbortsKnownLengthShortBody(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/v1/admin/backup/latest", nil)
+	recorder := httptest.NewRecorder()
+	context := echo.New().NewContext(request, recorder)
+	defer func() {
+		if recovered := recover(); recovered != http.ErrAbortHandler {
+			t.Fatalf("panic = %v; want http.ErrAbortHandler", recovered)
+		}
+	}()
+	_ = writeBackupDownload(context, "vera-20260101-000000.dump", strings.NewReader("short"), 10, 100)
+	t.Fatal("short known-length stream did not abort")
 }

@@ -172,7 +172,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           ./scripts/stamp-version.sh
-          echo "ldflags=-X vera-app/backend.AppVersion=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          echo "ldflags=-s -w -X vera-app/backend.AppVersion=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
 
       - name: Build every target
         env:

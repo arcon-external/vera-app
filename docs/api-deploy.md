@@ -126,6 +126,11 @@ checks stay green:
 
 ## Notes and limits
 
+- Set `GOMEMLIMIT=400MiB` (recommended range 384–448MiB for the 512MB instance)
+  on the Cloud Run service so Go GC runs below the container limit.
+- Append `pool_max_conns=4` to the query string of `VERA_POSTGRES_DSN` in
+  Secret Manager (for example `...?sslmode=require&pool_max_conns=4`) to bound
+  the pgx pool on the 1 vCPU instance.
 - Always build with `--platform linux/amd64` — a darwin/arm64 image fails on
   Cloud Run with `exec format error`.
 - Cold starts are normal (min-instances 0); startup retries the DB briefly
