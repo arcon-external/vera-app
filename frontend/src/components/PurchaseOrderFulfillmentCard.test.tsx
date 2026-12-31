@@ -64,11 +64,14 @@ function item(
     quotedQuantityScaled: 50000,
     boughtQuantityScaled: 30000,
     unsoldQuantityScaled: 20000,
+    expiredUnboughtQuantityScaled: 0,
     overBoughtQuantityScaled: 0,
     realizedAmountMinor: 60000,
     realizedMarginMinor: 30000,
     unsoldAmountMinor: 40000,
     unsoldMarginMinor: 20000,
+    expiredUnboughtAmountMinor: 0,
+    expiredUnboughtMarginMinor: 0,
     quantityExtraIncomeAmountMinor: 0,
     quantityExtraIncomeMarginMinor: 0,
     priceExtraIncomeMinor: 0,
@@ -657,6 +660,91 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(money("unsold-amount")).toBe("Rp0");
     expect(money("closed-loss-amount")).toBe("−Rp40.000");
     expect(money("closed-loss-margin")).toBe("−Rp20.000");
+  });
+
+  it("shows expired unbought separately from active unsold and closed loss on an expired quotation (#764)", async () => {
+    const expiredPage = page({
+      quotations: [
+        {
+          ...page().quotations[0],
+          status: "expired_unclosed",
+          items: [
+            item({
+              unsoldQuantityScaled: 0,
+              expiredUnboughtQuantityScaled: 20000,
+              unsoldAmountMinor: 0,
+              unsoldMarginMinor: 0,
+              expiredUnboughtAmountMinor: 40000,
+              expiredUnboughtMarginMinor: 20000,
+              closedLossAmountMinor: 0,
+              closedLossMarginMinor: 0,
+            }),
+          ],
+        },
+      ],
+    });
+    await render({
+      load: vi.fn(async () => expiredPage),
+      isAdmin: true,
+      onCloseQuotation: vi.fn(async () => undefined),
+    });
+
+    expect(card().querySelector("[data-fulfillment-status]")?.textContent).toBe(
+      "Expired"
+    );
+    expect(buttonOrNull("Close quotation 1502260007")).not.toBeNull();
+    const rowSummary = summary();
+    expect(rowSummary.textContent).toContain("Expired unbought");
+    expect(
+      rowSummary.querySelector('[data-fulfillment-summary-money="expired-unbought"]')
+        ?.textContent
+    ).toBe("Rp40.000");
+    expect(
+      rowSummary.querySelector('[data-fulfillment-summary-money="unsold"]')
+    ).toBeNull();
+    expect(
+      rowSummary.querySelector('[data-fulfillment-summary-money="closed-loss"]')
+        ?.textContent
+    ).toBe("Rp0");
+
+    await expand();
+    const table = card().querySelector<HTMLElement>("[data-fulfillment-table]")!;
+    expect(table.textContent).toContain("Expired unbought");
+    expect(table.textContent).not.toContain("Unsold value");
+    const row = card().querySelector<HTMLElement>("[data-fulfillment-item]")!;
+    expect(
+      row.querySelector('[data-fulfillment-quantity="expired-unbought"]')
+        ?.textContent
+    ).toBe("2");
+    expect(
+      row.querySelector('[data-fulfillment-quantity="unsold"]')
+    ).toBeNull();
+    expect(
+      row.querySelector('[data-fulfillment-money="expired-unbought-amount"]')
+        ?.textContent
+    ).toBe("Rp40.000");
+    expect(
+      row.querySelector('[data-fulfillment-money="expired-unbought-margin"]')
+        ?.textContent
+    ).toBe("Rp20.000");
+    expect(
+      row.querySelector('[data-fulfillment-money="closed-loss-amount"]')
+    ).toBeNull();
+
+    const narrow = card().querySelector<HTMLElement>("[data-fulfillment-narrow]")!;
+    expect(narrow.textContent).toContain("Expired unbought");
+    expect(narrow.textContent).not.toContain("Unsold value");
+    expect(
+      narrow.querySelector('[data-fulfillment-narrow-quantity="expired-unbought"]')
+        ?.textContent
+    ).toBe("2");
+    expect(
+      narrow.querySelector('[data-fulfillment-narrow-money="expired-unbought-amount"]')
+        ?.textContent
+    ).toBe("Rp40.000");
+    expect(
+      narrow.querySelector('[data-fulfillment-narrow-money="closed-loss-amount"]')
+    ).toBeNull();
   });
 
   it("never renders a supplier unit cost or the word supplier", async () => {

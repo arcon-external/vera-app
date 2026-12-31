@@ -67,9 +67,12 @@ func TestFulfillmentTypesCarryNoSupplierUnitCost(t *testing.T) {
 				QuotationItemNo: 1, QuotationSubNo: &subNo, Label: "1.2",
 				Description: "Mixed child", GroupTitle: "Combined",
 				QuotedQuantityScaled: 2 * 10000, BoughtQuantityScaled: 3 * 10000,
+				ExpiredUnboughtQuantityScaled:  5000,
 				OverBoughtQuantityScaled:       1 * 10000,
 				RealizedAmountMinor:            33_000,
 				RealizedMarginMinor:            15_000,
+				ExpiredUnboughtAmountMinor:     12_000,
+				ExpiredUnboughtMarginMinor:     4_500,
 				QuantityExtraIncomeAmountMinor: 10_000,
 				QuantityExtraIncomeMarginMinor: 4_000,
 				PurchaseOrders: []FulfillmentContribution{{
@@ -98,6 +101,15 @@ func TestFulfillmentTypesCarryNoSupplierUnitCost(t *testing.T) {
 	if !strings.Contains(text, "realizedMarginMinor") ||
 		!strings.Contains(text, `"realizedMarginMinor":15000`) {
 		t.Errorf("fulfillment JSON lacks the aggregate realized margin: %s", text)
+	}
+	for _, wantField := range []string{
+		`"expiredUnboughtQuantityScaled":5000`,
+		`"expiredUnboughtAmountMinor":12000`,
+		`"expiredUnboughtMarginMinor":4500`,
+	} {
+		if !strings.Contains(text, wantField) {
+			t.Errorf("fulfillment JSON lacks %s: %s", wantField, text)
+		}
 	}
 }
 

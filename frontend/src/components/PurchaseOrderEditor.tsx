@@ -46,6 +46,7 @@ import {
   PURCHASE_ORDER_LINK_REQUIRED_COPY,
   purchaseOrderEditorReducer,
   sourceStateOf,
+  validDateField,
   type PurchaseOrderBusinessCategory,
   type PurchaseOrderDTO,
   type PurchaseOrderEditorAction,
@@ -340,7 +341,7 @@ export interface PurchaseOrderEditorPageProps {
   currencyOptions?: CurrencyInfo[];
   uomOptions: CompanyUnitOption[];
   incotermOptions: { value: string; label: string }[];
-  onLinkQuotation?: () => void;
+  onLinkQuotation?: (receivedDate?: string) => void;
   loadAvailability?: (
     quotationId: number,
     revision: number
@@ -467,13 +468,18 @@ export function finalSaveBlockersFor(
       fieldLabel: "Link quotation",
       target: "link",
     });
-  } else if (availability?.allBought === true) {
+  } else if (
+    availability?.validUntil != null &&
+    state.header.receivedDate !== "" &&
+    validDateField(state.header.receivedDate) &&
+    state.header.receivedDate > availability.validUntil
+  ) {
     blockers.push({
-      key: "quotationAllBought",
-      label: "Quotation link",
-      message: "Every item on this revision is already bought",
-      fieldLabel: "Link quotation",
-      target: "link",
+      key: "quotationExpired",
+      label: "Received date",
+      message: `Received date (${state.header.receivedDate}) is past the quotation validity date (${availability.validUntil}).`,
+      fieldLabel: "Received date",
+      target: "field",
     });
   }
   if (!isPurchaseOrderBusinessCategory(state.header.businessCategory)) {
@@ -3086,6 +3092,13 @@ export function PurchaseOrderEditorPage({
 
   const editorStateRef = useRef(state);
   editorStateRef.current = state;
+  const handleLinkQuotation = useMemo(
+    () =>
+      onLinkQuotation === undefined
+        ? undefined
+        : () => onLinkQuotation(editorStateRef.current.header.receivedDate),
+    [onLinkQuotation]
+  );
 
   const [compareSource, setCompareSource] = useState<ReconciliationSourceValues | null>(null);
   const [compareLines, setCompareLines] = useState<PurchaseOrderSourceLineDTO[] | null>(null);
@@ -3254,7 +3267,9 @@ export function PurchaseOrderEditorPage({
         poDate: finalSaveBlockers.find((entry) => entry.key === "header:poDate")
           ?.message,
         receivedDate: finalSaveBlockers.find(
-          (entry) => entry.key === "header:receivedDate"
+          (entry) =>
+            entry.key === "header:receivedDate" ||
+            entry.key === "quotationExpired"
         )?.message,
         requestedDeliveryDate: finalSaveBlockers.find(
           (entry) => entry.key === "header:requestedDeliveryDate"
@@ -3985,7 +4000,9 @@ export function PurchaseOrderEditorPage({
     } catch (error) {
       dispatch({
         type: "saveFailed",
-        error: errorMessage(error, "The purchase order could not be saved. Try again."),
+        error: draftLinkRefusalMessage(
+          errorMessage(error, "The purchase order could not be saved. Try again.")
+        ),
       });
     } finally {
       setReviewLoading(false);
@@ -4062,7 +4079,12 @@ export function PurchaseOrderEditorPage({
         error: "The server answered without a saved record. Try again.",
       });
     } catch (error) {
-      dispatch({ type: "saveFailed", error: errorMessage(error, "The purchase order could not be saved. Try again.") });
+      dispatch({
+        type: "saveFailed",
+        error: draftLinkRefusalMessage(
+          errorMessage(error, "The purchase order could not be saved. Try again.")
+        ),
+      });
     } finally {
       setFinalSaving(false);
     }
@@ -4240,7 +4262,7 @@ export function PurchaseOrderEditorPage({
           quoteSource={compareSource}
           quoteLines={compareLines}
           availability={availability}
-          onLinkQuotation={onLinkQuotation}
+          onLinkQuotation={handleLinkQuotation}
           onSave={() => void save(state.version, false)}
           onCancel={onCancel}
           onFinalSave={() => void startReview()}
@@ -4299,7 +4321,7 @@ export function PurchaseOrderEditorPage({
             lines={state.lines}
             quoteComparison={railQuoteComparison}
             correcting={correcting}
-            onLinkQuotation={onLinkQuotation}
+            onLinkQuotation={handleLinkQuotation}
           />
           {railCalculation.error !== null ? (
             <StatusBanner tone="danger">{railCalculation.error}</StatusBanner>

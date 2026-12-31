@@ -41,8 +41,7 @@ const (
 
 var (
 	ErrPurchaseOrderNotFound                 = errors.New("purchase order not found")
-	ErrQuotationFullyBought                  = errors.New("this quotation has no remaining quantity to order")
-	ErrPurchaseOrderItemAlreadyBought        = errors.New("this quotation item has no remaining quantity to order")
+	ErrQuotationExpired                      = errors.New("this quotation has passed its validity date")
 	ErrPurchaseOrderLegacyHeaderDiscount     = errors.New("this quotation revision carries a legacy whole-order discount; reissue it with row-only discounts")
 	ErrPurchaseOrderNotDraft                 = errors.New("purchase order is not a draft")
 	ErrPurchaseOrderSourceNotFound           = errors.New("purchase order source quotation or revision not found")
@@ -278,6 +277,11 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if source.DiscountPercent > 0 {
 		return PurchaseOrder{}, ErrPurchaseOrderLegacyHeaderDiscount
 	}
+	received := normalizeDate(input.ReceivedDate)
+	if received.IsZero() {
+		received = companyToday(time.Now())
+	}
+
 	availability, err := getQuotationAvailability(
 		ctx, tx, schema, org.ID, input.QuotationID, input.RevisionNumber)
 	if err != nil {
@@ -286,8 +290,8 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
-	if availability.AllBought {
-		return PurchaseOrder{}, ErrQuotationFullyBought
+	if availability.ValidUntil != nil && received.After(*availability.ValidUntil) {
+		return PurchaseOrder{}, ErrQuotationExpired
 	}
 
 	byLeaf := make(map[string]PurchaseOrderSourceLine, len(source.Lines))
@@ -297,13 +301,20 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	selected := make([]PurchaseOrderSourceLine, 0, len(source.Lines))
 	selectedQuantities := make([]int64, 0, len(source.Lines))
 	if len(input.Items) == 0 {
-		for _, line := range source.Lines {
-			leaf, ok := availabilityLeaf(availability, line.QuotationItemNo, line.QuotationSubNo)
-			if !ok || leaf.RemainingQuantityScaled <= 0 {
-				continue
+		if availability.AllBought {
+			for _, line := range source.Lines {
+				selected = append(selected, line)
+				selectedQuantities = append(selectedQuantities, line.QuantityScaled)
 			}
-			selected = append(selected, line)
-			selectedQuantities = append(selectedQuantities, leaf.RemainingQuantityScaled)
+		} else {
+			for _, line := range source.Lines {
+				leaf, ok := availabilityLeaf(availability, line.QuotationItemNo, line.QuotationSubNo)
+				if !ok || leaf.RemainingQuantityScaled <= 0 {
+					continue
+				}
+				selected = append(selected, line)
+				selectedQuantities = append(selectedQuantities, leaf.RemainingQuantityScaled)
+			}
 		}
 	} else {
 		seen := make(map[string]bool, len(input.Items))
@@ -321,21 +332,16 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 					ErrPurchaseOrderInvalid, key)
 			}
 			seen[key] = true
-			leaf, ok := availabilityLeaf(availability, pick.QuotationItemNo, pick.QuotationSubNo)
-			if !ok || leaf.RemainingQuantityScaled <= 0 {
-				return PurchaseOrder{}, ErrPurchaseOrderItemAlreadyBought
+			qty := line.QuantityScaled
+			if leaf, ok := availabilityLeaf(availability, pick.QuotationItemNo, pick.QuotationSubNo); ok && leaf.RemainingQuantityScaled > 0 {
+				qty = leaf.RemainingQuantityScaled
 			}
 			selected = append(selected, line)
-			selectedQuantities = append(selectedQuantities, leaf.RemainingQuantityScaled)
+			selectedQuantities = append(selectedQuantities, qty)
 		}
 	}
 	if len(selected) == 0 {
-		return PurchaseOrder{}, ErrQuotationFullyBought
-	}
-
-	received := normalizeDate(input.ReceivedDate)
-	if received.IsZero() {
-		received = companyToday(time.Now())
+		return PurchaseOrder{}, ErrPurchaseOrderSourceIncomplete
 	}
 
 	source.Lines = selected

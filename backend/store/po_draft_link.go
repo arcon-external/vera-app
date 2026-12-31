@@ -120,8 +120,8 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	if availability.Closed {
 		return PurchaseOrderDraftLinkReview{}, ErrQuotationClosed
 	}
-	if availability.AllBought {
-		return PurchaseOrderDraftLinkReview{}, ErrQuotationFullyBought
+	if availability.ValidUntil != nil && normalizeDate(&order.ReceivedDate).After(*availability.ValidUntil) {
+		return PurchaseOrderDraftLinkReview{}, ErrQuotationExpired
 	}
 	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
 	if err != nil {
@@ -210,8 +210,8 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
-	if availability.AllBought {
-		return PurchaseOrder{}, ErrQuotationFullyBought
+	if availability.ValidUntil != nil && normalizeDate(&stored.ReceivedDate).After(*availability.ValidUntil) {
+		return PurchaseOrder{}, ErrQuotationExpired
 	}
 	if lock.Currency != source.Currency {
 		return PurchaseOrder{}, fmt.Errorf("%w: record is %q, revision is %q",

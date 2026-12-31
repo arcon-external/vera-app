@@ -23,7 +23,7 @@ export interface PurchaseOrderWorkspacePageProps {
   tab: PurchaseOrderTab;
   blankDraft?: PurchaseOrderDTO | null;
   currencyOptions?: CurrencyInfo[];
-  onLinkQuotation?: () => void;
+  onLinkQuotation?: (receivedDate?: string) => void;
   loadAvailability?: (
     quotationId: number,
     revision: number

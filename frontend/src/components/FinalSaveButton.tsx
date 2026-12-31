@@ -38,7 +38,7 @@ export function finalSaveShortLabel(entry: {
   const { key, label } = entry;
   if (key === "quotationLink") return "Link a quotation";
   if (key === "quotationClosed") return "Choose an open quotation";
-  if (key === "quotationAllBought") return "Choose a quotation with items left";
+  if (key === "quotationExpired") return "Received date is past validity";
   if (key === "header:businessCategory") return "Choose a business category";
   if (key === "header:poNumber") return "Enter the customer PO number";
   if (key === "lines:none") return "Add a line";

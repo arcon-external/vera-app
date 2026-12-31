@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type availabilityItemRow struct {
@@ -50,8 +51,9 @@ func getAvailability(t *testing.T, server *Server, token string, quotationID int
 	return decodeAvailability(t, body)
 }
 
-func TestPOSourceAvailabilityShapeAndFullBoughtRefusal(t *testing.T) {
-	server, token := testQuotationServer(t, "vera_api_po_availability")
+func TestPOSourceAvailabilityShapeAndRepurchaseAndExpiry(t *testing.T) {
+	const identity = "vera_api_po_availability"
+	server, token := testQuotationServer(t, identity)
 	quotationID, _ := exportForSelector(t, server, token, poSourceInput("Availability", "Sellable line"))
 
 	code, body := doJSON(t, server, http.MethodGet,
@@ -106,13 +108,53 @@ func TestPOSourceAvailabilityShapeAndFullBoughtRefusal(t *testing.T) {
 	}
 
 	code, body = createPODraft(t, server, token, quotationID, 0, nil)
-	if code != http.StatusConflict || body["code"] != "quotation_fully_bought" {
-		t.Fatalf("create on an exhausted quotation = %d (%v); want 409/quotation_fully_bought",
+	if code != http.StatusCreated {
+		t.Fatalf("create repurchase on a valid all-bought quotation = %d (%v); want 201", code, body)
+	}
+	repurchase := decodePurchaseOrder(t, body)
+	if len(repurchase.Items) != 1 || repurchase.Items[0].QuantityScaled != 10_000 {
+		t.Fatalf("repurchase items = %+v; want original quoted quantity 10000", repurchase.Items)
+	}
+
+	setPOSourceRevisionIssue(t, identity, quotationID,
+		time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC), 30)
+	code, body = createPODraft(t, server, token, quotationID, 0, nil)
+	if code != http.StatusConflict || body["code"] != "quotation_expired" {
+		t.Fatalf("create on expired quotation with today's date = %d (%v); want 409/quotation_expired",
 			code, body)
+	}
+	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
+		"receivedDate": "2026-04-01",
+	})
+	if code != http.StatusConflict || body["code"] != "quotation_expired" {
+		t.Fatalf("create with receivedDate > validUntil = %d (%v); want 409/quotation_expired",
+			code, body)
+	}
+
+	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
+		"receivedDate": "2026-03-31",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create on exact validUntil boundary = %d (%v); want 201", code, body)
+	}
+	boundaryDraft := decodePurchaseOrder(t, body)
+	boundaryPath := "/v1/purchase-orders/" + strconv.FormatInt(boundaryDraft.ID, 10)
+	lateFinalize := finalizeBody(boundaryDraft, "PO-API-764-LATE")
+	lateFinalize["receivedDate"] = "2026-04-01"
+	code, body = doJSON(t, server, http.MethodPost, boundaryPath+"/finalize", token, lateFinalize)
+	if code != http.StatusConflict || body["code"] != "quotation_expired" {
+		t.Fatalf("finalize with receivedDate > validUntil = %d (%v); want 409/quotation_expired",
+			code, body)
+	}
+	validFinalize := finalizeBody(boundaryDraft, "PO-API-764-BOUNDARY")
+	validFinalize["receivedDate"] = "2026-03-31"
+	code, body = doJSON(t, server, http.MethodPost, boundaryPath+"/finalize", token, validFinalize)
+	if code != http.StatusOK {
+		t.Fatalf("finalize on exact validUntil boundary = %d (%v); want 200", code, body)
 	}
 }
 
-func TestPOSourceAvailabilityExhaustedItemRefusal(t *testing.T) {
+func TestPOSourceAvailabilityPickedItemRepurchase(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_availability_item")
 	input := poSourceInput("Two leaves", "First leaf")
 	input["Items"] = []map[string]any{
@@ -172,9 +214,15 @@ func TestPOSourceAvailabilityExhaustedItemRefusal(t *testing.T) {
 	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
 		"items": []map[string]any{{"quotationItemNo": 1}},
 	})
-	if code != http.StatusConflict || body["code"] != "po_item_already_bought" {
-		t.Fatalf("create on an exhausted item = %d (%v); want 409/po_item_already_bought",
-			code, body)
+	if code != http.StatusCreated {
+		t.Fatalf("create on an already-bought item within validity = %d (%v); want 201", code, body)
+	}
+	repurchasedItem := decodePurchaseOrder(t, body)
+	if len(repurchasedItem.Items) != 1 || repurchasedItem.Items[0].QuotationItemNo == nil ||
+		*repurchasedItem.Items[0].QuotationItemNo != 1 ||
+		repurchasedItem.Items[0].QuantityScaled != 10_000 {
+		t.Errorf("repurchased item draft = %+v; want item 1 with original quoted quantity 10000",
+			repurchasedItem.Items)
 	}
 	code, body = createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusCreated {

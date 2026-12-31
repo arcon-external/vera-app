@@ -101,6 +101,13 @@ export interface POSourceQuery {
   excludePOID?: number;
 }
 
+export type POSourceSelectorMode = "entry" | "link" | "repair";
+
+export interface QuotationBlockOptions {
+  mode?: POSourceSelectorMode;
+  receivedDate?: string;
+}
+
 export type POSourceStep = 1 | 2;
 
 export interface POSourceSelectorState {
@@ -156,6 +163,8 @@ export type POSourceSelectorAction =
       type: "quotationSelected";
       quotation: POSourceQuotation;
       allowUnavailable?: boolean;
+      mode?: POSourceSelectorMode;
+      receivedDate?: string;
     }
   | { type: "revisionsLoading" }
   | { type: "revisionsLoaded"; quotationId: number; revisions: POSourceRevision[] }
@@ -195,11 +204,25 @@ export function visibleRows(
   rows: POSourceQuotation[],
   hideUsed: boolean
 ): POSourceQuotation[] {
-  return hideUsed ? rows.filter((row) => row.closed || !row.allBought) : rows;
+  return hideUsed ? rows.filter((row) => !row.expiredUnclosed) : rows;
 }
 
-export function quotationBlocked(row: POSourceQuotation): boolean {
-  return row.closed || row.allBought;
+export function quotationBlocked(
+  row: POSourceQuotation,
+  options: QuotationBlockOptions = {}
+): boolean {
+  const mode = options.mode ?? "entry";
+  if (mode === "repair") return false;
+  if (mode === "link") {
+    return (
+      row.closed ||
+      (row.validUntil !== null &&
+        options.receivedDate !== undefined &&
+        options.receivedDate !== "" &&
+        options.receivedDate > row.validUntil)
+    );
+  }
+  return row.closed || row.expiredUnclosed;
 }
 
 export function draftOf(row: POSourceQuotation): POSourceActivePO | null {
@@ -264,7 +287,11 @@ export function poSourceSelectorReducer(
     case "quotationSelected":
       if (
         state.step !== 1 ||
-        (quotationBlocked(action.quotation) && !action.allowUnavailable)
+        (quotationBlocked(action.quotation, {
+          mode: action.mode,
+          receivedDate: action.receivedDate,
+        }) &&
+          !action.allowUnavailable)
       ) {
         return state;
       }

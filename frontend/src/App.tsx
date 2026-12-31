@@ -464,6 +464,7 @@ function App() {
   const [poSelectorOpen, setPOSelectorOpen] = useState(false);
   const [poSelectorMode, setPOSelectorMode] = useState<"entry" | "repair" | "link">("entry");
   const [poSelectorRepairID, setPOSelectorRepairID] = useState<number | null>(null);
+  const [poSelectorReceivedDate, setPOSelectorReceivedDate] = useState<string | undefined>(undefined);
   const [pendingLinkTarget, setPendingLinkTarget] = useState<{
     quotationId: number;
     revisionNumber: number;
@@ -651,6 +652,7 @@ function App() {
     setPendingLinkTarget(null);
     setPOSelectorMode("repair");
     setPOSelectorRepairID(record.ID);
+    setPOSelectorReceivedDate(undefined);
     setPOSelectorOpen(true);
   }, [poWorkspace.draft]);
   const closePOSourceSelector = useCallback(() => {
@@ -659,6 +661,7 @@ function App() {
     setPOSelectorOpen(false);
     setPOSelectorMode("entry");
     setPOSelectorRepairID(null);
+    setPOSelectorReceivedDate(undefined);
   }, []);
   const openPurchaseOrder = useCallback(
     async (id: number) => {
@@ -2474,6 +2477,9 @@ function App() {
               ? "link"
               : "entry"
         }
+        draftReceivedDate={
+          poSelectorMode === "link" ? poSelectorReceivedDate : undefined
+        }
         excludePOID={poSelectorRepairID ?? undefined}
         onClose={closePOSourceSelector}
         taxPrompt={poSelectorOpen ? linkTaxPrompt : null}
@@ -2839,13 +2845,18 @@ function App() {
           }
           blankDraft={blankPODraft}
           currencyOptions={currencyCatalogue ?? []}
-          onLinkQuotation={() => {
+          onLinkQuotation={(receivedDate) => {
             if (activeTutorial === "purchase-order") {
               setTutorialSelectorOpen(true);
               return;
             }
             setPOSelectorMode("link");
             setPOSelectorRepairID(null);
+            setPOSelectorReceivedDate(
+              receivedDate ??
+                poWorkspace.draft?.ReceivedDate ??
+                blankPODraft.ReceivedDate
+            );
             setPOSelectorOpen(true);
           }}
           loadAvailability={loadPOSourceAvailability}

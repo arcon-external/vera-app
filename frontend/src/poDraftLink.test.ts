@@ -318,12 +318,21 @@ describe("draft link tax choice and refusal copy", () => {
     expect(draftLinkTaxChoiceFor(true, true)).toBeNull();
   });
 
-  it("words a closed or fully bought refusal in plain language", () => {
+  it("words a closed or expired refusal in plain language", () => {
     expect(draftLinkRefusalMessage("this quotation is closed; reopen it")).toBe(
       "This quotation is closed"
     );
-    expect(draftLinkRefusalMessage("quotation fully bought: nothing remains")).toBe(
-      "Every item on this revision is already bought"
+    expect(
+      draftLinkRefusalMessage("this quotation has passed its validity date")
+    ).toBe("This quotation has passed its validity date");
+    expect(draftLinkRefusalMessage("quotation_expired")).toBe(
+      "This quotation has passed its validity date"
+    );
+    expect(draftLinkRefusalMessage("Quotation expired")).toBe(
+      "This quotation has passed its validity date"
+    );
+    expect(draftLinkRefusalMessage("invalid or expired session")).toBe(
+      "invalid or expired session"
     );
     expect(draftLinkRefusalMessage("network down")).toBe("network down");
   });

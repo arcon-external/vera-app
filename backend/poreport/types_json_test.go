@@ -34,7 +34,12 @@ func TestReportJSONUsesContractNamesAndNullRatios(t *testing.T) {
 			MarginBps:         &marginBps,
 			CoverageBps:       &coverageBps,
 		},
-		Pipeline: PipelineSummary{UnsoldAmountMinor: 20_000, UnsoldMarginMinor: 8_000},
+		Pipeline: PipelineSummary{
+			UnsoldAmountMinor:          20_000,
+			UnsoldMarginMinor:          8_000,
+			ExpiredUnboughtAmountMinor: 15_000,
+			ExpiredUnboughtMarginMinor: 6_000,
+		},
 		Variance: VarianceSummary{
 			QuantityExtraIncomeAmountMinor: 0,
 			QuantityExtraIncomeMarginMinor: 0,
@@ -146,8 +151,10 @@ func TestReportJSONUsesContractNamesAndNullRatios(t *testing.T) {
 		t.Errorf("marginBps = %v; want the exact zero pointer", totals["marginBps"])
 	}
 	pipeline := decoded["pipeline"].(map[string]any)
-	if pipeline["unsoldAmountMinor"] != float64(20_000) {
-		t.Errorf("pipeline unsold = %v; want 20000", pipeline["unsoldAmountMinor"])
+	if pipeline["unsoldAmountMinor"] != float64(20_000) ||
+		pipeline["expiredUnboughtAmountMinor"] != float64(15_000) ||
+		pipeline["expiredUnboughtMarginMinor"] != float64(6_000) {
+		t.Errorf("pipeline JSON = %v; want unsold 20000 and expired unbought 15000/6000", pipeline)
 	}
 	variance := decoded["variance"].(map[string]any)
 	if variance["priceLossMinor"] != float64(3_000) ||

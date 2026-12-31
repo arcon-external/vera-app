@@ -22,8 +22,10 @@ import type {
   POSourceSelection,
   POSourceSelectionItem,
   POSourceSelectorAction,
+  POSourceSelectorMode,
   POSourceSelectorState,
   POSourceValidation,
+  QuotationBlockOptions,
 } from "../poSelector";
 import type { CurrencyInfo } from "../format";
 import { Button } from "./ui";
@@ -33,7 +35,8 @@ import { SearchField } from "./search/SearchField";
 export interface POQuotationSelectorProps {
   open: boolean;
   onClose: () => void;
-  mode?: "entry" | "repair" | "link";
+  mode?: POSourceSelectorMode;
+  draftReceivedDate?: string;
   excludePOID?: number;
   onConfirm: (
     selection: POSourceSelection,
@@ -57,7 +60,8 @@ export interface POQuotationSelectorViewProps {
   dispatch: (action: POSourceSelectorAction) => void;
   onClose: () => void;
   onConfirm: () => void;
-  mode?: "entry" | "repair" | "link";
+  mode?: POSourceSelectorMode;
+  draftReceivedDate?: string;
   onOpenDraft?: (activePO: POSourceActivePO) => void;
   dialogRef?: RefObject<HTMLDivElement | null>;
   searchRef?: RefObject<HTMLInputElement | null>;
@@ -94,13 +98,33 @@ function issuedDate(issuedAt: string): string {
 
 export function revisionBlockReason(
   availability: POSourceAvailability | null | undefined,
-  quotationClosed = false
+  quotationClosed = false,
+  options: QuotationBlockOptions = {}
 ): string | null {
+  const mode = options.mode ?? "entry";
+  if (mode === "repair") {
+    return null;
+  }
   if (availability?.closed === true || quotationClosed) {
     return "This quotation is closed";
   }
-  if (availability?.allBought === true) {
-    return "Every item on this revision is already bought";
+  if (
+    mode === "link" &&
+    options.receivedDate !== undefined &&
+    options.receivedDate !== ""
+  ) {
+    if (
+      availability?.validUntil != null &&
+      options.receivedDate > availability.validUntil
+    ) {
+      return `Validity date (${availability.validUntil}) is earlier than this draft's received date (${options.receivedDate}).`;
+    }
+    return null;
+  }
+  if (availability?.expiredUnclosed === true) {
+    return `This quotation passed its validity date${
+      availability.validUntil ? ` (${availability.validUntil})` : ""
+    }.`;
   }
   return null;
 }
@@ -108,7 +132,12 @@ export function revisionBlockReason(
 export function canLinkRevision(
   state: POSourceSelectorState,
   availability: POSourceAvailability | null | undefined,
-  options: { availabilityLoading?: boolean; quotationClosed?: boolean } = {}
+  options: {
+    availabilityLoading?: boolean;
+    quotationClosed?: boolean;
+    mode?: POSourceSelectorMode;
+    receivedDate?: string;
+  } = {}
 ): boolean {
   if (
     state.step !== 2 ||
@@ -120,7 +149,12 @@ export function canLinkRevision(
   ) {
     return false;
   }
-  return revisionBlockReason(availability, options.quotationClosed ?? false) === null;
+  return (
+    revisionBlockReason(availability, options.quotationClosed ?? false, {
+      mode: options.mode,
+      receivedDate: options.receivedDate,
+    }) === null
+  );
 }
 
 function SourceSummary({ state }: { state: POSourceSelectorState }) {
@@ -141,14 +175,14 @@ function StepOne({
   dispatch,
   onOpenDraft,
   mode = "entry",
+  draftReceivedDate,
   tutorial = false,
   searchRef,
 }: Pick<
   POQuotationSelectorViewProps,
-  "state" | "dispatch" | "onOpenDraft" | "mode" | "tutorial"
+  "state" | "dispatch" | "onOpenDraft" | "mode" | "draftReceivedDate" | "tutorial"
 > & { searchRef?: RefObject<HTMLInputElement | null> }) {
   const rows = visibleRows(state.rows, state.hideUsed);
-  const isEntry = mode === "entry";
   return (
     <div className="grid gap-4">
       <div className="sticky -top-5 z-10 -mx-6 -mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule bg-white px-6 pb-3 pt-5">
@@ -171,7 +205,7 @@ function StepOne({
               dispatch({ type: "hideUsedChanged", hideUsed: event.target.checked })
             }
           />
-          Hide quotations already used
+          Hide expired quotations
         </label>
       </div>
 
@@ -198,19 +232,44 @@ function StepOne({
         <ul className="flex flex-col gap-2">
           {rows.map((row) => {
             const closed = row.closed;
-            const allBought = row.allBought;
-            const blocked = isEntry && quotationBlocked(row);
+            const expiredForEntry = mode === "entry" && row.expiredUnclosed;
+            const expiredForLink =
+              mode === "link" &&
+              row.validUntil !== null &&
+              draftReceivedDate !== undefined &&
+              draftReceivedDate !== "" &&
+              draftReceivedDate > row.validUntil;
+            const expiredBlocked = !closed && (expiredForEntry || expiredForLink);
+            const blocked = quotationBlocked(row, {
+              mode,
+              receivedDate: draftReceivedDate,
+            });
             const draft = draftOf(row);
             const reasonId = `po-source-blocked-${row.id}`;
             const badge = closed
               ? "Closed"
-              : allBought
-                ? "All bought"
-                : row.savedPoCount > 0
-                  ? "Partial"
-                  : "Open";
+              : expiredBlocked
+                ? "Expired"
+                : row.allBought
+                  ? "Target met"
+                  : row.savedPoCount > 0
+                    ? "Partial"
+                    : "Open";
+            const badgeClass =
+              closed || expiredBlocked
+                ? "text-danger-600"
+                : row.allBought
+                  ? "text-success-700"
+                  : "text-accent-700";
             const showFooter =
               blocked || (draft !== null && onOpenDraft !== undefined);
+            const blockedCopy = closed
+              ? "This quotation is closed. Reopen it before ordering."
+              : expiredForLink
+                ? `Validity date (${row.validUntil}) is earlier than this draft's received date (${draftReceivedDate}).`
+                : `Passed validity date${
+                    row.validUntil ? ` (${row.validUntil})` : ""
+                  }. Revise it, or start a standalone PO draft with an earlier received date to log an on-time order.`;
             return (
               <li
                 key={row.id}
@@ -229,7 +288,8 @@ function StepOne({
                     dispatch({
                       type: "quotationSelected",
                       quotation: row,
-                      allowUnavailable: !isEntry,
+                      mode,
+                      receivedDate: draftReceivedDate,
                     })
                   }
                   className={`grid w-full gap-1 px-4 py-3 text-left transition ${
@@ -250,11 +310,7 @@ function StepOne({
                   <span className="text-small">{row.customerName}</span>
                   <span className="text-small text-ink-500">{row.subject}</span>
                   <span className="flex flex-wrap gap-2 text-caption">
-                    <span
-                      className={`font-medium ${
-                        blocked ? "text-danger-600" : "text-accent-700"
-                      }`}
-                    >
+                    <span className={`font-medium ${badgeClass}`}>
                       {badge}
                     </span>
                     <span className="text-ink-500">
@@ -275,9 +331,9 @@ function StepOne({
                         Legacy header discount
                       </span>
                     ) : null}
-                    {row.expiredUnclosed ? (
-                      <span className="text-danger-600">
-                        Expired (unclosed)
+                    {!closed && !expiredBlocked && row.expiredUnclosed ? (
+                      <span className="text-ink-500">
+                        Expired{row.validUntil ? ` (${row.validUntil})` : ""}
                       </span>
                     ) : null}
                   </span>
@@ -289,9 +345,7 @@ function StepOne({
                         id={reasonId}
                         className="min-w-0 text-caption font-medium text-danger-600"
                       >
-                        {closed
-                          ? "This quotation is closed. Reopen it before ordering."
-                          : "Every quoted item is bought. Revise the quotation to order more."}
+                        {blockedCopy}
                       </p>
                     ) : null}
                     {draft !== null && onOpenDraft !== undefined ? (
@@ -318,12 +372,23 @@ function StepOne({
 function StepTwo({
   state,
   dispatch,
+  mode = "entry",
+  draftReceivedDate,
   revisionAvailability,
   availabilityLoading = false,
 }: Pick<
   POQuotationSelectorViewProps,
-  "state" | "dispatch" | "revisionAvailability" | "availabilityLoading"
+  | "state"
+  | "dispatch"
+  | "mode"
+  | "draftReceivedDate"
+  | "revisionAvailability"
+  | "availabilityLoading"
 >) {
+  const blockOptions: QuotationBlockOptions = {
+    mode,
+    receivedDate: draftReceivedDate,
+  };
   const availabilityFor = (
     revision: POSourceRevision
   ): POSourceAvailability | null | undefined => {
@@ -342,8 +407,11 @@ function StepTwo({
         : state.availability;
   const selectedBlocked = revisionBlockReason(
     selectedAvailability,
-    state.selected?.closed === true
+    state.selected?.closed === true,
+    blockOptions
   );
+  const showRepurchaseNote =
+    selectedBlocked === null && selectedAvailability?.allBought === true;
   return (
     <div className="grid gap-4">
       <SourceSummary state={state} />
@@ -371,7 +439,8 @@ function StepTwo({
               const selected = state.selectedRevision === revision.revision;
               const blocked = revisionBlockReason(
                 availabilityFor(revision),
-                state.selected?.closed === true
+                state.selected?.closed === true,
+                blockOptions
               );
               const reasonId = `po-revision-blocked-${revision.revision}`;
               return (
@@ -424,6 +493,14 @@ function StepTwo({
           {selectedBlocked}
         </p>
       ) : null}
+      {showRepurchaseNote ? (
+        <p
+          data-po-repurchase-note=""
+          className="rounded-lg border border-accent-200 bg-accent-50/60 px-3.5 py-2.5 text-small text-ink-700"
+        >
+          Original target met — additional PO lines pre-fill with original quoted quantities and count as extra quantity.
+        </p>
+      ) : null}
       {state.selectedRevision === null && !state.revisionsLoading ? (
         <p className="text-caption text-ink-500">
           Choose a revision to link.
@@ -444,6 +521,7 @@ export function POQuotationSelectorView({
   onClose,
   onConfirm,
   mode = "entry",
+  draftReceivedDate,
   onOpenDraft,
   dialogRef,
   searchRef,
@@ -464,6 +542,8 @@ export function POQuotationSelectorView({
   const canLink = canLinkRevision(state, selectedAvailability, {
     availabilityLoading,
     quotationClosed: state.selected?.closed === true,
+    mode,
+    receivedDate: draftReceivedDate,
   });
   return (
     <div
@@ -513,6 +593,7 @@ export function POQuotationSelectorView({
               dispatch={dispatch}
               onOpenDraft={repairing ? undefined : onOpenDraft}
               mode={mode}
+              draftReceivedDate={draftReceivedDate}
               tutorial={tutorial}
               searchRef={searchRef}
             />
@@ -521,6 +602,8 @@ export function POQuotationSelectorView({
               <StepTwo
                 state={state}
                 dispatch={dispatch}
+                mode={mode}
+                draftReceivedDate={draftReceivedDate}
                 revisionAvailability={revisionAvailability}
                 availabilityLoading={availabilityLoading}
               />
@@ -634,6 +717,7 @@ export function POQuotationSelector({
   onClose,
   onConfirm,
   mode = "entry",
+  draftReceivedDate,
   excludePOID,
   onOpenDraft,
   loadPage,
@@ -898,7 +982,10 @@ export function POQuotationSelector({
     const selection = selectionOf(state);
     if (selection === null) return;
     const availability = revisionAvailability[state.selectedRevision];
-    const blocked = revisionBlockReason(availability, state.selected.closed);
+    const blocked = revisionBlockReason(availability, state.selected.closed, {
+      mode,
+      receivedDate: draftReceivedDate,
+    });
     if (availabilityLoading) return;
     if (blocked !== null) {
       setConfirmError(blocked);
@@ -927,7 +1014,15 @@ export function POQuotationSelector({
     } finally {
       if (token === confirmToken.current) setBusy(false);
     }
-  }, [state, onConfirm, revisionAvailability, availabilityLoading, busy]);
+  }, [
+    state,
+    onConfirm,
+    revisionAvailability,
+    availabilityLoading,
+    busy,
+    mode,
+    draftReceivedDate,
+  ]);
 
   if (!open) return null;
   return (
@@ -941,6 +1036,7 @@ export function POQuotationSelector({
       onClose={handleClose}
       onConfirm={() => void confirm()}
       mode={mode}
+      draftReceivedDate={draftReceivedDate}
       onOpenDraft={onOpenDraft}
       dialogRef={dialogRef}
       searchRef={searchRef}

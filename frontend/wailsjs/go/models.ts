@@ -4143,11 +4143,14 @@ export namespace poreport {
 	    quotedQuantityScaled: number;
 	    boughtQuantityScaled: number;
 	    unsoldQuantityScaled: number;
+	    expiredUnboughtQuantityScaled: number;
 	    overBoughtQuantityScaled: number;
 	    realizedAmountMinor: number;
 	    realizedMarginMinor: number;
 	    unsoldAmountMinor: number;
 	    unsoldMarginMinor: number;
+	    expiredUnboughtAmountMinor: number;
+	    expiredUnboughtMarginMinor: number;
 	    quantityExtraIncomeAmountMinor: number;
 	    quantityExtraIncomeMarginMinor: number;
 	    priceExtraIncomeMinor: number;
@@ -4171,11 +4174,14 @@ export namespace poreport {
 	        this.quotedQuantityScaled = source["quotedQuantityScaled"];
 	        this.boughtQuantityScaled = source["boughtQuantityScaled"];
 	        this.unsoldQuantityScaled = source["unsoldQuantityScaled"];
+	        this.expiredUnboughtQuantityScaled = source["expiredUnboughtQuantityScaled"];
 	        this.overBoughtQuantityScaled = source["overBoughtQuantityScaled"];
 	        this.realizedAmountMinor = source["realizedAmountMinor"];
 	        this.realizedMarginMinor = source["realizedMarginMinor"];
 	        this.unsoldAmountMinor = source["unsoldAmountMinor"];
 	        this.unsoldMarginMinor = source["unsoldMarginMinor"];
+	        this.expiredUnboughtAmountMinor = source["expiredUnboughtAmountMinor"];
+	        this.expiredUnboughtMarginMinor = source["expiredUnboughtMarginMinor"];
 	        this.quantityExtraIncomeAmountMinor = source["quantityExtraIncomeAmountMinor"];
 	        this.quantityExtraIncomeMarginMinor = source["quantityExtraIncomeMarginMinor"];
 	        this.priceExtraIncomeMinor = source["priceExtraIncomeMinor"];
@@ -4450,6 +4456,8 @@ export namespace poreport {
 	export class PipelineSummary {
 	    unsoldAmountMinor: number;
 	    unsoldMarginMinor: number;
+	    expiredUnboughtAmountMinor: number;
+	    expiredUnboughtMarginMinor: number;
 	    fulfillmentBps: number;
 
 	    static createFrom(source: any = {}) {
@@ -4460,6 +4468,8 @@ export namespace poreport {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.unsoldAmountMinor = source["unsoldAmountMinor"];
 	        this.unsoldMarginMinor = source["unsoldMarginMinor"];
+	        this.expiredUnboughtAmountMinor = source["expiredUnboughtAmountMinor"];
+	        this.expiredUnboughtMarginMinor = source["expiredUnboughtMarginMinor"];
 	        this.fulfillmentBps = source["fulfillmentBps"];
 	    }
 	}

@@ -537,9 +537,11 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 		t.Errorf("open unsold = %d/%d; want 20.000/8.000",
 			openItem.UnsoldAmountMinor, openItem.UnsoldMarginMinor)
 	}
-	if openItem.ClosedLossAmountMinor != 0 || openItem.ClosedLossMarginMinor != 0 {
-		t.Errorf("an open quotation reports closed loss %d/%d",
-			openItem.ClosedLossAmountMinor, openItem.ClosedLossMarginMinor)
+	if openItem.ClosedLossAmountMinor != 0 || openItem.ClosedLossMarginMinor != 0 ||
+		openItem.ExpiredUnboughtQuantityScaled != 0 ||
+		openItem.ExpiredUnboughtAmountMinor != 0 ||
+		openItem.ExpiredUnboughtMarginMinor != 0 {
+		t.Errorf("an open quotation reports closed loss or expired unbought: %+v", openItem)
 	}
 	if len(openItem.PurchaseOrders) != 1 ||
 		openItem.PurchaseOrders[0].PONumber != "PO-657-OPEN" ||
@@ -550,14 +552,21 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 	}
 
 	expiredItem := fulfillmentItem(t, fulfillmentQuotation(t, page, expired.QuoteNumber), 1, nil)
-	if expiredItem.UnsoldQuantityScaled != 2*QuantityScale ||
-		expiredItem.UnsoldAmountMinor != 20_000 ||
+	if expiredItem.UnsoldQuantityScaled != 0 ||
+		expiredItem.UnsoldAmountMinor != 0 ||
+		expiredItem.UnsoldMarginMinor != 0 {
+		t.Errorf("expired item still reports active unsold = %+v", expiredItem)
+	}
+	if expiredItem.ExpiredUnboughtQuantityScaled != 2*QuantityScale ||
+		expiredItem.ExpiredUnboughtAmountMinor != 20_000 ||
+		expiredItem.ExpiredUnboughtMarginMinor != 8_000 ||
 		expiredItem.ClosedLossAmountMinor != 0 || expiredItem.ClosedLossMarginMinor != 0 {
-		t.Errorf("expired item = %+v; want Unsold 2 / 20.000 and no closed loss", expiredItem)
+		t.Errorf("expired item = %+v; want expired unbought 2 / 20.000 / 8.000 and no closed loss", expiredItem)
 	}
 
 	allBoughtItem := fulfillmentItem(t, fulfillmentQuotation(t, page, allBought.QuoteNumber), 1, nil)
 	if allBoughtItem.UnsoldQuantityScaled != 0 || allBoughtItem.UnsoldAmountMinor != 0 ||
+		allBoughtItem.ExpiredUnboughtQuantityScaled != 0 || allBoughtItem.ExpiredUnboughtAmountMinor != 0 ||
 		allBoughtItem.OverBoughtQuantityScaled != 0 || allBoughtItem.ClosedLossAmountMinor != 0 {
 		t.Errorf("all-bought item = %+v; want every remainder at zero", allBoughtItem)
 	}
@@ -569,8 +578,11 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 
 	closedItem := fulfillmentItem(t, fulfillmentQuotation(t, page, closed.QuoteNumber), 1, nil)
 	if closedItem.UnsoldQuantityScaled != 0 || closedItem.UnsoldAmountMinor != 0 ||
-		closedItem.UnsoldMarginMinor != 0 {
-		t.Errorf("closed item still reports Unsold = %+v", closedItem)
+		closedItem.UnsoldMarginMinor != 0 ||
+		closedItem.ExpiredUnboughtQuantityScaled != 0 ||
+		closedItem.ExpiredUnboughtAmountMinor != 0 ||
+		closedItem.ExpiredUnboughtMarginMinor != 0 {
+		t.Errorf("closed item still reports unsold or expired unbought = %+v", closedItem)
 	}
 	if closedItem.ClosedLossAmountMinor != 20_000 || closedItem.ClosedLossMarginMinor != 8_000 {
 		t.Errorf("closed loss = %d/%d; want 20.000/8.000",

@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   initialPOSourceSelectorState,
   poSourceSelectorReducer,
+  type POSourceAvailability,
   type POSourceQuotation,
   type POSourceSelectorAction,
   type POSourceSelectorState,
 } from "../poSelector";
-import { POQuotationSelectorView } from "./POQuotationSelector";
+import { POQuotationSelectorView, revisionBlockReason } from "./POQuotationSelector";
 
 const QUOTATION: POSourceQuotation = {
   id: 12,
@@ -98,7 +99,7 @@ const TWO_REVISIONS = [
   { revision: 0, issuedAt: "2026-10-18T10:00:00+07:00" },
 ];
 
-const AVAILABILITY = {
+const AVAILABILITY: POSourceAvailability = {
   quotationId: QUOTATION.id,
   revisionNumber: 1,
   latestRevision: 1,
@@ -193,6 +194,7 @@ function render(
   state: POSourceSelectorState,
   mode: "entry" | "repair" | "link" = "entry",
   extra: {
+    draftReceivedDate?: string;
     revisionAvailability?: Record<number, typeof AVAILABILITY>;
     availabilityLoading?: boolean;
   } = {}
@@ -272,7 +274,7 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     const html = render(stepOneState());
     expect(html).toContain('data-search-size="picker"');
     expect(html).toContain('placeholder="Number, subject, customer, item"');
-    expect(html).toContain("Hide quotations already used");
+    expect(html).toContain("Hide expired quotations");
     const miss = render(stepOneState({ rows: [], search: "zzz" }));
     expect(miss).toContain("data-search-empty");
     expect(miss).toContain("No issued quotations match “zzz”.");
@@ -307,35 +309,20 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     expect(html).toContain("1 saved");
   });
 
-  it("disables an All bought Quotation with a revision reason", () => {
+  it("keeps a valid Target met (allBought) Quotation clickable in every mode", () => {
     const state = stepOneState({
       rows: [ALL_BOUGHT],
       total: 1,
       totalPages: 1,
     });
-    const html = render(state);
-    const rowTag = buttonTagFor(html, "Quotation 1502260004, PT. Fully Bought");
-    expect(rowTag).toContain(" disabled=");
-    expect(rowTag).toContain('aria-disabled="true"');
-    const describedBy = /aria-describedby="([^"]+)"/.exec(rowTag)?.[1];
-    expect(describedBy).toBeTruthy();
-    expect(html).toContain(`id="${describedBy}"`);
-    expect(html).toContain("All bought");
-    expect(html).toContain("Revise the quotation to order more.");
-  });
-
-  it("lets repair and link select an All bought quotation", () => {
-    const state = stepOneState({
-      rows: [ALL_BOUGHT],
-      total: 1,
-      totalPages: 1,
-    });
-    for (const mode of ["repair", "link"] as const) {
+    for (const mode of ["entry", "repair", "link"] as const) {
       const html = render(state, mode);
       const row = buttonTagFor(html, "Quotation 1502260004, PT. Fully Bought");
       expect(row).not.toContain(" disabled=");
+      expect(row).not.toContain("aria-disabled");
+      expect(html).toContain("Target met");
+      expect(html).not.toContain("All bought");
       expect(html).not.toContain("Revise the quotation to order more.");
-      expect(html).toContain("All bought");
     }
   });
 
@@ -371,7 +358,7 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     );
     expect(draftCard).toContain("border-t border-rule");
 
-    const blockedWithDraft = ALL_BOUGHT;
+    const blockedWithDraft = EXPIRED_ROW;
     const withBoth = render(
       stepOneState({
         hideUsed: false,
@@ -391,12 +378,12 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
       .slice(1)
       .find((chunk) => chunk.includes('aria-label="Quotation 1502260005'));
     expect(bothCard).toBeTruthy();
-    expect(bothCard).toContain("Every quoted item is bought.");
+    expect(bothCard).toContain("Passed validity date (2026-01-01).");
     expect(bothCard).toContain(
       'aria-label="Open draft for Quotation 1502260005"'
     );
     expect(bothCard).toContain("justify-between");
-    expect(bothCard!.indexOf("Every quoted item is bought.")).toBeLessThan(
+    expect(bothCard!.indexOf("Passed validity date (2026-01-01).")).toBeLessThan(
       bothCard!.indexOf('aria-label="Open draft for Quotation 1502260005"')
     );
   });
@@ -421,16 +408,18 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
     expect(dialogTag).toContain('tabindex="-1"');
   });
 
-  it("hides All bought rows when the filter is on, and shows the checked filter", () => {
+  it("hides expired-unclosed rows when hideUsed is on and keeps valid Target met rows visible", () => {
     const html = render(
       stepOneState({
         hideUsed: true,
-        rows: [QUOTATION, USED, DRAFT, ALL_BOUGHT],
+        rows: [QUOTATION, USED, DRAFT, ALL_BOUGHT, EXPIRED_ROW, CLOSED_ROW],
       })
     );
-    expect(html).not.toContain("1502260004");
+    expect(html).not.toContain("1502260022");
+    expect(html).toContain("1502260004");
+    expect(html).toContain("1502260021");
     expect(html).toContain("1502260002");
-    expect(html).toContain("Hide quotations already used");
+    expect(html).toContain("Hide expired quotations");
     expect(html).toMatch(/type="checkbox"[^>]*checked/);
   });
 
@@ -486,7 +475,7 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
     expect(html).toContain('role="alert"');
   });
 
-  it("disables a closed or fully bought revision from its availability", () => {
+  it("disables closed or expired revisions and keeps valid Target met revisions linkable with a repurchase note", () => {
     const state = reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo(SOLE_REVISION));
     const closed = render(state, "link", {
       revisionAvailability: {
@@ -497,14 +486,62 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
     expect(closed).toContain("This quotation is closed");
     expect(buttonTagFor(closed, "Link revision 0")).toContain(" disabled=");
 
-    const bought = render(state, "link", {
+    const bought = render(state, "entry", {
       revisionAvailability: {
         0: { ...AVAILABILITY, revisionNumber: 0, allBought: true },
       },
     });
-    expect(buttonTagFor(bought, "Revision 0")).toContain(" disabled=");
-    expect(bought).toContain("Every item on this revision is already bought");
-    expect(buttonTagFor(bought, "Link revision 0")).toContain(" disabled=");
+    expect(buttonTagFor(bought, "Revision 0")).not.toContain(" disabled=");
+    expect(buttonTagFor(bought, "Link revision 0")).not.toContain(" disabled=");
+    expect(bought).toContain(
+      "Original target met — additional PO lines pre-fill with original quoted quantities and count as extra quantity."
+    );
+
+    const expiredLinkBlocked = render(state, "link", {
+      draftReceivedDate: "2026-01-15",
+      revisionAvailability: {
+        0: {
+          ...AVAILABILITY,
+          revisionNumber: 0,
+          validUntil: "2026-01-10",
+          expiredUnclosed: true,
+        },
+      },
+    });
+    expect(buttonTagFor(expiredLinkBlocked, "Revision 0")).toContain(" disabled=");
+    expect(expiredLinkBlocked).toContain(
+      "Validity date (2026-01-10) is earlier than this draft&#x27;s received date (2026-01-15)."
+    );
+    expect(buttonTagFor(expiredLinkBlocked, "Link revision 0")).toContain(" disabled=");
+
+    const expiredLinkAllowed = render(state, "link", {
+      draftReceivedDate: "2026-01-10",
+      revisionAvailability: {
+        0: {
+          ...AVAILABILITY,
+          revisionNumber: 0,
+          validUntil: "2026-01-10",
+          expiredUnclosed: true,
+        },
+      },
+    });
+    expect(buttonTagFor(expiredLinkAllowed, "Revision 0")).not.toContain(" disabled=");
+    expect(buttonTagFor(expiredLinkAllowed, "Link revision 0")).not.toContain(" disabled=");
+
+    expect(
+      revisionBlockReason(
+        { ...AVAILABILITY, validUntil: "2026-01-10", expiredUnclosed: true },
+        false,
+        { mode: "repair" }
+      )
+    ).toBeNull();
+    expect(
+      revisionBlockReason(
+        { ...AVAILABILITY, validUntil: "2026-01-10", expiredUnclosed: true },
+        false,
+        { mode: "entry" }
+      )
+    ).toBe("This quotation passed its validity date (2026-01-10).");
   });
 });
 
@@ -546,22 +583,51 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
     expect(html).not.toContain("Revise the quotation to order more.");
   });
 
-  it("keeps an expired-unclosed Quotation selectable with its badge", () => {
+  it("disables an expired-unclosed Quotation in entry mode with revision and standalone draft guidance", () => {
     const html = render(oneRowState(EXPIRED_ROW));
     const rowTag = buttonTagFor(html, "Quotation 1502260022, PT. Expired Customer");
-    expect(rowTag).not.toContain(" disabled=");
-    expect(html).toContain("Expired (unclosed)");
-    expect(html).not.toContain("Reopen it before ordering.");
+    expect(rowTag).toContain(" disabled=");
+    expect(rowTag).toContain('aria-disabled="true"');
+    expect(html).toContain("Expired");
+    expect(html).toContain(
+      "Passed validity date (2026-01-01). Revise it, or start a standalone PO draft with an earlier received date to log an on-time order."
+    );
   });
 
-  it("lets repair and link select a closed quotation", () => {
-    for (const mode of ["repair", "link"] as const) {
-      const html = render(oneRowState(CLOSED_ROW), mode);
-      const row = buttonTagFor(html, "Quotation 1502260021, PT. Closed Customer");
-      expect(row).not.toContain(" disabled=");
-      expect(html).toContain("Closed");
-      expect(html).not.toContain("Reopen it before ordering.");
-    }
+  it("allows an expired Quotation in link mode when draftReceivedDate <= validUntil and blocks when later", () => {
+    const allowed = render(oneRowState(EXPIRED_ROW), "link", {
+      draftReceivedDate: "2026-01-01",
+    });
+    expect(
+      buttonTagFor(allowed, "Quotation 1502260022, PT. Expired Customer")
+    ).not.toContain(" disabled=");
+
+    const blocked = render(oneRowState(EXPIRED_ROW), "link", {
+      draftReceivedDate: "2026-01-02",
+    });
+    expect(
+      buttonTagFor(blocked, "Quotation 1502260022, PT. Expired Customer")
+    ).toContain(" disabled=");
+    expect(blocked).toContain(
+      "Validity date (2026-01-01) is earlier than this draft&#x27;s received date (2026-01-02)."
+    );
+  });
+
+  it("lets repair select a closed quotation while link blocks it", () => {
+    const repairHtml = render(oneRowState(CLOSED_ROW), "repair");
+    expect(
+      buttonTagFor(repairHtml, "Quotation 1502260021, PT. Closed Customer")
+    ).not.toContain(" disabled=");
+    expect(repairHtml).toContain("Closed");
+    expect(repairHtml).not.toContain("Reopen it before ordering.");
+
+    const linkHtml = render(oneRowState(CLOSED_ROW), "link", {
+      draftReceivedDate: "2026-11-15",
+    });
+    expect(
+      buttonTagFor(linkHtml, "Quotation 1502260021, PT. Closed Customer")
+    ).toContain(" disabled=");
+    expect(linkHtml).toContain("Reopen it before ordering.");
   });
 
   it("disables Link revision when the availability read says the source is closed", () => {

@@ -121,14 +121,16 @@ describe("QuotationDetailHeader from-this-Quotation action (issue #499)", () => 
     expect(html).not.toContain("Open PO draft");
   });
 
-  it("disables creation with revision guidance when every item is bought", () => {
+  it("keeps Create PO enabled with a calm Target met badge when every item is bought and valid", () => {
     const html = renderHeader({
       purchaseOrder: { id: 41, state: "saved" },
       purchaseOrderAllBought: true,
     });
-    expect(html).not.toContain("Create PO from this Quotation");
-    const guidance = buttonTagFor(html, "All bought — revise the quotation");
-    expect(guidance).toContain(" disabled=");
+    expect(html).toContain("Target met");
+    expect(buttonTagFor(html, "Create PO from this Quotation")).not.toContain(
+      " disabled="
+    );
+    expect(html).not.toContain("All bought — revise the quotation");
     expect(buttonTagFor(html, "View PO")).not.toContain(" disabled=");
   });
 
@@ -399,7 +401,7 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
     expect(html).not.toContain("All bought — revise the quotation");
   });
 
-  it("shows an expired-unclosed badge without disabling Create PO", () => {
+  it("marks an expired-unclosed quotation and disables Create PO with revision guidance", () => {
     const html = renderHeader({
       closure: {
         ...closed,
@@ -410,8 +412,9 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
         expiredUnclosed: true,
       },
     });
-    expect(html).toContain("Expired (unclosed)");
-    expect(buttonTagFor(html, "Create PO from this Quotation")).not.toContain(
+    expect(html).toContain("Expired");
+    expect(html).not.toContain("Create PO from this Quotation");
+    expect(buttonTagFor(html, "Expired — revise to order")).toContain(
       " disabled="
     );
   });

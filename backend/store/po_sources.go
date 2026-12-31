@@ -242,33 +242,36 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 			GROUP BY quotation_id
 		) po_counts ON po_counts.quotation_id = q.id`, schema)
 
-	where := " WHERE (NOT $1 OR NOT COALESCE(ss.all_bought, FALSE) OR q.closed_at IS NOT NULL)"
+	today := companyToday(now).Format(time.DateOnly)
+	where := " WHERE (NOT $1 OR q.closed_at IS NOT NULL OR (l.created_at AT TIME ZONE 'Asia/Jakarta')::date + l.validity_days >= $4::date)"
+	args := []any{hideUsed, org.ID, excludePOID, today}
 	if query.awaiting {
 		where = " WHERE ($1 IS FALSE) AND " + posSourceAwaitingPredicate
+		args = []any{hideUsed, org.ID, excludePOID}
 	}
-	args := []any{hideUsed, org.ID, excludePOID}
 	if term := strings.TrimSpace(search); term != "" {
 		pattern := "%" + escapeLike(term) + "%"
+		searchPlaceholder := fmt.Sprintf("$%d", len(args)+1)
 		where += fmt.Sprintf(`
 			AND (
-				q.quote_number ILIKE $4 ESCAPE '\'
+				q.quote_number ILIKE %[7]s ESCAPE '\'
 				OR EXISTS (
-					SELECT 1 FROM %s.quotation_revisions sr
-					WHERE sr.quotation_id = q.id AND sr.subject ILIKE $4 ESCAPE '\'
+					SELECT 1 FROM %[1]s.quotation_revisions sr
+					WHERE sr.quotation_id = q.id AND sr.subject ILIKE %[7]s ESCAPE '\'
 				)
-				OR c.legal_name ILIKE $4 ESCAPE '\'
+				OR c.legal_name ILIKE %[7]s ESCAPE '\'
 				OR EXISTS (
-					SELECT 1 FROM %s.quotation_revision_items i
-					JOIN %s.quotation_revisions sr ON sr.id = i.revision_id
-					WHERE sr.quotation_id = q.id AND i.description ILIKE $4 ESCAPE '\'
+					SELECT 1 FROM %[2]s.quotation_revision_items i
+					JOIN %[3]s.quotation_revisions sr ON sr.id = i.revision_id
+					WHERE sr.quotation_id = q.id AND i.description ILIKE %[7]s ESCAPE '\'
 				)
 				OR EXISTS (
-					SELECT 1 FROM %s.quotation_revision_sub_items si
-					JOIN %s.quotation_revision_items i ON i.id = si.revision_item_id
-					JOIN %s.quotation_revisions sr ON sr.id = i.revision_id
-					WHERE sr.quotation_id = q.id AND si.description ILIKE $4 ESCAPE '\'
+					SELECT 1 FROM %[4]s.quotation_revision_sub_items si
+					JOIN %[5]s.quotation_revision_items i ON i.id = si.revision_item_id
+					JOIN %[6]s.quotation_revisions sr ON sr.id = i.revision_id
+					WHERE sr.quotation_id = q.id AND si.description ILIKE %[7]s ESCAPE '\'
 				)
-			)`, schema, schema, schema, schema, schema, schema)
+			)`, schema, schema, schema, schema, schema, schema, searchPlaceholder)
 		args = append(args, pattern)
 	}
 
@@ -282,7 +285,7 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	limitPlaceholder := len(pageArgs) + 1
 	offsetPlaceholder := len(pageArgs) + 2
 	if query.awaiting {
-		pageArgs = append(pageArgs, companyToday(now).Format(time.DateOnly))
+		pageArgs = append(pageArgs, today)
 		todayPlaceholder := fmt.Sprintf("$%d", len(pageArgs))
 		issuedDay := "(l.created_at AT TIME ZONE 'Asia/Jakarta')::date"
 		validUntilExpr := fmt.Sprintf("(%s + l.validity_days)", issuedDay)

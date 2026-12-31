@@ -34,8 +34,8 @@ export interface FulfillmentStatusOption {
 export const FULFILLMENT_STATUS_OPTIONS: readonly FulfillmentStatusOption[] = [
   { value: "all", label: "All statuses" },
   { value: "open", label: "Open" },
-  { value: "expired_unclosed", label: "Expired (unclosed)" },
-  { value: "all_bought", label: "All bought" },
+  { value: "expired_unclosed", label: "Expired" },
+  { value: "all_bought", label: "Target met" },
   { value: "closed", label: "Closed" },
 ];
 
@@ -93,12 +93,15 @@ export interface PurchaseOrderFulfillmentItem {
   quotedQuantityScaled: number;
   boughtQuantityScaled: number;
   unsoldQuantityScaled: number;
+  expiredUnboughtQuantityScaled: number;
   overBoughtQuantityScaled: number;
 
   realizedAmountMinor: number;
   realizedMarginMinor: number;
   unsoldAmountMinor: number;
   unsoldMarginMinor: number;
+  expiredUnboughtAmountMinor: number;
+  expiredUnboughtMarginMinor: number;
 
   quantityExtraIncomeAmountMinor: number;
   quantityExtraIncomeMarginMinor: number;
@@ -157,6 +160,10 @@ function normalizeContribution(
   };
 }
 
+function readFulfillmentNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 function normalizeItem(item: poreport.FulfillmentItem): PurchaseOrderFulfillmentItem {
   return {
     quotationItemNo: item.quotationItemNo,
@@ -169,11 +176,20 @@ function normalizeItem(item: poreport.FulfillmentItem): PurchaseOrderFulfillment
     quotedQuantityScaled: item.quotedQuantityScaled,
     boughtQuantityScaled: item.boughtQuantityScaled,
     unsoldQuantityScaled: item.unsoldQuantityScaled,
+    expiredUnboughtQuantityScaled: readFulfillmentNumber(
+      item.expiredUnboughtQuantityScaled
+    ),
     overBoughtQuantityScaled: item.overBoughtQuantityScaled,
     realizedAmountMinor: item.realizedAmountMinor,
     realizedMarginMinor: item.realizedMarginMinor,
     unsoldAmountMinor: item.unsoldAmountMinor,
     unsoldMarginMinor: item.unsoldMarginMinor,
+    expiredUnboughtAmountMinor: readFulfillmentNumber(
+      item.expiredUnboughtAmountMinor
+    ),
+    expiredUnboughtMarginMinor: readFulfillmentNumber(
+      item.expiredUnboughtMarginMinor
+    ),
     quantityExtraIncomeAmountMinor: item.quantityExtraIncomeAmountMinor,
     quantityExtraIncomeMarginMinor: item.quantityExtraIncomeMarginMinor,
     priceExtraIncomeMinor: item.priceExtraIncomeMinor,
@@ -356,6 +372,7 @@ export function fulfillmentLeafSummary(
 export interface FulfillmentMoneySummary {
   realizedMinor: number;
   unsoldMinor: number;
+  expiredUnboughtMinor: number;
   closedLossMinor: number;
 }
 
@@ -364,13 +381,15 @@ export function fulfillmentMoneySummary(
 ): FulfillmentMoneySummary {
   let realizedMinor = 0;
   let unsoldMinor = 0;
+  let expiredUnboughtMinor = 0;
   let closedLossMinor = 0;
   for (const item of items) {
     realizedMinor += item.realizedAmountMinor;
     unsoldMinor += item.unsoldAmountMinor;
+    expiredUnboughtMinor += item.expiredUnboughtAmountMinor;
     closedLossMinor += item.closedLossAmountMinor;
   }
-  return { realizedMinor, unsoldMinor, closedLossMinor };
+  return { realizedMinor, unsoldMinor, expiredUnboughtMinor, closedLossMinor };
 }
 
 export function fulfillmentPageOutOfRange(

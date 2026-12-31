@@ -615,9 +615,9 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     ).not.toBeNull();
   });
 
-  it("shows the plain fully bought refusal inline after a link attempt", async () => {
+  it("shows the plain expired quotation refusal inline after a link attempt", async () => {
     mocks.linkSource.mockRejectedValue(
-      new Error("this quotation has no remaining quantity to order")
+      new Error("this quotation has passed its validity date")
     );
     await openArchivedQuotation();
 
@@ -630,7 +630,7 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(mocks.createBlank).toHaveBeenCalledTimes(1);
     expect(mocks.linkSource).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain(
-      "Every item on this revision is already bought"
+      "This quotation has passed its validity date"
     );
     expect(
       document.querySelector('input[aria-label="Customer PO number"]')

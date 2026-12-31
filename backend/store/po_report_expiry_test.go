@@ -92,10 +92,46 @@ func TestPurchaseOrderReportExpiryAgreesWithFulfillmentAtTheBoundary(t *testing.
 					gotExpired, expired)
 			}
 
-			if report.Pipeline.UnsoldAmountMinor != 20_000 ||
-				report.Pipeline.UnsoldMarginMinor != 8_000 {
-				t.Errorf("pipeline unsold = %d/%d; want 20000/8000 on every expiry day",
-					report.Pipeline.UnsoldAmountMinor, report.Pipeline.UnsoldMarginMinor)
+			item := fulfillmentItem(t, row, 1, nil)
+			if testCase.wantExpired {
+				if report.Pipeline.UnsoldAmountMinor != 0 || report.Pipeline.UnsoldMarginMinor != 0 {
+					t.Errorf("pipeline unsold = %d/%d; want 0/0 once expired",
+						report.Pipeline.UnsoldAmountMinor, report.Pipeline.UnsoldMarginMinor)
+				}
+				if report.Pipeline.ExpiredUnboughtAmountMinor != 20_000 ||
+					report.Pipeline.ExpiredUnboughtMarginMinor != 8_000 {
+					t.Errorf("pipeline expired unbought = %d/%d; want 20000/8000",
+						report.Pipeline.ExpiredUnboughtAmountMinor, report.Pipeline.ExpiredUnboughtMarginMinor)
+				}
+				if report.Variance.ClosedLossAmountMinor != 0 ||
+					report.Variance.NetRealizedVarianceAmountMinor != 0 {
+					t.Errorf("expired variance = closed %d / net %d; want 0/0",
+						report.Variance.ClosedLossAmountMinor, report.Variance.NetRealizedVarianceAmountMinor)
+				}
+				if item.UnsoldQuantityScaled != 0 || item.UnsoldAmountMinor != 0 || item.UnsoldMarginMinor != 0 {
+					t.Errorf("expired fulfillment item still reports active unsold: %+v", item)
+				}
+				if item.ExpiredUnboughtQuantityScaled != 2*QuantityScale ||
+					item.ExpiredUnboughtAmountMinor != 20_000 ||
+					item.ExpiredUnboughtMarginMinor != 8_000 {
+					t.Errorf("expired fulfillment item = %+v; want expired unbought 2 / 20000 / 8000", item)
+				}
+			} else {
+				if report.Pipeline.UnsoldAmountMinor != 20_000 ||
+					report.Pipeline.UnsoldMarginMinor != 8_000 {
+					t.Errorf("pipeline unsold = %d/%d; want 20000/8000 while valid",
+						report.Pipeline.UnsoldAmountMinor, report.Pipeline.UnsoldMarginMinor)
+				}
+				if report.Pipeline.ExpiredUnboughtAmountMinor != 0 ||
+					report.Pipeline.ExpiredUnboughtMarginMinor != 0 {
+					t.Errorf("pipeline expired unbought = %d/%d; want 0/0 while valid",
+						report.Pipeline.ExpiredUnboughtAmountMinor, report.Pipeline.ExpiredUnboughtMarginMinor)
+				}
+				if item.ExpiredUnboughtQuantityScaled != 0 ||
+					item.ExpiredUnboughtAmountMinor != 0 ||
+					item.ExpiredUnboughtMarginMinor != 0 {
+					t.Errorf("valid fulfillment item reports expired unbought: %+v", item)
+				}
 			}
 		})
 	}

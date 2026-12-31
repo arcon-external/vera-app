@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"vera-app/backend/poreport"
 )
@@ -96,7 +97,7 @@ func TestFinalizePurchaseOrderBlocksAnUnresolvedDuplicateSessionItem(t *testing.
 	}
 }
 
-func TestDraftLinkRefusesClosedAndFullyBoughtTargets(t *testing.T) {
+func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargets(t *testing.T) {
 	database := openTestSchema(t, "vera_rc3_po_link_safe")
 	ctx := poContext(t, database)
 	staff := poTestUser(t, database)
@@ -108,19 +109,61 @@ func TestDraftLinkRefusesClosedAndFullyBoughtTargets(t *testing.T) {
 	})
 	_ = savedPurchaseOrder(t, database, ctx, staff, full, "PO-RC3-FULL")
 	draft := seedNeverLinkableDraft(t, database, staff, ctx, false)
-	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, draft.ID, full.ID, full.RevisionNumber); !errors.Is(err, ErrQuotationFullyBought) {
-		t.Fatalf("preview a fully bought target = %v; want ErrQuotationFullyBought", err)
+	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, draft.ID, full.ID, full.RevisionNumber); err != nil {
+		t.Fatalf("preview a valid fully bought target = %v; want success", err)
+	}
+	linkedFull, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
+		draft, full, staff, nil, nil, nil, ""))
+	if err != nil {
+		t.Fatalf("link a valid fully bought target = %v; want success", err)
+	}
+	if linkedFull.SourceState != PurchaseOrderSourceStateLive {
+		t.Errorf("linked full source state = %q; want live", linkedFull.SourceState)
+	}
+
+	expired := seedLinkQuotation(t, database, repairQuotationOptions{
+		CustomerCode: 5, CustomerName: "PT. Link Expired", Subject: "Expired target",
+		Address: "Jl. Expired", Currency: "IDR", TaxZone: "FTZ", TaxType: "Goods",
+		UnitPrice: 200, PaymentTermDays: 45,
+	})
+	setQuotationIssueWindow(t, database, expired.ID,
+		time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC), 30)
+	expiredDraft := seedNeverLinkableDraft(t, database, staff, ctx, false)
+	dayAfter := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	lateUpdate := blankDraftUpdate(expiredDraft, expiredDraft.Version, staff)
+	lateUpdate.ReceivedDate = &dayAfter
+	expiredDraft, err = database.UpdatePurchaseOrderDraft(ctx, lateUpdate)
+	if err != nil {
+		t.Fatalf("set late received date on draft: %v", err)
+	}
+	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, expiredDraft.ID, expired.ID, expired.RevisionNumber); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("preview an expired target = %v; want ErrQuotationExpired", err)
 	}
 	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
-		draft, full, staff, nil, nil, nil, "")); !errors.Is(err, ErrQuotationFullyBought) {
-		t.Fatalf("link a fully bought target = %v; want ErrQuotationFullyBought", err)
+		expiredDraft, expired, staff, nil, nil, nil, "")); !errors.Is(err, ErrQuotationExpired) {
+		t.Fatalf("link an expired target = %v; want ErrQuotationExpired", err)
 	}
-	unchanged, err := database.GetPurchaseOrder(ctx, draft.ID)
+	unchanged, err := database.GetPurchaseOrder(ctx, expiredDraft.ID)
 	if err != nil {
-		t.Fatalf("re-read after the full refusal: %v", err)
+		t.Fatalf("re-read after the expired refusal: %v", err)
 	}
 	if unchanged.SourceState != PurchaseOrderSourceStateNever {
-		t.Errorf("a refused full link moved the draft to %q", unchanged.SourceState)
+		t.Errorf("a refused expired link moved the draft to %q", unchanged.SourceState)
+	}
+
+	boundary := time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)
+	boundaryUpdate := blankDraftUpdate(unchanged, unchanged.Version, staff)
+	boundaryUpdate.ReceivedDate = &boundary
+	boundaryDraft, err := database.UpdatePurchaseOrderDraft(ctx, boundaryUpdate)
+	if err != nil {
+		t.Fatalf("set boundary received date on draft: %v", err)
+	}
+	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, boundaryDraft.ID, expired.ID, expired.RevisionNumber); err != nil {
+		t.Fatalf("preview on exact validUntil boundary = %v; want success", err)
+	}
+	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
+		boundaryDraft, expired, staff, nil, nil, nil, "")); err != nil {
+		t.Fatalf("link on exact validUntil boundary = %v; want success", err)
 	}
 
 	admin := quotationClosureAdmin(t, database)

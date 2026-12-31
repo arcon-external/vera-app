@@ -261,11 +261,13 @@ func TestListPOSourceQuotationsKeepsAClosedRowUnderTheUsedFilter(t *testing.T) {
 	admin := quotationClosureAdmin(t, database)
 	closedRow := seedVarianceQuotation(t, database, 2, "PT. Closed Filter", "Closed filter source")
 	openRow := seedVarianceQuotation(t, database, 3, "PT. Open Filter", "Open filter source")
+	validBoughtRow := seedVarianceQuotation(t, database, 4, "PT. Valid Bought", "Valid bought source")
 
-	for _, quotation := range []QuotationRecord{closedRow, openRow} {
-		finalizeReportPO(t, database, ctx, user, quotation, "PO-FILTER-"+quotation.QuoteNumber, "2026-03-10",
-			PurchaseOrderBusinessCategoryFm, nil)
-	}
+	finalizeReportPO(t, database, ctx, user, validBoughtRow, "PO-FILTER-"+validBoughtRow.QuoteNumber, "2026-03-10",
+		PurchaseOrderBusinessCategoryFm, nil)
+	expiredAt := time.Now().AddDate(0, 0, -45)
+	setQuotationIssueWindow(t, database, closedRow.ID, expiredAt, 30)
+	setQuotationIssueWindow(t, database, openRow.ID, expiredAt, 30)
 
 	listed := func() map[int64]POSourceQuotation {
 		rows, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0)
@@ -279,27 +281,35 @@ func TestListPOSourceQuotationsKeepsAClosedRowUnderTheUsedFilter(t *testing.T) {
 		return found
 	}
 
-	if rows := listed(); len(rows) != 0 {
-		t.Fatalf("hideUsed listed %d fully bought quotations; want none: %+v", len(rows), rows)
+	rows := listed()
+	if len(rows) != 1 {
+		t.Fatalf("hideUsed listed %d rows; want only the valid all-bought row: %+v", len(rows), rows)
+	}
+	if row, ok := rows[validBoughtRow.ID]; !ok || !row.AllBought {
+		t.Fatalf("hideUsed dropped the valid all-bought quotation: %+v", rows)
 	}
 
 	if _, err := database.CloseQuotation(ctx, closedRow.ID,
 		"customer cancelled the remainder", admin.ID); err != nil {
 		t.Fatalf("CloseQuotation: %v", err)
 	}
-	rows := listed()
+	rows = listed()
 	if row, ok := rows[closedRow.ID]; !ok || !row.Closed {
 		t.Errorf("hideUsed dropped the closed quotation (found=%v closed=%v); want it visible",
 			ok, row.Closed)
 	}
+	if _, ok := rows[validBoughtRow.ID]; !ok {
+		t.Error("hideUsed dropped the valid all-bought quotation")
+	}
 	if _, ok := rows[openRow.ID]; ok {
-		t.Error("hideUsed kept the fully bought open quotation")
+		t.Error("hideUsed kept the expired open quotation")
 	}
 
 	if _, err := database.ReopenQuotation(ctx, closedRow.ID, admin.ID); err != nil {
 		t.Fatalf("ReopenQuotation: %v", err)
 	}
-	if rows := listed(); len(rows) != 0 {
-		t.Errorf("hideUsed listed %d quotations after reopen; want the fully bought row hidden again", len(rows))
+	rows = listed()
+	if len(rows) != 1 || rows[validBoughtRow.ID].ID != validBoughtRow.ID {
+		t.Errorf("hideUsed listed %+v after reopen; want only the valid all-bought row", rows)
 	}
 }

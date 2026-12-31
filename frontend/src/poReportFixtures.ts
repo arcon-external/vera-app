@@ -8,6 +8,8 @@ import type {
 const PIPELINE_FIXTURE: PurchaseOrderReportPipeline = {
   unsoldAmountMinor: 42_000_000,
   unsoldMarginMinor: 15_000_000,
+  expiredUnboughtAmountMinor: 12_000_000,
+  expiredUnboughtMarginMinor: 4_200_000,
   fulfillmentBps: 6000,
 };
 

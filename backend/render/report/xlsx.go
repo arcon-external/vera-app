@@ -733,10 +733,16 @@ func (b *reportWorkbook) renderSummary(snapshot poreport.Report) error {
 	if err := b.moneyRow(sheet, row+2, "Unsold margin", pipeline.UnsoldMarginMinor); err != nil {
 		return err
 	}
-	if err := b.percentBpsRow(sheet, row+3, "Fulfillment %", pipeline.FulfillmentBps); err != nil {
+	if err := b.moneyRow(sheet, row+3, "Expired unbought amount", pipeline.ExpiredUnboughtAmountMinor); err != nil {
 		return err
 	}
-	row += 4
+	if err := b.moneyRow(sheet, row+4, "Expired unbought margin", pipeline.ExpiredUnboughtMarginMinor); err != nil {
+		return err
+	}
+	if err := b.percentBpsRow(sheet, row+5, "Fulfillment %", pipeline.FulfillmentBps); err != nil {
+		return err
+	}
+	row += 6
 
 	row += 1
 	if err := b.sectionRow(sheet, row, "Variance", "B"); err != nil {

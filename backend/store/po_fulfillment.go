@@ -407,10 +407,15 @@ func buildFulfillmentItem(
 					"%w: remainder cost of %s: %v",
 					poreport.ErrValueOutOfRange, item.Label, err)
 			}
-			if status == string(poreport.FulfillmentStatusClosed) {
+			switch status {
+			case string(poreport.FulfillmentStatusClosed):
 				item.ClosedLossAmountMinor = amount
 				item.ClosedLossMarginMinor = amount - cost
-			} else {
+			case string(poreport.FulfillmentStatusExpiredUnclosed):
+				item.ExpiredUnboughtQuantityScaled = unbought
+				item.ExpiredUnboughtAmountMinor = amount
+				item.ExpiredUnboughtMarginMinor = amount - cost
+			default:
 				item.UnsoldQuantityScaled = unbought
 				item.UnsoldAmountMinor = amount
 				item.UnsoldMarginMinor = amount - cost
@@ -422,11 +427,14 @@ func buildFulfillmentItem(
 		"quoted quantity":              item.QuotedQuantityScaled,
 		"bought quantity":              item.BoughtQuantityScaled,
 		"unsold quantity":              item.UnsoldQuantityScaled,
+		"expired unbought quantity":    item.ExpiredUnboughtQuantityScaled,
 		"over-bought quantity":         item.OverBoughtQuantityScaled,
 		"realized amount":              item.RealizedAmountMinor,
 		"realized margin":              item.RealizedMarginMinor,
 		"unsold amount":                item.UnsoldAmountMinor,
 		"unsold margin":                item.UnsoldMarginMinor,
+		"expired unbought amount":      item.ExpiredUnboughtAmountMinor,
+		"expired unbought margin":      item.ExpiredUnboughtMarginMinor,
 		"quantity extra income amount": item.QuantityExtraIncomeAmountMinor,
 		"quantity extra income margin": item.QuantityExtraIncomeMarginMinor,
 		"price extra income":           item.PriceExtraIncomeMinor,

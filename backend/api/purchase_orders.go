@@ -441,15 +441,10 @@ func purchaseOrderError(context echo.Context, err error) error {
 			"error": err.Error(),
 			"code":  "quotation_closed",
 		})
-	case errors.Is(err, store.ErrQuotationFullyBought):
+	case errors.Is(err, store.ErrQuotationExpired):
 		return context.JSON(http.StatusConflict, map[string]string{
 			"error": err.Error(),
-			"code":  "quotation_fully_bought",
-		})
-	case errors.Is(err, store.ErrPurchaseOrderItemAlreadyBought):
-		return context.JSON(http.StatusConflict, map[string]string{
-			"error": err.Error(),
-			"code":  "po_item_already_bought",
+			"code":  "quotation_expired",
 		})
 	case errors.Is(err, store.ErrPurchaseOrderLegacyHeaderDiscount):
 		return context.JSON(http.StatusConflict, map[string]string{

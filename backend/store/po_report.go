@@ -109,7 +109,7 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 	}
 	var pipelineRaw []byte
 	if err := tx.QueryRow(ctx, purchaseOrderPipelineSQL(s.configSchema()),
-		org.ID, query.Currency).Scan(&pipelineRaw); err != nil {
+		org.ID, query.Currency, asOf.Format(time.DateOnly)).Scan(&pipelineRaw); err != nil {
 		return PurchaseOrderReportSnapshot{}, fmt.Errorf("read purchase order pipeline and variance: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -728,6 +728,8 @@ func reportNextPeriod(start time.Time, bucket string) time.Time {
 type reportPipelineJSON struct {
 	UnsoldAmountMinor              json.Number `json:"unsoldAmountMinor"`
 	UnsoldMarginMinor              json.Number `json:"unsoldMarginMinor"`
+	ExpiredUnboughtAmountMinor     json.Number `json:"expiredUnboughtAmountMinor"`
+	ExpiredUnboughtMarginMinor     json.Number `json:"expiredUnboughtMarginMinor"`
 	FulfillmentBps                 json.Number `json:"fulfillmentBps"`
 	QuantityExtraIncomeAmountMinor json.Number `json:"quantityExtraIncomeAmountMinor"`
 	QuantityExtraIncomeMarginMinor json.Number `json:"quantityExtraIncomeMarginMinor"`
@@ -753,6 +755,14 @@ func reportPipelineAndVariance(raw []byte) (poreport.PipelineSummary, poreport.V
 		return poreport.PipelineSummary{}, poreport.VarianceSummary{}, err
 	}
 	unsoldMargin, err := read(row.UnsoldMarginMinor, "pipeline unsold margin")
+	if err != nil {
+		return poreport.PipelineSummary{}, poreport.VarianceSummary{}, err
+	}
+	expiredUnboughtAmount, err := read(row.ExpiredUnboughtAmountMinor, "pipeline expired unbought amount")
+	if err != nil {
+		return poreport.PipelineSummary{}, poreport.VarianceSummary{}, err
+	}
+	expiredUnboughtMargin, err := read(row.ExpiredUnboughtMarginMinor, "pipeline expired unbought margin")
 	if err != nil {
 		return poreport.PipelineSummary{}, poreport.VarianceSummary{}, err
 	}
@@ -793,9 +803,11 @@ func reportPipelineAndVariance(raw []byte) (poreport.PipelineSummary, poreport.V
 		return poreport.PipelineSummary{}, poreport.VarianceSummary{}, err
 	}
 	return poreport.PipelineSummary{
-			UnsoldAmountMinor: unsoldAmount,
-			UnsoldMarginMinor: unsoldMargin,
-			FulfillmentBps:    fulfillmentBps,
+			UnsoldAmountMinor:          unsoldAmount,
+			UnsoldMarginMinor:          unsoldMargin,
+			ExpiredUnboughtAmountMinor: expiredUnboughtAmount,
+			ExpiredUnboughtMarginMinor: expiredUnboughtMargin,
+			FulfillmentBps:             fulfillmentBps,
 		}, poreport.VarianceSummary{
 			QuantityExtraIncomeAmountMinor: quantityExtraAmount,
 			QuantityExtraIncomeMarginMinor: quantityExtraMargin,
@@ -817,7 +829,7 @@ WITH latest_revision AS (
     -- cents to an IDR report's Unsold. Select the latest revision's currency
     -- and closure, and filter the leaves by the report currency below.
     SELECT DISTINCT ON (r.quotation_id) r.id AS revision_id,
-           r.quotation_id, r.currency, q.closed_at
+           r.quotation_id, r.currency, r.created_at, r.validity_days, q.closed_at
     FROM %[1]s.quotation_revisions r
     JOIN %[1]s.quotations q ON q.id = r.quotation_id
     ORDER BY r.quotation_id, r.revision_number DESC
@@ -829,7 +841,8 @@ leaves AS (
            (i.qty::numeric * 10000) AS quoted_qty_scaled,
            i.marginalized_unit_price::numeric AS quoted_unit_price_minor,
            i.unit_price::numeric AS cost_unit_minor,
-           lr.closed_at
+           lr.closed_at,
+           ((lr.created_at AT TIME ZONE 'Asia/Jakarta')::date + lr.validity_days < $3::date) AS expired
     FROM latest_revision lr
     JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
     WHERE lr.currency = $2
@@ -842,7 +855,8 @@ leaves AS (
            (s.qty::numeric * 10000),
            s.unit_price::numeric,
            s.unit_cost::numeric,
-           lr.closed_at
+           lr.closed_at,
+           ((lr.created_at AT TIME ZONE 'Asia/Jakarta')::date + lr.validity_days < $3::date) AS expired
     FROM latest_revision lr
     JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
     JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
@@ -875,7 +889,8 @@ position AS (
            l.quoted_qty_scaled,
            l.quoted_unit_price_minor,
            l.cost_unit_minor,
-           l.closed_at
+           l.closed_at,
+           l.expired
     FROM leaves l
     FULL OUTER JOIN bought b
       ON b.quotation_id = l.quotation_id
@@ -898,15 +913,31 @@ classified AS (
            CASE WHEN quoted_qty_scaled IS NOT NULL
                      AND bought_qty_scaled < quoted_qty_scaled
                      AND closed_at IS NULL
+                     AND NOT expired
                 THEN ROUND((quoted_qty_scaled - bought_qty_scaled)
                            * quoted_unit_price_minor / 10000)
                 ELSE 0 END AS unsold_amount,
            CASE WHEN quoted_qty_scaled IS NOT NULL
                      AND bought_qty_scaled < quoted_qty_scaled
                      AND closed_at IS NULL
+                     AND NOT expired
                 THEN ROUND((quoted_qty_scaled - bought_qty_scaled)
                            * cost_unit_minor / 10000)
                 ELSE 0 END AS unsold_cost,
+           CASE WHEN quoted_qty_scaled IS NOT NULL
+                     AND bought_qty_scaled < quoted_qty_scaled
+                     AND closed_at IS NULL
+                     AND expired
+                THEN ROUND((quoted_qty_scaled - bought_qty_scaled)
+                           * quoted_unit_price_minor / 10000)
+                ELSE 0 END AS expired_unbought_amount,
+           CASE WHEN quoted_qty_scaled IS NOT NULL
+                     AND bought_qty_scaled < quoted_qty_scaled
+                     AND closed_at IS NULL
+                     AND expired
+                THEN ROUND((quoted_qty_scaled - bought_qty_scaled)
+                           * cost_unit_minor / 10000)
+                ELSE 0 END AS expired_unbought_cost,
            CASE WHEN quoted_qty_scaled IS NOT NULL
                      AND bought_qty_scaled < quoted_qty_scaled
                      AND closed_at IS NOT NULL
@@ -933,6 +964,8 @@ classified AS (
 SELECT jsonb_build_object(
     'unsoldAmountMinor', COALESCE(SUM(unsold_amount), 0),
     'unsoldMarginMinor', COALESCE(SUM(unsold_amount - unsold_cost), 0),
+    'expiredUnboughtAmountMinor', COALESCE(SUM(expired_unbought_amount), 0),
+    'expiredUnboughtMarginMinor', COALESCE(SUM(expired_unbought_amount - expired_unbought_cost), 0),
     -- Bought quantity over quoted quantity in basis points, rounded half away
     -- from zero by numeric ROUND. Above 10000 is a real over-buy and is never
     -- capped; a zero quoted population is 0, not a division.

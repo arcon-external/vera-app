@@ -196,6 +196,7 @@ interface HarnessProps {
     items?: POSourceSelectionItem[]
   ) => void;
   mode?: "entry" | "repair" | "link";
+  draftReceivedDate?: string;
   excludePOID?: number;
   tutorial?: boolean;
 }
@@ -208,6 +209,7 @@ function Harness({
   loadAvailability = async () => AVAILABILITY,
   onConfirm = () => {},
   mode = "entry",
+  draftReceivedDate,
   excludePOID,
   tutorial = false,
 }: HarnessProps) {
@@ -223,6 +225,7 @@ function Harness({
       <POQuotationSelector
         open={open}
         mode={mode}
+        draftReceivedDate={draftReceivedDate}
         excludePOID={excludePOID}
         onClose={() => setOpen(false)}
         onConfirm={onConfirm}
@@ -351,33 +354,33 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     expect(draft.textContent).toContain("1 in draft");
   });
 
-  it.each(["repair", "link"] as const)(
-    "lets %s mode select an All bought quotation",
+  it.each(["entry", "repair", "link"] as const)(
+    "lets %s mode select a valid Target met quotation",
     async (mode) => {
       await renderHarness({
         mode,
         loadPage: async () => page([ALL_BOUGHT_ROW]),
+        loadRevisions: async () => [TWO_REVISIONS[1]],
+        loadAvailability: async () => ({
+          ...AVAILABILITY,
+          revisionNumber: 0,
+          allBought: true,
+        }),
       });
       const row = button(
         `Quotation ${ALL_BOUGHT_ROW.quoteNumber}, ${ALL_BOUGHT_ROW.customerName}`
       );
       expect(row.disabled).toBe(false);
+      expect(row.textContent).toContain("Target met");
       await click(row);
+      await flush();
       expect(document.body.textContent).toContain("Step 2 of 2");
+      expect(button("Link revision 0").disabled).toBe(false);
+      expect(document.body.textContent).toContain(
+        "Original target met — additional PO lines pre-fill with original quoted quantities and count as extra quantity."
+      );
     }
   );
-
-  it("disables Create PO for an All bought quotation with revision guidance", async () => {
-    await renderHarness({ loadPage: async () => page([ALL_BOUGHT_ROW]) });
-    const row = button(
-      `Quotation ${ALL_BOUGHT_ROW.quoteNumber}, ${ALL_BOUGHT_ROW.customerName}`
-    ) as HTMLButtonElement;
-    expect(row.disabled).toBe(true);
-    expect(document.body.textContent).toContain("All bought");
-    expect(document.body.textContent).toContain(
-      "Revise the quotation to order more."
-    );
-  });
 
   it("links the chosen revision in two steps with no leaf checklist", async () => {
     const onConfirm = vi.fn();
@@ -409,14 +412,16 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("disables a closed or fully bought revision at step 2", async () => {
+  it("disables an expired revision at step 2 when draftReceivedDate is later than validUntil", async () => {
     await renderHarness({
       mode: "link",
+      draftReceivedDate: "2026-01-15",
       loadRevisions: async () => [TWO_REVISIONS[1]],
       loadAvailability: async () => ({
         ...AVAILABILITY,
         revisionNumber: 0,
-        allBought: true,
+        validUntil: "2026-01-10",
+        expiredUnclosed: true,
       }),
     });
     await click(
@@ -427,7 +432,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     expect(button("Revision 0").disabled).toBe(true);
     expect(button("Link revision 0").disabled).toBe(true);
     expect(document.body.textContent).toContain(
-      "Every item on this revision is already bought"
+      "Validity date (2026-01-10) is earlier than this draft's received date (2026-01-15)."
     );
   });
 
@@ -665,13 +670,63 @@ describe("POQuotationSelector closure interaction (issue #656)", () => {
     );
   });
 
-  it("enters an expired-unclosed quotation and shows its badge", async () => {
+  it("blocks an expired-unclosed quotation in entry mode with revision and standalone draft guidance", async () => {
     await renderHarness({ loadPage: async () => page([EXPIRED_ROW]) });
     const row = button(
       `Quotation ${EXPIRED_ROW.quoteNumber}, ${EXPIRED_ROW.customerName}`
     );
-    expect(row.textContent).toContain("Expired (unclosed)");
+    expect(row.disabled).toBe(true);
+    expect(row.textContent).toContain("Expired");
+    expect(document.body.textContent).toContain(
+      "Passed validity date (2026-01-01). Revise it, or start a standalone PO draft with an earlier received date to log an on-time order."
+    );
     await click(row);
+    expect(document.body.textContent).toContain("Step 1 of 2");
+  });
+
+  it("allows linking an expired quotation when draftReceivedDate <= validUntil", async () => {
+    const onConfirm = vi.fn();
+    await renderHarness({
+      mode: "link",
+      draftReceivedDate: "2026-01-01",
+      loadPage: async () => page([EXPIRED_ROW]),
+      loadRevisions: async () => [TWO_REVISIONS[1]],
+      loadAvailability: async () => ({
+        ...AVAILABILITY,
+        quotationId: EXPIRED_ROW.id,
+        revisionNumber: 0,
+        validUntil: "2026-01-01",
+        expiredUnclosed: true,
+      }),
+      onConfirm,
+    });
+    const row = button(
+      `Quotation ${EXPIRED_ROW.quoteNumber}, ${EXPIRED_ROW.customerName}`
+    );
+    expect(row.disabled).toBe(false);
+    await click(row);
+    await flush();
     expect(document.body.textContent).toContain("Step 2 of 2");
+    expect(button("Link revision 0").disabled).toBe(false);
+    await click(button("Link revision 0"));
+    expect(onConfirm).toHaveBeenCalledWith({
+      quotationId: EXPIRED_ROW.id,
+      revisionNumber: 0,
+    });
+  });
+
+  it("blocks linking an expired quotation when draftReceivedDate > validUntil", async () => {
+    await renderHarness({
+      mode: "link",
+      draftReceivedDate: "2026-01-02",
+      loadPage: async () => page([EXPIRED_ROW]),
+    });
+    const blockedRow = button(
+      `Quotation ${EXPIRED_ROW.quoteNumber}, ${EXPIRED_ROW.customerName}`
+    );
+    expect(blockedRow.disabled).toBe(true);
+    expect(document.body.textContent).toContain(
+      "Validity date (2026-01-01) is earlier than this draft's received date (2026-01-02)."
+    );
   });
 });

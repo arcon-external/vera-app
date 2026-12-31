@@ -39,6 +39,8 @@ function reportFixture(): poreport.Report {
     pipeline: {
       unsoldAmountMinor: 0,
       unsoldMarginMinor: 0,
+      expiredUnboughtAmountMinor: 0,
+      expiredUnboughtMarginMinor: 0,
       fulfillmentBps: 6000,
     },
     variance: {
@@ -220,14 +222,35 @@ describe("normalizePurchaseOrderReport (issue #629)", () => {
     expect(report.population.expiredUnclosedQuotationCount).toBe(3);
   });
 
-  it("reads an absent fulfillment ratio as zero, matching the pipeline fallbacks (#648)", () => {
+  it("reads an absent fulfillment ratio and expired unbought figures as zero, matching the pipeline fallbacks (#648, #764)", () => {
     const input = reportFixture();
     delete (input.pipeline as { fulfillmentBps?: number }).fulfillmentBps;
+    delete (input.pipeline as { expiredUnboughtAmountMinor?: number })
+      .expiredUnboughtAmountMinor;
+    delete (input.pipeline as { expiredUnboughtMarginMinor?: number })
+      .expiredUnboughtMarginMinor;
 
     const report = normalizePurchaseOrderReport(input);
 
     expect(report.pipeline.fulfillmentBps).toBe(0);
     expect(report.pipeline.unsoldAmountMinor).toBe(0);
+    expect(report.pipeline.expiredUnboughtAmountMinor).toBe(0);
+    expect(report.pipeline.expiredUnboughtMarginMinor).toBe(0);
+  });
+
+  it("preserves pipeline expired unbought figures separately from active unsold (#764)", () => {
+    const input = reportFixture();
+    input.pipeline.unsoldAmountMinor = 42_000_000;
+    input.pipeline.unsoldMarginMinor = 15_000_000;
+    input.pipeline.expiredUnboughtAmountMinor = 12_000_000;
+    input.pipeline.expiredUnboughtMarginMinor = 4_200_000;
+
+    const report = normalizePurchaseOrderReport(input);
+
+    expect(report.pipeline.unsoldAmountMinor).toBe(42_000_000);
+    expect(report.pipeline.unsoldMarginMinor).toBe(15_000_000);
+    expect(report.pipeline.expiredUnboughtAmountMinor).toBe(12_000_000);
+    expect(report.pipeline.expiredUnboughtMarginMinor).toBe(4_200_000);
   });
 
   it("preserves every field, keeps an absent reason absent, and serializes faithfully", () => {
