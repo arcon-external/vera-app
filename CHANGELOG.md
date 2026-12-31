@@ -4,6 +4,30 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.25.1] - 2027-01-01
+
+### Changed
+
+- **Faster startup, PDF export, and searches across Vera.** Initial app
+  loading is substantially lighter after splitting workspaces to load on
+  demand. PDF quotation and report exports, purchase-order fulfillment
+  searches, quotation list searches, and purchase-order auto-matching are all
+  faster, while keeping printed PDFs visually and byte-for-byte identical.
+  (#775, #778)
+- **Smaller downloads, leaner snapshots, and safer backups.** Server and CLI
+  binaries and desktop installers are significantly smaller (with dead font and
+  signature assets removed and tighter installer compression), archived
+  quotation previews are much smaller while staying self-contained for Latin
+  text and custom units, and backup downloads and restores now stream safely
+  without replacing an existing backup on a failed download. (#776, #779)
+
+### Fixed
+
+- **Snappier line-item detail popover animation.** Hovering, focusing, or
+  tapping a marked quotation cell now plays a crisp 260ms liquid-meniscus
+  opening and 175ms reverse close with no blur smear, no squashed card text,
+  and direct animation frames that keep typing responsive. (#774, #777)
+
 ## [0.25.0] - 2027-01-01
 
 ### Added
