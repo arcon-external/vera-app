@@ -1,10 +1,3 @@
-// Issue #638: the Month / Year period control that drives the whole report.
-//
-// The control is intentionally a set of pressed-state buttons rather than a
-// free date picker: one click sends exactly the current calendar month or the
-// current calendar year, with the bucket the current-period projection needs.
-// "Custom range" leaves the mode, reveals the date controls and draws no ghost.
-
 import type { ReportPeriodMode } from "../poReportPage";
 import { Button } from "./ui";
 

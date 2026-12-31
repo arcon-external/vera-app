@@ -12,33 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The server-side reconciliation composer for a source repair (#502, #518 B2).
-//
-// Until B2 the draft workbench's items were supplied by the frontend and only
-// validated here: ComparePurchaseOrder formats values for display, and the
-// generic writer persists whatever the editor sends. A repair runs inside one
-// store transaction and must seed a *terminal*, read-only generation without a
-// client, so it needs a composer of its own.
-//
-// Three comparisons, one item set:
-//
-//   - Stage A compares the locked stored record with the target revision.
-//   - The review projection compares the same locked scalars after applying the
-//     admin's corrected source references. This is what a rematch/Use actually
-//     reviewed: quantity 3 on the locked row against the newly matched line's 2.
-//   - Stage B compares the final submitted record with the target.
-//
-// A field that matched in every observed projection produces no item. A field
-// that differed before an explicit Use keeps that comparison in its history even
-// though the final value matches, which is the point of the record.
-
-// reconciliationRepairSeed is the in-memory terminal state a repair installs.
 type reconciliationRepairSeed struct {
 	Items      []POReconciliationItem
 	Identities []POReconciliationLineIdentity
 }
 
-// repairHeaders are the editable header slots the comparison covers.
 type repairHeaders struct {
 	PaymentTerms    string
 	Incoterms       string
@@ -54,8 +32,6 @@ func (headers repairHeaders) state(lines []PurchaseOrderItem) PurchaseOrderRevie
 	}
 }
 
-// repairLine is one line in one stage of the comparison, with the identity the
-// item keys use and the source line it references in the target revision.
 type repairLine struct {
 	line     PurchaseOrderItem
 	key      string
@@ -85,12 +61,6 @@ type repairItemDraft struct {
 	acknowledged bool
 }
 
-// buildRepairReconciliationSeed composes the terminal items and line identities
-// for the generation a repair is about to install.
-//
-// `applied` is the final submitted line set (line numbers 1..n); `kept` is
-// replacePurchaseOrderItems' resolved result in the same order; `removed` is
-// the row ids it retired.
 func buildRepairReconciliationSeed(
 	stored PurchaseOrder,
 	applied []PurchaseOrderItem,
@@ -110,7 +80,6 @@ func buildRepairReconciliationSeed(
 		Identities: []POReconciliationLineIdentity{},
 	}
 
-	// First-seen identity by row, from the generation this repair retires.
 	firstSeen := map[int64]string{}
 	for _, identity := range oldIdentities {
 		if identity.ID != nil {
@@ -142,11 +111,9 @@ func buildRepairReconciliationSeed(
 		DiscountPercent: stored.DiscountPercent,
 	}
 
-	// --- Stage A: the locked stored record against the target revision.
 	stageA, stateA := repairStageLines(stored.Items, storedHeaders, source, keyFor)
 	comparisonA := ComparePurchaseOrder(source, stateA)
 
-	// --- Projection: the locked scalars with the admin's corrected references.
 	projected := make([]PurchaseOrderItem, 0, len(kept))
 	for index := range kept {
 		final := applied[index]
@@ -162,7 +129,6 @@ func buildRepairReconciliationSeed(
 	stageP, stateP := repairStageLines(projected, storedHeaders, source, keyFor)
 	comparisonP := ComparePurchaseOrder(source, stateP)
 
-	// --- Stage B: the final submitted record against the target revision.
 	stageB, stateB := repairStageLines(applied, finalHeaders, source, keyFor)
 	comparisonB := ComparePurchaseOrder(source, stateB)
 
@@ -248,8 +214,6 @@ func buildRepairReconciliationSeed(
 		}
 	}
 
-	// Missing source lines: unioned across stages, so a rematch records that the
-	// line it now claims was initially missing.
 	missingSeen := map[string]bool{}
 	for _, stage := range []struct {
 		comparison PurchaseOrderComparison
@@ -277,8 +241,6 @@ func buildRepairReconciliationSeed(
 		}
 	}
 
-	// Extra purchase-order lines: acknowledged as submitted, or corrected when
-	// the final record claims the reference, or retired when the row is gone.
 	extraSeen := map[string]bool{}
 	removedKeys := map[string]bool{}
 	for _, id := range removed {
@@ -315,10 +277,6 @@ func buildRepairReconciliationSeed(
 		}
 	}
 
-	// A projection can create a temporary duplicate (a rematch claims a
-	// reference another line still holds) that Stage B resolves by removal or
-	// correction. B itself never carries an unresolved duplicate because the
-	// repair validation refuses one before this composer runs.
 	for _, lineNumber := range comparisonP.DuplicateLineNumbers {
 		line := stageP[lineNumber-1]
 		lineKey := line.key
@@ -332,9 +290,6 @@ func buildRepairReconciliationSeed(
 		}
 	}
 
-	// The final display position of each surviving row, so a decision recorded
-	// against a slot that already matches can still be honoured (an explicit
-	// Use whose applied value equals the target is not a "now matches" guess).
 	stageBDisplay := make(map[string]int, len(stageB))
 	stageBLine := make(map[string]repairLine, len(stageB))
 	for _, line := range stageB {
@@ -342,11 +297,8 @@ func buildRepairReconciliationSeed(
 		stageBLine[line.key] = line
 	}
 
-	// Resolve every draft and attach its terminal state.
 	for _, key := range order {
 		draft := drafts[key]
-		// A field difference observed on a row this repair retires is evidence
-		// of the removal, not of a value that now matches.
 		if draft.lineKey != nil && removedKeys[*draft.lineKey] {
 			draft.removed = true
 		}
@@ -395,20 +347,14 @@ func buildRepairReconciliationSeed(
 			case draft.hasFinal && decision == PurchaseOrderChoiceQuotation:
 				resolution = POReconciliationResolutionUsedQuote
 			case draft.hasFinal:
-				// Validation refuses an undecided final difference. Reaching
-				// here means the composer and the validator disagree.
 				return seed, fmt.Errorf("%w: %q has no decision", ErrPurchaseOrderUnresolvedDifference, key)
 			case decision == PurchaseOrderChoiceQuotation:
-				// An explicit Use whose applied value already equals the target:
-				// the decision is the provenance, not a coincidental match.
 				resolution = POReconciliationResolutionUsedQuote
 			default:
 				resolution = POReconciliationResolutionMatched
 			}
 		}
 
-		// A slot observed before the final state still needs its final values,
-		// even when Stage B found no difference there.
 		if draft.kind == POReconciliationKindDifference && len(draft.finalPO) == 0 {
 			switch {
 			case draft.lineKey != nil:
@@ -423,7 +369,6 @@ func buildRepairReconciliationSeed(
 					}
 					draft.finalPO, draft.finalSource = value, sourceValue
 				} else if len(draft.observed) > 0 {
-					// The row was retired; its compared values are the evidence.
 					last := draft.observed[len(draft.observed)-1]
 					draft.finalPO, draft.finalSource = last.po, last.src
 				}
@@ -482,24 +427,16 @@ func buildRepairReconciliationSeed(
 			ActorID:       actorID,
 			At:            now,
 		}
-		// The terminal decision is always its own event, even when it carries
-		// the same values as the last observation: "compared then decided" is
-		// the recorded state change, and the writer appends one event per
-		// decision elsewhere.
 		item.History = append(item.History, terminal)
 		seed.Items = append(seed.Items, item)
 	}
 
-	// A repair always adopts the target's tax basis, so the basis is always part
-	// of the record; the pre-adoption triple stays visible beside it.
 	taxItem, err := repairTaxBasisItem(stored, source, actorID, now)
 	if err != nil {
 		return seed, err
 	}
 	seed.Items = append(seed.Items, taxItem)
 
-	// Identities: every surviving row keeps its first-seen key; every retired
-	// row keeps its key marked Removed so its history can never be inherited.
 	seenIdentities := map[string]bool{}
 	appendIdentity := func(key string, id int64, retired bool) {
 		if seenIdentities[key] {
@@ -515,17 +452,12 @@ func buildRepairReconciliationSeed(
 		appendIdentity(keyFor(kept[index].ID, kept[index].ClientKey), kept[index].ID, false)
 	}
 	for _, id := range removed {
-		// A removed row's alias column disappears with it; its first-seen
-		// identity is the durable address of the retained history.
 		appendIdentity(keyFor(id, ""), id, true)
 	}
 
 	return seed, nil
 }
 
-// repairStageLines builds one comparison stage: line numbers normalized to the
-// slice order, the identity key of each row, and the target line each row's
-// reference names.
 func repairStageLines(
 	items []PurchaseOrderItem,
 	headers repairHeaders,
@@ -556,7 +488,6 @@ func repairStageLines(
 	return lines, headers.state(normalized)
 }
 
-// sourceHeadersOf projects the target revision's header slots.
 func sourceHeadersOf(source PurchaseOrderSource) repairHeaders {
 	return repairHeaders{
 		PaymentTerms:    source.PaymentTerms,
@@ -565,8 +496,6 @@ func sourceHeadersOf(source PurchaseOrderSource) repairHeaders {
 	}
 }
 
-// splitReviewDifferenceKey separates a comparison key into its field and, for a
-// line slot, the positional line number within that stage.
 func splitReviewDifferenceKey(key string) (field string, lineNumber int, isLine bool, err error) {
 	if strings.HasPrefix(key, "header:") {
 		return key, 0, false, nil
@@ -586,7 +515,6 @@ func splitReviewDifferenceKey(key string) (field string, lineNumber int, isLine 
 	return "line:" + suffix, index, true, nil
 }
 
-// canonicalHeaderValue renders a header slot's typed value.
 func canonicalHeaderValue(field string, headers repairHeaders) (json.RawMessage, error) {
 	switch field {
 	case "header:paymentTerms":
@@ -597,7 +525,6 @@ func canonicalHeaderValue(field string, headers repairHeaders) (json.RawMessage,
 	return nil, fmt.Errorf("no canonical header value for %q", field)
 }
 
-// canonicalSourceLineValue renders a target line's typed value for a field.
 func canonicalSourceLineValue(field string, line *PurchaseOrderSourceLine) (json.RawMessage, error) {
 	if line == nil {
 		return nil, fmt.Errorf("source line is missing for %q", field)
@@ -655,9 +582,6 @@ func acknowledgedContainsInt(values []int, want int) bool {
 	return false
 }
 
-// repairTaxBasisItem always records the adopted basis: the pre-repair triple
-// beside the target triple, resolved as used_quotation because a repair adopts
-// the target's basis rather than offering an inline tax choice.
 func repairTaxBasisItem(stored PurchaseOrder, source PurchaseOrderSource, actorID int64, now time.Time) (POReconciliationItem, error) {
 	before := reconciliationTaxTriple(stored.TaxZone, stored.TaxType, stored.ServiceCategory, stored.TaxCategory)
 	after := reconciliationTaxTriple(source.TaxZone, source.TaxType, source.ServiceCategory, source.TaxCategory)
@@ -694,10 +618,6 @@ func repairTaxBasisItem(stored PurchaseOrder, source PurchaseOrderSource, actorI
 	return item, nil
 }
 
-// insertTerminalReconciliationSessionTx installs the new generation already
-// active and read-only, with its final identities and the repair link. It does
-// not use the draft session writer: that writer cannot touch a saved record,
-// and this row is construction-time evidence.
 func insertTerminalReconciliationSessionTx(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -728,8 +648,6 @@ func insertTerminalReconciliationSessionTx(
 	return sessionID, nil
 }
 
-// insertRepairReconciliationItemsTx writes the terminal item set in the same
-// transaction as the repair, inside migration 044's construction window.
 func insertRepairReconciliationItemsTx(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -767,8 +685,6 @@ func insertRepairReconciliationItemsTx(
 	return nil
 }
 
-// loadLatestReconciliationIdentitiesTx reads the retained identity map of the
-// generation this repair will retire (the highest generation, active or not).
 func loadLatestReconciliationIdentitiesTx(
 	ctx context.Context,
 	q purchaseOrderQuerier,

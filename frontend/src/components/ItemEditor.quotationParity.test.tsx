@@ -4,10 +4,6 @@ import type { EditorItem } from "./ItemEditor";
 import { ItemEditor } from "./ItemEditor";
 import { ITEM_EDITOR_QUOTATION_GOLDEN } from "./ItemEditor.quotationGolden";
 
-// The selection / tone / aggregate-tree props are PO-only. The quotation
-// editor passes none of them, so its markup must stay byte-identical to the
-// golden (one split line and one bulleted line). #735 re-baselined the golden
-// deliberately when the quotation moved to the two-tier line grid.
 const noop = () => {};
 
 const SPLIT: EditorItem = {

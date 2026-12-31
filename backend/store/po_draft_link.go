@@ -7,62 +7,16 @@ import (
 	"strings"
 )
 
-// Issue #497: Staff link an issued Quotation revision to a Purchase Order
-// draft through the existing difference review.
-//
-// A draft may be entered before its source exists (#496): never-linked or,
-// after a Quotation was deleted, formerly-linked. Linking is an ordinary draft
-// mutation -- a version bump and nothing else -- so it writes no correction
-// snapshot, no 036 repair satellite and no reason. The admin-only source repair
-// stays the only operation that moves a finalized record, and it keeps its
-// reason, history and confirmation-number rules.
-//
-// The source owns identity: customer, quote number, source revision, quotation
-// line references and printed totals. Every PO-owned value -- number, dates,
-// addresses, ship-to, customer contact, payment terms, Incoterm, lines,
-// quantities, prices, discounts and the adjustment -- stays exactly as staff
-// entered it. The billing address is PO-owned too: the link never replaces it,
-// even when the link moves the record to a different customer, because #497
-// requires a PO-owned value to survive untouched until staff review it. The
-// admin-only finalized repair is the one operation that follows a changed
-// customer's source address.
-//
-// Currency is structural, not convertible: the draft and the revision must be
-// in one currency or the link is refused. The remedy is editing a never- or
-// formerly-linked draft's currency (or choosing another revision) before
-// retrying -- never a conversion by the store.
-//
-// Tax is the one basis the link may move, and only by explicit choice: when the
-// draft and source bases differ, staff must choose "keep" or "source". The
-// server then recomputes PPN from the chosen basis. There is no silent
-// adoption, and the basis is frozen again as soon as the link commits.
-
 const (
-	// PurchaseOrderDraftLinkTaxKeep keeps the draft's persisted tax basis.
-	PurchaseOrderDraftLinkTaxKeep = "keep"
-	// PurchaseOrderDraftLinkTaxSource adopts the source revision's tax basis.
+	PurchaseOrderDraftLinkTaxKeep   = "keep"
 	PurchaseOrderDraftLinkTaxSource = "source"
 )
 
 var (
-	// ErrPurchaseOrderDraftLinkNotEligible refuses a draft that already follows
-	// a live revision. This slice links never/former drafts only; re-linking a
-	// live draft is deliberately not an action here.
-	ErrPurchaseOrderDraftLinkNotEligible = errors.New("only a draft without a live source can be linked")
-	// ErrPurchaseOrderDraftLinkTaxChoiceRequired refuses a link whose draft and
-	// source tax bases differ while no keep/source choice was made. The basis
-	// is never adopted silently.
+	ErrPurchaseOrderDraftLinkNotEligible       = errors.New("only a draft without a live source can be linked")
 	ErrPurchaseOrderDraftLinkTaxChoiceRequired = errors.New("choose whether to keep the draft tax basis or use the source revision's")
 )
 
-// PurchaseOrderDraftLinkInput is one Staff draft link. The target pair is named
-// separately from any editable payload because a link carries no PO values:
-// the working copy is saved as an ordinary draft first, and the link commits
-// only identity, the chosen tax basis and the recorded review.
-//
-// Decisions, AcknowledgedMissing and AcknowledgedExtra are accepted for older
-// desktops but are advisory under D4; a stale value is ignored rather than
-// refused.
 type PurchaseOrderDraftLinkInput struct {
 	ID                  int64
 	ExpectedVersion     int64
@@ -72,13 +26,9 @@ type PurchaseOrderDraftLinkInput struct {
 	AcknowledgedMissing []string
 	AcknowledgedExtra   []int
 	UpdatedBy           int64
-	// TaxChoice is "keep", "source", or empty. It is required only when the
-	// draft and source tax bases differ; empty then is refused.
-	TaxChoice string
+	TaxChoice           string
 }
 
-// PurchaseOrderDraftTaxBasis is one side of the tax decision: the persisted
-// basis and the PPN rate the server derives from it.
 type PurchaseOrderDraftTaxBasis struct {
 	TaxZone         string
 	TaxType         string
@@ -87,10 +37,6 @@ type PurchaseOrderDraftTaxBasis struct {
 	PpnBps          int16
 }
 
-// PurchaseOrderDraftLinkReview is the difference review's source plus the tax
-// decision the link needs. The embedded PurchaseOrderReview is the same shape
-// the final save and the admin repair use, so the client reuses one review
-// implementation rather than a second comparison.
 type PurchaseOrderDraftLinkReview struct {
 	PurchaseOrderReview
 	DraftTax          PurchaseOrderDraftTaxBasis
@@ -98,7 +44,6 @@ type PurchaseOrderDraftLinkReview struct {
 	TaxChoiceRequired bool
 }
 
-// taxBasisFromOrder is the persisted side of the tax decision.
 func taxBasisFromOrder(order PurchaseOrder) PurchaseOrderDraftTaxBasis {
 	return PurchaseOrderDraftTaxBasis{
 		TaxZone:         order.TaxZone,
@@ -109,8 +54,6 @@ func taxBasisFromOrder(order PurchaseOrder) PurchaseOrderDraftTaxBasis {
 	}
 }
 
-// taxBasisFromSource derives the source side, including the rate the server
-// would compute from that basis.
 func taxBasisFromSource(source PurchaseOrderSource) (PurchaseOrderDraftTaxBasis, error) {
 	ppnBps, err := PurchaseOrderPPNBps(
 		source.TaxZone, source.TaxType, source.ServiceCategory, source.TaxCategory)
@@ -126,9 +69,6 @@ func taxBasisFromSource(source PurchaseOrderSource) (PurchaseOrderDraftTaxBasis,
 	}, nil
 }
 
-// taxBasisDiffers compares the commercial basis, not the derived rate. A stored
-// legacy rate is corrected by the recompute rather than treated as a silent
-// basis move.
 func taxBasisDiffers(a, b PurchaseOrderDraftTaxBasis) bool {
 	return strings.TrimSpace(a.TaxZone) != strings.TrimSpace(b.TaxZone) ||
 		strings.TrimSpace(a.TaxType) != strings.TrimSpace(b.TaxType) ||
@@ -136,12 +76,6 @@ func taxBasisDiffers(a, b PurchaseOrderDraftTaxBasis) bool {
 		strings.TrimSpace(a.TaxCategory) != strings.TrimSpace(b.TaxCategory)
 }
 
-// PreviewPurchaseOrderDraftLink reads the candidate revision and the record
-// beside it without writing anything. It is the Staff draft-link review: it
-// applies the eligibility rules that do not depend on the submitted values
-// (draft, no live source, free target) and reports which tax decision the link
-// needs. Currency is reported, not refused, so the client can explain the
-// remedy instead of showing a bare error; the commit is what refuses it.
 func (s *Store) PreviewPurchaseOrderDraftLink(
 	ctx context.Context, id, quotationID int64, revision int16,
 ) (PurchaseOrderDraftLinkReview, error) {
@@ -178,9 +112,6 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	if source.DiscountPercent > 0 {
 		return PurchaseOrderDraftLinkReview{}, ErrPurchaseOrderLegacyHeaderDiscount
 	}
-	// A new link may not land on a closed or fully bought target: the draft
-	// could never be saved from that state. Drafts reserve no quantity, so
-	// only saved POs count toward the remaining quantity here.
 	availability, err := getQuotationAvailability(
 		ctx, pool, schema, org.ID, quotationID, revision)
 	if err != nil {
@@ -213,16 +144,6 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	}, nil
 }
 
-// LinkPurchaseOrderDraftSource commits one Staff draft link.
-//
-// Everything the write depends on is read and checked inside one transaction:
-// the record's version and draft state, the no-live-source rule, the target's
-// existence and occupancy (with the unique index as the race backstop), the
-// target's safety (not closed, not fully bought), the currency, the line
-// references, the explicit tax choice, and the advisory comparison review. The
-// row's version moves forward through the same trigger
-// every draft write uses, and no history row is written: this is not a
-// correction and not the admin repair.
 func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input PurchaseOrderDraftLinkInput) (PurchaseOrder, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -251,9 +172,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// #650/#651 global lock order: the target quotation first, then the PO. A
-	// never-linked or formerly-linked draft has no live quotation to lock, so
-	// the target is the only parent in this pair.
 	if err := lockQuotationForAllocation(ctx, tx, schema, input.QuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -284,9 +202,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if source.DiscountPercent > 0 {
 		return PurchaseOrder{}, ErrPurchaseOrderLegacyHeaderDiscount
 	}
-	// Safe link: a closed quotation or a fully bought target revision can never
-	// be saved, so a draft may not be linked into that trap. The draft's own
-	// allocations (none) do not count; only saved POs consume remaining qty.
 	availability, err := getQuotationAvailability(
 		ctx, tx, schema, org.ID, input.QuotationID, input.RevisionNumber)
 	if err != nil {
@@ -298,8 +213,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if availability.AllBought {
 		return PurchaseOrder{}, ErrQuotationFullyBought
 	}
-	// Currency is structural: the two sides are only one money when they are
-	// the same currency. No conversion exists anywhere in this path.
 	if lock.Currency != source.Currency {
 		return PurchaseOrder{}, fmt.Errorf("%w: record is %q, revision is %q",
 			ErrPurchaseOrderSourceCurrencyMismatch, lock.Currency, source.Currency)
@@ -317,8 +230,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 			return PurchaseOrder{}, ErrPurchaseOrderDraftLinkTaxChoiceRequired
 		}
 	case PurchaseOrderDraftLinkTaxKeep:
-		// Keep the PO-owned basis; PPN is still recomputed from it so a stale
-		// stored rate cannot survive the link.
 	case PurchaseOrderDraftLinkTaxSource:
 		basis = sourceTax
 	default:
@@ -352,11 +263,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 		return PurchaseOrder{}, err
 	}
 
-	// The customer name is source-owned unconditionally: the revision's customer
-	// is the authority even when the customer did not change but was renamed in
-	// the directory. The billing address is PO-owned unconditionally, even when
-	// the link moves the record to a different customer: a Staff draft link never
-	// replaces a value staff entered.
 	customerName := source.CustomerName
 	billingAddress := stored.BillingAddress
 
@@ -405,13 +311,8 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 		return PurchaseOrder{}, fmt.Errorf("link purchase order %d source: %w", input.ID, err)
 	}
 	if tag.RowsAffected() != 1 {
-		// The row lock makes this impossible; checking it means a future change
-		// to the predicate cannot silently leave the link half-applied.
 		return PurchaseOrder{}, ErrPurchaseOrderNotDraft
 	}
-	// #651: the linked draft now has a source, so its lines must own the
-	// allocation picture the advisory count and the report read. Lines without
-	// a quotation reference stay legacy and write none.
 	if err := replacePurchaseOrderAllocations(
 		ctx, tx, schema, org.ID, stored.ID, source, stored.Items, false); err != nil {
 		return PurchaseOrder{}, err
@@ -433,9 +334,6 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if err := seedReconciliationLineIdentitiesTx(ctx, tx, schema, org.ID, sessionID, stored.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// The link review records the tax choice as one resolved link:taxBasis
-	// item (contract section 6): keep-PO carries the draft basis beside the
-	// source basis, use-Quotation adopts the source basis for both sides.
 	poTriple := reconciliationTaxTriple(basis.TaxZone, basis.TaxType, basis.ServiceCategory, basis.TaxCategory)
 	sourceTriple := reconciliationTaxTriple(sourceTax.TaxZone, sourceTax.TaxType, sourceTax.ServiceCategory, sourceTax.TaxCategory)
 	resolution := POReconciliationResolutionKeptPO

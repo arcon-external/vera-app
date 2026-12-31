@@ -7,17 +7,6 @@ import (
 	"vera-app/backend"
 )
 
-// The documentation names the values a caller may use, and it got them wrong
-// once: it listed the retired TaxCategory vocabulary, so a services quotation
-// built from `vera schema` was rejected by the server with
-// "services require a category: \"SupplyOnly\"" and no hint of what to use
-// instead.
-//
-// These tests read the constants rather than repeating the strings, so the
-// documentation cannot drift from the server again -- if a category is renamed
-// in backend/tax.go, the docs stop matching and this fails.
-
-// TestSchemaNamesTheServiceCategoriesTheServerAccepts is the guard.
 func TestSchemaNamesTheServiceCategoriesTheServerAccepts(t *testing.T) {
 	var out, errOut strings.Builder
 	if code := Run([]string{"schema"}, &out, &errOut); code != exitOK {
@@ -36,12 +25,6 @@ func TestSchemaNamesTheServiceCategoriesTheServerAccepts(t *testing.T) {
 	}
 }
 
-// TestSchemaDoesNotOfferTheRetiredCategories is the other half, and the half
-// that actually broke.
-//
-// The TaxCategory values still exist in backend/tax.go because old revisions
-// carry them, and they are read through a different field. Offering them as
-// serviceCategory values sends the caller somewhere the server refuses.
 func TestSchemaDoesNotOfferTheRetiredCategories(t *testing.T) {
 	var out, errOut strings.Builder
 	if code := Run([]string{"schema"}, &out, &errOut); code != exitOK {

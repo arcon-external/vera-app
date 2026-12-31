@@ -4,8 +4,6 @@ package auth
 
 import "testing"
 
-// TestKeyringIdentityDev proves a development build cannot read or overwrite
-// the installed app's remembered token: same service, different account.
 func TestKeyringIdentityDev(t *testing.T) {
 	if keyringService != "vera-app" {
 		t.Fatalf("keyringService = %q; want \"vera-app\"", keyringService)
@@ -18,8 +16,6 @@ func TestKeyringIdentityDev(t *testing.T) {
 	}
 }
 
-// TestKeyringDevOperationsUseDevAccount checks the operations, not just the
-// constants: a hardcoded production account in Save/Load/Delete must fail.
 func TestKeyringDevOperationsUseDevAccount(t *testing.T) {
 	savedSet, savedGet, savedDelete := keyringSet, keyringGet, keyringDelete
 	t.Cleanup(func() { keyringSet, keyringGet, keyringDelete = savedSet, savedGet, savedDelete })

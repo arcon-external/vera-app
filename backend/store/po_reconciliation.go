@@ -120,10 +120,6 @@ func poReconciliationKindValid(kind string) bool {
 	return false
 }
 
-// reconciliationKindBlocks is the one home of the D4 advisory set. Quotation
-// comparison outcomes (differences, missing lines, extra lines and the tax
-// basis) are evidence only; a duplicate match still blocks Final Save. Every
-// gate reads this predicate so the advisory set cannot drift between them.
 func reconciliationKindBlocks(kind string) bool {
 	switch kind {
 	case POReconciliationKindDifference, POReconciliationKindMissingLine,
@@ -233,10 +229,6 @@ func validateReconciliationSessionInput(session POReconciliationSession) error {
 		if err := validateReconciliationHeaderValue(item); err != nil {
 			return err
 		}
-		// Totals stay derived: the store records no derived:totals item, and
-		// the mismatch reason belongs to the frontend check strip, which
-		// names the first differing input in document order (R-09). The
-		// refusal above is the whole of the store-side boundary.
 		if err := validateReconciliationLineItemShape(item); err != nil {
 			return err
 		}
@@ -258,18 +250,11 @@ func validateReconciliationHeaderValue(item POReconciliationItem) error {
 			}
 		}
 	case "header:discountPercent":
-		// Retired in #573: no new item may carry this field. The case remains
-		// so an old stored session is refused by name rather than silently
-		// accepted into a catalogue that no longer compares it.
 		return fmt.Errorf("%w: item %q names a retired field", ErrPurchaseOrderInvalid, item.Key)
 	}
 	return nil
 }
 
-// createReconciliationSessionTx installs the active session for one exact
-// source revision and returns its id. Line identities and the link-time tax
-// item are seeded by the caller (#517): creation seeds from the inserted
-// rows, linking seeds from the linked draft's rows.
 func createReconciliationSessionTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID, quotationID int64, revision int16, revisionID int64, generation int, createdBy, poVersion int64) (int64, error) {
 	lineIdentities, err := json.Marshal([]POReconciliationLineIdentity{})
 	if err != nil {
@@ -296,8 +281,6 @@ func createReconciliationSessionTx(ctx context.Context, q purchaseOrderQuerier, 
 	return sessionID, nil
 }
 
-// deactivateReconciliationSessionsTx retires the active session before a new
-// generation is installed (a relink or, later, a source repair).
 func deactivateReconciliationSessionsTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64) error {
 	if _, err := q.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_reconciliation_sessions
@@ -309,8 +292,6 @@ func deactivateReconciliationSessionsTx(ctx context.Context, q purchaseOrderQuer
 	return nil
 }
 
-// nextReconciliationGeneration keeps a return to a previously used source
-// revision legal under the historical uniqueness rule (R-06).
 func nextReconciliationGeneration(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64) (int, error) {
 	var generation int
 	if err := q.QueryRow(ctx, fmt.Sprintf(`
@@ -323,8 +304,6 @@ func nextReconciliationGeneration(ctx context.Context, q purchaseOrderQuerier, s
 	return generation, nil
 }
 
-// syncReconciliationVersionTx keeps the session's recorded PO version current
-// after an ordinary draft save, so the next Load returns a usable token (R-04).
 func syncReconciliationVersionTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64) error {
 	if _, err := q.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_reconciliation_sessions s
@@ -507,15 +486,9 @@ func (s *Store) SavePOReconciliation(ctx context.Context, session POReconciliati
 		return POReconciliationSession{}, fmt.Errorf("%w: the reconciliation source is fixed for this session",
 			ErrPurchaseOrderInvalid)
 	}
-	// The link-time tax basis is read-only context after linking: the
-	// generic writer refuses any mutation and never mints a tax item.
 	if err := checkReconciliationTaxItemsUnchanged(stored.Items, session.Items); err != nil {
 		return POReconciliationSession{}, err
 	}
-	// The server owns the line mapping: submitted LineIdentities are
-	// informational only and are never persisted here. References must name
-	// recorded session identities exactly; only line persistence (draft
-	// saves, links, creation) grows the mapping.
 	if err := checkReconciliationLineIdentities(stored.LineIdentities, session.Items); err != nil {
 		return POReconciliationSession{}, err
 	}
@@ -552,8 +525,6 @@ func (s *Store) SavePOReconciliation(ctx context.Context, session POReconciliati
 		if err != nil {
 			return POReconciliationSession{}, fmt.Errorf("%w: item %q has an invalid value", ErrPurchaseOrderInvalid, item.Key)
 		}
-		// Repeated identical saves are idempotent: no new event, no new
-		// attribution, no history growth (contract section 4).
 		if ok && reconciliationItemUnchanged(previous, item, poValue, sourceValue) {
 			continue
 		}
@@ -599,9 +570,6 @@ func (s *Store) SavePOReconciliation(ctx context.Context, session POReconciliati
 			return POReconciliationSession{}, fmt.Errorf("save reconciliation item %q: %w", item.Key, err)
 		}
 	}
-	// Items absent from the submitted array are retained. The client cannot
-	// erase a resolved decision or its history by omission; a removed line is
-	// resolved explicitly as line_removed (contract sections 4-6).
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET updated_by = $3, updated_at = NOW()
 		WHERE id = $1 AND org_id = $2`, schema),
@@ -618,12 +586,6 @@ func (s *Store) SavePOReconciliation(ctx context.Context, session POReconciliati
 	return updated, nil
 }
 
-// enforceReconciliationFinalGate is the server-side half of the Final Save
-// gate (#502, tickets 04-05), relaxed by D4. Advisory comparison items
-// (differences, missing lines, extra lines and the tax basis) never block,
-// whether unresolved or stale. A duplicate match still blocks, and an unknown
-// non-null source reference must be corrected (R-02) — acknowledgement alone
-// never clears it. A pre-041 record has no session and is unaffected (R-07).
 func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64, comparison PurchaseOrderComparison, decisions []PurchaseOrderDecision, entered PurchaseOrderReviewState, source PurchaseOrderSource) error {
 	session, _, err := loadReconciliationSession(ctx, q, schema, orgID, poID)
 	if errors.Is(err, ErrPOReconciliationNotFound) {
@@ -678,9 +640,6 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 		}
 		resolution := *item.Resolution
 		if !reconciliationKindBlocks(item.Kind) {
-			// Advisory kinds are evidence only: a stale or contradictory
-			// receipt is ignored, not refused. An acknowledgement that names
-			// an unknown reference still names a blocked reference.
 			if item.Kind == POReconciliationKindExtraLine &&
 				resolution == POReconciliationResolutionAckExtra {
 				if reference := extraLineReference(item); reference != "" && !sourceLabels[reference] {
@@ -715,10 +674,6 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 			}
 		}
 	}
-	// An unknown non-null source reference must be corrected (R-02), even
-	// when an acknowledgement decision names the line: acknowledgement alone
-	// never clears it. The reference validator normally refuses these first;
-	// this names the blocker in reconciliation terms.
 	for _, number := range comparison.ExtraLineNumbers {
 		line, ok := linesByNumber[number]
 		if !ok {
@@ -732,8 +687,6 @@ func enforceReconciliationFinalGate(ctx context.Context, q purchaseOrderQuerier,
 	return nil
 }
 
-// extraLineReference reads the claimed reference off an extra-line item: a
-// null purchase-order value is a line with no reference at all.
 func extraLineReference(item POReconciliationItem) string {
 	var reference string
 	if err := json.Unmarshal(item.POValue, &reference); err != nil {
@@ -742,8 +695,6 @@ func extraLineReference(item POReconciliationItem) string {
 	return strings.TrimSpace(reference)
 }
 
-// maxSafeJSONInteger is the largest integer a JavaScript number represents
-// exactly. Values crossing to the desktop are bounded by it (AGENTS.md §10).
 const maxSafeJSONInteger = int64(1<<53 - 1)
 
 func reconciliationItemUnchanged(previous, next POReconciliationItem, poValue, sourceValue json.RawMessage) bool {
@@ -797,8 +748,6 @@ func normalizeReconciliationJSON(raw json.RawMessage) (json.RawMessage, error) {
 	switch value := generic.(type) {
 	case json.Number:
 		text := value.String()
-		// Only a plain integer is a valid stored number. A decimal or an
-		// exponent can hide a value outside JavaScript's exact range.
 		if strings.ContainsAny(text, ".eE") {
 			return nil, fmt.Errorf("reconciliation numbers must be integers")
 		}

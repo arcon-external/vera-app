@@ -12,11 +12,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #641's versioned export view. A payload without a `version` property
-// stays the legacy report-only snapshot; a payload with any version property is
-// decoded only as this envelope, and a version that is not exactly the integer
-// 1 is refused. There is no permissive fallback between the two: a malformed
-// view must never print as a legacy report that silently ignores the selection.
 const (
 	MaxViewSources       = 16
 	MaxViewMonths        = 120
@@ -24,20 +19,12 @@ const (
 	ViewLayoutAggregate  = "aggregate"
 	ViewLayoutIndividual = "individual"
 
-	// ViewPeriodsScopeOverview prints the report's own visible periods (the
-	// overview's rows trimmed at the as-of boundary). ViewPeriodsScopeSelection
-	// prints the explicit month selection. An absent scope is an old payload
-	// and keeps the selection behaviour.
 	ViewPeriodsScopeOverview  = "overview"
 	ViewPeriodsScopeSelection = "selection"
 )
 
-// EnvelopeVersion is the exact JSON integer 1. It is a named type so a string,
-// null, zero, fraction or later version is refused by decoding rather than
-// quietly compared.
 type EnvelopeVersion int
 
-// ViewVersion is the first (and, for this ticket, only) envelope version.
 const ViewVersion EnvelopeVersion = 1
 
 func (version *EnvelopeVersion) UnmarshalJSON(data []byte) error {
@@ -49,9 +36,6 @@ func (version *EnvelopeVersion) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ViewEnvelope references a bounded set of immutable report snapshots and the
-// per-section selections that describe one export. Sources are referenced by
-// index so identical snapshots are never duplicated per card.
 type ViewEnvelope struct {
 	Version    EnvelopeVersion   `json:"version"`
 	Sources    []poreport.Report `json:"sources"`
@@ -60,14 +44,7 @@ type ViewEnvelope struct {
 	Categories ViewCategories    `json:"categories"`
 }
 
-// ViewPeriods is the selected month section. Months are canonical YYYY-MM
-// identifiers, unique and chronological. CurrentMonthSource names the
-// full-current-month/day snapshot whose server monthSummary owns the current
-// month, when one is used.
 type ViewPeriods struct {
-	// Scope is "overview" for the report's visible periods, "selection" for an
-	// explicit month selection, or empty for an old payload (treated as
-	// selection). Overview requires empty months, sources and currentMonthSource.
 	Scope              string   `json:"scope,omitempty"`
 	Sources            []int    `json:"sources"`
 	Months             []string `json:"months"`
@@ -75,31 +52,17 @@ type ViewPeriods struct {
 	CurrentMonthSource *int     `json:"currentMonthSource,omitempty"`
 }
 
-// ViewCategories is the selected category section. Source names the immutable
-// snapshot the rows are read from; it must share the overview's from/to/bucket
-// and is either the unrestricted all-category source or the overview's own
-// restricted category (the #641 compatibility envelope). Layout is the display:
-// "aggregate" prints the wide table over every supplied row, "individual" prints
-// one card per selected row. Codes are canonical business codes in the source's
-// supplied order; an empty list is an explicit empty section, not a zero-valued
-// comparison.
 type ViewCategories struct {
 	Source int      `json:"source"`
 	Codes  []string `json:"codes"`
 	Layout string   `json:"layout"`
 }
 
-// ExportDocument is exactly one of the two accepted export payloads. It exists
-// so the binding can open the save dialog only after the shape is known and so
-// tests can prove the legacy path never becomes a view or vice versa.
 type ExportDocument struct {
 	Legacy *poreport.Report
 	View   *ViewEnvelope
 }
 
-// Overview returns the report whose header, KPI strip, chart and notes the
-// document prints. A legacy payload is its own overview; a view names one
-// source.
 func (document ExportDocument) Overview() poreport.Report {
 	if document.Legacy != nil {
 		return *document.Legacy
@@ -107,9 +70,6 @@ func (document ExportDocument) Overview() poreport.Report {
 	return document.View.Sources[document.View.Overview]
 }
 
-// DecodeExport picks the path from the presence of the version property, then
-// applies only that path's decoder. The size cap is the legacy snapshot cap;
-// a view is larger only in its bounded source array and must still fit.
 func DecodeExport(raw []byte) (ExportDocument, error) {
 	if len(raw) > SnapshotLimit {
 		return ExportDocument{}, fmt.Errorf(
@@ -135,9 +95,6 @@ func DecodeExport(raw []byte) (ExportDocument, error) {
 	return ExportDocument{View: &view}, nil
 }
 
-// DecodeView decodes and validates a version-1 envelope only. It refuses a
-// missing version, unknown fields, trailing data, an unknown version and every
-// semantic mismatch the renderer cannot print truthfully.
 func DecodeView(raw []byte) (ViewEnvelope, error) {
 	if len(raw) > SnapshotLimit {
 		return ViewEnvelope{}, fmt.Errorf(
@@ -162,9 +119,6 @@ func DecodeView(raw []byte) (ViewEnvelope, error) {
 	return view, nil
 }
 
-// ValidateView applies the envelope's structural, scope and reference rules.
-// It performs no financial arithmetic: every figure is already a frozen server
-// value inside one of the sources.
 func ValidateView(view ViewEnvelope) error {
 	if view.Version != ViewVersion {
 		return fmt.Errorf("purchase order report view: version %d is not supported", view.Version)
@@ -236,30 +190,21 @@ type resolvedMonth struct {
 	Month       string
 	SourceIndex int
 	Source      poreport.Report
-	// Period is the supplied monthly row when the resolved source is a
-	// month-bucketed annual source. A current-month/day source has no monthly
-	// row; its server monthSummary carries the actual evidence instead.
-	Period    *poreport.Period
-	Summary   *poreport.MonthSummary
-	IsCurrent bool
-	IsFuture  bool
+	Period      *poreport.Period
+	Summary     *poreport.MonthSummary
+	IsCurrent   bool
+	IsFuture    bool
 }
 
 type resolvedAggregateMonth struct {
-	Month string
-	Row   *poreport.Period
-	// Recorded is true for every past and current month row and for a future
-	// month whose supplied row carries a recorded purchase order. A future
-	// month with no recorded purchase order prints dashes, never a zero actual.
+	Month       string
+	Row         *poreport.Period
 	Recorded    bool
 	IsCurrent   bool
 	IsFuture    bool
 	FutureDated bool
 }
 
-// resolvedAggregate is the one-calendar-year All view. It reads its month rows
-// and its total from one immutable annual snapshot; it never sums rows and
-// never combines an estimate with a recorded figure.
 type resolvedAggregate struct {
 	Year                string
 	SourceIndex         int
@@ -274,19 +219,13 @@ type resolvedCategory struct {
 }
 
 type resolvedView struct {
-	View       ViewEnvelope
-	Overview   poreport.Report
-	Months     []resolvedMonth
-	Categories poreport.Report
-	// ResolvedCategories is the selected category rows in the category source's
-	// supplied order. It is empty for an explicit empty selection and holds one
-	// entry per code otherwise; the renderer prints these rows and never
-	// re-orders them.
+	View               ViewEnvelope
+	Overview           poreport.Report
+	Months             []resolvedMonth
+	Categories         poreport.Report
 	ResolvedCategories []resolvedCategory
 	Aggregate          *resolvedAggregate
-	// PeriodsScope is the resolved overview or selection scope. Both the PDF
-	// and the workbook branch their period section on it, never on view != nil.
-	PeriodsScope string
+	PeriodsScope       string
 }
 
 func (resolved resolvedView) currentMonthKey() string {
@@ -405,8 +344,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 	if periodsScope == ViewPeriodsScopeSelection {
 		switch {
 		case len(view.Periods.Months) == 0:
-			// An explicit empty selection prints an explicit empty section. It has
-			// no financial total and requires no period source.
 		case view.Periods.Layout == ViewLayoutAggregate:
 			found, err := resolveAggregateMonths(view, currentKey)
 			if err != nil {
@@ -460,7 +397,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 	}
 
 	if len(view.Periods.Months) > 0 {
-		// The 120-month span is inclusive of both endpoint months.
 		first, _ := parseViewMonth(view.Periods.Months[0])
 		last, _ := parseViewMonth(view.Periods.Months[len(view.Periods.Months)-1])
 		if last-first+1 > MaxViewMonthSpan {
@@ -490,10 +426,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 			categoriesQuery.From, categoriesQuery.To, categoriesQuery.Bucket,
 			overviewQuery.From, overviewQuery.To, overviewQuery.Bucket)
 	}
-	// The category section may read the unrestricted all-category universe under
-	// a Performance-restricted overview, or inherit the overview's own category
-	// (#641 compatibility). Any other category would print rows that answer a
-	// different question than the caption claims, so it is refused.
 	if categoriesQuery.Category != poreport.CategoryAll &&
 		categoriesQuery.Category != overviewQuery.Category {
 		return resolvedView{}, fmt.Errorf(
@@ -527,9 +459,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 			return resolvedView{}, fmt.Errorf("purchase order report view: category %s is not present in source %d",
 				code, view.Categories.Source)
 		}
-		// The supplied order is the report's own order. A caller that reorders a
-		// selection is refused rather than silently re-sorted: the export must
-		// print what the source says, not an order the reader cannot find again.
 		if row <= previousRow {
 			return resolvedView{}, fmt.Errorf(
 				"purchase order report view: categories are not in the source's supplied order at %s", code)
@@ -541,9 +470,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 			Metrics: category.Metrics,
 		})
 	}
-	// An aggregate is the whole supplied row set or nothing. A non-empty subset
-	// under aggregate would print a wide table whose total is the server's
-	// whole-source total; that combination would read as a subset total.
 	if len(view.Categories.Codes) > 0 && view.Categories.Layout == ViewLayoutAggregate &&
 		len(selected) != len(categories.Categories) {
 		return resolvedView{}, fmt.Errorf("purchase order report view: aggregate categories select %d codes for %d rows",
@@ -561,11 +487,6 @@ func resolveView(view ViewEnvelope) (resolvedView, error) {
 	}, nil
 }
 
-// resolveAggregateMonths validates the one-calendar-year All/aggregate shape
-// and reads its twelve rows from the single exact annual snapshot. The month
-// count, order and year are enforced here because the layout has no year field:
-// twelve chronological months are one year only when they are January through
-// December of the same year.
 func resolveAggregateMonths(view ViewEnvelope, currentKey string) (*resolvedAggregate, error) {
 	months := view.Periods.Months
 	if len(months) != 12 {
@@ -636,10 +557,6 @@ func resolveAggregateMonths(view ViewEnvelope, currentKey string) (*resolvedAggr
 	return &resolved, nil
 }
 
-// currentMonthRowCarriesFutureDated reports whether the annual current-month
-// row differs from the server's actual-to-date readout, which is the evidence
-// that at least one record is dated after the as-of date. It compares supplied
-// figures field by field; it performs no subtraction and invents no count.
 func currentMonthRowCarriesFutureDated(source poreport.Report, row poreport.Period) bool {
 	var actual *poreport.Metrics
 	if source.MonthSummary != nil && source.MonthSummary.Month == firstSeven(source.AsOf) {
@@ -666,11 +583,6 @@ type annualResolution struct {
 	period      *poreport.Period
 }
 
-// resolveAnnualMonth finds the one referenced month-bucketed snapshot whose
-// half-open filter is exactly the month's calendar year and which supplies a
-// row for that month. Equal year overlap is not enough: the range must be the
-// complete year, which is what makes the current-year forecast legal and the
-// retired partial-year snapshot useless here.
 func resolveAnnualMonth(view ViewEnvelope, month string, refs map[int]struct{}) (annualResolution, error) {
 	year := month[:4]
 	from := year + "-01-01"

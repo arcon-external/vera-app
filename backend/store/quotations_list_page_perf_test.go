@@ -9,10 +9,6 @@ import (
 	"time"
 )
 
-// Issue #725: the paged archive search must stay a quick interactive read.
-// This seeds 2,000 quotations (test-only direct SQL, never a product path) and
-// measures ListQuotationsPage over 20 runs. The budget is part of the ticket:
-// a two-token search over the archive p95 under 50 ms.
 func TestListQuotationsPageSearchPerformance(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_list_perf")
 	ctx := context.Background()
@@ -67,7 +63,6 @@ func TestListQuotationsPageSearchPerformance(t *testing.T) {
 		WHERE q.quote_number LIKE 'PERF-%%'`, schema))
 
 	query := ListQuery{Page: 1, PageSize: 25, Search: "pump impeller"}
-	// 1,000 even-numbered quotations carry "impeller" beside "pump".
 	const wantTotal = quotationCount / 2
 	for run := 0; run < 2; run++ {
 		page, err := database.ListQuotationsPage(ctx, query)

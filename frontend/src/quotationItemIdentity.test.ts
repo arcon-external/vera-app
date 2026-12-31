@@ -10,12 +10,6 @@ import {
   takeSubNos,
 } from "./quotationItemIdentity";
 
-// Issue #648: a quotation line and each sub-item carry a stable number that is
-// the allocation identity a purchase order names when it buys. The number must
-// survive removal and reordering, and a new line must never take a number a
-// bought line already used. These tests drive the editor's own state helpers
-// and the exact payload builder Prepare calls.
-
 function sub(no: number, description: string): EditorSubItem {
   return {
     id: no,
@@ -63,8 +57,6 @@ describe("quotation item identity (#648)", () => {
     );
     expect(payload.map((item) => item.No)).toEqual([1, 2]);
     expect(payload[0].SubItems.map((subItem) => subItem.No)).toEqual([1]);
-    // The builder is the real payload path, not a parallel one: the pricing
-    // fields Prepare has always sent are still there.
     expect(payload[0].Qty).toBe(1);
     expect(payload[1].Qty).toBe(1);
     expect(payload[0].Description).toBe("Pump");
@@ -84,8 +76,6 @@ describe("quotation item identity (#648)", () => {
     const items = [line(1, 0, "A"), line(2, 1, "B"), line(3, 2, "C")];
     const counter = { next: nextItemNo(items) };
     expect(counter.next).toBe(4);
-    // The line number the new line receives is taken before the removal is
-    // even considered, so removing line 3 cannot release its number.
     const removed = items.filter((item) => item.key !== 2);
     const addedNo = takeItemNo(counter);
     const withAdded = [...removed, line(addedNo, 3, "D")];
@@ -102,8 +92,6 @@ describe("quotation item identity (#648)", () => {
 
   it("advances sub-item numbers past a removed sub and never repeats one", () => {
     const composed = line(2, 0, "Package", [sub(1, "One"), sub(2, "Two"), sub(3, "Three")]);
-    // Removing sub 3 leaves the high-water mark on the line, exactly as the
-    // editor does; the next sub must be 4, not the removed 3.
     const afterRemoval: EditorItem = {
       ...composed,
       subItems: composed.subItems.filter((subItem) => subItem.no !== 3),
@@ -142,8 +130,6 @@ describe("quotation item identity (#648)", () => {
     expect(boughtLeafKey(1)).toBe("1:0");
     expect(bought.get(boughtLeafKey(1))).toBe(20000);
     expect(bought.get(boughtLeafKey(2, 3))).toBe(25000);
-    // A leaf nothing was bought against has no entry: the badge must not
-    // invent a zero for it.
     expect(bought.has(boughtLeafKey(3))).toBe(false);
   });
 });

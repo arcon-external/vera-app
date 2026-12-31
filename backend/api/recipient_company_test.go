@@ -10,14 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName is the end-to-end
-// proof for the recipient_company snapshot:
-//
-//   - the revision issued before the rename still verifies, and still names
-//     the company it printed;
-//   - the read path (archive detail) returns that same historical name;
-//   - the revision issued after the rename prints and signs the new name;
-//   - a second rename changes neither issued revision.
 func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 	const schema = "vera_api_recipient_company"
 	resetTestSchema(t, schema)
@@ -26,8 +18,6 @@ func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 	attachedTestSigner(t, server, schema)
 	ctx := context.Background()
 
-	// Migration 011 seeds client code 2; testQuotationServer's seed keeps that
-	// row rather than replacing it, so this is the name the first export prints.
 	const issuedCompany = "PT. Infineon Technologies Batam"
 	firstShort, quoteNumber, quotationID := exportForVerification(t, server, token, schema)
 
@@ -89,13 +79,11 @@ func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 	}
 	rename("PT Renamed")
 
-	// The issued revision keeps both its printed name and its verdict.
 	assertDetail("revision 0 after rename", issuedCompany, nil)
 	revisionZero := int16(0)
 	assertDetail("revision 0 explicit after rename", issuedCompany, &revisionZero)
 	assertGenuine("revision 0 after rename", firstShort, issuedCompany, "Verified")
 
-	// A new revision is a new document: it prints and signs the renamed company.
 	code, revised := doJSON(t, server, http.MethodPost, "/v1/quotations/export", token, map[string]any{
 		"input": quotationInput(), "quoteNumber": quoteNumber, "revision": 1,
 	})
@@ -119,7 +107,6 @@ func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 		t.Errorf("revision 1 evidence company = %q; want the name it signed", secondEvidence.RecipientCompany)
 	}
 
-	// A later rename must not rewrite either issued revision.
 	rename("PT Renamed Again")
 	firstEvidence, err := database.GetRevisionEvidenceByShortID(ctx, firstShort)
 	if err != nil {
@@ -135,16 +122,10 @@ func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 	if secondEvidence.RecipientCompany != "PT Renamed" {
 		t.Errorf("revision 1 evidence company = %q; want its issued name", secondEvidence.RecipientCompany)
 	}
-	// Revision 0 is genuine history now that revision 1 exists: the portal
-	// marks it superseded, never tampered.
 	assertGenuine("revision 0 after second rename", firstShort, issuedCompany, "Superseded")
 	assertGenuine("revision 1 after second rename", secondShort, "PT Renamed", "Verified")
 }
 
-// TestLegacyRevisionWithoutRecipientCompanySnapshotStillVerifies is the
-// migration story at the verification seam: a revision written before the
-// snapshot column existed reads back empty, falls back to the live customer
-// name it was signed with, and its printed code still verifies.
 func TestLegacyRevisionWithoutRecipientCompanySnapshotStillVerifies(t *testing.T) {
 	const schema = "vera_api_recipient_company_legacy"
 	resetTestSchema(t, schema)

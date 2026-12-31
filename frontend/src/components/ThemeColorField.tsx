@@ -1,29 +1,16 @@
-// Extracted from CompanyProfileCard's inline colour controls: the eight
-// colour inputs share this exact markup, so CompanyThemePanel renders both
-// the Quotation and Portal panels through this component instead of
-// duplicating thirty lines of JSX.
 import type { JSX } from "react";
 import { isCompleteHex } from "../company";
 import { fieldClass } from "./ui";
 
 export function ThemeColorField(props: {
-  /** The panel this field belongs to — used in the accessible names, e.g. "Quotation". */
   section: string;
-  /** The human label, e.g. "Deep". */
   label: string;
-  /** The helper sentence under the control. */
   hint: string;
-  /** The raw stored value; may be empty or invalid. Shown verbatim in the
-   *  text input — the picker trims it before testing (see below). */
   value: string;
-  /** The baked default: the picker shows it when the trimmed value is empty
-   *  or not a complete hex, and the text input uses it as its placeholder. */
   fallback: string;
   onChange: (next: string) => void;
 }): JSX.Element {
   const { section, label, hint, value, fallback, onChange } = props;
-  // As the inline controls did: trim before testing, and substitute
-  // the default when the trimmed value is empty.
   const trimmed = value.trim();
   const effective = trimmed === "" ? fallback : trimmed;
   const pickerValue = isCompleteHex(effective) ? effective : fallback;

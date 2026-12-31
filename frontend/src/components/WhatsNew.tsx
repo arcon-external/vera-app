@@ -12,13 +12,6 @@ import { Button, SectionHeading } from "./ui";
 
 const SEEN_KEY = "vera-seen-version";
 
-/**
- * Renders the inline markdown subset as React elements.
- *
- * Nodes, never HTML strings: React escapes every text node, so a release note
- * cannot introduce markup. This is the reason the parser exists in notes.ts
- * rather than as a string transform next to dangerouslySetInnerHTML.
- */
 function Inline({ nodes }: { nodes: InlineNode[] }) {
   return (
     <>
@@ -66,8 +59,6 @@ function RichText({ text }: { text: string }) {
   return <Inline nodes={parseInline(text)} />;
 }
 
-// useWhatsNew shows a once-per-upgrade modal. Fresh installs stay silent
-// (nothing changed for them) as do dev builds (unparseable versions).
 export function useWhatsNew(signedIn: boolean): {
   notes: VersionNotes[];
   dismiss: () => void;
@@ -88,7 +79,6 @@ export function useWhatsNew(signedIn: boolean): {
         current = String(version);
         changelog = String(notes);
       } catch {
-        // Offline or unreachable: stay silent until the next launch.
         return;
       }
       if (cancelled || !isReleaseVersion(current) || changelog.trim() === "") return;
@@ -99,11 +89,9 @@ export function useWhatsNew(signedIn: boolean): {
         return;
       }
       if (!seen) {
-        // First run on this device: adopt the version silently.
         try {
           window.localStorage.setItem(SEEN_KEY, current);
         } catch {
-          // Best-effort only.
         }
         return;
       }
@@ -128,11 +116,9 @@ export function useWhatsNew(signedIn: boolean): {
         try {
           window.localStorage.setItem(SEEN_KEY, String(current));
         } catch {
-          // Best-effort only.
         }
       })
       .catch(() => {
-        // Staying silent beats breaking Settings over a version stamp.
       });
   }, []);
 
@@ -153,9 +139,6 @@ export function WhatsNewModal({
       onClick={onDismiss}
       role="presentation"
     >
-      {/* A scrolling body with the dismiss action pinned: an upgrade that
-          spans several releases is a long read, and a "Got it" button that
-          only exists at the very bottom of it is a "scroll forever" trap. */}
       <div
         role="dialog"
         aria-modal="true"
@@ -221,4 +204,3 @@ export function WhatsNewModal({
     </div>
   );
 }
-

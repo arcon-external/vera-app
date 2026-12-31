@@ -12,52 +12,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #473: traceable corrections and recoverable overwrites.
-//
-// A draft may be replaced by a normal save. A saved record may only be replaced
-// through CorrectPurchaseOrder, which requires the reason staff typed and keeps
-// an immutable snapshot of the values it replaced. Both paths state the version
-// they loaded; a stale base is refused by name rather than applied.
-//
-// Nothing here can change the record's identity: the source link, customer,
-// currency, tax basis, UUID and confirmation number are not writable through a
-// correction, and the SQL never names them. A correction of a row that no
-// longer exists is not found -- there is no upsert anywhere in this file.
-
 const (
-	// PurchaseOrderCorrectionKindCorrection is a staff correction of a saved
-	// record; its reason is required.
-	PurchaseOrderCorrectionKindCorrection = "correction"
-	// PurchaseOrderCorrectionKindDraftOverwrite is the recoverable prior draft
-	// an explicit overwrite kept. Its reason is the fixed label below, because
-	// the warning is about the concurrency, not about a commercial change.
+	PurchaseOrderCorrectionKindCorrection     = "correction"
 	PurchaseOrderCorrectionKindDraftOverwrite = "draft_overwrite"
-	// PurchaseOrderDraftOverwriteReason is what the history shows for a prior
-	// draft kept by an explicit overwrite.
-	PurchaseOrderDraftOverwriteReason = "Draft overwritten after a concurrent save"
-	// maxCorrectionReasonLength bounds the reason to the migration's
-	// char_length CHECK. It is shown in the history panel, not kept as an
-	// internal note.
-	maxCorrectionReasonLength = 500
+	PurchaseOrderDraftOverwriteReason         = "Draft overwritten after a concurrent save"
+	maxCorrectionReasonLength                 = 500
 )
 
 var (
-	// ErrPurchaseOrderVersionRequired refuses a write that did not state the
-	// version it loaded. Without it a stale editor would silently overwrite a
-	// newer save, which is exactly what this slice exists to prevent.
-	ErrPurchaseOrderVersionRequired = errors.New("purchase order version is required")
-	// ErrPurchaseOrderVersionConflict is the named refusal a stale write gets.
-	// The concrete *PurchaseOrderVersionConflictError carries who saved, when
-	// and which version is current, so the warning can name them.
-	ErrPurchaseOrderVersionConflict = errors.New("purchase order was saved since it was loaded")
-	// ErrPurchaseOrderCorrectionReasonRequired is the correction rule: a saved
-	// record is replaced only with a reason staff can read later.
+	ErrPurchaseOrderVersionRequired          = errors.New("purchase order version is required")
+	ErrPurchaseOrderVersionConflict          = errors.New("purchase order was saved since it was loaded")
 	ErrPurchaseOrderCorrectionReasonRequired = errors.New("a correction reason is required")
 )
 
-// PurchaseOrderVersionConflictError is the stale-write refusal. The store reads
-// the current version and the last writer inside the locked transaction, so the
-// caller can warn without a second, raceable read.
 type PurchaseOrderVersionConflictError struct {
 	UpdatedAt      time.Time
 	CurrentState   string
@@ -81,57 +48,37 @@ func (e *PurchaseOrderVersionConflictError) Unwrap() error {
 	return ErrPurchaseOrderVersionConflict
 }
 
-// PurchaseOrderCorrectionInput replaces a saved record. The embedded update is
-// the same payload a draft save carries (and deliberately has no field for the
-// source link, customer, currency, tax basis, UUID or confirmation number);
-// Reason is the staff member's explanation. Overwrite records that the caller
-// deliberately replaced a version it was warned about, so the replaced values
-// are kept as history.
 type PurchaseOrderCorrectionInput struct {
 	PurchaseOrderUpdate
 	Reason string
 }
 
-// PurchaseOrderCorrectionAttachment is the customer PO PDF version that was
-// active when the snapshot was taken. It identifies a retained document row by
-// the pair the schema never reuses.
 type PurchaseOrderCorrectionAttachment struct {
 	SHA256   string
 	Filename string
 	Version  int32
 }
 
-// PurchaseOrderCorrectionItem is one line of a retained snapshot. The fields
-// mirror PurchaseOrderItem: this is what the record said, not a recalculation.
 type PurchaseOrderCorrectionItem struct {
-	QuotationItemNo   *int
-	QuotationSubNo    *int
-	LineNumber        int
-	Description       string
-	QuantityScaled    int64
-	UoM               string
-	UnitPriceMinor    int64
-	DiscountEnabled   bool
-	DiscountPercent   int16
-	GrossMinor        int64
-	DiscountMinor     int64
-	NetMinor          int64
-	GroupKey          string
-	ParentDescription string
-	DescriptionLines  []string
-	// LineKind is the kind the snapshot line carried: quotation or extra. A
-	// snapshot taken before #655 reads quotation, exactly like its record.
-	LineKind string
-	// AggregateGroupOrder is the display order of the snapshot group this line
-	// belonged to; 0 means the line was ungrouped. Group ids are not stable
-	// across saves, so the snapshot is keyed by the derived display order.
+	QuotationItemNo     *int
+	QuotationSubNo      *int
+	LineNumber          int
+	Description         string
+	QuantityScaled      int64
+	UoM                 string
+	UnitPriceMinor      int64
+	DiscountEnabled     bool
+	DiscountPercent     int16
+	GrossMinor          int64
+	DiscountMinor       int64
+	NetMinor            int64
+	GroupKey            string
+	ParentDescription   string
+	DescriptionLines    []string
+	LineKind            string
 	AggregateGroupOrder int
 }
 
-// PurchaseOrderCorrectionGroup is one aggregate header frozen into a retained
-// snapshot. It carries the layout the record had before the write; the total is
-// derived from the snapshot lines with the same AggregateGroupOrder and is
-// never stored.
 type PurchaseOrderCorrectionGroup struct {
 	DisplayOrder           int
 	Title                  string
@@ -140,15 +87,8 @@ type PurchaseOrderCorrectionGroup struct {
 	ShowChildrenToCustomer bool
 }
 
-// PurchaseOrderCorrection is one immutable snapshot plus who replaced it, when
-// and why. It is self-contained: quote number, customer name and currency are
-// copied, so a later repair of the live record (#475) cannot change what the
-// history says the corrected version was.
 type PurchaseOrderCorrection struct {
-	Attachment *PurchaseOrderCorrectionAttachment
-	// Repair is the old and new source one source-link repair recorded (#475).
-	// Nil for every other kind; the snapshot fields above remain the values the
-	// record carried before the write either way.
+	Attachment            *PurchaseOrderCorrectionAttachment
 	Repair                *PurchaseOrderSourceRepair
 	CreatedAt             time.Time
 	UUID                  string
@@ -190,19 +130,11 @@ type PurchaseOrderCorrection struct {
 	RequestedDeliveryDate *time.Time
 	ReceivedDate          time.Time
 
-	// BusinessCategory is the category the corrected version carried. Empty
-	// means Unassigned: a record saved before the category existed.
 	BusinessCategory string
 
-	// Groups are the aggregate headers the snapshot record carried, ordered by
-	// display position. Empty for every ungrouped record; the layout is kept
-	// beside the lines so history can say which lines were grouped.
 	Groups []PurchaseOrderCorrectionGroup
 }
 
-// purchaseOrderWriteLock is the row facts every versioned write needs. It is
-// read FOR UPDATE in the caller's organization, so the version check and the
-// write cannot be separated by another save.
 type purchaseOrderWriteLock struct {
 	UpdatedAt       time.Time
 	ReceivedDate    time.Time
@@ -215,28 +147,15 @@ type purchaseOrderWriteLock struct {
 	TaxCategory     string
 	Version         int64
 	QuotationID     int64
-	// LiveQuotationID is often the same as QuotationID, but it is zero for a
-	// source-missing record instead of falling back to the former link. The
-	// allocation writers compare it with their unlocked peek to prove the PO
-	// still points at the quotation they locked, rather than at the one it
-	// used to follow.
 	LiveQuotationID int64
 	CustomerID      int64
 	SourceRevision  int16
 	PpnBps          int16
 	UpdatedBy       int64
-	// SourceState is "live", "never" or "former" (#496). SourceMissing is the
-	// unified UI predicate; SourceState is what the write rules branch on.
-	SourceState   string
-	SourceMissing bool
+	SourceState     string
+	SourceMissing   bool
 }
 
-// lockPurchaseOrderWrite locks the record and enforces the optimistic
-// concurrency contract. A missing row is ErrPurchaseOrderNotFound (never an
-// invitation to insert); a stale ExpectedVersion is the named conflict, even
-// when the intervening write also changed the record's state (a draft
-// finalized by someone else), because the caller must see who moved it; and a
-// current base in the wrong state is refused with the state rule.
 func lockPurchaseOrderWrite(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -281,10 +200,6 @@ func lockPurchaseOrderWrite(
 		lock.CustomerID = customerID.Int64
 	}
 	lock.SourceMissing = lock.SourceState != PurchaseOrderSourceStateLive
-	// The version is checked first: a record that moved since the editor loaded
-	// is a conflict the caller can see and overwrite deliberately, even when the
-	// intervening write also changed its state (a draft finalized by someone
-	// else). Only when the base is current does the state rule decide.
 	if lock.Version != expectedVersion {
 		name := ""
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
@@ -310,10 +225,6 @@ func lockPurchaseOrderWrite(
 	return lock, nil
 }
 
-// requirePurchaseOrderSource refuses a write whose rules need the frozen source
-// revision when the record has no live source (#480/#496). Reads and the #475
-// repair stay open, and a draft save deliberately does not call this: a
-// never-linked or formerly-linked draft keeps its own editable values.
 func requirePurchaseOrderSource(lock purchaseOrderWriteLock) error {
 	if lock.SourceMissing {
 		return ErrPurchaseOrderSourceMissing
@@ -321,10 +232,6 @@ func requirePurchaseOrderSource(lock purchaseOrderWriteLock) error {
 	return nil
 }
 
-// CorrectPurchaseOrder replaces a saved record with the submitted values and
-// keeps the values it replaced. The stored source link, customer, currency, tax
-// basis, UUID, saved identity and confirmation number are never written here.
-// A draft is refused: it is replaced by UpdatePurchaseOrderDraft, not corrected.
 func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCorrectionInput) (PurchaseOrder, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -369,7 +276,6 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// #650 global lock order: quotation first, then PO.
 	peekedQuotationID, err := peekPurchaseOrderQuotationID(ctx, tx, schema, org.ID, input.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -388,8 +294,6 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err := requirePurchaseOrderSource(lock); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #654: a grouped record cannot be corrected by a client that cannot express
-	// groups; refused before the snapshot, which is itself a write.
 	if err := refuseLegacyAggregateOverwrite(
 		ctx, tx, schema, org.ID, input.ID, input.AggregateGroups); err != nil {
 		return PurchaseOrder{}, err
@@ -399,8 +303,6 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #658: a correction of a pre-cutover record keeps its historical free line
-	// and row discount; anything new or changed is refused before the snapshot.
 	if err := s.enforceStrictPurchaseOrderSave(ctx, tx, org.ID, input.ID, input.PurchaseOrderUpdate); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -454,16 +356,11 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	return corrected, nil
 }
 
-// validatePurchaseOrderUpdateInput is the shape check every write applies:
-// payment terms, positive quantities, nonnegative prices and a sub-item that
-// names its item. A draft may be saved incomplete, so it stops here.
 func validatePurchaseOrderUpdateInput(input PurchaseOrderUpdate) error {
 	if utf8.RuneCountInString(input.PaymentTerms) > maxPaymentTermsLength {
 		return fmt.Errorf("%w: payment terms must be at most %d characters",
 			ErrPurchaseOrderInvalid, maxPaymentTermsLength)
 	}
-	// An empty category is legal on a draft; a supplied one must be a code. The
-	// final-save requirement is separate because only a saved record needs it.
 	if _, err := NormalizePurchaseOrderBusinessCategory(input.BusinessCategory); err != nil {
 		return err
 	}
@@ -525,9 +422,6 @@ func validatePurchaseOrderUpdateInput(input PurchaseOrderUpdate) error {
 	return nil
 }
 
-// isPurchaseOrderClientKey reports whether the alias belongs to the editor's
-// `client:` namespace: the only alias form a line input may carry. Persisted
-// rows travel in the ID field; `id:<row>` never appears here.
 func isPurchaseOrderClientKey(key string) bool {
 	if len(key) < 8 || len(key) > 120 {
 		return false
@@ -535,12 +429,6 @@ func isPurchaseOrderClientKey(key string) bool {
 	return strings.HasPrefix(key, "client:")
 }
 
-// validateSavedPurchaseOrderUpdateInput is the final-save minimum, shared by
-// finalization and a saved-record correction so the two can never drift: a
-// saved record needs its customer PO number, at least one valid line, and
-// (unless the caller is a source repair preserving the stored value) its
-// business category. Every line must pass the same shape check a draft line
-// does. The caller has already trimmed the header values it submits.
 func validateSavedPurchaseOrderUpdateInput(input PurchaseOrderUpdate, requireBusinessCategory bool) error {
 	if err := validatePurchaseOrderUpdateInput(input); err != nil {
 		return err
@@ -558,12 +446,6 @@ func validateSavedPurchaseOrderUpdateInput(input PurchaseOrderUpdate, requireBus
 	return nil
 }
 
-// updatePurchaseOrderEditable writes the header fields every replace operation
-// owns. The record's identity, state and assigned confirmation columns are
-// absent by design; confirmationRequested is written only when the caller owns
-// it (a draft save), so a correction preserves the stored request (#579). The
-// version trigger bumps the row. numberKey is nil for a draft and the saved
-// comparison key for a correction.
 func updatePurchaseOrderEditable(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -627,8 +509,6 @@ func updatePurchaseOrderEditable(
 	return nil
 }
 
-// basisFromLock is the frozen basis a correction writes back unchanged. It is
-// also what finalization and the saved-record paths compare against.
 func basisFromLock(lock purchaseOrderWriteLock) purchaseOrderBasis {
 	return purchaseOrderBasis{
 		Currency:        lock.Currency,
@@ -640,10 +520,6 @@ func basisFromLock(lock purchaseOrderWriteLock) purchaseOrderBasis {
 	}
 }
 
-// snapshotLineKind is the read value written into an immutable snapshot. A row
-// read from the database can only be quotation or extra (its CHECK enforces
-// it); anything else -- a hand-built order in a test or a future caller -- is
-// recorded as the compatibility value rather than failing a history write.
 func snapshotLineKind(kind string) string {
 	if kind == PurchaseOrderLineKindExtra {
 		return PurchaseOrderLineKindExtra
@@ -651,9 +527,6 @@ func snapshotLineKind(kind string) string {
 	return PurchaseOrderLineKindQuotation
 }
 
-// insertPurchaseOrderCorrection writes one immutable snapshot of the values a
-// write is about to replace, including the attachment version that was active.
-// It runs in the writer's transaction, so a failed write leaves no snapshot.
 func insertPurchaseOrderCorrection(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -677,11 +550,6 @@ func insertPurchaseOrderCorrection(
 		attachmentFilename = attachment.Filename
 	}
 
-	// #496: any non-live snapshot (never-linked or formerly linked) has no live
-	// prior source or Customer identity. The snapshot stores SQL NULL for them,
-	// never 0: revision 00 is a real linked revision, and a zero in the audit
-	// trail would fabricate a reference. The quote number may stay as a
-	// historical display copy.
 	var snapshotQuotationID any = order.QuotationID
 	var snapshotRevision any = order.SourceRevision
 	var snapshotCustomerID any = order.CustomerID
@@ -726,9 +594,6 @@ func insertPurchaseOrderCorrection(
 	if err != nil {
 		return 0, fmt.Errorf("store purchase order correction snapshot: %w", err)
 	}
-	// #654: freeze the group headers before the lines, because every snapshot
-	// line's group order is a composite foreign key into this set. Group ids are
-	// not stable across saves, so the snapshot uses the read display order.
 	groupOrder := make(map[int64]int, len(order.AggregateGroups))
 	for _, group := range order.AggregateGroups {
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
@@ -779,9 +644,6 @@ func insertPurchaseOrderCorrection(
 	return correctionID, nil
 }
 
-// loadActivePurchaseOrderAttachment reads the current customer PO PDF's
-// identifying pair. No active document is nil, not an error: most corrections
-// happen before one is attached.
 func loadActivePurchaseOrderAttachment(ctx context.Context, q purchaseOrderQuerier, schema string, purchaseOrderID int64) (*PurchaseOrderCorrectionAttachment, error) {
 	var attachment PurchaseOrderCorrectionAttachment
 	err := q.QueryRow(ctx, fmt.Sprintf(`
@@ -798,9 +660,6 @@ func loadActivePurchaseOrderAttachment(ctx context.Context, q purchaseOrderQueri
 	return &attachment, nil
 }
 
-// GetPurchaseOrderHistory returns the immutable snapshots of one record,
-// newest first, inside the caller's organization. A record that does not exist
-// (including one deleted by #480) is not found, never an empty success.
 func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]PurchaseOrderCorrection, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -957,9 +816,6 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		}
 	}
 
-	// #654: the aggregate layout of each snapshot, read for all rows in one
-	// query. A snapshot without groups pays one empty query, like the repair
-	// satellite below.
 	groupRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT correction_id, display_order, title, ordered_quantity_scaled,
 		       ordered_uom, show_children_to_customer
@@ -988,10 +844,6 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		history[index].Groups = groupsByCorrection[history[index].ID]
 	}
 
-	// #475: the old/new source and the choices a repair recorded. The rows are
-	// read separately rather than joined so a history with no repair (the
-	// overwhelming majority) pays one extra, empty query instead of widening
-	// every snapshot row.
 	repairRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT correction_id, previous_quotation_id, previous_source_revision,
 		       previous_quote_number, previous_customer_id, previous_customer_name,

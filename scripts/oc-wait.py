@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+import argparse
+import concurrent.futures
+import json
+import os
+import subprocess
+import sys
+
+DEFAULT_MODEL = {
+    "providerID": "opencode-go",
+    "id": "deepseek-v4.1-flash",
+    "variant": "max",
+}
+
+DEFAULT_PERMS = [
+    {"action": "*", "resource": "*", "effect": "allow"},
+    {"action": "read", "resource": "*.env", "effect": "deny"},
+    {"action": "read", "resource": "*.env.*", "effect": "deny"},
+]
+
+
+def oc_bin():
+    return os.environ.get("OC_BIN", "opencode")
+
+
+def oc_api(method, path, body=None, timeout=1800):
+    if method.upper() == "DELETE" and "/api/session" in path:
+        raise RuntimeError("deleting OpenCode sessions is prohibited")
+    cmd = [oc_bin(), "api", method, path]
+    if body is not None:
+        cmd += ["-d", json.dumps(body)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"opencode api {method} {path} exit={proc.returncode}: {proc.stderr.strip()[:300]} {proc.stdout.strip()[:300]}"
+        )
+    if not proc.stdout.strip():
+        return None
+    return json.loads(proc.stdout)
+
+
+def extract_final_tail(messages, max_chars=800):
+    if not messages:
+        return ""
+    items = messages.get("data", messages) if isinstance(messages, dict) else messages
+    if not isinstance(items, list):
+        return ""
+    for msg in reversed(items):
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role") or (msg.get("info") or {}).get("role")
+        if role != "assistant":
+            continue
+        parts = msg.get("parts") or []
+        texts = []
+        for p in parts:
+            if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str):
+                texts.append(p["text"])
+        if texts:
+            joined = "\n".join(texts).strip()
+            return joined[-max_chars:]
+        if isinstance(msg.get("text"), str) and msg["text"].strip():
+            return msg["text"].strip()[-max_chars:]
+    return ""
+
+
+def git_diff_stat(worktree):
+    if not worktree or not os.path.isdir(worktree):
+        return ""
+    proc = subprocess.run(
+        ["git", "-C", worktree, "diff", "--stat"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def wait_session(session_id, title="", worktree="", timeout=1800):
+    status = "unknown"
+    error = ""
+    try:
+        oc_api("POST", f"/api/experimental/session/{session_id}/wait", timeout=timeout)
+        info = oc_api("GET", f"/api/session/{session_id}", timeout=60)
+        data = info.get("data", info) if isinstance(info, dict) else {}
+        status = data.get("outcome") or "idle"
+        if not title:
+            title = data.get("title") or ""
+        if not worktree:
+            worktree = (data.get("location") or {}).get("directory") or ""
+    except Exception as exc:
+        status = "error"
+        error = str(exc)
+    tail = ""
+    try:
+        msgs = oc_api("GET", f"/api/session/{session_id}/message", timeout=60)
+        tail = extract_final_tail(msgs)
+    except Exception as exc:
+        if not error:
+            error = str(exc)
+    result = {
+        "session_id": session_id,
+        "title": title,
+        "worktree": worktree,
+        "status": status,
+        "diff_stat": git_diff_stat(worktree),
+        "final_message_tail": tail,
+    }
+    if error:
+        result["error"] = error
+    return result
+
+
+def dispatch_one(spec, timeout):
+    title = spec["title"]
+    worktree = spec["worktree"]
+    if "prompt_file" in spec:
+        with open(spec["prompt_file"], "r", encoding="utf-8") as fh:
+            prompt_text = fh.read()
+    else:
+        prompt_text = spec["prompt"]
+    model = spec.get("model") or DEFAULT_MODEL
+    agent = spec.get("agent") or "build"
+    perms = spec.get("permissions") or DEFAULT_PERMS
+
+    sess = oc_api(
+        "POST",
+        "/api/session",
+        {
+            "title": title,
+            "agent": agent,
+            "model": model,
+            "location": {"directory": worktree},
+            "permissions": perms,
+        },
+        timeout=60,
+    )
+    data = sess.get("data", sess) if isinstance(sess, dict) else {}
+    session_id = data.get("id")
+    if not session_id:
+        raise RuntimeError(f"missing session id from POST /api/session for {title}")
+
+    oc_api(
+        "POST",
+        f"/api/session/{session_id}/prompt",
+        {"text": prompt_text, "delivery": "queue"},
+        timeout=60,
+    )
+    return wait_session(session_id, title=title, worktree=worktree, timeout=timeout)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", help="JSON file with list of {title, worktree, prompt|prompt_file}")
+    parser.add_argument("--wait-only", nargs="+", metavar="SESSION_ID")
+    parser.add_argument("--timeout", type=int, default=1800)
+    args = parser.parse_args()
+
+    if bool(args.manifest) == bool(args.wait_only):
+        print("usage: oc-wait.py (--manifest FILE | --wait-only ID ...)", file=sys.stderr)
+        sys.exit(2)
+
+    results = []
+    if args.manifest:
+        with open(args.manifest, "r", encoding="utf-8") as fh:
+            specs = json.load(fh)
+        if not isinstance(specs, list) or len(specs) == 0:
+            print("manifest must be a non-empty JSON array", file=sys.stderr)
+            sys.exit(2)
+        if len(specs) > 3:
+            print("manifest exceeds max 3 concurrent OpenCode sessions", file=sys.stderr)
+            sys.exit(2)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as ex:
+            futures = [ex.submit(dispatch_one, spec, args.timeout) for spec in specs]
+            for fut in futures:
+                try:
+                    results.append(fut.result())
+                except Exception as exc:
+                    results.append({"status": "error", "error": str(exc)})
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(args.wait_only), 8)) as ex:
+            futures = [ex.submit(wait_session, sid, timeout=args.timeout) for sid in args.wait_only]
+            for fut in futures:
+                try:
+                    results.append(fut.result())
+                except Exception as exc:
+                    results.append({"status": "error", "error": str(exc)})
+
+    print(json.dumps(results, indent=2))
+    failed = any(r.get("status") == "error" for r in results)
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

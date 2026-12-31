@@ -7,11 +7,6 @@ import {
   recoveryLabel,
 } from "./recovery";
 
-// Issue #537: the recovery envelope is the frontend's own shape. Go stores it
-// verbatim, so the parser is the only thing standing between a crash and a
-// restore prompt: it must accept a snapshot this build wrote, accept a draft an
-// older build wrote, and refuse anything it cannot safely apply.
-
 const draft: DraftPayload = {
   items: [
     {

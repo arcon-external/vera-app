@@ -1,17 +1,10 @@
-// rc5 (#733): a From/To date pair for a filter panel. Native date inputs
-// (YYYY-MM-DD values), one legend, two short visible labels.
-//
-// FROZEN INTERFACE (DateRangeFieldProps).
-
 import { fieldClass } from "../ui";
 
 export interface DateRangeFieldProps {
-  /** Legend, e.g. "Received". */
   label: string;
   from: string;
   to: string;
   onChange: (range: { from: string; to: string }) => void;
-  /** Accessible names; default "<label> from" / "<label> to". */
   fromLabel?: string;
   toLabel?: string;
 }

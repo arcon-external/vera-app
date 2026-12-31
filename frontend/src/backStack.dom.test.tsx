@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,20 +9,6 @@ import { initialReportFilters, toReportQuery } from "./poReportPage";
 import { ToastProvider } from "./toast";
 import { markFeaturesTutorialComplete } from "./featuresTutorial";
 import { todayWIB } from "./workspaceSettings";
-
-// Ticket 02: the page-history stack for Home → workspace → settings.
-//
-// The real App with only the desktop bindings replaced, so every assertion is
-// the production wiring: Back from a settings page returns to the preserved
-// workspace (never straight Home), a dirty editor survives the round-trip
-// without a discard prompt, list filters/page/tab and the finalize review
-// step survive, Save draft and Final Save live in the shell action bar, and
-// sign-out clears the unsaved state.
-//
-// What this cannot show: pixel placement of the action bar (Jessy's visual
-// follow-up owns that; this suite pins the structure -- the buttons render
-// once, in the sticky shell slot), and real window scrolling (jsdom has no
-// layout, so the suite pins the save/restore calls instead).
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -84,9 +69,6 @@ const mocks = vi.hoisted(() => ({
   getPurchaseOrderReport: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
 }));
 
-// Issue #741: Home now reads its own data. This file is about another
-// workspace, so the home's reads are quiet here and every binding count below
-// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
 vi.mock("./homeSource", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./homeSource")>();
   const { quietHomeSource } = await import("./components/home/homeFixtures");
@@ -306,11 +288,7 @@ beforeEach(() => {
     report.filter = { ...(query as typeof report.filter) };
     return report;
   });
-  // jsdom has no scrollIntoView; the custom Select uses it to keep the
-  // highlighted option visible.
   Element.prototype.scrollIntoView = () => undefined;
-  // jsdom has no layout: scrolling is a stub that only logs. Replace it so
-  // the save/restore calls the stack test pins stay assertion-clean.
   scrollToSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -342,10 +320,6 @@ async function renderApp(): Promise<void> {
   await flush();
 }
 
-/**
- * Opens a stored draft through the Drafts list. #655 retired the Editor tab's
- * source-less draft, so an editor in this suite is always a record that exists.
- */
 async function openStoredDraft(): Promise<void> {
   mocks.listPurchaseOrders.mockResolvedValue({
     PurchaseOrders: [
@@ -403,7 +377,6 @@ function buttonWithText(label: string): HTMLButtonElement {
   return found;
 }
 
-/** A workspace tab in the primary nav, tolerating a drafts badge. */
 function navTab(label: string): HTMLButtonElement {
   const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
   const found = Array.from(nav?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
@@ -478,7 +451,6 @@ async function openMenuItem(label: string): Promise<void> {
   await flush();
 }
 
-/** The sticky shell action-bar slot below the page. */
 function actionBar(): HTMLElement {
   const bars = Array.from(document.querySelectorAll<HTMLElement>("[data-app-shell] div.sticky"));
   const found = bars.find((node) => node.className.includes("bottom-0"));
@@ -508,11 +480,9 @@ describe("PO back stack (ticket 02)", () => {
 
     await openMenuItem("Purchase Order settings");
 
-    // The round-trip never asks: the editor is kept alive behind the page.
     expect(discardPrompt()).toBeNull();
     expect(workspace()).toBe("purchase-order-settings");
     expect(document.getElementById("po-settings-heading")).not.toBeNull();
-    // Back never jumps straight Home from a settings page.
     expect(workspace()).not.toBe("home");
 
     await act(async () => {
@@ -528,8 +498,6 @@ describe("PO back stack (ticket 02)", () => {
       button("Back to Home").click();
     });
     await flush();
-    // Leaving the workspace with a dirty editor still asks -- only the
-    // settings round-trip is exempt.
     expect(discardPrompt()).not.toBeNull();
     await act(async () => {
       button("Discard changes").click();
@@ -551,7 +519,6 @@ describe("PO back stack (ticket 02)", () => {
     });
     await openStoredDraft();
 
-    // The open record reports its actions up; the footer keeps only Cancel.
     const shellSave = withinActionBar("Save draft");
     const shellFinal = withinActionBar("Final Save");
     expect(shellSave).not.toBeNull();
@@ -563,7 +530,6 @@ describe("PO back stack (ticket 02)", () => {
       document.querySelectorAll('button[aria-label="Final Save"]')
     ).toHaveLength(1);
 
-    // The shell Save draft drives the same persistence as the footer did.
     typeInto(input("Customer PO number"), "SHELL-PO-502");
     await flush();
     await act(async () => {
@@ -574,7 +540,6 @@ describe("PO back stack (ticket 02)", () => {
     expect(mocks.createBlankPurchaseOrderDraft).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Purchase order draft saved.");
 
-    // A settings page has no PO actions: the bar stands down while hidden.
     await openMenuItem("Purchase Order settings");
     expect(document.getElementById("po-settings-heading")).not.toBeNull();
     expect(withinActionBar("Save draft")).toBeNull();
@@ -637,7 +602,6 @@ describe("PO back stack (ticket 02)", () => {
     });
     await flush();
 
-    // Same tab, same filters, same page: the list was kept alive, not rebuilt.
     expect(navTab("Drafts").getAttribute("aria-current")).toBe("page");
     expect(input("Search purchase orders").value).toBe("ACME");
     expect(document.body.textContent).toContain("Showing 16–30 of 30 purchase orders");
@@ -738,7 +702,6 @@ describe("PO back stack (ticket 02)", () => {
       await flush();
       expect(scrollToSpy).toHaveBeenCalledWith(0, 400);
     } finally {
-      // jsdom owns scrollY; leave no test-only property behind.
       delete (window as unknown as Record<string, unknown>).scrollY;
     }
   });
@@ -792,7 +755,6 @@ describe("Quotation note counts as entered work (#535)", () => {
     });
     await flush();
 
-    // A pristine editor has nothing to save.
     expect(buttonWithText("Save draft").disabled).toBe(true);
 
     const note = document.querySelector<HTMLElement>(
@@ -804,8 +766,6 @@ describe("Quotation note counts as entered work (#535)", () => {
       note.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    // The note is quotation content: it must enable Save draft, drive the
-    // leave guard and reach the #537 snapshot like any other entered field.
     expect(buttonWithText("Save draft").disabled).toBe(false);
   });
 });
@@ -824,7 +784,6 @@ describe("sign-out clears the stack (ticket 02)", () => {
     await openMenuItem("Purchase Order settings");
     expect(workspace()).toBe("purchase-order-settings");
 
-    // Open the menu fresh on the settings page and sign out.
     await act(async () => {
       button("Account menu for Sam Staff").click();
     });
@@ -837,23 +796,17 @@ describe("sign-out clears the stack (ticket 02)", () => {
     });
     await flush();
 
-    // Signed out: the login surface, no workspace, no settings context.
     expect(document.body.textContent).toContain("Sign in");
     expect(workspace()).toBeNull();
   });
 });
 
-// Issue #595: the Features Tutorial is a real App-level journey. These tests
-// drive the same shell the staff see, including the first-open gate, the
-// settings replay card and the practice quotation selector.
 async function waitFor(ms: number): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
 
-/** The app settles the session check asynchronously; poll for the control
- * rather than assuming one flush is enough under a loaded suite. */
 async function waitForButton(label: string): Promise<HTMLButtonElement> {
   const started = Date.now();
   while (Date.now() - started < 8000) {
@@ -878,10 +831,6 @@ describe("Features Tutorial (issue #595)", () => {
     expect(document.body.textContent).toContain("Features Tutorial");
     expect(document.body.textContent).toContain("One workspace, three views");
 
-    // The tour owns the page transitions: Editor -> Drafts -> Archive ->
-    // Settings. Walk it step by step (the guide's own step id, polled) rather
-    // than by a fixed delay, so a longer script (#607) or a loaded runner
-    // cannot make the walk race its own motion phases.
     while (tutorialStepID() !== "quotation-settings-tutorial") {
       const from = tutorialStepID();
       const next = document.querySelector<HTMLButtonElement>(
@@ -902,13 +851,11 @@ describe("Features Tutorial (issue #595)", () => {
     expect(document.body.textContent).not.toContain("One workspace, three views");
     expect(document.body.textContent).toContain("Replay tutorial");
 
-    // The settings card re-triggers from step 1.
     act(() => button("Replay Features Tutorial").click());
     await flush();
     await waitFor(650);
     expect(document.body.textContent).toContain("One workspace, three views");
 
-    // Skip marks it seen, so a reload + workspace entry stays quiet.
     act(() => button("Skip Features Tutorial").click());
     await flush();
     act(() => root.unmount());
@@ -944,10 +891,6 @@ describe("Features Tutorial (issue #595)", () => {
     await flush();
   });
 
-  // Issue #603: the link flow is guided one real click at a time. The tour's
-  // active step, its beacon label and the real selector control are asserted
-  // together, because a guide that advances on its own would still pass a
-  // text-only test.
   function tutorialStepID(): string | null {
     return (
       document.querySelector<HTMLElement>("[data-features-tutorial]")?.dataset
@@ -966,8 +909,6 @@ describe("Features Tutorial (issue #595)", () => {
     return document.querySelector('[data-tutorial="tutorial-selector"]');
   }
 
-  /** The motion phases hold a step off-screen while it fades, so poll for the
-   *  settled state rather than assuming a duration. */
   async function waitForTutorialStep(id: string): Promise<void> {
     const started = Date.now();
     while (Date.now() - started < 8000) {
@@ -979,7 +920,6 @@ describe("Features Tutorial (issue #595)", () => {
     );
   }
 
-  /** Polls the guide's own step id until the Next click has swapped it. */
   async function waitForTutorialStepChange(from: string | null): Promise<void> {
     const started = Date.now();
     while (Date.now() - started < 8000) {
@@ -1011,8 +951,6 @@ describe("Features Tutorial (issue #595)", () => {
     act(() => button("Next step").click());
     await waitForTutorialStep("po-link");
     await waitForBeacon("Click");
-    // The rail's link card is the target and carries a Click cue. Nothing is
-    // open yet.
     expect(
       document.querySelector('[data-tutorial="po-link-button"]')
     ).not.toBeNull();
@@ -1021,7 +959,6 @@ describe("Features Tutorial (issue #595)", () => {
     act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     await waitForBeacon("Select");
-    // Step 1: the practice row, with the guide docked and the modal usable.
     expect(document.body.textContent).toContain("Select the practice quotation");
     expect(selectorDialog()).not.toBeNull();
     expect(document.body.textContent).toContain("Step 1 of 2");
@@ -1034,7 +971,6 @@ describe("Features Tutorial (issue #595)", () => {
     );
     await waitForTutorialStep("po-selector-revision");
     await waitForBeacon("Click");
-    // Step 2 of 2: Link revision 0 is the one primary action; no third step.
     expect(
       document.querySelector('[data-tutorial="tutorial-selector-confirm"]')
     ).not.toBeNull();
@@ -1046,13 +982,11 @@ describe("Features Tutorial (issue #595)", () => {
 
     act(() => button("Link revision 0").click());
     await waitForTutorialStep("po-payment-terms");
-    // Only now does the tour move to the inline editor.
     expect(selectorDialog()).toBeNull();
     expect(document.body.textContent).toContain("MOCK-TUTORIAL-PO");
     expect(document.body.textContent).toContain("Quotation values appear inline");
     expect(document.body.textContent).toContain("Quotation item 2");
 
-    // The whole journey is client-only: every real call stayed untouched.
     expect(mocks.listPOSourceQuotations).not.toHaveBeenCalled();
     expect(mocks.listPOSourceRevisions).not.toHaveBeenCalled();
     expect(mocks.validatePOSource).not.toHaveBeenCalled();
@@ -1075,28 +1009,22 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForTutorialStep("po-selector-quotation");
     expect(selectorDialog()).not.toBeNull();
 
-    // A deeper micro-step: picking the row leaves the guide waiting on the
-    // step 2 Link revision 0 control.
     act(() =>
       button("Quotation TUT-2026-001, Vera Features Tutorial (MOCK)").click()
     );
     await waitForTutorialStep("po-selector-revision");
     expect(selectorDialog()).not.toBeNull();
 
-    // Back is an unfulfilled exit: it closes the selector and returns to the
-    // link that opened it, never to a step pointing inside the closed dialog.
     act(() => button("Previous step").click());
     await waitForTutorialStep("po-link");
     expect(selectorDialog()).toBeNull();
     await waitForBeacon("Click");
 
-    // Re-entering starts a fresh selector at step 1, not the abandoned step.
     act(() => button("Link quotation").click());
     await waitForTutorialStep("po-selector-quotation");
     expect(selectorDialog()).not.toBeNull();
     expect(document.body.textContent).toContain("Step 1 of 2");
 
-    // Skip closes it too; no tour step is left pointing at a closed dialog.
     act(() => button("Skip Features Tutorial").click());
     await flush();
     expect(selectorDialog()).toBeNull();
@@ -1115,8 +1043,6 @@ describe("Features Tutorial (issue #595)", () => {
     throw new Error("the tutorial never opened the quotation bar");
   }
 
-  /** The link flow is a prerequisite for the quote-bar lesson; this walks it
-   *  exactly as staff do, so each test pays only for what it asserts. */
   async function walkToPaymentTerms(): Promise<void> {
     await renderApp();
     const open = await waitForButton("Open Purchase Orders");
@@ -1137,8 +1063,6 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForTutorialStep("po-payment-terms");
   }
 
-  /** Issue #606: the ghost lesson follows the quote-bar lesson, so a ghost test
-   *  walks both real lessons rather than jumping the guide. */
   async function walkToGhostIntro(): Promise<void> {
     await walkToPaymentTerms();
     act(() => input("Payment terms").focus());
@@ -1161,7 +1085,6 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForBeacon("Press");
 
     expect(input("Payment terms").value).toBe("45 days");
-    // The bar is a hands-on lesson: it is closed until the field is pressed.
     expect(document.body.textContent).not.toContain("Value from quotation");
 
     act(() => input("Payment terms").focus());
@@ -1170,8 +1093,6 @@ describe("Features Tutorial (issue #595)", () => {
     expect(document.body.textContent).toContain("Value from quotation");
     expect(document.body.textContent).toContain("30 days");
 
-    // Next moves the guide's focus into the tooltip. The bar must survive that
-    // because a reveal, not focus luck, holds it open.
     act(() => button("Next step").click());
     await waitForTutorialStep("po-quote-choice");
     await waitForQuoteBar();
@@ -1184,17 +1105,13 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForTutorialStep("po-quote-result");
     expect(input("Payment terms").value).toBe("30 days");
     expect(input("Payment terms").style.borderColor).toBe("rgb(82, 152, 115)");
-    // The result step explains both outcomes and that editing reopens the
-    // choice, not only the path this run took.
     expect(document.body.textContent).toContain("Green");
     expect(document.body.textContent).toContain("White");
     expect(document.body.textContent).toContain(
       "Editing the field brings the choice back"
     );
-    // The result step is no longer a forced-open surface.
     expect(document.body.textContent).not.toContain("Value from quotation");
 
-    // The whole lesson stayed client-only.
     expect(mocks.getPurchaseOrderReview).not.toHaveBeenCalled();
     expect(mocks.updatePurchaseOrderDraft).not.toHaveBeenCalled();
     expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
@@ -1210,8 +1127,6 @@ describe("Features Tutorial (issue #595)", () => {
     await waitForTutorialStep("po-quote-choice");
     await waitForQuoteBar();
 
-    // Keeping the entered value is a real answer, not a round-trip through the
-    // quotation value first: the step offers both sides while the guide is up.
     expect(
       document.querySelector('button[aria-label="Use quotation value"]')
     ).not.toBeNull();
@@ -1229,8 +1144,6 @@ describe("Features Tutorial (issue #595)", () => {
   it("accepts the first quotation ghost and explains the updated line", { timeout: 40000 }, async () => {
     await walkToGhostIntro();
 
-    // The intro points at the first unclaimed leaf card and explains what it
-    // shows: the practice order claims items 1-3 by reference, leaving item 4.
     expect(ghostCards()).toHaveLength(1);
     const firstGhost = ghostCards()[0];
     expect(firstGhost.textContent).toContain("Quotation 4");
@@ -1251,7 +1164,6 @@ describe("Features Tutorial (issue #595)", () => {
     act(() => button("Add quotation item 4").click());
     await waitForTutorialStep("po-ghost-result");
 
-    // Adding removes that ghost and puts the quotation item on the order.
     expect(ghostCards()).toHaveLength(0);
     expect(input("Description for line 5").value).toBe(
       "Tutorial unmatched item (MOCK)"
@@ -1277,8 +1189,6 @@ describe("Features Tutorial (issue #595)", () => {
     act(() => button("Hide quotation item 4").click());
     await waitForTutorialStep("po-ghost-result");
 
-    // Hiding removes the ghost for this session only and leaves the entered
-    // PO values untouched; nothing is recorded.
     expect(ghostCards()).toHaveLength(0);
     expect(input("Quantity for sub-item 1 of line 2").value).toBe("3");
     expect(document.body.textContent).toContain("stays unbought");
@@ -1318,15 +1228,12 @@ describe("Features Tutorial (issue #595)", () => {
 });
 
 describe("Reports workspace (#630, admin-only since #683)", () => {
-  /** #683: Reports is admin-only, so its workspace tests sign in as admins. */
   function useAdminSession(): void {
     const admin = { ...USER, Role: "admin" };
     mocks.restoreSession.mockResolvedValue(admin);
     mocks.currentUser.mockResolvedValue(admin);
   }
 
-  // #741: the home's workspace dock lists what can be opened first, then the
-  // two coming-later workspaces, so Reports now follows Purchase Orders.
   it("offers Reports to an admin after Purchase Orders, before Admin and the coming-later workspaces", async () => {
     useAdminSession();
     await renderApp();
@@ -1390,7 +1297,6 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
 
     expect(workspace()).toBe("home");
     expect(document.getElementById("reports-heading")).not.toBeNull();
-    // The workspace stays mounted but hidden, so going back keeps its state.
     expect(document.getElementById("reports-heading")?.closest("[hidden]")).not.toBeNull();
   });
 
@@ -1411,10 +1317,6 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
     const yearlyQuery = { ...initialQuery, bucket: "year" };
     await chooseFromSelect("Bucket", "Year");
 
-    // Two reads only: the new year-bucketed Performance overview and the exact
-    // monthly snapshot the browser already holds from the initial Year view.
-    // The year-bucketed overview never substitutes for that monthly source; it
-    // is reused by exact query identity rather than fetched a second time.
     expect(
       mocks.getPurchaseOrderReport.mock.calls.map((call) => call[0])
     ).toEqual([initialQuery, yearlyQuery]);
@@ -1435,11 +1337,6 @@ describe("Reports workspace (#630, admin-only since #683)", () => {
 
     expect(workspace()).toBe("reports");
     expect(button("Bucket").textContent).toContain("Year");
-    // Issue #645 Q645-4: returning revalidates the currently required visible
-    // scopes exactly once — the year-bucketed Performance overview and the
-    // exact monthly snapshot By period still shows — while the filters and
-    // local selections survive. It is never a silent stale-cache return, and
-    // never a background sweep of scopes the screen does not require.
     expect(
       mocks.getPurchaseOrderReport.mock.calls.map((call) => call[0])
     ).toEqual([initialQuery, yearlyQuery, yearlyQuery, initialQuery]);

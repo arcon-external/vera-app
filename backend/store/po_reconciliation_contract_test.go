@@ -10,15 +10,6 @@ import (
 	"testing"
 )
 
-// Ticket 04 binds the frozen wire shape to the production DTOs. The session,
-// item, history, line-identity, discount and tax-basis checks below run
-// against the real store types; only the transient feedback/transition
-// examples stay test-only, because notices are never persisted.
-//
-// P2-12: the generated desktop declarations in frontend/wailsjs/go/models.ts
-// describe nullable fields as optional non-null values. That generator output
-// is not hand-edited; the frontend adapter normalizes null/undefined at the
-// transport seam before the pane sees a session.
 type reconciliationSessionContract = POReconciliationSession
 
 type reconciliationLineIdentityContract = POReconciliationLineIdentity
@@ -44,8 +35,6 @@ type reconciliationFieldContract struct {
 	Mode       string
 }
 
-// Independently declared in each consumer. Adding a field on only one side
-// fails against the shared catalogue, including non-decision comparisons.
 var reconciliationFieldsContract = []reconciliationFieldContract{
 	{"header:paymentTerms", "header:paymentTerms", "Payment terms", "commit"},
 	{"header:incoterms", "header:incoterms", "Incoterms", "commit"},
@@ -82,8 +71,6 @@ type reconciliationComparisonCase struct {
 		ExtraLineNumbers     []int
 		DuplicateLineNumbers []int
 	}
-	// Current display drift is explicit, never a normalisation hidden in an
-	// assertion. The future wire contract uses minor-unit numbers instead.
 	FrontendPriceValues map[string][2]string
 }
 
@@ -206,8 +193,6 @@ func TestPOReconciliationContractCatalogueAndWireKeys(t *testing.T) {
 			}
 		})
 	}
-	// Compare the actual round trip with the original specimen. This catches
-	// omitted keys at every nesting level, not just unknown decoder fields.
 	raw, _ := json.Marshal(fixture.Session)
 	var roundTrip map[string]any
 	if err := json.Unmarshal(raw, &roundTrip); err != nil {
@@ -255,8 +240,6 @@ func TestPOReconciliationCurrentComparisonMatchesSharedCases(t *testing.T) {
 			if !reflect.DeepEqual(got.Differences, tc.Want.Differences) {
 				t.Errorf("differences = %+v; want %+v", got.Differences, tc.Want.Differences)
 			}
-			// The current Go comparator lists two header slots twice. This
-			// test compares the set; the contract records that legacy defect.
 			seen := map[string]bool{}
 			keys := []string{}
 			for _, key := range got.ComparableKeys {

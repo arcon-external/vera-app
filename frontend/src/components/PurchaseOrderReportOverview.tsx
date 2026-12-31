@@ -1,12 +1,3 @@
-// Issue #644: the cohesive upper Reports workspace.
-//
-// This is a pure view. It owns the report-wide controls, the actual KPI strip,
-// the exact report's cost-coverage disclosure and the embedded Performance
-// chart. The page keeps its heading, export, retry/error banners, notes and the
-// independent detail tables. No figure is computed here: every value comes from
-// the normalized report, and the chart receives that exact object reference so
-// disclosure or unrelated parent state cannot remount or rebuild it.
-
 import type { CurrencyInfo } from "../format";
 import { reportBps, reportMoney } from "../poReportSigned";
 import type { PurchaseOrderReportData } from "../poReport";
@@ -55,7 +46,6 @@ export interface PurchaseOrderReportOverviewProps {
   onBucketChange: (value: ReportBucket) => void;
   onCategoryChange: (value: string) => void;
   onCurrencyChange: (value: string) => void;
-  /** Export actions live at the right of the one filter toolbar. */
   exporting?: boolean;
   canExport?: boolean;
   exportingXLSX?: boolean;

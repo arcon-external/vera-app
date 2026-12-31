@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// tinyPNG encodes a solid-color PNG of the given size.
 func tinyPNG(t *testing.T, width, height int) string {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, width, height))

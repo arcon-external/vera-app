@@ -1,16 +1,5 @@
 //go:build chromedp && !windows
 
-// Comparing the two renderers on the same quotation.
-//
-// The native renderer's correctness claims are all measurements against a real
-// browser, which means no unit test can check any of them. Pagination, glyph
-// advances and wrap points are only knowable by rendering in both and diffing.
-// This file is that diff, reduced to the assertions worth failing on.
-//
-// It needs a working Chrome, so it is opt-in: set VERA_RUN_CHROME_TESTS=1, the
-// same switch backend/benchmarks_test.go uses. A green run without it means the
-// browser tests did not run, not that the renderers agree.
-
 package backend
 
 import (
@@ -37,18 +26,6 @@ import (
 	"vera-app/backend/render/quotation"
 )
 
-// TestRenderersAgreeOnPagination is the assertion that matters most.
-//
-// Pagination is the one difference between these renderers that is not
-// cosmetic. A row of pixels out of place produces a document that still looks
-// right; a row on the wrong page produces a different document, so the same
-// revision can reach a customer as two different quotations depending on which
-// renderer produced it. RMSE cannot see this, and a pixel comparison would flag
-// every glyph advance difference instead, so the fact is asserted directly.
-//
-// This is not hypothetical: the native renderer once fitted six rows onto page
-// one where the browser fitted five, because a rounding difference of six
-// pixels across the rows was enough to push the sixth item over.
 func TestRenderersAgreeOnPagination(t *testing.T) {
 	requireChrome(t)
 	ctx := context.Background()
@@ -82,10 +59,6 @@ func TestRenderersAgreeOnPagination(t *testing.T) {
 	}
 }
 
-// TestRenderersAgreeOnQuotationNumber guards the fact a reader checks first: that
-// both renderers print the same quotation number. It is cheap, and it catches a
-// renderer that dropped the header block entirely, which a page-count assertion
-// would not notice.
 func TestRenderersAgreeOnQuotationNumber(t *testing.T) {
 	requireChrome(t)
 	ctx := context.Background()
@@ -108,26 +81,9 @@ func TestRenderersAgreeOnQuotationNumber(t *testing.T) {
 	}
 }
 
-// TestRenderersAgreeOnRewordedLabels is the #339 guard: a wording change has
-// to reach both renderers, and the only way to prove it is to render one in
-// each and read what they printed.
-//
-// The document title is the case the issue opens with -- QUOTATION renamed to
-// PROPOSAL -- and it is also the one with geometry attached: the browser fills
-// the eyebrow's row with a rule that starts after the label, so a longer or
-// shorter title moves it. Both engines have to move it the same way, or the
-// same revision becomes two different documents depending on who rendered it.
-//
-// The other assertions in this file run on the same fixture with the default
-// wording, so pagination is checked on the default document and this on a
-// reworded one: a title that broke the layout would break one of the two.
 func TestRenderersAgreeOnRewordedLabels(t *testing.T) {
 	requireChrome(t)
 	ctx := context.Background()
-	// The edit is made to the prepared data bag, before the input is built, so
-	// the browser's HTML and the native renderer's seam both read it. Editing
-	// the returned input's Labels alone would leave the HTML carrying the
-	// built-in title and compare two different documents.
 	in := equivalenceFixture(t, func(q *Quotation) {
 		q.Data.Labels.DocTitle = "PROPOSAL"
 		q.Data.Labels.Subject = "Scope"
@@ -163,15 +119,6 @@ func TestRenderersAgreeOnRewordedLabels(t *testing.T) {
 	}
 }
 
-// TestRenderersAgreeOnTheNote is the #534/#540 guard: the optional formatted
-// note has to print in both renderers, exactly once, in the items block above
-// the terms, with bold, italic, bullets and numbered rows laid out the same.
-//
-// The note is the one field only the seam can carry to the native engine, so
-// an HTML-only change prints in the browser and silently drops out of the
-// native PDF. This fixture adds the note to the same 13-item document the
-// pagination test uses, so a note card measured differently by the two engines
-// shows up as a different page count or a different first item per page.
 func TestRenderersAgreeOnTheNote(t *testing.T) {
 	requireChrome(t)
 	ctx := context.Background()
@@ -212,10 +159,6 @@ func TestRenderersAgreeOnTheNote(t *testing.T) {
 		{"browser", browser},
 		{"native", native},
 	} {
-		// Single words from the note, rather than a whole line: pdftotext's
-		// -layout mode pads the gaps between words, so a phrase match would
-		// depend on its spacing decisions. Each word appears exactly once, so
-		// a note printed twice or dropped is visible.
 		text := pdfText(t, tc.pdf)
 		for _, word := range []string{"09:00", "site", "loading", "security", "visit"} {
 			if got := strings.Count(text, word); got != 1 {
@@ -241,7 +184,6 @@ func TestRenderersAgreeOnTheNote(t *testing.T) {
 	}
 }
 
-// wordAt locates one extracted word's page and top edge.
 func wordAt(pages [][]pdftotextWord, want string) (int, float64, bool) {
 	for i, words := range pages {
 		for _, w := range words {
@@ -253,11 +195,6 @@ func wordAt(pages [][]pdftotextWord, want string) (int, float64, bool) {
 	return -1, 0, false
 }
 
-// TestEquivalenceFixtureCarriesCurrency pins that the hand-built equivalence
-// document carries its currency on both paths to the renderers: the template
-// HTML (the browser's whole input) and the seam's Currency field (what the
-// native renderer prints its headers and totals card from). It needs no
-// browser, unlike the agreement tests above.
 func TestEquivalenceFixtureCarriesCurrency(t *testing.T) {
 	in := equivalenceQuotation(t)
 	if in.Currency != "IDR" {
@@ -269,36 +206,14 @@ func TestEquivalenceFixtureCarriesCurrency(t *testing.T) {
 	}
 }
 
-// noColumnMaxX separates the item-number column from the indented bullet list
-// below each description.
-//
-// Measured off a real render of the reference quotation: item numbers start
-// between 68.8 and 71.5, because they are right-aligned and two-digit ones sit
-// further left than one-digit ones. Bullets start at 109.5. Anything at 90
-// therefore has 38 points of margin on either side, which is enough that a
-// template tweak would have to be large to break it.
 const noColumnMaxX = 90.0
 
-// pdftotextWord is one extracted word with the position pdftotext reported.
-// x locates the item-number column (see pageShape); y locates a block's
-// vertical order, which the note test uses to prove it prints above the terms.
 type pdftotextWord struct {
 	text string
 	x    float64
 	y    float64
 }
 
-// pageShape reports the page count and, per page, the lowest item number in the
-// No column. That is the fact pagination turns on: two renderers that begin
-// every page with the same item broke at the same place.
-//
-// Item numbers are located by x position alone, and no line grouping is needed
-// to do it. Grouping lines by baseline was tried first and was actively harmful:
-// Chrome's own line spacing puts adjacent baselines within a fraction of a point
-// of each other, so a tolerance-based grouping merged two table rows and lost an
-// item number, reporting a pagination mismatch that did not exist. The column is
-// unambiguous on its own, so the test does not depend on guessing where one line
-// ends.
 func pageShape(t *testing.T, pdf []byte) (pages int, firstPerPage []int) {
 	t.Helper()
 	for _, words := range extractPages(t, pdf) {
@@ -322,11 +237,6 @@ func pageShape(t *testing.T, pdf []byte) (pages int, firstPerPage []int) {
 	return pages, firstPerPage
 }
 
-// extractPages runs pdftotext and returns each page's words.
-//
-// -bbox-layout is used rather than plain text because the column position is the
-// whole point: without coordinates there is no way to tell an item number from
-// the number that starts a bullet.
 func extractPages(t *testing.T, pdf []byte) [][]pdftotextWord {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "out.pdf")
@@ -340,8 +250,6 @@ func extractPages(t *testing.T, pdf []byte) [][]pdftotextWord {
 
 	var pages [][]pdftotextWord
 	dec := xml.NewDecoder(bytes.NewReader(out))
-	// A <word> element's text is the character data that follows it, so the
-	// decoder has to be walked rather than scanned for start tags.
 	var word *pdftotextWord
 	var text strings.Builder
 	for {
@@ -401,7 +309,6 @@ func bareInt(s string) bool {
 	return true
 }
 
-// pdfText extracts a PDF's text with pdftotext.
 func pdfText(t *testing.T, pdf []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "out.pdf")
@@ -424,7 +331,6 @@ func requireChrome(t *testing.T) {
 	}
 }
 
-// fixtureItem is one line of the equivalence quotation.
 type fixtureItem struct {
 	No        int
 	Qty       string
@@ -547,20 +453,10 @@ func refItems() []fixtureItem {
 	}
 }
 
-// descHTML renders a description's main half the way formatDescriptionMain
-// does: the plain item's lines travel separately as numbered DescriptionLines
-// (see quotationDataFromEngineInput), so the browser lays out the same
-// document the native renderer is told about. Both renderers must be given
-// the same document or the comparison measures two documents.
-//
-// The fixture text is trusted the way refItems is: it carries no markup or
-// entities, so no escaping is applied here, exactly as before.
 func descHTML(f fixtureItem) string {
 	return `<div class="desc-main">` + f.DescMain + `</div>`
 }
 
-// descLines numbers a fixture item's plain description lines the way
-// buildItems numbers production lines: X.Y from the item's final No.
 func descLines(f fixtureItem) []quotation.DescriptionLine {
 	if len(f.SubItems) == 0 {
 		return nil
@@ -575,33 +471,14 @@ func descLines(f fixtureItem) []quotation.DescriptionLine {
 	return out
 }
 
-// equivalenceQuotation builds the quotation the two renderers are compared on.
-//
-// It is 13 items spanning two pages, and that is the point: the defect it guards
-// against only appears on a document whose first page is nearly full, so a
-// short fixture would pass no matter how wrong the row heights were.
-//
-// Artwork comes from the real assets and the same QR encoder production uses,
-// so the comparison needs no binary fixtures of its own.
 func equivalenceQuotation(t *testing.T) quotation.Input {
 	t.Helper()
 	return equivalenceFixture(t, nil)
 }
 
-// equivalenceFixture is equivalenceQuotation with an edit applied to the
-// prepared data bag before the renderer input is built from it.
-//
-// The hook exists for the wording tests (#339): a label edit has to land in the
-// data bag, because that is where the HTML template is executed from and where
-// renderInput takes the seam's copy. Editing the built input instead would
-// reword the native renderer's document and leave the browser's HTML carrying
-// the old string -- a test that then "proves" the two renderers disagree.
 func equivalenceFixture(t *testing.T, edit func(*Quotation)) quotation.Input {
 	t.Helper()
 
-	// Read the logo the way production does, from the embedded assets rather
-	// than off disk, so this fixture has no working-directory dependency of its
-	// own to confuse a test that is about working directories.
 	logo, err := backAssets.ReadFile("assets/arcon-logo.png")
 	if err != nil {
 		t.Fatal(err)
@@ -619,8 +496,6 @@ func equivalenceFixture(t *testing.T, edit func(*Quotation)) quotation.Input {
 	quotationDataFromEngineInput(t, q, logo, qrPNG)
 	if edit != nil {
 		edit(q)
-		// The template reads the terms sentences off the data bag, so an edit
-		// that changes the label set has to rebuild them the way prepare does.
 		q.Data.Terms = q.termsLines()
 	}
 
@@ -631,10 +506,6 @@ func equivalenceFixture(t *testing.T, edit func(*Quotation)) quotation.Input {
 	return in
 }
 
-// quotationDataFromEngineInput fills a QuotationData with the equivalence
-// document. The totals are stated rather than computed: this asks whether the
-// two renderers lay out the same document, and re-running the pricing engine
-// would make a rounding difference look like a layout difference.
 func quotationDataFromEngineInput(t *testing.T, q *Quotation, logo, qrPNG []byte) {
 	t.Helper()
 
@@ -660,20 +531,11 @@ func quotationDataFromEngineInput(t *testing.T, q *Quotation, logo, qrPNG []byte
 
 	d.Validity = 30
 	d.PaymentTerm = 90
-	// The terms line prints the composed sentence on both paths: this is the
-	// QuotationData field the template reads, and renderInput carries the same
-	// string to the native renderer, so the two documents cannot disagree
-	// about what the lead time says.
 	d.LeadTime = "60 Days"
 	d.LeadTimeDays = 60
 	d.DiscountPercent = 5
 	d.Incoterm = "FOB"
 
-	// The wording, carried explicitly rather than left implicit. Before #339
-	// both renderers baked their own copy of every label, so this fixture
-	// printed the defaults without saying so; now it states the set it renders
-	// with, and TestRenderersAgreeOnRewordedLabels changes one of these labels
-	// to prove a wording edit reaches both engines.
 	d.Labels = labels.DefaultLabels()
 	d.Terms = d.Labels.Terms(labels.TermsValues{
 		PaymentTerm: d.PaymentTerm,
@@ -682,10 +544,6 @@ func quotationDataFromEngineInput(t *testing.T, q *Quotation, logo, qrPNG []byte
 		Incoterm:    d.Incoterm,
 	})
 
-	// The hand-built document carries its currency like Prepare would set
-	// it: an empty Currency renders "<th>Unit Price </th>" in the browser
-	// while gpdf normalises empty to IDR, so the two renderers would receive
-	// two different documents while asserting they agree.
 	d.Currency = currency.Normalize("IDR")
 	d.CurrencyPrefix, d.CurrencySuffix = currency.Affixes(d.Currency)
 

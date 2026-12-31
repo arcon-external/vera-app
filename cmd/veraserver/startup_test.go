@@ -39,7 +39,6 @@ func TestOpenStoreWithRetryExhaustsBudget(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error after exhausted budget")
 	}
-	// 3 attempts, 2 millisecond delays: must fail fast, not hang.
 	if time.Since(start) > 5*time.Second {
 		t.Error("budget exhaustion took too long")
 	}

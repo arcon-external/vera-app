@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,10 +20,6 @@ import type {
   PurchaseOrderReportData,
   PurchaseOrderReportQuery,
 } from "./poReport";
-
-// Issue #645: the reports source registry's bounded lifecycle. Every test drives
-// the public registry/hook surface (ensure, get, retry, invalidateAll, pins) and
-// observes the real binding calls, never the private cache internals.
 
 const { reportMock } = vi.hoisted(() => ({
   reportMock: vi.fn(),
@@ -212,7 +207,6 @@ describe("registry freshness generation (issue #645)", () => {
     expect(registry!.get(request.key)?.status).toBe("ready");
     expect(registry!.isStale(registry!.get(request.key))).toBe(true);
 
-    // A hidden ensure is still a no-op; the evidence stays stale, not refetched.
     ensure([request]);
     await flush();
     expect(reportMock).toHaveBeenCalledTimes(1);
@@ -375,7 +369,6 @@ describe("registry bounds and pinning (issue #645)", () => {
     return { key: keyOf(value), query: value };
   }
 
-  /** Fill in batches so a burst never trips the pending cap by design. */
   async function fill(values: readonly PurchaseOrderReportQuery[]): Promise<void> {
     for (let index = 0; index < values.length; index += 1) {
       ensure([request(values[index])]);
@@ -388,7 +381,6 @@ describe("registry bounds and pinning (issue #645)", () => {
     await mountRegistry(true);
     const values = distinctQueries(MAX_REPORT_CACHE_ENTRIES + 1);
     await fill(values.slice(0, MAX_REPORT_CACHE_ENTRIES));
-    // Touch the oldest entry so the next-oldest becomes the eviction victim.
     expect(registry!.get(keyOf(values[0]))?.status).toBe("ready");
     ensure([request(values[MAX_REPORT_CACHE_ENTRIES])]);
     await flush();
@@ -401,7 +393,6 @@ describe("registry bounds and pinning (issue #645)", () => {
       registry!.get(keyOf(values[MAX_REPORT_CACHE_ENTRIES]))
     ).not.toBeNull();
 
-    // The evicted scope is fetched again when it becomes visible again.
     const before = reportMock.mock.calls.length;
     ensure([{ key: keyOf(values[1]), query: values[1] }]);
     await flush();
@@ -458,7 +449,6 @@ describe("registry bounds and pinning (issue #645)", () => {
       ensure([{ key: keyOf(value), query: value }]);
     }
     await flush();
-    // No unpinned entry can be sacrificed, so the pin wins over the cap.
     expect(
       values.filter((value) => registry!.get(keyOf(value)) !== null)
     ).toHaveLength(MAX_REPORT_CACHE_ENTRIES + 1);
@@ -487,7 +477,6 @@ describe("registry bounds and pinning (issue #645)", () => {
       ensure([{ key: keyOf(value), query: value }]);
     }
     expect(reportMock).toHaveBeenCalledTimes(MAX_PENDING_REPORT_REQUESTS);
-    // The 17th read starts; the oldest unpinned token is detached to make room.
     ensure([{ key: keyOf(values[16]), query: values[16] }]);
     expect(reportMock).toHaveBeenCalledTimes(MAX_PENDING_REPORT_REQUESTS + 1);
 
@@ -498,7 +487,6 @@ describe("registry bounds and pinning (issue #645)", () => {
     expect(registry!.get(keyOf(values[0]))?.status).not.toBe("ready");
     expect(registry!.get(keyOf(values[0]))?.report ?? null).toBeNull();
 
-    // A detached key is fetchable again.
     const retry = deferred<PurchaseOrderReportData>();
     reportMock.mockImplementationOnce(() => retry.promise);
     ensure([{ key: keyOf(values[0]), query: values[0] }]);
@@ -587,7 +575,6 @@ describe("report hooks share one registry (issue #645)", () => {
     await flush();
     expect(reportMock).not.toHaveBeenCalled();
 
-    // Activating fetches the annual source and the all-category source once each.
     await act(async () => {
       root.render(createElement(MonthActiveHarness, { active: true }));
     });
@@ -601,7 +588,6 @@ describe("report hooks share one registry (issue #645)", () => {
     expect(api().readouts[0].status).toBe("ready");
     expect(api().canExport).toBe(true);
 
-    // While active, an invalidation re-ensures the visible scope automatically.
     act(() => {
       registry!.invalidateAll();
     });
@@ -645,8 +631,6 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(monthApi().readouts[0].stale).toBe(false);
     expect(monthApi().canExport).toBe(true);
     expect(monthApi().explicitMonths).toBeNull();
-    // rc3: the default view exports the report's overview scope, ignoring the
-    // annual month source the comparison cards read.
     expect(monthApi().exportSelection).toEqual({
       scope: "overview",
       months: [],
@@ -664,8 +648,6 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(monthApi().readouts[0].stale).toBe(true);
     expect(monthApi().readouts[0].refreshing).toBe(true);
     expect(monthApi().readouts[0].primary).toEqual(primary);
-    // Overview scope stays exportable because the overview snapshot itself is
-    // ready; an annual readout refresh cannot block the default export.
     expect(monthApi().canExport).toBe(true);
     expect(monthApi().exportSelection).toEqual({
       scope: "overview",
@@ -686,8 +668,6 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(monthApi().readouts[0].primary).toEqual(primary);
     expect(monthApi().canExport).toBe(true);
 
-    // An explicit month selection overrides the overview scope and is gated by
-    // the stale/error annual evidence again.
     act(() => {
       monthApi().toggleMonth("2026-10");
     });
@@ -764,8 +744,6 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(api().readout.stale).toBe(false);
     expect(api().readout.supplied.length).toBeGreaterThan(0);
     expect(api().canExport).toBe(true);
-    // rc3: untouched categories default to the overview's own categories, so
-    // the default export does not read the all-category comparison source.
     const defaultSelection = api().exportSelection;
     expect(defaultSelection?.layout).toBe("aggregate");
     expect(defaultSelection?.codes).toEqual(
@@ -798,8 +776,6 @@ describe("month and category hooks retain last-known evidence (issue #645)", () 
     expect(api().readout.supplied.length).toBeGreaterThan(0);
     expect(api().canExport).toBe(true);
 
-    // An explicit category choice overrides the overview default and is gated
-    // by the stale/error all-category evidence again.
     const firstCode = api().readout.supplied[0].code;
     act(() => {
       api().toggleCategory(firstCode);

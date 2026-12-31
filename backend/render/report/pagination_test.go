@@ -10,9 +10,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// paginationManifest is a deterministic, human-readable record of what each
-// page contains. It is text, not a PDF or a screenshot: the golden is reviewed
-// in a diff, and the renderer's layout order is the only input.
 func paginationManifest(pages []*page) string {
 	var out strings.Builder
 	for index, pg := range pages {
@@ -27,12 +24,6 @@ func paginationManifest(pages []*page) string {
 	return out.String()
 }
 
-// TestLongReportPaginationGolden pins the 120-row report's page breaks and
-// repeated headers. A rule change that silently drops a period, moves the
-// table to a different page or stops repeating the header fails this diff.
-// Regenerate intentionally with:
-//
-//	UPDATE_REPORT_GOLDEN=1 go test ./backend/render/report -run TestLongReportPaginationGolden
 func TestLongReportPaginationGolden(t *testing.T) {
 	renderer, err := testReportRenderer(longReport(poreport.MaxPeriods))
 	if err != nil {
@@ -41,11 +32,6 @@ func TestLongReportPaginationGolden(t *testing.T) {
 	assertPaginationGolden(t, "long_report_pagination.golden", renderer.canvas.pages)
 }
 
-// TestDayReportPaginationGolden pins the day table's breaks and repeated
-// header. A day report is the densest table the report can print, so the golden
-// is the page-level proof that every actual day is printed, that the future
-// zero-placeholder days are not, and that the header returns on the
-// continuation page.
 func TestDayReportPaginationGolden(t *testing.T) {
 	renderer, err := testReportRenderer(dayReport())
 	if err != nil {

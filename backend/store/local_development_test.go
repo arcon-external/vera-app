@@ -7,16 +7,13 @@ import (
 	"testing"
 )
 
-// TestRequireLocalDevelopmentTargetAcceptsLocalTargets covers the policy:
-// exactly one loopback TCP host, or a local Unix socket. "localhost" is
-// accepted by name; every other hostname is not consulted at all.
 func TestRequireLocalDevelopmentTargetAcceptsLocalTargets(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://vera:secret@127.0.0.1:5432/quotes",
 		"postgres://vera@localhost:5432/quotes",
 		"postgres://vera@LOCALHOST:5432/quotes",
 		"postgres://vera@[::1]:5432/quotes",
-		"postgres://vera@127.0.0.2:5432/quotes", // the whole 127/8 range is loopback
+		"postgres://vera@127.0.0.2:5432/quotes",
 		"postgres://vera@localhost:5432/quotes?host=127.0.0.1",
 		"postgres:///quotes?host=/var/run/postgresql",
 		"postgres:///quotes?host=/tmp",
@@ -30,9 +27,6 @@ func TestRequireLocalDevelopmentTargetAcceptsLocalTargets(t *testing.T) {
 	}
 }
 
-// TestRequireLocalDevelopmentTargetRefusesRemoteAndAmbiguous is the regression
-// guard for a copied production environment: a remote, multi-host, or
-// unparseable target must be refused before anything opens the store.
 func TestRequireLocalDevelopmentTargetRefusesRemoteAndAmbiguous(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://vera:fake-password@remote.invalid/dev",
@@ -54,9 +48,6 @@ func TestRequireLocalDevelopmentTargetRefusesRemoteAndAmbiguous(t *testing.T) {
 	}
 }
 
-// TestRequireLocalDevelopmentTargetUsesResolvedPGFallback proves the guard
-// sees the same configuration the store would open, including the PG* fallback
-// and VERA_POSTGRES_DSN precedence.
 func TestRequireLocalDevelopmentTargetUsesResolvedPGFallback(t *testing.T) {
 	remote := map[string]string{
 		"PGHOST":     "remote.invalid",
@@ -115,9 +106,6 @@ func TestRequireLocalDevelopmentTargetUsesResolvedPGFallback(t *testing.T) {
 	}
 }
 
-// TestRequireLocalDevelopmentTargetResolvesServiceFiles covers pgx's service /
-// servicefile inputs: a remote service must be refused, a local one accepted,
-// and an explicit loopback host must win over a remote service.
 func TestRequireLocalDevelopmentTargetResolvesServiceFiles(t *testing.T) {
 	dir := t.TempDir()
 	serviceFile := filepath.Join(dir, "pg_service.conf")
@@ -147,8 +135,6 @@ func TestRequireLocalDevelopmentTargetResolvesServiceFiles(t *testing.T) {
 	}
 }
 
-// TestRequireLocalDevelopmentTargetErrorsDoNotLeakCredentials keeps the
-// refusal usable in a terminal: no password, userinfo, or raw DSN.
 func TestRequireLocalDevelopmentTargetErrorsDoNotLeakCredentials(t *testing.T) {
 	for _, dsn := range []string{
 		"postgres://vera:fake-password@remote.invalid/dev",

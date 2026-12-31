@@ -1,9 +1,3 @@
-// rc5 (#733): the focus-search key ("/" by default, rebindable through the
-// shortcut registry). Each list page registers its primary SearchField; the
-// first one that is actually on screen takes the key. A page kept alive
-// behind `hidden`, a disabled hook, or anything behind a modal dialog never
-// steals it, and the registry's typing guard keeps "/" out of text fields.
-
 import { useEffect, useMemo, type RefObject } from "react";
 import { formatBinding, loadBindings, matchShortcut } from "../../shortcuts";
 
@@ -14,10 +8,6 @@ function onScreen(node: HTMLElement): boolean {
   return modal === null || modal.contains(node);
 }
 
-/**
- * Focuses `ref` on the focus-search key. Returns the key's label for the
- * field's hint (SearchField `shortcutHint`).
- */
 export function useSearchShortcut(
   ref: RefObject<HTMLInputElement | null>,
   enabled = true

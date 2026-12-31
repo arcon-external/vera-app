@@ -1,14 +1,3 @@
-// Issue #641/#642/#643: the reports page's per-mounted shared source registry.
-//
-// Reports is mounted once per signed-in workspace and unmounted on sign-out, so
-// this cache is scoped to the authenticated page instance: there is no client
-// organization id to key on and no cross-session persistence. #645 adds the
-// lifecycle: a freshness generation, bounded LRU eviction with visible/export
-// pinning, a pending cap, and late-response rejection by token, generation,
-// mount and filter key. The registry never fetches speculatively for a current
-// month the overview's own monthSummary resolves, and it never fetches while
-// the picker pages another year.
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GetPurchaseOrderReport } from "@backend/backend/Quotation";
 import { errorMessage } from "./errors";
@@ -54,62 +43,36 @@ import type {
   PurchaseOrderReportViewSelection,
 } from "./poReportExport";
 
-/** The cache bound: enough for the 120-month span, its years and overrides. */
 export const MAX_REPORT_CACHE_ENTRIES = 24;
-/** The in-flight bound: above the 14 sources one maximum export can name. */
 export const MAX_PENDING_REPORT_REQUESTS = 16;
 
-/** One immutable source snapshot cached by exact filter identity. */
 export interface POReportSourceEntry {
-  /** Exact canonical `reportFilterKey(query)` (`from|to|bucket|category|currency`). */
   key: string;
   status: MonthSourceStatus;
   query: PurchaseOrderReportQuery;
-  /** Most recent snapshot for this exact `key` only; never reused across scopes. */
   report: PurchaseOrderReportData | null;
   error: string;
-  /** Registry generation that produced `report` (0 when `report === null`). */
   reportGeneration: number;
-  /** Registry generation of the latest started/completed attempt for `key`. */
   attemptGeneration: number;
-  /** Monotonic access tick used for LRU eviction of unpinned entries. */
   lastUsed: number;
 }
 
 export type POReportPinOwner = "overview" | "months" | "categories";
 
-/** The per-mounted page's shared, bounded source registry. */
 export interface POReportSourceRegistry {
-  /** Current workspace freshness generation (starts at 1; increments on invalidateAll). */
   generation: number;
-  /** Reads an entry by exact `reportFilterKey(query)` and touches its LRU order. */
   get: (key: string) => POReportSourceEntry | null;
-  /** True when `entry` has a snapshot older than `generation`. */
   isStale: (entry: POReportSourceEntry | null) => boolean;
-  /**
-   * Ensures every requested key has a fresh snapshot or an in-flight attempt at
-   * `generation`. No-op when the workspace is hidden. Deduplicates simultaneous
-   * identical reads across the overview, months and categories.
-   */
   ensure: (
     requests: readonly { key: string; query: PurchaseOrderReportQuery }[]
   ) => void;
-  /** Forces a fresh attempt for `key` at the current generation (preserves the last-known `report` on the same key). */
   retry: (key: string) => void;
-  /**
-   * Marks all cached entries stale by incrementing `generation` and detaching
-   * superseded in-flight tokens. Does NOT fetch; active surfaces revalidate on
-   * their next `ensure()` effect.
-   */
   invalidateAll: () => void;
-  /** Registers one surface's currently visible required keys (cannot be evicted). */
   pinVisible: (owner: POReportPinOwner, keys: readonly string[]) => void;
-  /** Pins every source key in an active export until the returned release runs. */
   pinExport: (keys: readonly string[]) => () => void;
 }
 
 export interface POReportSourceRegistryOptions {
-  /** False while Reports is hidden: `ensure` fetches nothing. Default true. */
   active?: boolean;
 }
 
@@ -127,21 +90,6 @@ function isReportData(value: unknown): value is PurchaseOrderReportData {
   );
 }
 
-/**
- * The month and category browsers' one source cache. Every ready overview is
- * seeded under its exact filter identity, so switching Performance's category
- * on the same range/currency reuses the all-category snapshot instead of
- * refetching it. Identical in-flight keys are deduplicated; a retry supersedes
- * the previous attempt and a late response can only write its own key.
- *
- * `options.active === false` (the Reports route is hidden) makes `ensure` a
- * no-op: invalidation marks evidence stale, it never wakes a hidden read.
- *
- * The accepted #643 page still passes the mounted overview as the argument so
- * its snapshot seeds the shared key; the #645 page integration passes
- * `{ active }` instead. The report shape is detected structurally so both
- * callers stay source-compatible during that transition.
- */
 export function usePOReportSourceRegistry(
   options?: POReportSourceRegistryOptions | PurchaseOrderReportData | null
 ): POReportSourceRegistry {
@@ -187,11 +135,6 @@ export function usePOReportSourceRegistry(
     return pinned;
   }, []);
 
-  /**
-   * The bounded-eviction pass: while over the cap, sacrifice the least recently
-   * used unpinned entry, preferring non-ready work. Pinned entries are never
-   * removed; an all-pinned overflow waits for an export pin release.
-   */
   const evictOverflow = useCallback(
     (
       next: Record<string, POReportSourceEntry>,
@@ -241,9 +184,6 @@ export function usePOReportSourceRegistry(
   const start = useCallback(
     (key: string, query: PurchaseOrderReportQuery) => {
       const attemptGeneration = generationRef.current;
-      // Slow abandoned replies must not accumulate. Sacrifice the oldest
-      // unpinned in-flight token; the 14-source export bound keeps an
-      // all-pinned overflow unreachable in real use.
       while (inFlight.current.size >= MAX_PENDING_REPORT_REQUESTS) {
         const pinned = pinnedKeys();
         let victim: string | null = null;
@@ -437,9 +377,6 @@ export function usePOReportSourceRegistry(
     [evictOverflow]
   );
 
-  // The accepted #643 page's live overview is authoritative for its own key: it
-  // seeds the shared snapshot and supersedes any identical read still in flight.
-  // The #645 page integration seeds through `usePOReportOverviewSource` instead.
   useEffect(() => {
     if (legacyOverview === null) return;
     const key = reportFilterKey(legacyOverview.filter);
@@ -498,11 +435,6 @@ interface RetainedSourceState {
   refreshing: boolean;
 }
 
-/**
- * What the last-known snapshot for one entry may honestly show right now. A
- * retained report during a re-read stays visible, but the surface is stale and
- * must never export. A same-scope failure keeps the snapshot and its error.
- */
 function retainedSourceState(
   entry: POReportSourceEntry | null,
   staleByGeneration: boolean
@@ -543,29 +475,15 @@ function retainedSourceState(
 }
 
 export interface POReportMonthComparison {
-  /** Canonical chronological selected months; the explicit empty state is []. */
   months: string[];
-  /**
-   * The user's explicit month selection, or null while the default view is
-   * showing. Null means the default export uses the report's overview scope
-   * (visible periods); any non-null array is an explicit selection scope.
-   */
   explicitMonths: string[] | null;
-  /** The focused card. Arrows move this in subset/All-Individual mode. */
   activeMonth: string | null;
-  /** The remembered All display preference (Aggregate by default). */
   layout: ReportMonthLayout;
-  /** The one calendar year an All selection names, or null. */
   allYear: string | null;
-  /** A refused selection action's inline explanation; "" when none. */
   notice: string;
-  /** One resolved readout per selected month, in the same order. */
   readouts: PurchaseOrderMonthReadout[];
-  /** The All/Aggregate one-year readout when All is selected. */
   aggregate: PurchaseOrderMonthAggregate | null;
-  /** Every visible selected source is ready and scope-consistent. */
   canExport: boolean;
-  /** The frozen envelope selection; null while export is not allowed. */
   exportSelection: PurchaseOrderReportViewSelection | null;
   selectAll: (year: string) => void;
   toggleMonth: (month: string) => void;
@@ -574,17 +492,9 @@ export interface POReportMonthComparison {
   selectNext: () => void;
   retryMonth: (month: string) => void;
   clearNotice: () => void;
-  /** The page opens the picker at this year (server year when empty). */
   pickerStartYear: () => string;
 }
 
-/**
- * Owns the independent month selection and its annual source registry. The
- * overview is the displayed Performance snapshot; the selected months inherit
- * its category, currency and as-of while their own dates stay independent.
- * Passing a registry shares it with the category browser; omitting one keeps
- * the #642 signature source-compatible.
- */
 export function usePOReportMonthComparison(
   overview: PurchaseOrderReportData | null,
   registry?: POReportSourceRegistry,
@@ -612,9 +522,6 @@ export function usePOReportMonthComparison(
       ? activeMonth
       : months[0] ?? null;
 
-  // One annual read per required calendar year, never per card. A current month
-  // resolved by the overview's monthSummary needs no annual read at all. The
-  // shared registry already seeded an exact annual overview under its key.
   const annualRequests = useMemo(() => {
     if (overview === null) return [];
     const byYear = new Map<number, AnnualMonthSourceRequest>();
@@ -669,8 +576,6 @@ export function usePOReportMonthComparison(
         overview.filter.currency,
         overview.asOf
       );
-      // The overview's own monthSummary (or an exact annual overview) owns this
-      // month; no separate annual entry's freshness may relabel that evidence.
       const usesAnnual =
         request !== null &&
         !overviewCanSupplyCurrentMonth(overview, month) &&
@@ -804,9 +709,6 @@ export function usePOReportMonthComparison(
   const clearNotice = useCallback(() => setNotice(""), []);
 
   const aggregateMode = allYear !== null && layout === "aggregate";
-  // The default view (no explicit month selection) exports the report's
-  // overview scope: it needs only the ready overview, never an annual month
-  // source that may still be loading for the comparison cards.
   const overviewScope = explicitMonths === null;
   const selectionReady =
     overview !== null &&
@@ -916,7 +818,6 @@ export function usePOReportMonthComparison(
 }
 
 export interface POReportCategoryComparison {
-  /** Selected codes in supplied source order; [] for an explicit empty state. */
   codes: string[];
   activeCode: string | null;
   allSelected: boolean;
@@ -950,13 +851,6 @@ function emptyCategoryReadout(): PurchaseOrderCategoryReadout {
   };
 }
 
-/**
- * Owns the local category selection over the unrestricted all-category source
- * at the overview's exact inherited range, bucket and currency. It never
- * changes Performance's query, and every transition over a loaded source is
- * pure local state. The shared registry makes a previously loaded
- * all-category snapshot reusable across page mounts of this hook.
- */
 export function usePOReportCategoryComparison(
   overview: PurchaseOrderReportData | null,
   registry?: POReportSourceRegistry,
@@ -969,9 +863,6 @@ export function usePOReportCategoryComparison(
   const sourceRegistry = registry ?? ownRegistry;
   const { ensure, get, retry, isStale, generation } = sourceRegistry;
   const [explicitCodes, setExplicitCodes] = useState<string[] | null>(null);
-  // Until the user touches the category picker, the category section exports
-  // the overview's own category rows and does not wait for the unrestricted
-  // all-category source. Any explicit choice overrides that default.
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [layout, setLayout] = useState<ReportComparisonLayout>("aggregate");
@@ -1025,8 +916,6 @@ export function usePOReportCategoryComparison(
   const source = entry?.report ?? null;
 
   const selectAll = useCallback(() => {
-    // All is select-all, not an implicit clear: a repeat press is a no-op.
-    // The click is still an explicit category choice over the overview default.
     setCategoryTouched(true);
     if (allSelected) return;
     const change = selectAllCategories(suppliedCodes);
@@ -1056,12 +945,8 @@ export function usePOReportCategoryComparison(
   const moveActive = useCallback(
     (delta: number) => {
       if (codes.length === 0) return;
-      // Aggregate presents no card to focus; the buttons are omitted there.
       if (allSelected && layout === "aggregate") return;
       if (codes.length === 1) {
-        // Single replaces the membership with the next supplied row, clamped
-        // at the first and last supplied category (same math as the subset
-        // focus helper, applied over the whole supplied universe).
         const next = nextActiveCategory(suppliedCodes, codes[0], delta);
         if (next === null) return;
         setExplicitCodes([next]);
@@ -1101,8 +986,6 @@ export function usePOReportCategoryComparison(
     useMemo<PurchaseOrderReportViewCategorySelection | null>(() => {
       if (!canExport || overview === null) return null;
       if (!categoryTouched) {
-        // Default to the overview's own categories: the export needs only the
-        // overview snapshot, never the unrestricted all-category source.
         return {
           source: overview,
           codes: overview.categories.map((row) => row.businessCategory),
@@ -1110,8 +993,6 @@ export function usePOReportCategoryComparison(
         };
       }
       if (emptySelected) {
-        // An explicit empty section needs no financial source; the builder
-        // normalizes this to source 0 with no extra snapshot.
         return { source: overview, codes: [], layout: "individual" };
       }
       if (source === null) return null;
@@ -1148,18 +1029,9 @@ export function usePOReportCategoryComparison(
   };
 }
 
-/**
- * Performance's own source, served by the same registry as both comparison
- * browsers. A filter change keeps the last successful snapshot visible (marked
- * stale) until its replacement is ready, matching the overview's existing
- * "previous figures while loading" behaviour; the comparison surfaces keep
- * their stricter no-old-money rule. A hidden workspace fetches nothing.
- */
 export interface POReportOverviewSource {
-  /** The last successful overview snapshot (retained while switching filters or refreshing). */
   report: PurchaseOrderReportData | null;
   loading: boolean;
-  /** True when `report` does not match `query` OR belongs to an older generation. */
   stale: boolean;
   error: string;
   retry: () => void;

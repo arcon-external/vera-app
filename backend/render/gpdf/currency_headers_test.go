@@ -7,12 +7,6 @@ import (
 	"vera-app/backend/labels"
 )
 
-// TestCurrencyHeadersFitTheirTracks proves a longer or shorter code still
-// fits: every catalogue code is three ASCII capitals like IDR, so the header
-// width barely moves, but this measures rather than assumes. Each header is
-// drawn centred in its track at 10px bold with 10px of cell padding on each
-// side (see drawTableHead and thPadPx): a label wider than its track minus
-// the padding would bleed into its neighbour.
 func TestCurrencyHeadersFitTheirTracks(t *testing.T) {
 	e := testEngine(t)
 	edges := ColumnEdgesPx()

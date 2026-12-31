@@ -11,15 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #473: the authenticated correction, overwrite and history surface.
-// These tests drive the real server and disposable Postgres: the named
-// version conflict with its actor/time, the reason a correction requires, the
-// immutable snapshot the history returns, the protected identity values a
-// correction can never carry, and the rule that a deleted record stays deleted.
-
-// correctionBody builds the correction payload from a stored row: the editable
-// values as they stand, the version the caller loaded, and a reason. Tests then
-// change or add only the field they exercise.
 func correctionBody(row purchaseOrderRow, reason string) map[string]any {
 	items := make([]map[string]any, 0, len(row.Items))
 	for _, item := range row.Items {
@@ -107,7 +98,6 @@ func decodePurchaseOrderHistory(t *testing.T, body map[string]any) []purchaseOrd
 	return response.History
 }
 
-// savedPOOverAPI creates, finalizes and reopens one saved record.
 func savedPOOverAPI(t *testing.T, server *Server, token string, quotationID int64) purchaseOrderRow {
 	t.Helper()
 	code, body := createPODraft(t, server, token, quotationID, 0, nil)
@@ -116,7 +106,6 @@ func savedPOOverAPI(t *testing.T, server *Server, token string, quotationID int6
 	}
 	draft := decodePurchaseOrder(t, body)
 	saved := finalizePOOverAPI(t, server, token, draft, "PO-473-API", false)
-	// Reopen so every field reflects the stored record, including its version.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(saved.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -172,7 +161,6 @@ func TestPurchaseOrderStaleSaveReturnsTheNamedConflict(t *testing.T) {
 		t.Errorf("error = %q; want it to name the saved version", message)
 	}
 
-	// Nothing was written by the refusal.
 	code, response = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d (%v)", code, response)
@@ -183,8 +171,6 @@ func TestPurchaseOrderStaleSaveReturnsTheNamedConflict(t *testing.T) {
 			stored.PONumber, stored.Version, saved.Version)
 	}
 
-	// A save that states no version at all is refused rather than treated as
-	// "no check".
 	code, response = doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"poNumber": "PO-NO-VERSION",
 	})
@@ -199,7 +185,6 @@ func TestPurchaseOrderCorrectionOverTheAPIKeepsThePreviousValues(t *testing.T) {
 	saved := savedPOOverAPI(t, server, token, quotationID)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
 
-	// A blank reason is refused and moves nothing.
 	blank := correctionBody(saved, "   ")
 	code, response := doJSON(t, server, http.MethodPost, path+"/correction", token, blank)
 	if code != http.StatusUnprocessableEntity || response["code"] != "po_correction_reason_required" {
@@ -262,8 +247,6 @@ func TestPurchaseOrderCorrectionOverTheAPIKeepsThePreviousValues(t *testing.T) {
 		t.Errorf("attachment = %+v; want null when none was attached", entry.Attachment)
 	}
 
-	// A second correction from the first base is a named conflict, not a
-	// silent overwrite.
 	stale := correctionBody(saved, "A second editor corrects from the old version")
 	code, response = doJSON(t, server, http.MethodPost, path+"/correction", token, stale)
 	if code != http.StatusConflict || response["code"] != "po_version_conflict" {
@@ -280,10 +263,6 @@ func TestPurchaseOrderCorrectionRefusesProtectedIdentityFields(t *testing.T) {
 	saved := savedPOOverAPI(t, server, token, quotationID)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
 
-	// The token belongs to the bootstrap admin, so these refusals are not a
-	// missing role: even an administrator cannot move the source link, the
-	// customer, the identity or an issued confirmation number through a
-	// correction. Repairing a source link is #475's separate permission.
 	protected := []struct {
 		name  string
 		value any
@@ -316,8 +295,6 @@ func TestPurchaseOrderCorrectionRefusesProtectedIdentityFields(t *testing.T) {
 		}
 	}
 
-	// Nothing above wrote: the record is unchanged, still at its version and
-	// with its original source link.
 	code, response := doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d (%v)", code, response)
@@ -358,8 +335,6 @@ func TestPurchaseOrderDraftOverwriteOverTheAPIKeepsTheReplacedDraftAndAttachment
 	}
 	stored := decodePurchaseOrder(t, response)
 
-	// Overwrite intent does not weaken the version check: the stale base is
-	// still refused, so the warning cannot be bypassed silently.
 	stale := map[string]any{
 		"expectedVersion": draft.Version,
 		"overwrite":       true,
@@ -372,7 +347,6 @@ func TestPurchaseOrderDraftOverwriteOverTheAPIKeepsTheReplacedDraftAndAttachment
 		t.Fatalf("stale overwrite = %d %v; want 409 po_version_conflict", code, response)
 	}
 
-	// After the warning, the overwrite states the version it was warned about.
 	stale["expectedVersion"] = stored.Version
 	code, response = doJSON(t, server, http.MethodPut, path, token, stale)
 	if code != http.StatusOK {
@@ -407,7 +381,6 @@ func TestPurchaseOrderDraftOverwriteOverTheAPIKeepsTheReplacedDraftAndAttachment
 	}
 }
 
-// correctionItems turns a stored draft's lines into replace-lines entries.
 func correctionItems(row purchaseOrderRow) []map[string]any {
 	items := make([]map[string]any, 0, len(row.Items))
 	for _, item := range row.Items {
@@ -425,12 +398,6 @@ func correctionItems(row purchaseOrderRow) []map[string]any {
 	return items
 }
 
-// TestPurchaseOrderCorrectionCannotEmptyASavedRecord is wave 2 of #473 and the
-// Judge's exact probe: an authenticated correction with `items: []` must not be
-// accepted. Finalization refuses an empty record; a saved correction is the
-// other door into the same state, so it must keep the same minimum. The refusal
-// is a 422 before any write, so the version, the lines and the history are
-// untouched.
 func TestPurchaseOrderCorrectionCannotEmptyASavedRecord(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_473_minimum")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -447,7 +414,6 @@ func TestPurchaseOrderCorrectionCannotEmptyASavedRecord(t *testing.T) {
 		t.Errorf("error = %q; want the missing minimum named", message)
 	}
 
-	// A line finalization would refuse is refused here too.
 	invalid := correctionBody(saved, "Zero the quantity")
 	invalidItems := correctionItems(saved)
 	invalidItems[0]["quantityScaled"] = 0
@@ -457,7 +423,6 @@ func TestPurchaseOrderCorrectionCannotEmptyASavedRecord(t *testing.T) {
 		t.Fatalf("invalid line correction = %d %v; want 422", code, response)
 	}
 
-	// Neither refusal wrote: same version, same lines, no history row.
 	code, response = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d (%v)", code, response)
@@ -483,8 +448,6 @@ func TestPurchaseOrderCorrectionOfADeletedRecordIsNotFound(t *testing.T) {
 	saved := savedPOOverAPI(t, server, token, quotationID)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
 
-	// #480 owns deletion. This simulates its outcome so the correction path is
-	// proven not to recreate a removed record.
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, "vera_api_po_473_deleted").DSN)
 	if err != nil {
 		t.Fatalf("connect: %v", err)

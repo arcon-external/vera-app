@@ -11,10 +11,6 @@ import {
   workspaceKeyOf,
 } from "./pageHistory";
 
-// Ticket 02: the page-history stack behind Home → workspace → settings.
-// Pure navigation rules, no React: App holds the stack, these functions are
-// the decisions it applies. Every case pins the ticket's acceptance rules.
-
 describe("settings pages", () => {
   it("names the three settings surfaces", () => {
     expect(isSettingsPage("settings")).toBe(true);
@@ -129,7 +125,6 @@ describe("workspaceKeyOf / lastWorkspacePage", () => {
     expect(workspaceKeyOf("archive")).toBe(workspaceKeyOf("detail"));
     expect(workspaceKeyOf("po")).not.toBe(workspaceKeyOf("create"));
     expect(workspaceKeyOf("home")).not.toBe(workspaceKeyOf("po"));
-    // #630: Reports is its own global workspace, never a PO page.
     expect(workspaceKeyOf("reports")).toBe("reports");
     expect(workspaceKeyOf("reports")).not.toBe(workspaceKeyOf("po"));
     expect(workspaceKeyOf("reports")).not.toBe(workspaceKeyOf("home"));
@@ -141,8 +136,6 @@ describe("workspaceKeyOf / lastWorkspacePage", () => {
     expect(lastWorkspacePage(["home", "create"], "quotation-settings")).toBe("create");
     expect(lastWorkspacePage(["home"], "settings")).toBeNull();
     expect(lastWorkspacePage(["home", "po"], "po")).toBeNull();
-    // #630: Back from Account settings returns to Reports, whose filters the
-    // shell kept mounted. Reports is never treated as a settings page.
     expect(lastWorkspacePage(["home", "reports"], "settings")).toBe("reports");
   });
 });

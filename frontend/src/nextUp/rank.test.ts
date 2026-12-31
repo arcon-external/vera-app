@@ -100,7 +100,6 @@ describe("selectNextUp (issue #748)", () => {
 
 describe("arrangeForPages: every workspace keeps a place on page 1 (issue #748)", () => {
   const keyOf = (row: ReturnType<typeof arrangeForPages>[number]) => (row.type === "item" ? row.item.key : row.key);
-  // Ten distinct PO-workspace rows (offers about to lapse never group) plus one quotation draft.
   const tenFixes = () => lapsingCandidates([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => quote(id)), TODAY);
   const mixed = () => [...tenFixes(), ...draftCandidates([draft(1)], TODAY)];
   const ranked = (candidates: ReturnType<typeof mixed>) => select(candidates);
@@ -132,7 +131,6 @@ describe("arrangeForPages: every workspace keeps a place on page 1 (issue #748)"
 
   it("a workspace already on page 1 is not promoted, and every workspace is on page 1 otherwise", () => {
     const rows = ranked([...draftCandidates([draft(1)], TODAY), ...tenFixes()]);
-    // The best quotation row (the draft) ranks 11th, so it is promoted; with a quotation row inside page 1 nothing moves.
     const withOffer = ranked([...lapsingCandidates([quote(20, { validUntil: "2026-12-20", expiredUnclosed: true })], TODAY), ...tenFixes()]);
     expect(arrangeForPages(withOffer, 7).map(keyOf)).toEqual(withOffer.map(keyOf));
     expect(new Set(arrangeForPages(rows, 7).slice(0, 7).map(workspaceOf))).toEqual(new Set(rows.map(workspaceOf)));
@@ -144,7 +142,6 @@ describe("arrangeForPages: every workspace keeps a place on page 1 (issue #748)"
       const arranged = arrangeForPages(rows, per);
       expect(arranged, `per ${per}`).toHaveLength(rows.length);
       if (rows.length > per) expect(arranged.slice(0, per).map(keyOf), `per ${per}`).toContain("d-1");
-      // Within each page, rank order (original index order) is kept.
       const index = new Map(rows.map((row, i) => [keyOf(row), i]));
       for (let start = 0; start < arranged.length; start += per) {
         const page = arranged.slice(start, start + per).map((row) => index.get(keyOf(row))!);

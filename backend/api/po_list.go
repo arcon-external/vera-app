@@ -13,15 +13,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #469: the PO archive. One authenticated read lists the caller's
-// organization's purchase orders 15 at a time by default (#492 lets the caller
-// ask for 1..100), newest received first, with search, one-or-more customers,
-// an inclusive received-date range, the stored Draft/Saved state and the
-// independent source-missing predicate.
-//
-// Filters are validated here before any query runs: an unknown state or
-// wildcard filter is a 400, not an empty page that quietly means "everything".
-
 func (s *Server) listPurchaseOrders(context echo.Context) error {
 	page := 1
 	if raw := context.QueryParam("page"); raw != "" {
@@ -32,9 +23,6 @@ func (s *Server) listPurchaseOrders(context echo.Context) error {
 		page = parsed
 	}
 
-	// page_size is optional (#492). Its range is the store's guard, exactly like
-	// the page-offset guard, so malformed input surfaces as ErrPurchaseOrderInvalid
-	// and a 400; only "not a number" is refused here, where the parse happens.
 	pageSize := 0
 	if raw := context.QueryParam(apicontract.PurchaseOrderListPageSizeParam); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -64,8 +52,6 @@ func (s *Server) listPurchaseOrders(context echo.Context) error {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid state"})
 	}
 
-	// #628: the category filter is one of the four codes, or absent for All.
-	// An unknown value is a 400, never an empty page that silently means All.
 	category := strings.TrimSpace(context.QueryParam("category"))
 	if _, err := store.NormalizePurchaseOrderBusinessCategory(category); err != nil {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid category"})

@@ -3,19 +3,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// Guard for issue #342: a <Button> (or plain <button>) with no `type` inside
-// a <form> is an implicit submit button. Two Cancel buttons relied on that
-// default and created the record on the way out.
-//
-// The suite runs in node with no DOM (see vitest.config.ts), so this cannot
-// be a rendered-interaction test. It scans the component sources instead:
-// every <Button>/<button> lexically inside a <form>...</form> region must
-// carry an explicit `type`.
-//
-// The legitimate submit case is deliberately strict: a button that means to
-// submit must say type="submit" explicitly. Nothing inside a form may rely
-// on the default — that is the whole point.
-
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 
 interface FormRegion {
@@ -32,10 +19,6 @@ interface Violation {
   formLine: number;
 }
 
-/** All .tsx sources, found by walking the tree — never a hand-written list,
- *  so a new file is visible to this test. Test files are excluded: they
- *  build markup inside string literals (e.g. split("<button")), which is
- *  not UI and must not be flagged. */
 function collectSources(dir: string): string[] {
   const found: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -49,10 +32,6 @@ function collectSources(dir: string): string[] {
   return found.sort();
 }
 
-/** Spans of block comments, so a token inside one is not mistaken for code.
- *  (Quoted strings need no equivalent treatment: no non-test source carries
- *  a <form>/<Button>/<button> token inside a string literal — verified by
- *  grep while writing this test.) */
 function blockCommentSpans(src: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
   const re = /\/\*[\s\S]*?\*\//g;
@@ -67,9 +46,6 @@ function inSpans(spans: Array<[number, number]>, pos: number): boolean {
   return spans.some(([start, end]) => start <= pos && pos < end);
 }
 
-/** True when the token at pos sits after a // comment opener on its line.
- *  The opener counts only when the line holds no double quote before it, so
- *  a URL in code (https://…) is never read as a comment. */
 function isLineCommented(src: string, pos: number): boolean {
   const lineStart = src.lastIndexOf("\n", pos - 1) + 1;
   const before = src.slice(lineStart, pos);
@@ -81,10 +57,6 @@ function lineOf(src: string, pos: number): number {
   return src.slice(0, pos).split("\n").length;
 }
 
-/** The full opening tag starting at pos, scanned quote- and brace-aware so
- *  that a `>` inside an expression container (e.g. onClick={() => void x()})
- *  never ends the tag early. Braces inside strings are ignored, so a `}`
- *  in a label cannot unbalance the depth. */
 function openingTag(src: string, pos: number): string {
   let depth = 0;
   let quote: string | null = null;
@@ -107,9 +79,6 @@ function openingTag(src: string, pos: number): string {
   throw new Error(`unterminated tag at offset ${pos}`);
 }
 
-/** True when the opening tag carries an explicit type at its own level —
- *  type="button", type="submit", or type={…}. An attribute named `type`
- *  nested inside an expression container does not count. */
 function hasExplicitType(tag: string): boolean {
   let depth = 0;
   let quote: string | null = null;
@@ -136,7 +105,6 @@ function hasExplicitType(tag: string): boolean {
   return false;
 }
 
-/** Exported so the edge-case block below can pin the scanner directly. */
 export function scanFile(file: string, src: string): { forms: FormRegion[]; violations: Violation[] } {
   const comments = blockCommentSpans(src);
   const token = /<form(?=[\s>])|<\/form>|<Button(?=[\s>/])|<button(?=[\s>/])/g;
@@ -257,8 +225,6 @@ describe("no bare button inside a form (issue #342)", () => {
         buttonsChecked += src.slice(form.start, form.end).split(/<Button(?=[\s>/])|<button(?=[\s>/])/).length - 1;
       }
     }
-    // The scan must actually see forms and buttons: an empty scan passing
-    // would prove nothing (a guard that cannot fail is not a guard).
     expect(forms.length, "expected the scan to find at least one <form>").toBeGreaterThan(0);
     expect(buttonsChecked, "expected the scan to find buttons inside forms").toBeGreaterThan(0);
     expect(

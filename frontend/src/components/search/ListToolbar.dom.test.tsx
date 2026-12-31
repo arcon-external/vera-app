@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -141,7 +140,6 @@ describe("FiltersPopover", () => {
     expect(panel.hidden).toBe(false);
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.textContent).toContain("2 filters active");
-    // Focus moves into the panel.
     expect(panel.contains(document.activeElement)).toBe(true);
     act(() => {
       panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

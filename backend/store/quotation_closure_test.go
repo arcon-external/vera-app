@@ -8,13 +8,6 @@ import (
 	"time"
 )
 
-// Issue #656: a quotation is closed explicitly, by an admin, with a reason.
-// Closing is what turns the unbought remainder from Unsold (pipeline, not a
-// loss) into Closed Loss; reopening restores it. These tests drive the store
-// seam: who/when/why is stored, a close is idempotent rather than rewritten,
-// and the audit survives the reopen that clears the live columns.
-
-// quotationClosureAdmin creates the admin actor closure requires.
 func quotationClosureAdmin(t *testing.T, database *Store) AuthUser {
 	t.Helper()
 	user, err := database.CreateUser(context.Background(),
@@ -69,9 +62,6 @@ func closureSeedQuotation(t *testing.T, database *Store) QuotationRecord {
 		}})
 }
 
-// TestCloseQuotationStoresWhoWhenWhy pins the happy path and the admin gate:
-// staff are refused, an admin close records the actor's name, the instant and
-// the trimmed reason, and both the detail and the archive can see it.
 func TestCloseQuotationStoresWhoWhenWhy(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_store")
 	ctx := poContext(t, database)
@@ -137,9 +127,6 @@ func TestCloseQuotationStoresWhoWhenWhy(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationRefusesASecondClose pins idempotence as a conflict: the
-// second close must not rewrite the first one's who/when/why or append a
-// second audit event.
 func TestCloseQuotationRefusesASecondClose(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_twice")
 	ctx := poContext(t, database)
@@ -168,8 +155,6 @@ func TestCloseQuotationRefusesASecondClose(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationRequiresAReason keeps "why" mandatory: the empty and the
-// whitespace-only reason are both refused before anything is written.
 func TestCloseQuotationRequiresAReason(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_reason")
 	ctx := poContext(t, database)
@@ -193,8 +178,6 @@ func TestCloseQuotationRequiresAReason(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationRefusesAnInactiveAdmin proves the store's own re-check:
-// the route's middleware is not the only gate.
 func TestCloseQuotationRefusesAnInactiveAdmin(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_inactive")
 	ctx := poContext(t, database)
@@ -209,8 +192,6 @@ func TestCloseQuotationRefusesAnInactiveAdmin(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationRefusesAnUnknownQuotation keeps "gone" distinct from a
-// database failure; the closure endpoints answer not-found, not 500.
 func TestCloseQuotationRefusesAnUnknownQuotation(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_missing")
 	ctx := poContext(t, database)
@@ -224,9 +205,6 @@ func TestCloseQuotationRefusesAnUnknownQuotation(t *testing.T) {
 	}
 }
 
-// TestReopenQuotationRestoresOpenAndKeepsTheAudit pins the asymmetry that
-// motivated the event table: the live columns are cleared, but who closed it,
-// when and why survives the reopen.
 func TestReopenQuotationRestoresOpenAndKeepsTheAudit(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_reopen")
 	ctx := poContext(t, database)
@@ -275,9 +253,6 @@ func TestReopenQuotationRestoresOpenAndKeepsTheAudit(t *testing.T) {
 	}
 }
 
-// TestCloseAndReopenDoNotTouchPurchaseOrdersOrRevisions pins the boundary:
-// closure is quotation state, never a rewrite of what was already bought or
-// what was already issued.
 func TestCloseAndReopenDoNotTouchPurchaseOrdersOrRevisions(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_untouched")
 	ctx := poContext(t, database)
@@ -347,9 +322,6 @@ func TestCloseAndReopenDoNotTouchPurchaseOrdersOrRevisions(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationSerialisesConcurrentCloses proves the FOR UPDATE lock the
-// hard way: two admins closing at once produce one closure and one conflict,
-// never two different reasons overwriting each other.
 func TestCloseQuotationSerialisesConcurrentCloses(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_race")
 	admin := quotationClosureAdmin(t, database)
@@ -383,9 +355,6 @@ func TestCloseQuotationSerialisesConcurrentCloses(t *testing.T) {
 	}
 }
 
-// TestQuotationClosureCheckRefusesAnIncompleteClose proves migration 056's
-// CHECK is a real guard, not documentation: a closed row must carry an actor
-// and a non-blank reason, and an open row must carry neither.
 func TestQuotationClosureCheckRefusesAnIncompleteClose(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_closure_check")
 	ctx := poContext(t, database)
@@ -431,8 +400,6 @@ func TestQuotationClosureCheckRefusesAnIncompleteClose(t *testing.T) {
 		t.Fatalf("complete closure was refused: %v", err)
 	}
 
-	// The audit table is append-only in practice, but the action vocabulary is
-	// still the database's: an unknown action is refused, not stored.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_closure_events (quotation_id, action, actor_id)
 		VALUES ($1, 'archive', $2)`, schema), quotation.ID, admin.ID); err == nil {

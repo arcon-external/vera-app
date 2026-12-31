@@ -41,19 +41,6 @@ import { SearchField } from "./search/SearchField";
 import { useSearchShortcut } from "./search/useSearchShortcut";
 import { QuotationCloseDialog } from "./QuotationCloseDialog";
 
-/**
- * Issue #657 phase B: the Fulfillment drill-down card.
- *
- * It is its own paginated read, deliberately not part of the #629 report
- * snapshot: the Reports page can show Actual, Pipeline and Variance without
- * paying for a drill-down nobody opened, and the card can page without
- * re-reading the report. The server owns the status derivation and every
- * figure; this card renders them and never computes a cost.
- *
- * There is no date filter, and the copy says so: bought state spans revisions
- * and time, so a date range would answer half the question.
- */
-
 export type PurchaseOrderFulfillmentLoader = (
   query: PurchaseOrderFulfillmentQuery
 ) => Promise<PurchaseOrderFulfillmentPage>;
@@ -64,32 +51,19 @@ const defaultLoader: PurchaseOrderFulfillmentLoader = async (query) =>
   );
 
 export interface PurchaseOrderFulfillmentCardProps {
-  /** The report's selected currency; the drill-down is one partition. */
   currency: string;
-  /** Null until the catalogue answers; a missing code renders "-". */
   catalogue: readonly CurrencyInfo[] | null;
-  /** False while the Reports page is mounted but hidden. */
   active?: boolean;
-  /** Bumped by App after a PO save/correction/delete or a quotation close/reopen. */
   mutationEpoch?: number;
-  /** Bumped by the Reports page's own Refresh control. */
   refreshToken?: number;
-  /** Injected by tests; the live page uses the Wails binding. */
   load?: PurchaseOrderFulfillmentLoader;
-  /**
-   * #648: closing and reopening are admin decisions made from the report
-   * workspace. The handlers are App's existing close/reopen bindings; a
-   * successful call bumps the mutation epoch, which re-reads this card.
-   */
   isAdmin?: boolean;
   onCloseQuotation?: (quotationID: number, reason: string) => Promise<unknown>;
   onReopenQuotation?: (quotationID: number) => Promise<unknown>;
 }
 
 interface ReadState {
-  /** The query this state belongs to (page included). */
   queryKey: string;
-  /** The freshness generation (mutation, refresh, retry, currency). */
   freshKey: string;
   page: PurchaseOrderFulfillmentPage | null;
   error: string;
@@ -128,27 +102,19 @@ function HighlightText({
   );
 }
 
-// The table's one column model. Every quotation renders this exact colgroup, so
-// an open quotation and a closed one have identical boundaries: a reader can
-// scan down the screen without the columns shifting. Widths are percentages of
-// the card's content width, and `table-fixed` makes the browser honour them
-// instead of growing a column to fit one long value.
 const FULFILLMENT_COLUMN_WIDTHS = [
-  "5%", // item
-  "13%", // description
-  "6%", // quoted
-  "6%", // bought
-  "6%", // unsold
-  "6%", // over-bought
-  "14%", // realized (label + figure on one line at xl)
-  "14%", // unsold value
-  "16%", // variance
-  "14%", // saved POs
+  "5%",
+  "13%",
+  "6%",
+  "6%",
+  "6%",
+  "6%",
+  "14%",
+  "14%",
+  "16%",
+  "14%",
 ] as const;
 
-// The table starts at md, where ten fixed columns are tight, and gets its normal
-// reading size at xl. The quantity headers are one short word each, so they stay
-// a step smaller at every width to fit their 6% columns.
 const TABLE_HEAD_CELL =
   "px-2 py-2.5 text-left text-micro font-medium uppercase tracking-[0.1em] text-ink-500 @min-[70rem]:px-3";
 const TABLE_HEAD_ITEM =
@@ -628,19 +594,6 @@ function NarrowQuotationItems({
   );
 }
 
-// rc4 (#726 round 2): the collapsed quotation row is one column grid shared by
-// every row, and the expanded detail table switches on the same container
-// query. Identity (quote + status, customer, subject) is the flexible column
-// takes two thirds of the slack (min 20rem) and the progress bar the other third (min 10rem); the rest are sized to content:
-// (caption "3 of 5 fully bought" + percent), realized/unsold/closed loss 7rem
-// each (fits "−Rp999.999.999"), chevron 1.5rem and the always-present 9rem
-// action column, so a row without Close/Reopen never shifts.
-//
-// Breakpoint arithmetic: fixed tracks 10+21+1.5+9 = 41.5rem plus six gap-x-4
-// gaps (6rem) = 47.5rem. The header sits inside the article border and px-4
-// (2.1rem), so identity = container - 49.6rem. At 70rem identity is 20.4rem
-// (326px); a 1258px viewport (container 72rem) gives ~22rem and 1280 ~24rem.
-// Below 70rem the same markup stays the compact card.
 const FULFILLMENT_SUMMARY_TRACKS =
   "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem_9rem] @min-[70rem]:items-center @min-[70rem]:gap-x-4";
 const FULFILLMENT_TOGGLE_TRACKS =
@@ -678,8 +631,6 @@ function QuotationBlock({
       : Math.round((leafSummary.fullyBought / leafSummary.leaves) * 100);
   const panelId = `fulfillment-panel-${quotation.quotationId}`;
   const subject = quotation.subject ?? "";
-  // #648: open and expired rows can be closed; a closed row can be reopened.
-  // An all-bought row has nothing to close, and staff never see either action.
   let closureButton: ReactNode = null;
   if (
     isAdmin &&
@@ -890,20 +841,10 @@ function QuotationBlock({
               </span>
             </div>
 
-      {/*
-        Below the grid breakpoint (70rem container): a stacked block per item. The numbers never scroll
-        horizontally; they sit in a quantity grid (two columns at phone width,
-        four from sm), a two-column value grid and full-width variance and
-        contribution lists.
-      */}
       <div className="@min-[70rem]:hidden" data-fulfillment-narrow="">
         <NarrowQuotationItems quotation={quotation} entry={entry} />
       </div>
 
-      {/*
-        From the grid breakpoint: one fixed table. Both quotation tables share
-        FULFILLMENT_COLUMN_WIDTHS, so their bodies line up across the screen.
-      */}
       <div className="hidden @min-[70rem]:block">
         <table
           data-fulfillment-table=""
@@ -1018,11 +959,8 @@ function QuotationBlock({
 }
 
 export interface PurchaseOrderFulfillmentCardViewProps {
-  /** The already-loaded page; null while loading or after a failure. */
   page: PurchaseOrderFulfillmentPage | null;
-  /** The report's selected currency, used until the page echoes its own. */
   currency: string;
-  /** Null until the catalogue answers; a missing code renders "-". */
   catalogue: readonly CurrencyInfo[] | null;
   status: string;
   searchDraft: string;
@@ -1036,33 +974,20 @@ export interface PurchaseOrderFulfillmentCardViewProps {
   onPreviousPage: () => void;
   onNextPage: () => void;
   onRetry: () => void;
-  /** #648: admin-only closure actions, passed through from App. */
   isAdmin?: boolean;
   closurePendingId?: number | null;
   onCloseQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   onReopenQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   actionError?: string;
-  /** The committed search text; defaults to the page echo or draft. */
   search?: string;
-  /** The UI's explicit page size (10/25/50). Defaults to the page echo. */
   pageSize?: number;
   onPageSizeChange?: (size: number) => void;
-  /** Navigate directly to a page number (pager and page-past-end clamp). */
   onPageChange?: (page: number) => void;
-  /** Clear the search input and applied search in one action. */
   onClearSearch?: () => void;
-  /** Quotations currently expanded; collapsed by default. */
   expandedQuotationIds?: ReadonlySet<number>;
   onToggleQuotation?: (quotationId: number) => void;
 }
 
-/**
- * The presentational fulfillment card. The container owns the loader, the
- * freshness epoch and the request state; this view owns the screen. The split
- * exists so the snapshot harness can render a settled page with
- * renderToString, which runs no effects: without it, every snapshot would show
- * only the loading shell.
- */
 export function PurchaseOrderFulfillmentCardView({
   page,
   currency,
@@ -1313,10 +1238,6 @@ export function PurchaseOrderFulfillmentCardView({
               )
             ) : (
               <>
-                {/* The shared column header replaces the per-row money
-                    captions at the grid breakpoint (those become sr-only).
-                    It is aria-hidden because every row keeps its own
-                    accessible labels, and it never sticks. */}
                 <div
                   data-fulfillment-column-header=""
                   aria-hidden="true"
@@ -1380,12 +1301,6 @@ export function PurchaseOrderFulfillmentCardView({
   );
 }
 
-/**
- * The live card: one paginated read and nothing else. Every mutation or filter
- * change advances the read key, which hides the old page on the first render
- * after the change; the view then shows either the new page, the error or the
- * empty state.
- */
 export function PurchaseOrderFulfillmentCard({
   currency,
   catalogue,
@@ -1406,8 +1321,6 @@ export function PurchaseOrderFulfillmentCard({
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(
     () => new Set()
   );
-  // #648: the close dialog's target and request state live here, so the view
-  // stays presentational and a refusal can keep the dialog and the reason.
   const [closureTarget, setClosureTarget] =
     useState<PurchaseOrderFulfillmentQuotation | null>(null);
   const [closurePending, setClosurePending] = useState(false);
@@ -1433,10 +1346,6 @@ export function PurchaseOrderFulfillmentCard({
     [currency, pageNumber, pageSize, search, status]
   );
   const queryKey = fulfillmentQueryKey(query);
-  // Freshness covers the mutation epoch, the explicit Refresh control, retry
-  // and the currency: a stale figure must never survive any of those. Query
-  // changes (page/filter/size) keep the previous rows visible with a busy
-  // indicator until the new page arrives.
   const freshKey = `${currency}|${mutationEpoch}|${refreshToken}|${retry}`;
 
   useEffect(() => {
@@ -1502,8 +1411,6 @@ export function PurchaseOrderFulfillmentCard({
     };
   }, [active, freshKey, load, query, queryKey]);
 
-  // 300ms debounce; Enter submits immediately through submitSearch, which
-  // changes `search` and makes this effect clear the pending timer.
   useEffect(() => {
     const trimmed = searchDraft.trim();
     if (trimmed === search) return;
@@ -1576,12 +1483,8 @@ export function PurchaseOrderFulfillmentCard({
       setClosureError(null);
       try {
         await onCloseQuotation(closureTarget.quotationId, reason);
-        // App's close binding bumps the mutation epoch, which re-reads this
-        // card; closing the dialog here is all this component owns.
         setClosureTarget(null);
       } catch (caught) {
-        // No optimistic close: the dialog and the typed reason stay on screen
-        // with the server's own refusal.
         setClosureError(
           errorMessage(caught, "The quotation could not be closed.")
         );

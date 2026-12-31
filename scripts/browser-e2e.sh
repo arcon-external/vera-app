@@ -1,27 +1,4 @@
 #!/usr/bin/env bash
-# browser-e2e.sh — print the repeatable browser E2E path, or check this host.
-#
-# Read-only by design. The script never starts the agent stack, a tunnel,
-# `wails dev`, Chrome, a browse session or a browse pairing; `--check` only
-# reads (`command -v`, `docker info`, `curl /healthz`, `ssh -G`,
-# `browse status --json`), and every command in the printed plan is for a human
-# or an agent to run later. See docs/agents/e2e-runbook.md.
-#
-#   scripts/browser-e2e.sh             same as --dry-run
-#   scripts/browser-e2e.sh --dry-run   print every step; inspect nothing
-#   scripts/browser-e2e.sh --check     print every step, then inspect this host;
-#                                      exit 1 naming any missing prerequisite
-#
-# Environment:
-#   VERA_AGENT_HOME       persistent agent workspace (default ~/dev/vera-agent)
-#   VERA_E2E_API_URL      API the health check calls (default $VERA_API_URL or
-#                         http://127.0.0.1:8081)
-#   VERA_E2E_MAC_HOST     SSH alias for the Mac (default macbook)
-#   VERA_E2E_APP_URL      Wails dev server URL (default http://localhost:34115)
-#   VERA_E2E_VERSION      version stamped into the dev build
-#                         (default v0.16.0-e2e)
-#   OPENCODE_BROWSER_PORT browse relay port (default 19988)
-#
 set -euo pipefail
 
 agent_home="${VERA_AGENT_HOME:-$HOME/dev/vera-agent}"
@@ -198,8 +175,6 @@ check_command() {
 }
 
 check_mac_tool() {
-  # node, npm and wails run on the Mac, not here. This host can only say
-  # whether its own copy is on PATH, so absence is a warning, not a failure.
   local name="$1"
   if has "$name"; then
     check_ok "$name" "$(command -v "$name") (this host; the Mac has its own)"
@@ -209,7 +184,6 @@ check_mac_tool() {
 }
 
 browse_field() {
-  # Prints one field from `browse status --json`; empty when the JSON is absent.
   local field="$1" json="$2"
   printf '%s' "$json" | AE_FIELD="$field" python3 -c '
 import json, os, sys

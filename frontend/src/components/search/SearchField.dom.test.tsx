@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -90,7 +89,6 @@ describe("SearchField", () => {
   });
 
   it("Esc clears a non-empty field and stops there; an empty field lets Esc through", () => {
-    // The app's global handler and dialogs listen above the React root.
     const outer = vi.fn();
     document.body.addEventListener("keydown", outer);
     const onClear = vi.fn();
@@ -100,7 +98,6 @@ describe("SearchField", () => {
     expect(first.defaultPrevented).toBe(true);
     expect(outer).not.toHaveBeenCalled();
 
-    // The field is empty now: Esc belongs to whoever is outside (a dialog).
     expect(input().value).toBe("");
     key(input(), "Escape");
     expect(onClear).toHaveBeenCalledTimes(1);

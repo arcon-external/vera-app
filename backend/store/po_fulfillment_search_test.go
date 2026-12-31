@@ -11,13 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #657 / v0.24.0-rc3: fulfillment search is a single tokenized predicate
-// over the fields staff remember. These tests drive the store seam against
-// disposable Postgres and pin the contract: every field can match, tokens are
-// ANDed across fields, LIKE wildcards are literal, the latest revision alone
-// supplies subject and leaf text, only saved POs in this organization and
-// currency match, and a match never multiplies quotation rows.
-
 func idrQuotation(
 	t *testing.T, database *Store, code int, customer, subject string,
 	descriptions ...string,
@@ -103,15 +96,12 @@ func TestPurchaseOrderFulfillmentSearchMatchesEachField(t *testing.T) {
 	assertSearchHits(t, database, "bearing", bySub)
 	assertSearchHits(t, database, "cust-po-7788", byPO)
 
-	// The subject travels on the row so the screen can show what matched.
 	page := assertSearchHits(t, database, "gasket", bySubject)
 	if page.Quotations[0].Subject != "Reinforced gasket assembly" {
 		t.Errorf("row subject = %q; want Reinforced gasket assembly",
 			page.Quotations[0].Subject)
 	}
 
-	// The show_sub_prices leaf expansion means the parent package line is not
-	// a leaf when its priced children print, so its hidden text is not a match.
 	assertSearchHits(t, database, "package parent hidden")
 }
 
@@ -305,8 +295,6 @@ func TestPurchaseOrderFulfillmentSearchIgnoresDraftPOsOtherOrgsAndCurrencies(t *
 		t.Fatalf("insert other-organization saved PO: %v", err)
 	}
 
-	// The second organization now exists, so read with the captured first-org
-	// context: DefaultOrganization would (correctly) refuse the ambiguous seed.
 	page, err := database.ReportPurchaseOrderFulfillment(firstOrgCtx,
 		fulfillmentQuery("IDR", "all", "other-org-77", 1, 100), fulfillmentNow())
 	if err != nil {

@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// Issue #497: Staff link an issued Quotation revision to a Purchase Order
-// draft through the existing difference review. These tests drive the real
-// store against a disposable schema: never-linked and formerly-linked drafts
-// are eligible, a live draft is not re-linked, the source owns identity while
-// every PO-owned value survives, currency is never converted, the tax basis is
-// an explicit keep/source choice with a server-side PPN recompute, occupancy
-// and the version CAS still hold, the link writes no correction/repair
-// history, and a completed link is not a completed finalize review.
-
-// seedLinkQuotation writes one issued revision with the exact values a link
-// test needs. It is the repair helper with the link defaults (IDR so a blank
-// draft links without a currency mismatch).
 func seedLinkQuotation(t *testing.T, database *Store, opts repairQuotationOptions) QuotationRecord {
 	t.Helper()
 	if opts.Currency == "" {
@@ -29,9 +17,6 @@ func seedLinkQuotation(t *testing.T, database *Store, opts repairQuotationOption
 	return seedRepairQuotationWith(t, database, opts)
 }
 
-// linkableDraftUpdate keeps the entered values but makes the two compared
-// header fields agree with the source, so a test only has to acknowledge the
-// source lines that are missing from the manual order.
 func linkableDraftUpdate(draft PurchaseOrder, user AuthUser, source PurchaseOrderSource) PurchaseOrderUpdate {
 	return PurchaseOrderUpdate{
 		ID:              draft.ID,
@@ -53,8 +38,6 @@ func linkableDraftUpdate(draft PurchaseOrder, user AuthUser, source PurchaseOrde
 	}
 }
 
-// draftLinkInput is the payload a link submits: the target pair, the review's
-// choices and acknowledgements, and the explicit tax-basis choice.
 func draftLinkInput(
 	order PurchaseOrder,
 	source QuotationRecord,
@@ -77,9 +60,6 @@ func draftLinkInput(
 	}
 }
 
-// linkReviewSource loads the source exactly as the test expects the store to
-// read it, so assertions compare against the frozen revision rather than a
-// hand-written copy.
 func linkReviewSource(t *testing.T, database *Store, quotation QuotationRecord) PurchaseOrderSource {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -94,8 +74,6 @@ func linkReviewSource(t *testing.T, database *Store, quotation QuotationRecord) 
 	return source
 }
 
-// seedNeverLinkableDraft creates and saves a never-linked draft whose PO-owned
-// sentinels are all distinguishable from the source.
 func seedNeverLinkableDraft(t *testing.T, database *Store, user AuthUser, ctx context.Context, sentinel bool) PurchaseOrder {
 	t.Helper()
 	draft := createBlankDraft(t, database, ctx, user)
@@ -111,8 +89,6 @@ func seedNeverLinkableDraft(t *testing.T, database *Store, user AuthUser, ctx co
 		update.RequestedDeliveryDate = datePointer(time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC))
 		update.PaymentTerms = "50% advance SENTINEL"
 		update.Incoterms = "FOB"
-		// The whole-PO discount and adjustment are retired (#573). They are
-		// still sent so the link test can prove they are ignored.
 		update.DiscountPercent = 5
 		update.AdjustmentMinor = -100
 		update.AdjustmentReason = "printed discount SENTINEL"
@@ -191,10 +167,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 	draft := seedNeverLinkableDraft(t, database, user, ctx, true)
 	source := linkReviewSource(t, database, quotation)
 
-	// The sentinel payment terms and Incoterms differ from the source. Choosing
-	// the PO entry keeps them; choosing the quotation applies the source value
-	// in the client before the link, so the store sees an equal value plus a
-	// recorded decision. Here both are kept as PO-owned.
 	decisions := []PurchaseOrderDecision{
 		{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO},
 		{Key: "header:incoterms", Choice: PurchaseOrderChoicePO},
@@ -205,7 +177,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 		t.Fatalf("link the never-linked draft: %v", err)
 	}
 
-	// Source-owned identity.
 	if linked.SourceState != PurchaseOrderSourceStateLive || linked.SourceMissing {
 		t.Errorf("source state = %q missing=%v; want live", linked.SourceState, linked.SourceMissing)
 	}
@@ -232,7 +203,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 			linked.BillingAddress)
 	}
 
-	// PO-owned values survive untouched.
 	if linked.PONumber != "PO-SENTINEL-497" || linked.DeliveryAddress != "Jl. Delivery SENTINEL" ||
 		linked.ShipToCode != "SHIP-SENTINEL" || linked.ContactEmail != "contact-sentinel@example.com" ||
 		linked.ContactPhone != "+62-811-SENTINEL" {
@@ -247,8 +217,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 		linked.RequestedDeliveryDate.Format("2006-01-02") != "2026-10-10" {
 		t.Errorf("PO dates moved: poDate=%v requested=%v", linked.PODate, linked.RequestedDeliveryDate)
 	}
-	// The whole-PO discount and signed adjustment are retired (#573): the
-	// sentinels entered above are ignored rather than carried across the link.
 	if linked.DiscountPercent != 0 || linked.AdjustmentMinor != 0 ||
 		linked.AdjustmentReason != "" {
 		t.Errorf("retired whole discount/adjustment = %d / %d %q; want none",
@@ -260,8 +228,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 		t.Errorf("PO lines = %+v; want the entered line unchanged", linked.Items)
 	}
 
-	// An ordinary draft mutation: the version moved, and no history/repair row
-	// was invented for a link.
 	if linked.Version <= draft.Version {
 		t.Errorf("version = %d after linking from %d; want a forward bump", linked.Version, draft.Version)
 	}
@@ -273,9 +239,6 @@ func TestStaffLinksANeverLinkedDraftAndSourceOwnsIdentity(t *testing.T) {
 	}
 }
 
-// #493 review: the billing address is PO-owned. A never-linked draft always has
-// no customer, so the source customer always differs on the first link; the
-// typed address is still the staff-entered value and must survive it.
 func TestDraftLinkKeepsATypedBillingAddressOnAFirstLink(t *testing.T) {
 	database := openTestSchema(t, "vera_po_493_billing")
 	user := poTestUser(t, database)
@@ -318,9 +281,6 @@ func TestDraftLinkKeepsATypedBillingAddressOnAFirstLink(t *testing.T) {
 	}
 }
 
-// #493 review: a formerly-linked draft is still before a new link, so its
-// currency and tax basis stay editable. Once edited, a link to a revision in
-// the new currency is allowed -- with no conversion anywhere.
 func TestFormerlyLinkedDraftEditsItsBasisAndLinksToAMatchingRevision(t *testing.T) {
 	database := openTestSchema(t, "vera_po_493_former_basis")
 	user := poTestUser(t, database)
@@ -349,7 +309,6 @@ func TestFormerlyLinkedDraftEditsItsBasisAndLinksToAMatchingRevision(t *testing.
 		t.Fatalf("source state = %q; want former", former.SourceState)
 	}
 
-	// The basis is editable until a new link exists: move it to USD/Non-FTZ.
 	update := PurchaseOrderUpdate{
 		ID:              former.ID,
 		Currency:        "USD",
@@ -378,8 +337,6 @@ func TestFormerlyLinkedDraftEditsItsBasisAndLinksToAMatchingRevision(t *testing.
 		t.Errorf("source state after the basis edit = %q; want former", edited.SourceState)
 	}
 
-	// A replacement revision in the new currency can now be linked. Its basis
-	// differs, so the link still needs the explicit choice.
 	replacement := seedRepairQuotationWith(t, database, repairQuotationOptions{
 		CustomerCode: 2, CustomerName: "PT. Former Basis", Subject: "Replacement in USD",
 		Address: "Jl. New Billing", Currency: "USD", TaxZone: "FTZ", TaxType: "Goods",
@@ -421,8 +378,6 @@ func TestDraftLinkFormerRowClearsFormerSourceAndKeepsSameCustomerAddress(t *test
 	if former.SourceState != PurchaseOrderSourceStateFormer {
 		t.Fatalf("source state = %q; want former", former.SourceState)
 	}
-	// The replacement follows the same customer but a different address: the
-	// entered billing address is PO-owned and must not be replaced.
 	replacement := seedRepairQuotation(t, database, 2, "PT. Former Link", "Replacement source", "Jl. New Billing", 100, 45)
 
 	linked, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
@@ -488,7 +443,6 @@ func TestDraftLinkRefusesSavedRecordsAndLiveDrafts(t *testing.T) {
 		t.Errorf("link of a saved record = %v; want ErrPurchaseOrderNotDraft", err)
 	}
 
-	// A live-linked draft is not re-linked by this ticket.
 	live := createFinalizeDraft(t, database, ctx, staff, liveQuotation)
 	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, live.ID, other.ID, other.RevisionNumber); !errors.Is(err, ErrPurchaseOrderDraftLinkNotEligible) {
 		t.Errorf("preview of a live draft = %v; want ErrPurchaseOrderDraftLinkNotEligible", err)
@@ -542,8 +496,6 @@ func TestDraftLinkAllowsMultipleDraftsFromOneQuotationUnderConcurrency(t *testin
 	}
 	wg.Wait()
 
-	// #651 removed target occupancy: two drafts may link to the same quotation,
-	// and the later one is a normal second PO.
 	for _, err := range results {
 		if err != nil {
 			t.Errorf("concurrent link error = %v; want both links to succeed", err)
@@ -570,8 +522,6 @@ func TestDraftLinkCurrencyMismatchBlocksWithoutConversion(t *testing.T) {
 	database := openTestSchema(t, "vera_po_497_currency")
 	staff := poTestUser(t, database)
 	ctx := poContext(t, database)
-	// The source is USD; the never-linked draft was seeded by the company
-	// profile and stays IDR until staff edit it.
 	usdSource := seedRepairQuotation(t, database, 2, "PT. Currency", "USD source", "Jl. Currency", 100, 45)
 	draft := seedNeverLinkableDraft(t, database, staff, ctx, false)
 	if draft.Currency != "IDR" {
@@ -584,8 +534,6 @@ func TestDraftLinkCurrencyMismatchBlocksWithoutConversion(t *testing.T) {
 	missing := []string{"1", "3"}
 	extra := []int{1}
 
-	// The preview shows both sides so the UI can explain the remedy; it does
-	// not convert anything and writes nothing.
 	review, err := database.PreviewPurchaseOrderDraftLink(ctx, draft.ID, usdSource.ID, usdSource.RevisionNumber)
 	if err != nil {
 		t.Fatalf("preview across currencies: %v", err)
@@ -611,10 +559,9 @@ func TestDraftLinkCurrencyMismatchBlocksWithoutConversion(t *testing.T) {
 			draft.SubtotalMinor, draft.GrandTotalMinor, unchanged.SubtotalMinor, unchanged.GrandTotalMinor)
 	}
 
-	// The remedy is editing the never-linked draft's currency, then retrying.
 	update := linkableDraftUpdate(unchanged, staff, linkReviewSource(t, database, usdSource))
 	update.Currency = "USD"
-	update.TaxZone = "" // keep the stored basis; only the currency changes
+	update.TaxZone = ""
 	edited, err := database.UpdatePurchaseOrderDraft(ctx, update)
 	if err != nil {
 		t.Fatalf("edit the draft currency: %v", err)
@@ -656,7 +603,6 @@ func TestDraftLinkTaxChoiceKeepsOrUsesTheSourceAndRecomputesPPN(t *testing.T) {
 	missing := []string{"1", "3"}
 	extra := []int{1}
 
-	// No choice while the bases differ is refused, not silently adopted.
 	keep := seedNeverLinkableDraft(t, database, staff, ctx, false)
 	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
 		keep, sourceQuotation, staff, decisions, missing, extra, "")); !errors.Is(err, ErrPurchaseOrderDraftLinkTaxChoiceRequired) {
@@ -680,8 +626,6 @@ func TestDraftLinkTaxChoiceKeepsOrUsesTheSourceAndRecomputesPPN(t *testing.T) {
 			kept.GrandTotalMinor, kept.SubtotalMinor, kept.DiscountMinor, kept.PpnMinor, kept.AdjustmentMinor)
 	}
 
-	// The source basis is adopted only when chosen, and the server recomputes
-	// PPN from it while the PO-owned line prices stay put.
 	useSource := seedNeverLinkableDraft(t, database, staff, ctx, false)
 	beforeSubtotal := useSource.SubtotalMinor
 	adopted, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
@@ -720,8 +664,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 	matchedQuotation := seedTenLineQuotation(t, database, ctx, "Ten line link matched")
 	duplicateQuotation := seedTenLineQuotation(t, database, ctx, "Ten line link duplicate")
 
-	// Missing source lines and extra manual lines are advisory: the link
-	// commits with no decisions and no acknowledgements.
 	unacknowledged := seedTenLineManualDraft(t, database, ctx, staff)
 	linkedNoAcks, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
 		unacknowledged, quotation, staff, nil, nil, nil, ""))
@@ -732,8 +674,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 		t.Errorf("source state = %q; want live", linkedNoAcks.SourceState)
 	}
 
-	// Older desktops still send the explicit acknowledgements; they are
-	// accepted and the manual lines keep their null references.
 	draft := seedTenLineManualDraft(t, database, ctx, staff)
 	allExtra := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	allMissing := []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
@@ -751,8 +691,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 		}
 	}
 
-	// A second draft matches all ten lines explicitly. The stored references
-	// are what the link validates, so the applied review is saved first.
 	matched := seedTenLineManualDraft(t, database, ctx, staff)
 	matched, err = database.UpdatePurchaseOrderDraft(ctx, tenLineMatchedUpdate(matched, staff))
 	if err != nil {
@@ -771,8 +709,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 			t.Errorf("line %d reference = %v; want %d", index+1, item.QuotationItemNo, index+1)
 		}
 	}
-	// #651: the link rewrites allocations for the references the draft carries,
-	// so a linked record is cost-resolvable immediately rather than at finalize.
 	allocations := readAllocations(t, database, ctx, linked.ID)
 	if len(allocations) != 10 {
 		t.Fatalf("linked allocations = %d; want one per matched line", len(allocations))
@@ -784,9 +720,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 		}
 	}
 
-	// Two lines cannot claim one source leaf. A draft may carry the duplicate
-	// while the reviewer resolves it (the allocation guard keeps the first line
-	// allocated), but the committed link refuses the unresolved claim.
 	duplicate := seedTenLineManualDraft(t, database, ctx, staff)
 	duplicateUpdate := tenLineMatchedUpdate(duplicate, staff)
 	duplicateUpdate.Items[1].QuotationItemNo = duplicateUpdate.Items[0].QuotationItemNo
@@ -799,8 +732,6 @@ func TestDraftLinkAllowsAdvisoryLinesAndRefusesDuplicates(t *testing.T) {
 		t.Errorf("link with a duplicate match = %v; want ErrPurchaseOrderUnresolvedDifference", err)
 	}
 
-	// A reference the revision does not carry is not an "extra" line: a stale
-	// or invented link is refused by name rather than stored.
 	invented := seedTenLineManualDraft(t, database, ctx, staff)
 	inventedUpdate := tenLineMatchedUpdate(invented, staff)
 	unknown := 99
@@ -877,9 +808,6 @@ func TestDraftLinkFormerSameCustomerTakesTheRenamedSourceName(t *testing.T) {
 		t.Fatalf("former customer name = %q; want the pre-rename snapshot", former.CustomerName)
 	}
 
-	// The Customer directory is the name authority. Renaming the same customer
-	// must be visible after the draft is linked to a replacement revision: the
-	// name is source-owned even when the customer did not change.
 	customerID := customerIDByCode(t, database, 2)
 	if _, err := database.UpdateClient(ctx, customerID, "PT. Name After", "Jl. Directory Address"); err != nil {
 		t.Fatalf("rename the customer: %v", err)
@@ -922,8 +850,6 @@ func TestDraftLinkIsNotAFinalizeReview(t *testing.T) {
 		t.Fatalf("link before finalize: %v", err)
 	}
 
-	// The link's advisory decisions are not a prerequisite for Final Save: the
-	// comparison outcomes no longer need a fresh acknowledgement or choice.
 	plain := finalizeInput(linked, staff, "PO-497-FINAL")
 	plain.DocumentConfirmed = true
 	saved, err := database.FinalizePurchaseOrder(ctx, plain)
@@ -974,8 +900,6 @@ func TestDraftLinkIsIsolatedToItsOrganization(t *testing.T) {
 	}
 }
 
-// seedTenLineQuotation writes an issued revision with ten priced lines whose
-// item numbers are 1..10, so a test can deliberately decide every match.
 func seedTenLineQuotation(t *testing.T, database *Store, ctx context.Context, subject string) QuotationRecord {
 	t.Helper()
 	items := make([]RevisionItem, 0, 10)
@@ -1026,8 +950,6 @@ func seedTenLineQuotation(t *testing.T, database *Store, ctx context.Context, su
 	return record
 }
 
-// seedTenLineManualDraft creates a never-linked draft with ten manual lines,
-// each entered without a quotation reference.
 func seedTenLineManualDraft(t *testing.T, database *Store, ctx context.Context, user AuthUser) PurchaseOrder {
 	t.Helper()
 	draft := createBlankDraft(t, database, ctx, user)
@@ -1054,8 +976,6 @@ func seedTenLineManualDraft(t *testing.T, database *Store, ctx context.Context, 
 	return saved
 }
 
-// tenLineDescriptionDecisions records "Use PO entry" for the ten descriptions
-// a manual line keeps when it is matched to a source line.
 func tenLineDescriptionDecisions() []PurchaseOrderDecision {
 	decisions := make([]PurchaseOrderDecision, 0, 10)
 	for index := 1; index <= 10; index++ {
@@ -1067,8 +987,6 @@ func tenLineDescriptionDecisions() []PurchaseOrderDecision {
 	return decisions
 }
 
-// tenLineMatchedUpdate is the applied difference review: every manual line
-// claims the source line with the same number.
 func tenLineMatchedUpdate(draft PurchaseOrder, user AuthUser) PurchaseOrderUpdate {
 	items := make([]PurchaseOrderItem, len(draft.Items))
 	for index, item := range draft.Items {

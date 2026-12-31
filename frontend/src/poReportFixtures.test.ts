@@ -14,14 +14,6 @@ import type {
   PurchaseOrderReportMetrics,
 } from "./poReport";
 
-// Issue #632 review: a fixture is evidence only while it tells the same
-// financial story a server response would. These guards check the identities
-// the screen relies on (amount = costed + uncosted, margin = costed - capital),
-// that each row's percentages are derived from that row's own money, that the
-// period and category tables foot to the totals, and that the partial /
-// in-progress flags agree with the filter and the as-of date. A fixture that
-// fails one of these can still render; it just cannot be cited as proof.
-
 function assertRow(name: string, row: PurchaseOrderReportMetrics): void {
   expect(row.extraExpenseMinor, `${name} extra expense`).toBeGreaterThanOrEqual(0);
   expect(row.amountMinor, `${name} amount = costed + uncosted + extra`).toBe(
@@ -63,8 +55,6 @@ function sumRows(rows: PurchaseOrderReportMetrics[]): PurchaseOrderReportMetrics
 }
 
 function assertFooting(report: PurchaseOrderReportData): void {
-  // A row with no purchase order cannot carry revenue. Totals can foot while
-  // this is false, which is exactly the lie the month fixture used to print.
   for (const period of report.periods) {
     if (period.poCount !== 0) continue;
     expect(period.amountMinor, `${period.periodStart} empty amount`).toBe(0);
@@ -152,9 +142,6 @@ describe("purchase order report fixtures (issue #632)", () => {
     assertFooting(report);
     assertProjectionRatios(report);
 
-    // No category-by-period money exists in this payload, so the fixture
-    // omits the series rather than inventing one. The shared full snapshot
-    // carries a genuinely derived series.
     expect(report.categorySeries).toEqual([]);
   });
 
@@ -264,13 +251,10 @@ describe("purchase order report fixtures (issue #632)", () => {
       (period) => period.periodStart === "2026-11-01"
     )!;
     expect(november.amountMinor).toBe(month.totals.amountMinor);
-    // The annual source's complete months are fully costed, so its available
-    // month-mode forecast is legal rather than an incomplete-cost estimate.
     for (const period of year.periods.slice(0, 10)) {
       expect(period.uncostedMinor).toBe(0);
     }
   });
-
 
   it("adds recorded future evidence to the raw rows, totals and categories", () => {
     const cases = [
@@ -317,8 +301,6 @@ describe("purchase order report fixtures (issue #632)", () => {
         report.totals.marginMinor
       );
       if (!annual) {
-        // A day report's totals are current-month evidence, so its actual plus
-        // the recorded future order foots to the snapshot's totals.
         expect(summary.actual.poCount + recorded.poCount).toBe(
           report.totals.poCount
         );
@@ -332,7 +314,6 @@ describe("purchase order report fixtures (issue #632)", () => {
       )!;
       assertRow(`future row ${futurePeriod}`, futureRow);
       if (annual) {
-        // The annual current-month row is the raw month (actual + future).
         expect(futureRow.poCount).toBe(summary.actual.poCount + recorded.poCount);
         expect(futureRow.amountMinor).toBe(
           summary.actual.amountMinor + recorded.amountMinor
@@ -341,8 +322,6 @@ describe("purchase order report fixtures (issue #632)", () => {
           summary.actual
         );
       } else {
-        // The day fixture's future day row is exactly the recorded order; the
-        // elapsed actual rows and the projection basis exclude it.
         expect(futureRow.poCount).toBe(recorded.poCount);
         expect(futureRow.amountMinor).toBe(recorded.amountMinor);
         expect(report.currentProjection.basis.poCount).toBe(
@@ -363,8 +342,6 @@ describe("purchase order report fixtures (issue #632)", () => {
     }
     assertFooting(report);
 
-    // March is a quoted line (5 x 10.000, cost 6.000) beside a pass-through
-    // freight of 2 x 500.000. April carries only an extra expense.
     expect(report.totals).toMatchObject({
       poCount: 2,
       amountMinor: 2_050_000,
@@ -373,7 +350,6 @@ describe("purchase order report fixtures (issue #632)", () => {
       extraExpenseMinor: 2_000_000,
       capitalMinor: 30_000,
       marginMinor: 20_000,
-      // 50.000 / (2.050.000 - 2.000.000): the non-extra amount only.
       coverageBps: 10000,
     });
 
@@ -389,7 +365,6 @@ describe("purchase order report fixtures (issue #632)", () => {
     expect(extraOnly.extraExpenseMinor).toBe(1_000_000);
     expect(extraOnly.uncostedMinor).toBe(0);
     expect(extraOnly.marginMinor).toBe(0);
-    // A zero non-extra denominator is an unknown coverage, not 0% or 100%.
     expect(extraOnly.coverageBps).toBeNull();
     expect(extraOnly.marginBps).toBeNull();
   });
@@ -406,10 +381,7 @@ describe("purchase order report fixtures (issue #632)", () => {
     assertFooting(report);
     assertProjectionRatios(report);
 
-    // The honest ratio is the near-zero margin against near-MAX capital, not
-    // a synthetic MAX_SAFE_INTEGER percentage.
     expect(report.totals.marginBps).toBe(0);
     expect(report.totals.coverageBps).toBe(10000);
   });
 });
-

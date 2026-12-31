@@ -1,15 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminDashboard } from "./AdminDashboard";
 import { ToastProvider } from "../toast";
-
-// Issue #494: the body follows the page the shell navigated to. With the
-// duplicate tablist gone, the prop is the only driver, so rendering the same
-// dashboard with a different tab must swap the panel. The real panel
-// components render; only the Wails bindings are replaced at their module
-// boundary, which is what proves the swap reached the right panel.
 
 const { listClientsMock, listUsersMock } = vi.hoisted(() => ({
   listClientsMock: vi.fn(async (..._args: unknown[]) => []),

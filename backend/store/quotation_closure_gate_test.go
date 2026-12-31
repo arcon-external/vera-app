@@ -9,14 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-// Issue #656 phase B: closing a quotation must stop new work at the store seam,
-// not only in the selector. A stale draft, an old tab or a direct caller all
-// reach these functions, and a close that the next create/finalize/export
-// silently undoes is not a close.
-
-// TestClosedQuotationRefusesADraftAndAFinalize covers the two ordering paths:
-// a new draft cannot be opened, and a draft opened before the close cannot be
-// finalized. Reopening restores both.
 func TestClosedQuotationRefusesADraftAndAFinalize(t *testing.T) {
 	database := openTestSchema(t, "vera_closure_gate_orders")
 	ctx := poContext(t, database)
@@ -24,8 +16,6 @@ func TestClosedQuotationRefusesADraftAndAFinalize(t *testing.T) {
 	admin := quotationClosureAdmin(t, database)
 	quotation := seedVarianceQuotation(t, database, 2, "PT. Closed Gate", "Closure gate source")
 
-	// Three of five units bought, so the quotation still has remaining leaves
-	// and a second draft is a normal, allowed thing before the close.
 	finalizeReportPO(t, database, ctx, user, quotation, "PO-GATE-3", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, func(input *PurchaseOrderFinalize) {
 			input.Items[0].QuantityScaled = 3 * QuantityScale
@@ -84,9 +74,6 @@ func TestClosedQuotationRefusesADraftAndAFinalize(t *testing.T) {
 	}
 }
 
-// TestClosedQuotationRefusesANewIssuedRevisionUntilReopen pins the revision
-// side of the same decision: an export would otherwise change the closed
-// population under the report.
 func TestClosedQuotationRefusesANewIssuedRevisionUntilReopen(t *testing.T) {
 	database := openTestSchema(t, "vera_closure_gate_revisions")
 	ctx := poContext(t, database)
@@ -146,9 +133,6 @@ func TestClosedQuotationRefusesANewIssuedRevisionUntilReopen(t *testing.T) {
 	}
 }
 
-// TestCloseQuotationReasonIsBoundedAt500Runes keeps the reason auditable and
-// storable. The boundary is characters, not bytes, and 501 is refused before
-// the database's own CHECK ever sees it.
 func TestCloseQuotationReasonIsBoundedAt500Runes(t *testing.T) {
 	database := openTestSchema(t, "vera_closure_gate_reason")
 	ctx := poContext(t, database)
@@ -185,17 +169,12 @@ func TestCloseQuotationReasonIsBoundedAt500Runes(t *testing.T) {
 	}
 }
 
-// TestQuotationDetailReportsClosureAndLatestExpiry is the detail seam the UI
-// reads: closure comes from the quotation row, expiry from the latest issued
-// revision even when an older one is requested.
 func TestQuotationDetailReportsClosureAndLatestExpiry(t *testing.T) {
 	database := openTestSchema(t, "vera_closure_gate_detail")
 	ctx := poContext(t, database)
 	admin := quotationClosureAdmin(t, database)
 	quotation := seedPOListQuotation(t, database, 2, "PT. Detail Closure", "Detail closure source")
 
-	// Make the latest revision old enough to have expired while the requested
-	// older revision was issued today: the answer must follow the latest one.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -275,11 +254,6 @@ func TestQuotationDetailReportsClosureAndLatestExpiry(t *testing.T) {
 	}
 }
 
-// TestListPOSourceQuotationsKeepsAClosedRowUnderTheUsedFilter pins the visible
-// half of the selector rule (#656): "Hide quotations already used" hides a
-// fully bought open quotation, but a closed one stays on the page as a
-// historical record. Without the server-side clause the client's filter would
-// never see the row it promises to show disabled.
 func TestListPOSourceQuotationsKeepsAClosedRowUnderTheUsedFilter(t *testing.T) {
 	database := openTestSchema(t, "vera_closure_gate_selector")
 	ctx := poContext(t, database)

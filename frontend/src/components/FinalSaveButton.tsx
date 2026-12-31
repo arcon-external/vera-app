@@ -11,12 +11,6 @@ import {
 import { createPortal } from "react-dom";
 import { Button } from "./ui";
 
-// #749: the one Final Save button. While something blocks the save it carries
-// a "N left" badge and, on hover (or keyboard focus, or a tap), a checklist
-// popover that names every open item and jumps to its field. With nothing
-// blocking it is a plain Final Save and no popover ever shows.
-
-/** A blocker as the editor reports it: a key, its long label and a jump. */
 export interface FinalSaveBlockerEntry {
   key: string;
   label: string;
@@ -30,7 +24,6 @@ export interface FinalSaveChecklistItem {
   onJump: () => void;
 }
 
-/** Pointer intent before the popover opens, and the grace period before it closes. */
 export const FINAL_SAVE_OPEN_DELAY_MS = 120;
 export const FINAL_SAVE_CLOSE_DELAY_MS = 250;
 
@@ -38,10 +31,6 @@ const POPOVER_WIDTH = 320;
 const POPOVER_GAP = 8;
 const POPOVER_EDGE = 8;
 
-/**
- * The short, parallel checklist label of a blocker. Every rule in
- * finalSaveBlockersFor maps here; an unknown rule falls back to its own label.
- */
 export function finalSaveShortLabel(entry: {
   key: string;
   label: string;
@@ -94,11 +83,6 @@ const BASE_SLOTS: ReadonlyArray<{
   },
 ];
 
-/**
- * The checklist: the four standing requirements in a fixed order (done or
- * open), then every other open blocker appended, so the total only grows
- * when something else needs fixing.
- */
 export function buildFinalSaveChecklist(
   blockers: ReadonlyArray<FinalSaveBlockerEntry>
 ): FinalSaveChecklistItem[] {
@@ -133,7 +117,6 @@ export function buildFinalSaveChecklist(
   return items;
 }
 
-/** The hidden summary the button's aria-describedby points at. */
 export function finalSaveSummary(items: FinalSaveChecklistItem[]): string {
   const open = items.filter((item) => !item.done);
   if (open.length === 0) return "Ready to save.";
@@ -143,7 +126,6 @@ export function finalSaveSummary(items: FinalSaveChecklistItem[]): string {
     .join(", ")}`;
 }
 
-/** Above the button, right edges aligned, flipped below with no room above. */
 export function finalSavePopoverPlacement(
   trigger: { top: number; bottom: number; right: number },
   height: number,
@@ -163,7 +145,6 @@ export function finalSavePopoverPlacement(
 
 type FinalSaveButtonProps = {
   blockers: ReadonlyArray<FinalSaveBlockerEntry>;
-  /** The label shown while the request runs (the shell and footer differ). */
   busyLabel: string;
   busy?: boolean;
   disabled?: boolean;
@@ -244,7 +225,6 @@ export function FinalSaveButton({
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  // Nothing blocks any more: the popover has nothing to say.
   useEffect(() => {
     if (!blocked && open) close();
   }, [blocked, open, close]);
@@ -262,8 +242,6 @@ export function FinalSaveButton({
     setPosition({ top: placed.top, left: placed.left });
   }, [open, items.length]);
 
-  // Esc closes it wherever focus is and returns focus to the button; a scroll
-  // or a resize moves the anchor, so those close it too.
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -344,8 +322,6 @@ export function FinalSaveButton({
           if (blocked) scheduleClose();
         }}
         onClick={() => {
-          // A blocked Final Save never saves: the tap that opens the popover
-          // on a touch screen is the same click.
           if (blocked) openNow();
           else onFinalSave();
         }}
@@ -378,8 +354,6 @@ export function FinalSaveButton({
                 left: position?.left ?? 0,
                 width: POPOVER_WIDTH,
                 visibility: position === null ? "hidden" : "visible",
-                // A transparent bridge: the gap to the button is padding
-                // inside the hover area, so the pointer never leaves it.
                 paddingBottom: POPOVER_GAP,
                 paddingTop: POPOVER_GAP,
               }}

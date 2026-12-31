@@ -10,60 +10,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PO reconciliation history (#502, ticket 06 / #518 B1).
-//
-// A saved record keeps every generation it ever reconciled against: the active
-// one and the ones a source repair or a relink retired. LoadPOReconciliation
-// answers only for the active session because that is the live workbench; this
-// read is the archive, so it returns all of them in one consistent snapshot.
-//
-// The snapshot is repeatable-read on purpose. A repair commits a PO version
-// bump, a deactivation and a new generation together, so a read that took the
-// PO row and then the generations at two different instants could show a
-// current version that belongs to a generation the caller never receives (or
-// the reverse). One transaction, one snapshot, one answer.
-
-// testOnlyAfterVersionRead is nil in production. A test sets it to pause this
-// read after the current PO version and before the generations, so a commit can
-// be interleaved deterministically instead of raced. It is never assigned by
-// non-test code.
 var testOnlyAfterVersionRead func(poID int64)
 
-// reconciliationHistoryIsolation is the isolation level the history read uses:
-// RepeatableRead in production. A test may weaken it to prove the snapshot
-// assertions depend on it.
 var reconciliationHistoryIsolation = pgx.RepeatableRead
 
-// POReconciliationSessions is every reconciliation generation recorded for one
-// purchase order, newest first.
 type POReconciliationSessions struct {
 	PurchaseOrderID int64
-	// POVersion is the record's current optimistic-concurrency version at this
-	// read. A nested Session.POVersion is the stored audit version it was
-	// recorded at; they are expected to differ after a correction.
-	POVersion int64
-	// Sessions is never nil: a known record with no session is an empty slice.
-	Sessions []POReconciliationSessionRecord
+	POVersion       int64
+	Sessions        []POReconciliationSessionRecord
 }
 
-// POReconciliationSessionRecord is one generation with the context the archive
-// needs to render it without pretending it is current.
 type POReconciliationSessionRecord struct {
-	Generation int
-	// SourceAvailable reports whether the exact revision row still exists. The
-	// immutable source pair and the retained items are readable either way.
-	SourceAvailable bool
-	// RepairCorrectionID links the generation to the source repair that
-	// installed it, and therefore to a GetPurchaseOrderHistory row. Null for
-	// create/link generations and for every session written before #518.
+	Generation         int
+	SourceAvailable    bool
 	RepairCorrectionID *int64
 	Session            POReconciliationSession
 }
 
-// ListPOReconciliationSessions returns the current PO version and every
-// reconciliation generation for one record, sorted by generation and ID
-// descending. It is a read: no version argument, no source prerequisite, and
-// no write of any kind.
 func (s *Store) ListPOReconciliationSessions(ctx context.Context, poID int64) (POReconciliationSessions, error) {
 	if poID < 1 {
 		return POReconciliationSessions{}, ErrPurchaseOrderNotFound
@@ -150,8 +113,6 @@ func (s *Store) ListPOReconciliationSessions(ctx context.Context, poID int64) (P
 	}
 	rows.Close()
 
-	// Items are read inside the same snapshot; one query per generation keeps
-	// the existing scan and value-normalisation path in one place.
 	for index := range result.Sessions {
 		items, err := loadReconciliationItems(ctx, tx, schema, org.ID, result.Sessions[index].Session.ID)
 		if err != nil {
@@ -167,8 +128,6 @@ func (s *Store) ListPOReconciliationSessions(ctx context.Context, poID int64) (P
 	return result, nil
 }
 
-// decodeReconciliationLineIdentities is the one decode path both the active
-// load and the history read use, so a malformed row fails the same way.
 func decodeReconciliationLineIdentities(raw []byte, session *POReconciliationSession) error {
 	if len(raw) == 0 {
 		session.LineIdentities = []POReconciliationLineIdentity{}

@@ -1,7 +1,3 @@
-// @vitest-environment jsdom
-// #746: row actions E + F -- the grip and its list, quick add, the line
-// moves, every row shortcut, the action ring (keyboard, focus, flick,
-// multi-selection, list setting) and the click-and-hold trigger.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,7 +228,6 @@ describe("E: shortcuts from a row's fields", () => {
     expect(onMoveItem).toHaveBeenLastCalledWith(1, 1);
     key(byLabel("Description for sub-item 2 of line 2"), { key: "ArrowUp", altKey: true });
     expect(onMoveSubRow).toHaveBeenCalledWith(1, 11, -1);
-    // An edge is a no-op, not a wrap.
     key(field(1), { key: "ArrowUp", altKey: true });
     expect(onMoveItem).toHaveBeenCalledTimes(2);
   });
@@ -258,7 +253,6 @@ describe("E: shortcuts from a row's fields", () => {
     expect(onAddBullet).toHaveBeenCalledWith(2);
     key(field(3), { key: "Backspace", ctrlKey: true, shiftKey: true });
     expect(onRemoveItem).toHaveBeenCalledWith(2);
-    // Ctrl+Backspace alone stays the field's delete-word.
     key(field(1), { key: "Backspace", ctrlKey: true });
     expect(onRemoveItem).toHaveBeenCalledTimes(1);
   });
@@ -286,7 +280,6 @@ describe("F: the action ring", () => {
     const menu = ring();
     expect(menu).not.toBeNull();
     expect(menu?.getAttribute("aria-label")).toBe("Actions for Line 1");
-    // Move up is disabled on line 1 and stays in place, dimmed.
     expect(slot("moveUp").getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(slot("addChild"));
     key(document.activeElement as HTMLElement, { key: "Escape" });
@@ -357,8 +350,6 @@ describe("F: the action ring", () => {
     expect(document.querySelector("[data-row-ring-target]")).not.toBeNull();
     expect(document.querySelector("[data-row-ring-connector]")).not.toBeNull();
     expect(document.querySelector("[data-row-ring-hub]")?.textContent).toBe("Line 2");
-    // It renders on body, outside the editor: a popover where the engine has
-    // the API (real Chrome, WKWebView), else a portal above every app layer.
     const layer = document.querySelector<HTMLElement>("[data-row-ring-layer]");
     expect(layer?.parentElement).toBe(document.body);
     expect(host.contains(layer)).toBe(false);
@@ -372,7 +363,6 @@ describe("F: the action ring", () => {
     pointer("pointerdown", body, { x: 300, y: 300, button: 2, buttons: 2 });
     pointer("pointerup", window, { x: 300, y: 250, button: 2 });
     expect(onMoveItem).toHaveBeenCalledWith(1, -1);
-    // The contextmenu that Windows fires after the release is spent.
     act(() => {
       body.dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 250 })
@@ -406,7 +396,6 @@ describe("F: the action ring", () => {
     expect(slot("moveDown").getAttribute("aria-disabled")).toBe("true");
     act(() => slot("moveUp").click());
     expect(moveUp).toHaveBeenCalledTimes(1);
-    // The shortcuts follow the same rule.
     key(field(3), { key: "Backspace", ctrlKey: true, shiftKey: true });
     expect(remove).toHaveBeenCalledTimes(1);
   });
@@ -454,7 +443,6 @@ describe("F: click-and-hold", () => {
     act(() => vi.advanceTimersByTime(1));
     const progress = document.querySelector<HTMLElement>("[data-row-hold]");
     expect(progress?.dataset.rowHold).toBe("fill");
-    // The fill runs from 150ms to the threshold: 250ms at Normal.
     expect(
       document.querySelector<SVGElement>("[data-row-hold-fill]")?.style.animationDuration
     ).toBe("250ms");
@@ -485,10 +473,8 @@ describe("F: click-and-hold", () => {
     pointer("pointerdown", description, { x: 300, y: 300 });
     act(() => vi.advanceTimersByTime(400));
     expect(ring()).not.toBeNull();
-    // The press keeps extending a text selection under the pointer...
     description.setSelectionRange(3, 6);
     pointer("pointerup", window, { x: 301, y: 300 });
-    // ...and the release puts the caret back where the hold found it.
     expect([description.selectionStart, description.selectionEnd]).toEqual([3, 3]);
     expect(ring()).not.toBeNull();
   });
@@ -543,10 +529,8 @@ describe("F: click-and-hold", () => {
     pointer("pointerdown", numberOf(2), { x: 300, y: 300 });
     act(() => vi.advanceTimersByTime(400));
     const hub = document.querySelector<HTMLElement>("[data-row-ring-hub]");
-    // The hub is a 60px circle: its box's corner plus its radius.
     const hubX = Number.parseFloat(hub?.style.left ?? "0") + 30;
     const hubY = Number.parseFloat(hub?.style.top ?? "0") + 30;
-    // Straight down from the hub is Move down.
     pointer("pointermove", window, { x: hubX, y: hubY + 70 });
     expect(slot("moveDown").hasAttribute("data-aimed")).toBe(true);
     pointer("pointerup", window, { x: hubX, y: hubY + 70 });
@@ -568,12 +552,9 @@ describe("F: click-and-hold", () => {
     expect(hub?.style.width).toBe("60px");
     expect(hub?.className).toContain("rounded-full");
     expect(hub?.textContent).toBe("Line 2");
-    // The hub is on its row: no connector is needed.
     expect(document.querySelector("[data-row-ring-connector]")).toBeNull();
-    // The band is drawn as an arc centred on the hub.
     const band = document.querySelector("[data-row-ring-band] path")?.getAttribute("d") ?? "";
     expect(band).toMatch(/^M 300 212 A 88 88 0 0 1 300 388$/);
-    // Labels at 12px, the shortcut muted.
     const label = slot("moveDown").querySelector<HTMLElement>("[data-ring-label]");
     expect(label?.className).toContain("text-xs");
     expect(label?.querySelector("span")?.className).toContain("text-ink-500");
@@ -669,7 +650,6 @@ describe("E: drag to reorder (#746)", () => {
     const onMoveItem = vi.fn();
     mount({ onMoveItem });
     const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-row-sibling="lines"]'));
-    // Line 2's own row is 40px tall, but its block (with its sub-items) runs to 200.
     const tops = [0, 40, 200];
     rows.forEach((row, index) => {
       row.getBoundingClientRect = () =>
@@ -692,7 +672,6 @@ describe("E: drag to reorder (#746)", () => {
     expect(block).not.toBeNull();
     pointer("pointerdown", byLabel("Actions for line 1"), { x: 10, y: 20 });
     pointer("pointermove", window, { x: 10, y: 150 });
-    // Past line 2's middle (120): the line goes under line 2's whole block.
     expect(document.querySelector<HTMLElement>("[data-row-drop-line]")?.style.top).toBe("199px");
     expect(blocks[0].hasAttribute("data-drag-source")).toBe(true);
     pointer("pointerup", window, { x: 10, y: 150 });

@@ -10,17 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #475: the authenticated admin-only source-repair surface.
-//
-// These tests drive the real server and disposable Postgres. They assert the
-// permission boundary at the route (staff sees 403, not an empty list), the
-// selector's repair mode, the review against the candidate source, the
-// required reason and version, the confirmation-number customer rule, the
-// occupied-target refusal, and that an ordinary correction cannot carry the
-// source link.
-
-// repairBody builds the repair payload from a stored record: its current
-// values, the target pair and the reason. Tests change only what they exercise.
 func repairBody(row purchaseOrderRow, targetQuotationID int64, targetRevision int16, reason string) map[string]any {
 	body := correctionBody(row, reason)
 	body["targetQuotationId"] = targetQuotationID
@@ -53,7 +42,6 @@ type sourceRepairRow struct {
 	} `json:"decisions"`
 }
 
-// repairHistoryRow is one history entry with its repair satellite.
 type repairHistoryRow struct {
 	Kind           string           `json:"kind"`
 	Reason         string           `json:"reason"`
@@ -78,8 +66,6 @@ func TestPurchaseOrderSourceRepairIsAdminOnlyOverTheAPI(t *testing.T) {
 	targetID, targetNumber := exportForSelector(t, server, adminToken, quotationInput())
 	occupiedID, _ := exportForSelector(t, server, adminToken, quotationInput())
 	saved := savedPOOverAPI(t, server, adminToken, originalID)
-	// A second active record occupies an unrelated Quotation; repair mode must
-	// leave it disabled, because only the record being repaired is exempt.
 	createPODraft(t, server, adminToken, occupiedID, 0, nil)
 
 	seedStaff(t, server.database, "repair-staff@example.com", "staff-password")
@@ -87,8 +73,6 @@ func TestPurchaseOrderSourceRepairIsAdminOnlyOverTheAPI(t *testing.T) {
 
 	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
 
-	// A staff member cannot review or perform a repair, and cannot ask the
-	// selector for repair mode.
 	code, body := doJSON(t, server, http.MethodPost, path+"/source-repair/review", staffToken,
 		reviewBody(targetID, 0))
 	if code != http.StatusForbidden {
@@ -105,8 +89,6 @@ func TestPurchaseOrderSourceRepairIsAdminOnlyOverTheAPI(t *testing.T) {
 		t.Fatalf("staff repair-mode selector = %d (%v); want 403", code, body)
 	}
 
-	// An admin sees the repaired record's own quotation selectable, while an
-	// unrelated occupied quotation stays disabled.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/po-sources?excludePOId="+strconv.FormatInt(saved.ID, 10), adminToken, nil)
 	if code != http.StatusOK {
@@ -124,7 +106,6 @@ func TestPurchaseOrderSourceRepairIsAdminOnlyOverTheAPI(t *testing.T) {
 		t.Errorf("another occupied quotation = %v; want its PO listed", row.ActivePO)
 	}
 
-	// The review compares against the candidate revision without writing.
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-repair/review", adminToken,
 		reviewBody(targetID, 0))
 	if code != http.StatusOK {
@@ -187,8 +168,6 @@ func TestPurchaseOrderSourceRepairProtectsTheConfirmationNumberOverTheAPI(t *tes
 	otherCustomerInput := quotationInput()
 	otherCustomerInput["CustomerID"] = 4
 	otherCustomerID, _ := exportForSelector(t, server, adminToken, otherCustomerInput)
-	// A second free revision of the same other customer, because the
-	// before-assignment case below occupies the first one.
 	otherCustomerAgainID, _ := exportForSelector(t, server, adminToken, otherCustomerInput)
 	saved := savedPOOverAPI(t, server, adminToken, originalID)
 
@@ -203,7 +182,6 @@ func TestPurchaseOrderSourceRepairProtectsTheConfirmationNumberOverTheAPI(t *tes
 		t.Fatal("confirmation number was not assigned")
 	}
 
-	// Same customer: the number survives the repair.
 	code, body = doJSON(t, server, http.MethodPost,
 		"/v1/purchase-orders/"+strconv.FormatInt(assigned.ID, 10)+"/source-repair", adminToken,
 		repairBody(assigned, sameCustomerID, 0, "same customer, right revision"))
@@ -216,10 +194,6 @@ func TestPurchaseOrderSourceRepairProtectsTheConfirmationNumberOverTheAPI(t *tes
 			kept.ConfirmationNumber, assigned.ConfirmationNumber)
 	}
 
-	// Before assignment, another customer is allowed. A second unassigned
-	// record on the original link proves the boundary from the allowed side.
-	// It carries its own customer number, because two saved records of one
-	// customer may not share a PO number.
 	unassigned, _ := exportForSelector(t, server, adminToken, quotationInput())
 	unassignedDraft := decodePurchaseOrder(t, mustCreatePODraft(t, server, adminToken, unassigned))
 	before := finalizePOOverAPI(t, server, adminToken, unassignedDraft, "PO-475-OTHER", false)
@@ -240,7 +214,6 @@ func TestPurchaseOrderSourceRepairProtectsTheConfirmationNumberOverTheAPI(t *tes
 		t.Errorf("cross-customer repair source = %d; want %d", moved.QuotationID, otherCustomerID)
 	}
 
-	// Another customer after assignment: refused, with the source unchanged.
 	code, body = doJSON(t, server, http.MethodPost,
 		"/v1/purchase-orders/"+strconv.FormatInt(kept.ID, 10)+"/source-repair", adminToken,
 		repairBody(kept, otherCustomerAgainID, 0, "move to another customer"))
@@ -270,14 +243,12 @@ func TestPurchaseOrderSourceRepairRequiresReasonVersionAndAFreeTarget(t *testing
 	saved := savedPOOverAPI(t, server, adminToken, originalID)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
 
-	// A reason is required.
 	code, body := doJSON(t, server, http.MethodPost, path+"/source-repair", adminToken,
 		repairBody(saved, targetID, 0, "   "))
 	if code != http.StatusUnprocessableEntity || body["code"] != "po_repair_reason_required" {
 		t.Fatalf("missing reason = %d (%v); want 422 po_repair_reason_required", code, body)
 	}
 
-	// The loaded version is required, and a stale one is the named conflict.
 	stale := repairBody(saved, targetID, 0, "stale editor")
 	stale["expectedVersion"] = saved.Version - 1
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-repair", adminToken, stale)
@@ -285,7 +256,6 @@ func TestPurchaseOrderSourceRepairRequiresReasonVersionAndAFreeTarget(t *testing
 		t.Fatalf("stale repair = %d (%v); want 409 po_version_conflict", code, body)
 	}
 
-	// The editable payload still cannot carry the old source link.
 	withProtected := repairBody(saved, targetID, 0, "try the protected field")
 	withProtected["quotationId"] = originalID
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-repair", adminToken, withProtected)
@@ -293,8 +263,6 @@ func TestPurchaseOrderSourceRepairRequiresReasonVersionAndAFreeTarget(t *testing
 		t.Fatalf("protected field = %d (%v); want 422 po_protected_field", code, body)
 	}
 
-	// An ordinary correction cannot move the link either: the field is refused
-	// before the store is reached.
 	code, body = doJSON(t, server, http.MethodPost, path+"/correction", adminToken,
 		func() map[string]any {
 			correction := correctionBody(saved, "ordinary correction")
@@ -305,7 +273,6 @@ func TestPurchaseOrderSourceRepairRequiresReasonVersionAndAFreeTarget(t *testing
 		t.Fatalf("correction with a link = %d (%v); want 422 po_protected_field", code, body)
 	}
 
-	// A quotation with another PO is a valid target now.
 	createPODraft(t, server, adminToken, occupiedID, 0, nil)
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-repair", adminToken,
 		repairBody(saved, occupiedID, 0, "move beside another PO"))
@@ -313,7 +280,6 @@ func TestPurchaseOrderSourceRepairRequiresReasonVersionAndAFreeTarget(t *testing
 		t.Fatalf("occupied target = %d (%v); want 200", code, body)
 	}
 
-	// The target Quotation must still exist.
 	code, body = doJSON(t, server, http.MethodPost, path+"/source-repair", adminToken,
 		repairBody(saved, 9_999_999, 0, "move to a missing quotation"))
 	if code != http.StatusNotFound {
@@ -341,9 +307,6 @@ func TestPurchaseOrderSourceRepairOfAMissingRecordIsNotFound(t *testing.T) {
 	}
 }
 
-// countPurchaseOrderRows answers whether a deleted record came back under the
-// same identity. Nothing in this slice ever inserts from a write path that took
-// an id, so a non-zero count would be a regression, not a fixture effect.
 func countPurchaseOrderRows(t *testing.T, schema string, id int64) int {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, schema).DSN)

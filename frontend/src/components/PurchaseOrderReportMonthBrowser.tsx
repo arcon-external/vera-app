@@ -1,10 +1,3 @@
-// Issue #642: the month comparison browser. It composes the one stable
-// section-level picker trigger, the remembered All display control, card
-// navigation and the three truthful presentations: explicit empty, one
-// vertical table, and the comparison grid/one-year aggregate. It never owns
-// selection or fetches; the page hook does, so a picker year page or a layout
-// change cannot mutate the query population.
-
 import { useEffect, useRef, type RefObject } from "react";
 import type { CurrencyInfo } from "../format";
 import {
@@ -67,16 +60,7 @@ export function PurchaseOrderReportMonthBrowser({
       .map((readout) => readout.generatedAt)
       .filter((generatedAt) => generatedAt !== "")
   );
-  // The note names cards, so it belongs to card layouts only. An aggregate has
-  // no cards and draws every row and its Recorded total from one annual source;
-  // the aggregate itself names that source. Cross-snapshot readouts can still
-  // exist beside it (the day-snapshot current month), but they are not what it
-  // displays.
   const showProvenanceNote = !aggregateMode && snapshotStamps.size > 1;
-  // Issue #645: the browser owns no source itself; it surfaces the state the
-  // cards and the aggregate already carry. The attributes name the section's
-  // aggregate freshness without adding a second banner or changing the
-  // trigger/navigation/grid structure.
   const staleEvidence =
     aggregate?.stale === true ||
     readouts.some(
@@ -93,8 +77,6 @@ export function PurchaseOrderReportMonthBrowser({
       (readout) => readout.status === "ready" && readout.error !== ""
     );
 
-  // Subset/All-Individual arrows move focus and scroll; they never change
-  // membership. Aggregate and empty have no card target, so they get no nav.
   useEffect(() => {
     if (!showNavigation || layout === "aggregate") return;
     if (months.length <= 1 || activeMonth === null) return;

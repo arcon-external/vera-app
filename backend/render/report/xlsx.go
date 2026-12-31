@@ -12,19 +12,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #683: the Excel export of one purchase-order report document.
-//
-// RenderXLSX accepts exactly the two export payloads the PDF accepts and prints
-// the same document: the overview owns the Summary, Forecast and Notes sheets,
-// while the Periods and Categories sheets follow the view's own period scope
-// and categories exactly as the PDF's selected sections do. It makes no network
-// call, reads no clock and computes no report figure: every number in the
-// workbook is a frozen server value. The workbook carries no formulas at all,
-// because a spreadsheet that recalculated a server figure could disagree with
-// the signed report it was exported from.
-
-// The workbook's fixed sheet vocabulary. The order is the reading order: the
-// answer first, then the evidence, then the disclosures.
 const (
 	xlsxSummarySheet    = "Summary"
 	xlsxPeriodsSheet    = "Periods"
@@ -33,7 +20,6 @@ const (
 	xlsxNotesSheet      = "Notes"
 )
 
-// RenderXLSX renders the export document as an .xlsx workbook.
 func RenderXLSX(document ExportDocument) ([]byte, error) {
 	var (
 		overview poreport.Report
@@ -49,8 +35,6 @@ func RenderXLSX(document ExportDocument) ([]byte, error) {
 		if err := ValidateView(*document.View); err != nil {
 			return nil, err
 		}
-		// The same resolver the PDF prints through: the Periods and Categories
-		// sheets must show the view's selection, not the overview's full range.
 		view, err := resolveView(*document.View)
 		if err != nil {
 			return nil, err
@@ -75,9 +59,6 @@ func RenderXLSX(document ExportDocument) ([]byte, error) {
 	return raw.Bytes(), nil
 }
 
-// workbookStyles is the fixed, reusable style table. Every cell references one
-// of these few formats; no per-cell style is ever created, so the workbook's
-// style part stays small however many rows a report carries.
 type workbookStyles struct {
 	title            int
 	subtitle         int
@@ -108,24 +89,17 @@ type workbookStyles struct {
 }
 
 type reportWorkbook struct {
-	file        *excelize.File
-	info        currency.Info
-	styles      workbookStyles
-	moneyFmt    string
-	varianceFmt string
-	percentFmt  string
-	countFmt    string
-	// maxWidth records the longest display text written per sheet column, so
-	// table columns are content-fitted instead of a fixed sparse gulf.
-	maxWidth map[string]map[int]int
-	// indentColumns marks text columns whose left neighbour is numeric; their
-	// cells are indented and their fitted width gains two characters.
+	file          *excelize.File
+	info          currency.Info
+	styles        workbookStyles
+	moneyFmt      string
+	varianceFmt   string
+	percentFmt    string
+	countFmt      string
+	maxWidth      map[string]map[int]int
 	indentColumns map[string]map[int]bool
 }
 
-// Minimum and maximum content-fitted column width. Width is the longest
-// display string in the column plus three characters, clamped into this band.
-// An indented text column after a numeric column adds two more characters.
 const (
 	xlsxMinColumnWidth = 10
 	xlsxMaxColumnWidth = 30
@@ -133,9 +107,6 @@ const (
 	xlsxIndentPadding  = 2
 )
 
-// Chart pixel sizing: each table column contributes 7px per fitted width unit
-// plus 5px, clamped to a readable band, so every chart sits within the table it
-// describes and never runs past the printed page's used columns.
 const (
 	xlsxChartMinWidth      = 480
 	xlsxChartMaxWidth      = 900
@@ -168,8 +139,6 @@ func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
 			return nil, fmt.Errorf("create the %s sheet: %w", name, err)
 		}
 	}
-	// Document properties use the snapshot's own generation time; the renderer
-	// never reads the clock, so re-rendering one snapshot is byte-stable.
 	if snapshot.GeneratedAt != "" {
 		if err := file.SetDocProps(&excelize.DocProperties{
 			Title:          "Purchase Order Performance Report",
@@ -200,10 +169,6 @@ func newReportWorkbook(snapshot poreport.Report) (*reportWorkbook, error) {
 	return book, nil
 }
 
-// moneyNumberFormat is the workbook's currency format: the currency's own
-// symbol and ISO exponent, grouping, parentheses for a loss and a dash for
-// zero. The stored format code uses the invariant "," and "." placeholders;
-// Excel localizes the displayed separators itself.
 func moneyNumberFormat(info currency.Info) string {
 	digits := "#,##0"
 	if info.Exponent > 0 {
@@ -220,10 +185,6 @@ func moneyNumberFormat(info currency.Info) string {
 	return positive + ";(" + positive + ");\"-\""
 }
 
-// varianceMoneyNumberFormat is the ordinary money format with negatives in
-// red and a true minus (U+2212) before the symbol, the sign the Reports screen
-// and PDF print for a loss. Only variance rows use it; ordinary amounts keep
-// the plain parentheses.
 func varianceMoneyNumberFormat(info currency.Info) string {
 	digits := "#,##0"
 	if info.Exponent > 0 {
@@ -353,8 +314,6 @@ func (b *reportWorkbook) newStyles() (workbookStyles, error) {
 }
 
 func (b *reportWorkbook) setWidths() error {
-	// Summary and Notes B are prose panels with fixed comfortable widths; every
-	// table column is content-fitted by fitColumns after its sheet is written.
 	widths := []struct {
 		sheet, column string
 		width         float64
@@ -369,15 +328,12 @@ func (b *reportWorkbook) setWidths() error {
 			return fmt.Errorf("size the %s sheet: %w", item.sheet, err)
 		}
 	}
-	// The hidden helper column feeds the margin chart so an unknown margin can
-	// be blank there while the table still prints its dash.
 	if err := b.file.SetColVisible(xlsxPeriodsSheet, "L", false); err != nil {
 		return fmt.Errorf("hide the period chart helper column: %w", err)
 	}
 	return nil
 }
 
-// noteColumn records one written display string for content-fitted width.
 func (b *reportWorkbook) noteColumn(sheet string, column int, display string) {
 	length := utf8.RuneCountInString(display)
 	if length == 0 {
@@ -393,9 +349,6 @@ func (b *reportWorkbook) noteColumn(sheet string, column int, display string) {
 	}
 }
 
-// noteColumnIndent marks a text column that immediately follows a numeric
-// column: its header/data cells get horizontal indent 1 and its fitted width
-// gains two characters of separation.
 func (b *reportWorkbook) noteColumnIndent(sheet string, column int) {
 	columns := b.indentColumns[sheet]
 	if columns == nil {
@@ -405,7 +358,6 @@ func (b *reportWorkbook) noteColumnIndent(sheet string, column int) {
 	columns[column] = true
 }
 
-// indentedTextColumns derives the text columns whose left neighbour is numeric.
 func indentedTextColumns(numeric []bool) []bool {
 	indents := make([]bool, len(numeric))
 	for index := 1; index < len(numeric); index++ {
@@ -416,9 +368,6 @@ func indentedTextColumns(numeric []bool) []bool {
 	return indents
 }
 
-// columnWidth is the content-fitted width of one tracked column: longest
-// display string (header, rows and total) + 3, plus 2 for an indented text
-// column after a numeric one, clamped to 10..30.
 func (b *reportWorkbook) columnWidth(sheet string, column int) float64 {
 	width := float64(b.maxWidth[sheet][column] + xlsxColumnPadding)
 	if b.indentColumns[sheet][column] {
@@ -433,7 +382,6 @@ func (b *reportWorkbook) columnWidth(sheet string, column int) float64 {
 	return width
 }
 
-// fitColumns applies the content-fitted width rule to every tracked column.
 func (b *reportWorkbook) fitColumns(sheet string) error {
 	for column := range b.maxWidth[sheet] {
 		letter := columnLetter(column)
@@ -444,9 +392,6 @@ func (b *reportWorkbook) fitColumns(sheet string) error {
 	return nil
 }
 
-// tableChartWidth converts the fitted widths of columns A..lastColumn into a
-// chart pixel width, clamped to [480, 900]. It is derived from the same fitted
-// widths the sheet uses, so the chart never extends past its table.
 func (b *reportWorkbook) tableChartWidth(sheet string, lastColumn int) uint {
 	pixels := 0.0
 	for column := 0; column <= lastColumn; column++ {
@@ -462,9 +407,6 @@ func (b *reportWorkbook) tableChartWidth(sheet string, lastColumn int) uint {
 	return uint(width)
 }
 
-// moneyDisplay is the string the workbook's money format shows for a minor
-// amount: parentheses for a loss, the currency's own affixes for a gain, and a
-// dash for zero.
 func (b *reportWorkbook) moneyDisplay(minor int64) string {
 	if minor == 0 {
 		return "-"
@@ -531,8 +473,6 @@ func (b *reportWorkbook) set(sheet, cell string, value any, style int) error {
 	return nil
 }
 
-// setTracked writes a cell and records the display string its format shows so
-// the column width covers the longest actually written value.
 func (b *reportWorkbook) setTracked(sheet string, column int, cell string, value any, style int, display string) error {
 	if err := b.set(sheet, cell, value, style); err != nil {
 		return err
@@ -553,8 +493,6 @@ func (b *reportWorkbook) setTrackedPercent(sheet string, column int, cell string
 	return nil
 }
 
-// writeHeaderRow writes one header band whose alignment matches each column's
-// data alignment: text headers left, numeric/money/percent headers right.
 func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string, numeric []bool) error {
 	indents := indentedTextColumns(numeric)
 	for index, header := range headers {
@@ -573,7 +511,6 @@ func (b *reportWorkbook) writeHeaderRow(sheet string, row int, headers []string,
 	return nil
 }
 
-// titleBand writes the shared title/subtitle rows every sheet carries.
 func (b *reportWorkbook) titleBand(sheet, title, subtitle, endColumn string, subtitleHeight float64) error {
 	if err := b.set(sheet, "A1", title, b.styles.title); err != nil {
 		return err
@@ -629,9 +566,6 @@ func noteRowHeight(text string) float64 {
 	}
 }
 
-// finishSheet applies the shared print, tab, pane and title setup. It runs
-// after AutoFilter so the tab colour survives excelize resetting sheet
-// properties when a filter is attached.
 func (b *reportWorkbook) finishSheet(sheet, tabColor, freezeTopLeft string, freezeYSplit, printTitleRows int, printArea string) error {
 	if err := b.fitColumns(sheet); err != nil {
 		return err
@@ -639,7 +573,7 @@ func (b *reportWorkbook) finishSheet(sheet, tabColor, freezeTopLeft string, free
 	if err := b.file.SetSheetView(sheet, 0, &excelize.ViewOptions{ShowGridLines: boolPtr(false)}); err != nil {
 		return fmt.Errorf("set the %s view: %w", sheet, err)
 	}
-	size := 9 // A4
+	size := 9
 	orientation := "landscape"
 	fitWidth := 1
 	fitHeight := 0
@@ -816,8 +750,6 @@ func (b *reportWorkbook) renderSummary(snapshot poreport.Report) error {
 		{"Quantity extra amount", variance.QuantityExtraIncomeAmountMinor},
 		{"Quantity extra margin", variance.QuantityExtraIncomeMarginMinor},
 		{"Price extra income", variance.PriceExtraIncomeMinor},
-		// The server reports a loss as a positive magnitude; the screen shows
-		// it as a negative contribution, so the cell carries that sign.
 		{"Price loss", -variance.PriceLossMinor},
 		{"Closed loss amount", -variance.ClosedLossAmountMinor},
 		{"Closed loss margin", -variance.ClosedLossMarginMinor},
@@ -865,8 +797,6 @@ func (b *reportWorkbook) renderSummary(snapshot poreport.Report) error {
 		fmt.Sprintf("%s!$A$1:$B$%d", sheet, row))
 }
 
-// sectionRow is the dark band that separates the Summary's blocks. Merging the
-// value column into it keeps the band one continuous rule.
 func (b *reportWorkbook) sectionRow(sheet string, row int, title, endColumn string) error {
 	cell := fmt.Sprintf("A%d", row)
 	if err := b.set(sheet, cell, title, b.styles.section); err != nil {
@@ -888,8 +818,6 @@ func (b *reportWorkbook) labelValue(sheet string, row int, label string, value a
 	return b.set(sheet, fmt.Sprintf("B%d", row), value, style)
 }
 
-// metaRow writes a labelled, merged note row (used by the Forecast metadata and
-// current-month block).
 func (b *reportWorkbook) metaRow(sheet string, row int, label, value, endColumn string, height float64) error {
 	if err := b.set(sheet, fmt.Sprintf("A%d", row), label, b.styles.label); err != nil {
 		return err
@@ -929,9 +857,6 @@ func (b *reportWorkbook) percentBpsRow(sheet string, row int, label string, bps 
 	return b.labelValue(sheet, row, label, float64(bps)/10000, b.styles.percent)
 }
 
-// major converts stored minor units to the major-unit number a spreadsheet
-// stores, using the currency's ISO exponent. Every figure in one workbook is in
-// the same currency, so nothing is converted between currencies.
 func (b *reportWorkbook) major(minor int64) float64 {
 	if b.info.Exponent == 0 {
 		return float64(minor)
@@ -943,12 +868,6 @@ func (b *reportWorkbook) major(minor int64) float64 {
 	return float64(minor) / divisor
 }
 
-// periodSection is the Periods sheet's row set and the total that belongs to
-// it. A legacy snapshot or an overview-scope view prints its own visible
-// periods and total; an individual view prints the selected months and keeps
-// the overview's total, labelled for what it is; an aggregate view prints all
-// twelve months of its annual source exactly as the PDF's aggregate table does.
-// A selection with no rows prints its empty message and no total.
 type periodSection struct {
 	rows       []periodRow
 	total      *poreport.Metrics
@@ -957,13 +876,6 @@ type periodSection struct {
 	empty      string
 }
 
-// periodRow is one printed row of the Periods sheet. Label is what column A
-// says: a human period label ("Jan 2026", "1 Nov 2026", "2026") matching the
-// PDF period table for the legacy, overview and individual layouts, and the
-// PDF's aggregate month label ("Jan", "Nov (recorded)", "Dec (no recorded
-// POs)") for an aggregate. HasMetrics is false only for an aggregate month
-// with no recorded purchase order, which the PDF prints as a labelled row of
-// dashes and which is never a zero actual.
 type periodRow struct {
 	Label      string
 	Metrics    poreport.Metrics
@@ -973,10 +885,6 @@ type periodRow struct {
 	Partial    bool
 }
 
-// newPeriodSection builds the Periods sheet's rows from the document. Both the
-// legacy snapshot and an overview-scope view print the report's visible
-// periods (never raw overview.Periods, so future ghost buckets are excluded);
-// a selection-scope view prints its selected months or its aggregate year.
 func newPeriodSection(overview poreport.Report, resolved *resolvedView) periodSection {
 	if resolved == nil || resolved.PeriodsScope == ViewPeriodsScopeOverview {
 		note := "Actual purchase orders in the report range. PPN is excluded; an uncosted amount is never counted as profit."
@@ -1021,7 +929,6 @@ func newPeriodSection(overview poreport.Report, resolved *resolvedView) periodSe
 	return section
 }
 
-// xlsxSnapshotPeriods maps a snapshot's visible periods onto the sheet.
 func xlsxSnapshotPeriods(snapshot poreport.Report) []periodRow {
 	periods := xlsxVisiblePeriods(snapshot)
 	rows := make([]periodRow, 0, len(periods))
@@ -1037,12 +944,6 @@ func xlsxSnapshotPeriods(snapshot poreport.Report) []periodRow {
 	return rows
 }
 
-// xlsxAggregateSection mirrors the PDF's drawAggregateMonths. Every month of the
-// supplied year is printed, including a future month with no recorded purchase
-// order: that row keeps the PDF's label and carries no figures at all, because
-// the absence of evidence is not a zero. The one total is the annual source's
-// own server total, labelled for what it is; no row is summed and no estimate
-// enters it.
 func xlsxAggregateSection(aggregate resolvedAggregate) periodSection {
 	rows := make([]periodRow, 0, len(aggregate.Months))
 	for _, month := range aggregate.Months {
@@ -1078,12 +979,6 @@ func xlsxAggregateSection(aggregate resolvedAggregate) periodSection {
 	}
 }
 
-// xlsxSelectedPeriods reads an individual month selection. It mirrors the
-// PDF's monthPrimary: a current month prints its server actual-to-date readout,
-// a past month or a future month with recorded purchase orders prints its
-// supplied row, and a future month with no recorded purchase order has no
-// actual row at all. A month without evidence is counted in omitted, never
-// printed as a zero.
 func xlsxSelectedPeriods(resolved resolvedView) ([]periodRow, int) {
 	rows := make([]periodRow, 0, len(resolved.Months))
 	omitted := 0
@@ -1098,8 +993,6 @@ func xlsxSelectedPeriods(resolved resolvedView) ([]periodRow, int) {
 	return rows, omitted
 }
 
-// xlsxSelectedMonthRow is one resolved month as an actual row. A dashed card in
-// the PDF has no row here: the absence of evidence is not a zero.
 func xlsxSelectedMonthRow(month resolvedMonth) (periodRow, bool) {
 	row := periodRow{Label: periodTableLabel(month.Month+"-01", poreport.BucketMonth)}
 	switch {
@@ -1129,7 +1022,6 @@ func xlsxSelectedMonthRow(month resolvedMonth) (periodRow, bool) {
 	return row, true
 }
 
-// composeStyles returns the normal and alternating variants of one data style.
 func (b *reportWorkbook) alternating(base, alt int, index int) int {
 	if index%2 == 1 {
 		return alt
@@ -1187,9 +1079,6 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 			return err
 		}
 		if !period.HasMetrics {
-			// The PDF prints a dash in every figure for this month. The numeric
-			// cells stay empty here instead: the sheet's chart skips a blank
-			// ("gap"), where a text dash or a stored zero would plot as a value.
 			if err := b.set(sheet, fmt.Sprintf("B%d", row), nil, countStyle); err != nil {
 				return err
 			}
@@ -1249,9 +1138,6 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 		if err := b.setTracked(sheet, 9, fmt.Sprintf("J%d", row), status, statusStyle, status); err != nil {
 			return err
 		}
-		// Hidden helper column for the margin chart: a known margin is a
-		// numeric fraction, an unknown margin is a truly blank cell (never a
-		// false zero).
 		if period.Metrics.MarginBps != nil {
 			if err := b.set(sheet, fmt.Sprintf("L%d", row), float64(*period.Metrics.MarginBps)/10000, percentStyle); err != nil {
 				return err
@@ -1305,12 +1191,7 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 	}
 	chartBottom := lastUsedRow
 	if len(section.rows) > 0 {
-		// Money chart: anchor + 15 rows (300px at 20px/row). Margin chart:
-		// anchor + 16 + 13 rows (260px). The print area reaches one row past
-		// both so neither chart is clipped in print preview.
 		chartBottom = lastUsedRow + 32
-		// Apply fitted widths before anchoring charts: Excelize computes the
-		// drawing anchor from the column widths present at AddChart time.
 		if err := b.fitColumns(sheet); err != nil {
 			return err
 		}
@@ -1323,9 +1204,6 @@ func (b *reportWorkbook) renderPeriods(section periodSection) error {
 		fmt.Sprintf("%s!$A$1:$J$%d", sheet, chartBottom))
 }
 
-// xlsxVisiblePeriods is the actual row set: the workbook stops where the PDF's
-// period table stops, so a future day or month is never printed as a zero
-// actual. The chart and the summary still read the snapshot's own totals.
 func xlsxVisiblePeriods(snapshot poreport.Report) []poreport.Period {
 	limit, hasLimit := periodTableLimit(snapshot)
 	if !hasLimit {
@@ -1342,9 +1220,6 @@ func xlsxVisiblePeriods(snapshot poreport.Report) []poreport.Period {
 	return periods
 }
 
-// addPeriodCharts draws the two native charts below the period table: one
-// clustered column chart for the money and one line chart for PO margin %,
-// which is a percentage and cannot share the money axis.
 func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchorRow int, chartWidth uint) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
 	moneyY := b.scaledMoneyAxis()
@@ -1394,11 +1269,6 @@ func (b *reportWorkbook) addPeriodCharts(sheet string, firstRow, lastRow, anchor
 	return nil
 }
 
-// categorySection is the Categories sheet's row set. A legacy snapshot prints
-// every supplied row and its own total; a view prints exactly the selected
-// codes in the source's supplied order. Only an aggregate selection is the whole
-// supplied row set, so only that one carries the source's total: a subset with
-// the source total beside it would read as a subset total.
 type categorySection struct {
 	rows       []poreport.Category
 	total      *poreport.Metrics
@@ -1407,7 +1277,6 @@ type categorySection struct {
 	empty      string
 }
 
-// newCategorySection builds the Categories sheet's rows from the document.
 func newCategorySection(overview poreport.Report, resolved *resolvedView) categorySection {
 	if resolved == nil || resolved.PeriodsScope == ViewPeriodsScopeOverview {
 		totals := overview.Totals
@@ -1606,8 +1475,6 @@ func (b *reportWorkbook) renderCategories(section categorySection) error {
 		fmt.Sprintf("%s!$A$1:$J$%d", sheet, chartBottom))
 }
 
-// columnLetter numbers columns from zero: 0 is A. The workbook never addresses a
-// column past N, so the single-letter form is the whole vocabulary.
 func columnLetter(index int) string {
 	if index < 0 || index > 25 {
 		return "A"
@@ -1619,8 +1486,6 @@ func chartTitle(text string) excelize.ChartTitle {
 	return excelize.ChartTitle{Paragraph: []excelize.RichTextRun{{Text: text}}}
 }
 
-// chartAxisWithTitle is every chart axis's starting point: a readable 10pt
-// dark-grey tick-label font (#4B5563) and the axis title kept.
 func chartAxisWithTitle(title string) excelize.ChartAxis {
 	return excelize.ChartAxis{
 		Title: chartTitle(title),
@@ -1628,9 +1493,6 @@ func chartAxisWithTitle(title string) excelize.ChartAxis {
 	}
 }
 
-// scaledMoneyAxis is the one money value axis every money chart shares: the
-// title names the currency in millions and the number format scales ticks by
-// millions, so Periods and Forecast read on the same scale.
 func (b *reportWorkbook) scaledMoneyAxis() excelize.ChartAxis {
 	axis := chartAxisWithTitle("Amount (" + b.info.Code + " millions)")
 	axis.NumFmt = excelize.ChartNumFmt{CustomNumFmt: "#,##0,,\"M\"", SourceLinked: false}
@@ -1638,8 +1500,6 @@ func (b *reportWorkbook) scaledMoneyAxis() excelize.ChartAxis {
 	return axis
 }
 
-// forecastBucketLabel renders a projected bucket's period start as the human
-// label for the projection mode: "Dec 2026" by month, "20 Nov 2026" by day.
 func forecastBucketLabel(periodStart, mode string) string {
 	switch mode {
 	case poreport.ProjectionModeMonth:
@@ -1764,8 +1624,6 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 		row++
 	}
 
-	// The current-month actual/remainder block is a proper numeric table:
-	// clearly labelled, never charted and never added into any total.
 	if hasCurrentMonthBlock {
 		row++
 		if err := b.sectionRow(sheet, row, "Current month (not charted; not part of any total)", tableEnd); err != nil {
@@ -1815,11 +1673,6 @@ func (b *reportWorkbook) renderForecast(snapshot poreport.Report) error {
 		fmt.Sprintf("%s!$A$1:$%s$%d", sheet, tableEnd, row-1))
 }
 
-// writeCurrentMonthTable writes the two numeric current-month rows below the
-// bucket table: Month to date (PO count, Amount, Costed, Capital, Margin,
-// PO margin %) and Current month remainder (Amount low/base/high, Capital,
-// Margin, PO margin %). Every number is a numeric cell with the workbook's
-// formats, never money interpolated into prose.
 func (b *reportWorkbook) writeCurrentMonthTable(sheet string, startRow int, actual poreport.Metrics, remainder poreport.CurrentProjectionRemainder) error {
 	writeMoney := func(row, column int, has bool, minor int64, style int) error {
 		cell := fmt.Sprintf("%s%d", columnLetter(column), row)
@@ -1898,14 +1751,6 @@ func (b *reportWorkbook) writeCurrentMonthTable(sheet string, startRow int, actu
 	return nil
 }
 
-// addForecastChart places the projection-only chart below the bucket table.
-//
-// It plots the projected buckets and nothing else. The Forecast sheet has no
-// actual series at all: a current-period report materializes future days as
-// zero placeholders, and a zero on this sheet would claim an actual that has
-// not happened. The retired actual-versus-forecast combo also put a monthly
-// projection bucket on a day-bucketed report's monthly axis beside the daily
-// actual of the same date, so one row carried both.
 func (b *reportWorkbook) addForecastChart(sheet string, firstRow, lastRow, anchorRow int, chartWidth uint) error {
 	categories := fmt.Sprintf("%s!$A$%d:$A$%d", sheet, firstRow, lastRow)
 	series := make([]excelize.ChartSeries, 0, 3)

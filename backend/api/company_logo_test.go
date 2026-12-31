@@ -19,7 +19,6 @@ func TestCompanyLogoAdminRoundTrip(t *testing.T) {
 		t.Fatalf("put logo = %d; want 200 (%v)", code, saved)
 	}
 
-	// The profile advertises the artwork without embedding bytes.
 	code, profile := doAdminRequest(t, server, token, http.MethodGet, "/v1/admin/company", "")
 	if code != http.StatusOK {
 		t.Fatalf("get profile = %d; want 200", code)
@@ -31,7 +30,6 @@ func TestCompanyLogoAdminRoundTrip(t *testing.T) {
 		t.Error("profile DTO embeds artwork bytes; they belong on the logo endpoint")
 	}
 
-	// Staff may read the artwork (it prints on customer documents) but never write it.
 	staffToken := staffLogin(t, server, "vera_api_company_logo")
 	code, seen := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/admin/company/logo", "")
 	if code != http.StatusOK {
@@ -51,7 +49,6 @@ func TestCompanyLogoAdminRoundTrip(t *testing.T) {
 		t.Errorf("anon get logo = %d; want 401", code)
 	}
 
-	// Validation rejects before storage.
 	if code, _ := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/logo",
 		`{"logoBase64":"`+artwork+`","logoMime":"application/pdf"}`); code != http.StatusUnprocessableEntity {
 		t.Errorf("bad mime = %d; want 422", code)
@@ -61,8 +58,6 @@ func TestCompanyLogoAdminRoundTrip(t *testing.T) {
 		t.Errorf("bad base64 = %d; want 422", code)
 	}
 
-	// Clearing restores the baked asset: the endpoint now serves the
-	// built-in bytes with builtIn set instead of a 404.
 	code, cleared := doAdminRequest(t, server, token, http.MethodDelete, "/v1/admin/company/logo", "")
 	if code != http.StatusOK {
 		t.Fatalf("clear logo = %d; want 200 (%v)", code, cleared)
@@ -112,7 +107,6 @@ func TestExportRendersUploadedLogo(t *testing.T) {
 		t.Error("exported snapshot does not contain the uploaded artwork")
 	}
 
-	// Clearing restores the baked asset: the custom bytes must be gone.
 	if code, _ := doAdminRequest(t, server, token, http.MethodDelete, "/v1/admin/company/logo", ""); code != http.StatusOK {
 		t.Fatalf("clear logo = %d; want 200", code)
 	}

@@ -6,50 +6,22 @@ import {
 } from "../tax";
 import type { DetailsState } from "./DetailsPanel";
 
-/**
- * Issue #622: the details fields the hero mirrors, taken straight from the
- * editor's state so a field rename cannot drift through hand-kept props.
- */
 export type QuotationHeroDetails = Pick<
   DetailsState,
   "validity" | "paymentTerm" | "incoterm" | "taxZone" | "taxType" | "serviceCategory"
 >;
 
-/**
- * Issue #623: the Quotation editor's dark hero, matching the Purchase Order
- * editor's card. It is a read-only mirror of the editor state: every value is
- * a prop, it owns no state and renders no control, so the form stays the only
- * editing surface.
- *
- * The customer total is the one `computePricing` produced for the Summary
- * rail -- the hero never prices anything itself -- and it prints a dash while
- * the live currency entry is unresolved, rather than guessing a denomination.
- */
 export interface QuotationHeroProps {
   customerName: string;
-  /** The details fields the hero mirrors (issue #622). */
   details: QuotationHeroDetails;
-  /** The profile currency code, shown beside the Incoterm. */
   currencyCode: string;
-  /** The live currency entry; null while unresolved. */
   currency: CurrencyInfo | null;
-  /** Customer grand total in minor units (PPN included when charged). */
   customerGrand: number;
-  /** PPN included in `customerGrand`; 0 when the tax basis charges none. */
   ppnAmount: number;
-  /** The issued quotation number, or null for a new or saved draft. */
   quoteNumber?: string | null;
-  /** The revision Export will create; the current revision is this minus one. */
   nextRevision?: number | null;
-  /** A saved draft's relative timestamp ("just now"), or null when unsaved. */
   draftSavedLabel?: string | null;
-  /** Whether Prepare has produced an exportable review. */
   ready?: boolean;
-  /**
-   * Replaces the derived status line. The practice tutorial passes its
-   * sandbox copy here: its draft is never saved, so the default "Save draft
-   * stores it" line would promise something the tour cannot do.
-   */
   statusOverride?: string | null;
 }
 
@@ -81,11 +53,6 @@ export function QuotationHero({
     details;
   const number = quoteNumber?.trim() ?? "";
   const currentRevision = nextRevision === null ? null : nextRevision - 1;
-  // Issue #622: a record is issued because a stored revision exists, not
-  // because its number is non-empty. `nextRevision` is null only for a new or
-  // saved draft, so its presence is the whole signal -- and an issued record
-  // whose number went missing still reads as issued (the title falls back to
-  // "Quotation" rather than announcing a new draft).
   const issued = currentRevision !== null;
 
   const taxLabel =

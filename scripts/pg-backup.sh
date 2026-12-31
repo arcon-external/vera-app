@@ -1,16 +1,4 @@
 #!/usr/bin/env bash
-# Nightly Postgres backup for the Vera quotation database.
-#
-# Usage (on 3studio-server, via cron):
-#   PGPASSWORD='<redacted>' /home/tristan/vera-postgres/backup.sh
-#
-# Configuration via environment (defaults shown):
-#   BACKUP_DIR=/home/tristan/backups/vera   destination directory
-#   CONTAINER=vera-postgres                 Docker container name
-#   PGUSER=vera_app                         database user (read/write is fine)
-#   PGDATABASE=vera                         database name
-#   PGPASSWORD=(required)                   never commit this value
-#   KEEP=14                                 number of dumps to retain
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/home/tristan/backups/vera}"
@@ -40,8 +28,6 @@ LOG="$BACKUP_DIR/backup.log"
     echo "[$STAMP] BACKUP FAILED" >&2
     exit 1
   fi
-  # Retention: keep the newest $KEEP dumps.
-  # shellcheck disable=SC2012
   ls -1t "$BACKUP_DIR"/vera-*.dump 2>/dev/null | tail -n +"$((KEEP + 1))" | xargs -r rm -f
   echo "[$STAMP] retention pass done (keeping $KEEP)"
 } >>"$LOG" 2>&1

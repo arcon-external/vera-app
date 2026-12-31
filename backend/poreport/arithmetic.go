@@ -6,8 +6,6 @@ import (
 	"slices"
 )
 
-// CheckExact refuses a value that a JavaScript number cannot name exactly.
-// Signed values are bounded at both ends because margin can be a loss.
 func CheckExact(value int64) error {
 	if value > MaxExactMinor || value < -MaxExactMinor {
 		return fmt.Errorf(
@@ -16,11 +14,6 @@ func CheckExact(value int64) error {
 	return nil
 }
 
-// RatioBps returns numerator/denominator in basis points, rounded half away
-// from zero. It returns nil when the denominator is not positive: a percentage
-// with no capital is unknown, not zero. The multiplication happens in big.Int
-// so two int64 operands cannot wrap before rounding, and a result outside the
-// exact JSON range is refused rather than emitted.
 func RatioBps(numerator, denominator int64) (*int64, error) {
 	if denominator <= 0 {
 		return nil, nil
@@ -34,10 +27,6 @@ func RatioBps(numerator, denominator int64) (*int64, error) {
 	return &value, nil
 }
 
-// percentileInc is Excel's PERCENTILE.INC over an int64 sample: the p-th
-// percentile at rank (n-1)*p, linearly interpolated, then rounded half away
-// from zero. It is the one quantile definition the report uses for medians,
-// quartiles and yearly rolling-window bands. The sample is sorted in a copy.
 func percentileInc(values []int64, numerator, denominator int64) (int64, error) {
 	if len(values) == 0 {
 		return 0, fmt.Errorf("%w: a percentile needs at least one value", ErrInvalid)
@@ -65,10 +54,6 @@ func percentileInc(values []int64, numerator, denominator int64) (int64, error) 
 	return exactInt64(roundQuotientAwayFromZero(weighted, denominatorBig))
 }
 
-// roundQuotientAwayFromZero divides two integers and rounds an exact half away
-// from zero. The denominator must be positive. QuoRem truncates toward zero, so
-// the remainder carries the numerator's sign; adding that sign on a half is
-// what makes -2.5 round to -3 rather than -2.
 func roundQuotientAwayFromZero(numerator, denominator *big.Int) *big.Int {
 	quotient, remainder := new(big.Int).QuoRem(numerator, denominator, new(big.Int))
 	if remainder.Sign() == 0 {
@@ -86,7 +71,6 @@ func roundQuotientAwayFromZero(numerator, denominator *big.Int) *big.Int {
 	return quotient
 }
 
-// exactInt64 converts a big.Int result to the exact JSON range or refuses it.
 func exactInt64(value *big.Int) (int64, error) {
 	if !value.IsInt64() {
 		return 0, fmt.Errorf("%w: %s does not fit an int64", ErrValueOutOfRange, value.String())

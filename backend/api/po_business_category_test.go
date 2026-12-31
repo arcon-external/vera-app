@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #628: the business category over the authenticated HTTP surface. A
-// create and an update carry it, a read and the archive return it, the archive
-// filters by exactly one value, an unknown value is a 400, and the final save
-// refuses an empty category with a code that names the field.
-
 func TestPurchaseOrderBusinessCategoryRoundTripsAndFiltersOverHTTP(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_category")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -36,7 +31,6 @@ func TestPurchaseOrderBusinessCategoryRoundTripsAndFiltersOverHTTP(t *testing.T)
 		t.Errorf("read category = %q; want FAB", read.BusinessCategory)
 	}
 
-	// The same editable payload a save sends carries the new category.
 	update := finalizeBody(draft, "")
 	update["businessCategory"] = "FM"
 	code, body = doJSON(t, server, http.MethodPut, path, token, update)
@@ -47,7 +41,6 @@ func TestPurchaseOrderBusinessCategoryRoundTripsAndFiltersOverHTTP(t *testing.T)
 		t.Fatalf("updated category = %q; want FM", updated.BusinessCategory)
 	}
 
-	// The archive returns the category and filters by exactly one value.
 	all := listPurchaseOrders(t, server, token, "?page=1")
 	if len(all.PurchaseOrders) != 1 || all.PurchaseOrders[0].BusinessCategory != "FM" {
 		t.Fatalf("all rows = %+v; want one FM row", all.PurchaseOrders)
@@ -61,13 +54,11 @@ func TestPurchaseOrderBusinessCategoryRoundTripsAndFiltersOverHTTP(t *testing.T)
 		t.Errorf("category=FAB total = %d rows = %d; want an empty page", fab.Total, len(fab.PurchaseOrders))
 	}
 
-	// An unknown filter is a named 400, never "everything".
 	code, body = doJSON(t, server, http.MethodGet, "/v1/purchase-orders?category=NOPE", token, nil)
 	if code != http.StatusBadRequest {
 		t.Fatalf("unknown category filter = %d (%v); want 400", code, body)
 	}
 
-	// An unknown value on an update is refused by name too.
 	invalid := finalizeBody(draft, "")
 	invalid["businessCategory"] = "NOPE"
 	invalid["expectedVersion"] = 2
@@ -101,8 +92,6 @@ func TestPurchaseOrderFinalSaveRefusesAnEmptyBusinessCategoryOverHTTP(t *testing
 		t.Errorf("refusal message = %q; want it to name the business category", message)
 	}
 
-	// Left editable: the record is still a draft and a later final save with a
-	// category succeeds.
 	code, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reload after refusal = %d (%v)", code, body)
@@ -122,8 +111,6 @@ func TestPurchaseOrderFinalSaveRefusesAnEmptyBusinessCategoryOverHTTP(t *testing
 	}
 	saved := decodePurchaseOrder(t, body)
 
-	// A correction stores the new category and keeps the previous one in the
-	// immutable snapshot the history endpoint returns.
 	correction := correctionBody(saved, "Reclassify the order")
 	correction["businessCategory"] = "FM"
 	code, body = doJSON(t, server, http.MethodPost, path+"/correction", token, correction)

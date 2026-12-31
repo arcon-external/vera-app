@@ -1,19 +1,8 @@
-// Issue #467, revised for rc3 C2: the PO source selector's decisions,
-// separated from its markup.
-//
-// Both PO entry paths (the document home's Purchase Order surface and the
-// quotation detail create link) use this same two-step machine: choose a
-// Quotation, choose one of its issued revisions, then link that exact pair.
-// Keeping the transitions pure is what lets the state machine be tested
-// without a DOM, and it is the contract #468 resumes work against.
-
-/** The active Purchase Order occupying a Quotation (issue #468). */
 export interface POSourceActivePO {
   id: number;
   state: "draft" | "saved";
 }
 
-/** One selectable Quotation, as GET /v1/po-sources answers it. */
 export interface POSourceQuotation {
   id: number;
   quoteNumber: string;
@@ -21,24 +10,13 @@ export interface POSourceQuotation {
   customerName: string;
   latestRevision: number;
   issuedRevisionCount: number;
-  /**
-   * The newest PO for this Quotation, or null when none exists. A draft may be
-   * reopened; a saved record may be viewed. A quotation may have many POs, so
-   * this is not an occupancy flag.
-   */
   activePO: POSourceActivePO | null;
-  /** Bought-state badges (#651). AllBought disables a new PO. */
   allBought: boolean;
   leafCount: number;
   remainingLeafCount: number;
   savedPoCount: number;
   draftPoCount: number;
   legacyHeaderDiscount: boolean;
-  /**
-   * Closure and expiry (#656). A closed quotation keeps its unbought remainder
-   * as Closed Loss, so it cannot start a new PO. Expired-unclosed keeps
-   * reporting Unsold and is a badge only, never a block.
-   */
   closed: boolean;
   closedAt: string | null;
   closedReason: string;
@@ -46,7 +24,6 @@ export interface POSourceQuotation {
   expiredUnclosed: boolean;
 }
 
-/** One priced leaf of the selected revision, from the availability read. */
 export interface POSourceAvailabilityItem {
   quotationItemNo: number;
   quotationSubNo: number | null;
@@ -64,7 +41,6 @@ export interface POSourceAvailabilityItem {
   quotedUnitPriceMinor: number;
 }
 
-/** Server-side bought state for one quotation revision (#651). */
 export interface POSourceAvailability {
   quotationId: number;
   revisionNumber: number;
@@ -73,7 +49,6 @@ export interface POSourceAvailability {
   legacyHeaderDiscount: boolean;
   savedPoCount: number;
   draftPoCount: number;
-  /** Closure and expiry (#656), from the quotation and its latest revision. */
   closed: boolean;
   closedAt: string | null;
   closedReason: string;
@@ -82,13 +57,11 @@ export interface POSourceAvailability {
   items: POSourceAvailabilityItem[];
 }
 
-/** One leaf the caller wants in the new draft. */
 export interface POSourceSelectionItem {
   quotationItemNo: number;
   quotationSubNo: number | null;
 }
 
-/** Stable identity of a quotation leaf inside one revision. */
 export function availabilityLeafKey(item: {
   quotationItemNo: number;
   quotationSubNo: number | null;
@@ -98,7 +71,6 @@ export function availabilityLeafKey(item: {
     : `${item.quotationItemNo}.${item.quotationSubNo}`;
 }
 
-/** One page of the first step. PageSize is the server's fixed 15. */
 export interface POSourcePage {
   quotations: POSourceQuotation[];
   page: number;
@@ -107,33 +79,25 @@ export interface POSourcePage {
   totalPages: number;
 }
 
-/** One issued revision of the selected Quotation. */
 export interface POSourceRevision {
   revision: number;
   issuedAt: string;
 }
 
-/** The exact pair the selector returns and later tickets link a PO to. */
 export interface POSourceSelection {
   quotationId: number;
   revisionNumber: number;
 }
 
-/** The confirm-time revalidation answer. */
 export interface POSourceValidation {
   valid: boolean;
   reason?: string;
 }
 
-/** The first step's request. */
 export interface POSourceQuery {
   page: number;
   search: string;
   hideUsed: boolean;
-  /**
-   * Repair mode (#475): the one saved record being repaired, whose own
-   * Quotation must stay selectable. Absent for ordinary PO entry.
-   */
   excludePOID?: number;
 }
 
@@ -155,7 +119,6 @@ export interface POSourceSelectorState {
   revisionsLoading: boolean;
   revisionsError: string | null;
   selectedRevision: number | null;
-  /** View-only availability fallback; the modal loads availability itself. */
   availability: POSourceAvailability | null;
   confirming: boolean;
   confirmError: string | null;
@@ -192,12 +155,6 @@ export type POSourceSelectorAction =
   | {
       type: "quotationSelected";
       quotation: POSourceQuotation;
-      /**
-       * Repair and link may target a quotation an entry flow refuses: one that
-       * is fully bought (#651 B1) or closed (#656). The name says what it
-       * admits — an unavailable source — not just the first state that needed
-       * it.
-       */
       allowUnavailable?: boolean;
     }
   | { type: "revisionsLoading" }
@@ -209,7 +166,6 @@ export type POSourceSelectorAction =
   | { type: "confirmFailed"; error: string }
   | { type: "reset" };
 
-/** Whether step 2 has a complete pair ready to link. */
 export function canContinue(state: POSourceSelectorState): boolean {
   return (
     state.step === 2 &&
@@ -219,17 +175,10 @@ export function canContinue(state: POSourceSelectorState): boolean {
   );
 }
 
-/**
- * Whether the step-2 primary action may start linking. A complete pair is
- * required: step 2 alone must never commit a link, and an in-flight confirm
- * cannot start twice. Availability/closure gating stays with the caller's
- * revisionAvailability read (POQuotationSelector's canLinkRevision).
- */
 export function canConfirm(state: POSourceSelectorState): boolean {
   return canContinue(state) && !state.confirming;
 }
 
-/** The exact payload the caller receives, or null while incomplete. */
 export function selectionOf(
   state: POSourceSelectorState
 ): POSourceSelection | null {
@@ -242,44 +191,25 @@ export function selectionOf(
   };
 }
 
-/** Rows the first step draws: occupied Quotations are hidden only when asked. */
 export function visibleRows(
   rows: POSourceQuotation[],
   hideUsed: boolean
 ): POSourceQuotation[] {
-  // A closed row is a historical record, so the used filter keeps it: the
-  // filter is about "nothing left to buy", and a closed quotation may still
-  // have leaves. Showing it disabled is the safer default (#656).
   return hideUsed ? rows.filter((row) => row.closed || !row.allBought) : rows;
 }
 
-/**
- * Whether a quotation cannot start a new purchase order (#651, #656). A fully
- * bought quotation has nothing left; a closed one keeps that remainder as
- * Closed Loss. Expiry is deliberately absent: an expired-unclosed quotation
- * still holds Unsold and may be ordered against until an admin closes it.
- */
 export function quotationBlocked(row: POSourceQuotation): boolean {
   return row.closed || row.allBought;
 }
 
-/** A draft already occupies the Quotation and can be reopened. */
 export function draftOf(row: POSourceQuotation): POSourceActivePO | null {
   return row.activePO !== null && row.activePO.state === "draft"
     ? row.activePO
     : null;
 }
 
-/** The first step's typing pause, in milliseconds. */
 export const PO_SOURCE_SEARCH_PAUSE_MS = 250;
 
-/**
- * How long the first step waits before querying. Only a changed, non-empty
- * search is paused: typing would otherwise send one request per keystroke.
- * Paging, the used filter, the first render and clearing the box are explicit
- * actions and query immediately. `previousSearch` is the term behind the last
- * request (or "" on first render).
- */
 export function poSourceQueryDelay(
   previousSearch: string,
   search: string
@@ -288,12 +218,6 @@ export function poSourceQueryDelay(
   return search.trim() === "" ? 0 : PO_SOURCE_SEARCH_PAUSE_MS;
 }
 
-/**
- * The focus stop a Tab press lands on, wrapping at the dialog's edges.
- * Returns -1 when the dialog has no focusable control. `current` is -1 when
- * the dialog container itself holds focus (or the active element left the
- * list), which sends forward Tab to the first stop and Shift+Tab to the last.
- */
 export function tabStopIndex(
   count: number,
   current: number,
@@ -338,9 +262,6 @@ export function poSourceSelectorReducer(
     case "hideUsedChanged":
       return { ...state, hideUsed: action.hideUsed, page: 1 };
     case "quotationSelected":
-      // Entry refuses a quotation that cannot produce a new order -- fully
-      // bought (#651) or closed (#656). Repair and link may target one,
-      // because moving or creating a link is not a new order.
       if (
         state.step !== 1 ||
         (quotationBlocked(action.quotation) && !action.allowUnavailable)
@@ -362,8 +283,6 @@ export function poSourceSelectorReducer(
     case "revisionsLoading":
       return { ...state, revisionsLoading: true, revisionsError: null };
     case "revisionsLoaded": {
-      // A late answer for a Quotation the user has left must not replace the
-      // current step's revisions.
       if (state.selected === null || state.selected.id !== action.quotationId) {
         return state;
       }

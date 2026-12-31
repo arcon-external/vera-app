@@ -14,11 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #468: the authenticated HTTP surface for a manual PO draft. These
-// tests drive the real server and disposable Postgres: source revalidation,
-// snapshot copying, create/reopen/update, the one-active-record rule, and the
-// selector occupancy answer the frontend consumes.
-
 type purchaseOrderRow struct {
 	PODate                *string `json:"poDate"`
 	RequestedDeliveryDate *string `json:"requestedDeliveryDate"`
@@ -41,30 +36,23 @@ type purchaseOrderRow struct {
 	TaxCategory           string  `json:"taxCategory"`
 	BusinessCategory      string  `json:"businessCategory"`
 	Items                 []struct {
-		QuotationItemNo *int   `json:"quotationItemNo"`
-		QuotationSubNo  *int   `json:"quotationSubNo"`
-		LineNumber      int    `json:"lineNumber"`
-		Description     string `json:"description"`
-		QuantityScaled  int64  `json:"quantityScaled"`
-		UoM             string `json:"uom"`
-		UnitPriceMinor  int64  `json:"unitPriceMinor"`
-		DiscountEnabled bool   `json:"discountEnabled"`
-		DiscountPercent int16  `json:"discountPercent"`
-		GrossMinor      int64  `json:"grossMinor"`
-		DiscountMinor   int64  `json:"discountMinor"`
-		NetMinor        int64  `json:"netMinor"`
-		// #653: the frozen row-discounted quotation baseline and the quantity
-		// still orderable. Workspace-only; never supplier cost.
+		QuotationItemNo         *int   `json:"quotationItemNo"`
+		QuotationSubNo          *int   `json:"quotationSubNo"`
+		LineNumber              int    `json:"lineNumber"`
+		Description             string `json:"description"`
+		QuantityScaled          int64  `json:"quantityScaled"`
+		UoM                     string `json:"uom"`
+		UnitPriceMinor          int64  `json:"unitPriceMinor"`
+		DiscountEnabled         bool   `json:"discountEnabled"`
+		DiscountPercent         int16  `json:"discountPercent"`
+		GrossMinor              int64  `json:"grossMinor"`
+		DiscountMinor           int64  `json:"discountMinor"`
+		NetMinor                int64  `json:"netMinor"`
 		QuotedUnitPriceMinor    *int64 `json:"quotedUnitPriceMinor"`
 		RemainingQuantityScaled *int64 `json:"remainingQuantityScaled"`
-		// #654: the aggregate group this line belongs to; null when ungrouped.
-		AggregateGroupID *int64 `json:"aggregateGroupId"`
-		// #655: quotation or extra. An extra line carries no reference and no
-		// allocation; an absent value on write is the compatibility quotation.
-		LineKind string `json:"lineKind"`
+		AggregateGroupID        *int64 `json:"aggregateGroupId"`
+		LineKind                string `json:"lineKind"`
 	} `json:"items"`
-	// #654: the PO-only presentation headers. A group has no price, cost,
-	// margin or variance of its own: TotalMinor is derived from its children.
 	AggregateGroups []struct {
 		ID                     int64  `json:"id"`
 		DisplayOrder           int    `json:"displayOrder"`
@@ -112,9 +100,6 @@ func decodePurchaseOrder(t *testing.T, body map[string]any) purchaseOrderRow {
 	return row
 }
 
-// businessCategoryOrDefault keeps existing final-save tests about their own
-// rule: a draft with no category finalises as OTHERS unless the test clears the
-// field to exercise the #628 refusal itself.
 func businessCategoryOrDefault(category string) string {
 	if category == "" {
 		return "OTHERS"
@@ -122,9 +107,6 @@ func businessCategoryOrDefault(category string) string {
 	return category
 }
 
-// setPurchaseOrderStateForTest moves a stored record into the saved state.
-// Only #471 may save through the API, so #468's read-side occupancy test
-// reaches the column directly, exactly as a finalized record will look then.
 func setPurchaseOrderStateForTest(t *testing.T, schema string, id int64, state string) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, schema).DSN)
@@ -132,9 +114,6 @@ func setPurchaseOrderStateForTest(t *testing.T, schema string, id int64, state s
 		t.Fatalf("connect for state change: %v", err)
 	}
 	defer pool.Close()
-	// A saved row must carry its final identity (migration 032). This helper
-	// is only used by #468's read-side occupancy test, so it seeds a synthetic
-	// number and actor rather than pretending the #471 rules do not exist.
 	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
 			state = $2,
@@ -166,9 +145,6 @@ func createPODraft(t *testing.T, server *Server, token string, quotationID int64
 	return doJSON(t, server, http.MethodPost, "/v1/purchase-orders", token, body)
 }
 
-// setPurchaseOrderLegacyBasisForTest rewrites a stored row to the pre-007
-// legacy shape: an empty type/service and only the legacy category. It is the
-// only way an API test can reach the legacy population arm.
 func setPurchaseOrderLegacyBasisForTest(t *testing.T, schema string, id int64, taxCategory string) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, schema).DSN)
@@ -188,7 +164,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_draft")
 	quotationID, quoteNumber := exportForSelector(t, server, token, quotationInput())
 
-	// The API defaults the received date in the company date context (WIB).
 	today := time.Now().In(time.FixedZone("WIB", 7*60*60)).Format("2006-01-02")
 	code, body := createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusCreated {
@@ -203,8 +178,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 		t.Errorf("snapshot = %q / %q; want %q / the revision customer",
 			draft.QuoteNumber, draft.CustomerName, quoteNumber)
 	}
-	// The issued revision copied its customer-facing basis, not the live
-	// company currency: this quotation was issued in IDR.
 	if draft.Currency != "IDR" || draft.TaxZone != "FTZ" ||
 		draft.PaymentTerms != "30 days" || draft.Incoterms != "EXW" {
 		t.Errorf("basis = %s/%s/%q/%s; want IDR/FTZ/%q/EXW",
@@ -221,9 +194,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 	if draft.PONumber != "" || draft.PODate != nil || draft.RequestedDeliveryDate != nil {
 		t.Errorf("optional customer fields were invented: %+v", draft)
 	}
-	// Two customer-facing lines, from the quotation's two items. #653 starts
-	// each line at the row-discounted quotation baseline and copies no
-	// discount: 120000 less 10% = 108000, and 50000 less 10% = 45000.
 	if len(draft.Items) != 2 {
 		t.Fatalf("lines = %d; want 2", len(draft.Items))
 	}
@@ -246,7 +216,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 			draft.Items[1])
 	}
 
-	// Reopen.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -257,7 +226,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 		t.Errorf("reopened = %+v; want the stored draft", reopened)
 	}
 
-	// Update replaces the header and lines. The source stays fixed.
 	code, body = doJSON(t, server, http.MethodPut,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, map[string]any{
 			"expectedVersion":       draft.Version,
@@ -310,10 +278,6 @@ func TestPurchaseOrderDraftCreateReopenAndUpdate(t *testing.T) {
 	}
 }
 
-// Issue #581/#579: the confirmation-number request is a draft preference. It
-// defaults off, survives save draft and reload, and the final checkbox is the
-// only authority for what a saved record stores — the draft toggle that
-// prefilled it never travels with the final save.
 func TestPurchaseOrderConfirmationRequestRoundTripsOverTheAPI(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_confirmation_request")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -351,9 +315,6 @@ func TestPurchaseOrderConfirmationRequestRoundTripsOverTheAPI(t *testing.T) {
 		t.Errorf("reload lost confirmationRequested: %+v", reloaded)
 	}
 
-	// The draft asked for a number, but the final checkbox is unchecked: the
-	// saved record must store false and allocate nothing. Sending the old draft
-	// request cannot override the box.
 	finalize := finalizeBody(reloaded, "PO-REQ-1")
 	finalize["confirmationRequested"] = true
 	finalize["assignConfirmationNumber"] = false
@@ -376,8 +337,6 @@ func TestPurchaseOrderConfirmationRequestRoundTripsOverTheAPI(t *testing.T) {
 		t.Errorf("the reloaded saved record kept a request the box did not ask for: %+v", persisted)
 	}
 
-	// The other direction: a draft that never asked is finalized with the box
-	// checked, so the stored request follows the box and the number is issued.
 	plainQuotation, _ := exportForSelector(t, server, token, quotationInput())
 	code, body = createPODraft(t, server, token, plainQuotation, 0, nil)
 	if code != http.StatusCreated {
@@ -402,9 +361,6 @@ func TestPurchaseOrderConfirmationRequestRoundTripsOverTheAPI(t *testing.T) {
 	}
 }
 
-// Issue #580: a draft may carry zero lines over the API, while the final save
-// still requires at least one. The store rule already exists; this pins the
-// HTTP seam the spec names.
 func TestPurchaseOrderZeroLineDraftRoundTripsAndCannotFinalize(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_zero_lines")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -451,19 +407,16 @@ func TestPurchaseOrderDraftRequiresAnExplicitRevisionAndIssuedSource(t *testing.
 	server, token := testQuotationServer(t, "vera_api_po_source")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
 
-	// Revision 0 is a real revision, not a missing value.
 	code, body := createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("revision 0 create = %d; want 201 (%v)", code, body)
 	}
-	// But an absent revision field is incomplete.
 	code, _ = doJSON(t, server, http.MethodPost, "/v1/purchase-orders", token, map[string]any{
 		"quotationId": quotationID,
 	})
 	if code != http.StatusBadRequest {
 		t.Errorf("missing revision = %d; want 400", code)
 	}
-	// A revision that was never issued is not a source.
 	otherID, _ := exportForSelector(t, server, token, poSourceInput("Another", "Item"))
 	code, _ = createPODraft(t, server, token, otherID, 1, nil)
 	if code != http.StatusNotFound {
@@ -510,7 +463,6 @@ func TestPurchaseOrderDraftRejectsInvalidLinesAndSavedWrites(t *testing.T) {
 	draft := decodePurchaseOrder(t, body)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// A line naming an item the source revision never carried is refused.
 	code, response := doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"expectedVersion": draft.Version,
 		"paymentTerms":    "30 days after delivery",
@@ -540,8 +492,6 @@ func TestPurchaseOrderDraftRejectsInvalidLinesAndSavedWrites(t *testing.T) {
 		t.Errorf("zero quantity = %d; want 422 (%v)", code, response)
 	}
 
-	// A finalized record is not writable through the draft endpoint. The old
-	// base is the warnable conflict; the current version meets the state rule.
 	setPurchaseOrderStateForTest(t, "vera_api_po_invalid", draft.ID, "saved")
 	code, response = doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"expectedVersion": draft.Version,
@@ -581,14 +531,10 @@ func TestPurchaseOrderOccupancyFeedsTheSelector(t *testing.T) {
 	if list.Quotations[0].AllBought || list.Quotations[0].DraftPOCount != 1 {
 		t.Errorf("draft row badges = %+v; want a selectable partial row", list.Quotations[0])
 	}
-	// #651: the draft's allocation is advisory and does not reserve quantity,
-	// so hideUsed keeps the quotation visible.
 	if hidden := listPOSources(t, server, token, "?hideUsed=true"); len(hidden.Quotations) != 1 {
 		t.Errorf("hideUsed rows = %d; want the advisory draft still selectable", len(hidden.Quotations))
 	}
 
-	// Marking the same record saved makes its allocation count: the quotation
-	// is fully bought and the filter hides it.
 	setPurchaseOrderStateForTest(t, "vera_api_po_occupancy", draft.ID, "saved")
 	list = listPOSources(t, server, token, "")
 	if list.Quotations[0].ActivePO == nil || list.Quotations[0].ActivePO.State != "saved" {
@@ -616,19 +562,10 @@ func TestPurchaseOrderEndpointsRequireASession(t *testing.T) {
 	}
 }
 
-// Issue #470: the explained calculation over the authenticated API. These
-// assertions are the HTTP-visible contract the desktop binds to: every stage
-// of the calculation, the printed source snapshot, and the refusal codes.
-
 func TestPurchaseOrderCalculationRoundTripsThroughTheAPI(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_calc")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
 
-	// The source revision is row-only (#652): every line carries its own 10%
-	// off, so the customer printed 261000 (FTZ, no PPN) and no whole-order
-	// discount exists any more. Creation copies the list prices and the row
-	// discounts, so the purchase order subtotal is its net 261000 and its own
-	// whole-order discount stays zero.
 	_, body := createPODraft(t, server, token, quotationID, 0, nil)
 	draft := decodePurchaseOrder(t, body)
 	if draft.SubtotalMinor != 261000 || draft.GrandTotalMinor != 261000 ||
@@ -667,9 +604,6 @@ func TestPurchaseOrderCalculationRoundTripsThroughTheAPI(t *testing.T) {
 	}
 	updated := decodePurchaseOrder(t, body)
 
-	// 2 x 120000 = 240000, 10% is 24000 -> net 216000. 1 x 50000 = 50000.
-	// Subtotal 266000. The submitted 5% whole discount and -700 adjustment are
-	// retired (#573) and move nothing, so the grand stays 266000.
 	if len(updated.Items) != 2 {
 		t.Fatalf("lines = %d; want 2", len(updated.Items))
 	}
@@ -688,7 +622,6 @@ func TestPurchaseOrderCalculationRoundTripsThroughTheAPI(t *testing.T) {
 		t.Errorf("updated totals = %+v; want 266000 with no whole discount or adjustment", updated)
 	}
 
-	// GET returns the stored calculation, not a fresh one.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -713,8 +646,6 @@ func TestPurchaseOrderPPNIsCustomerFacingOnlyOverTheAPI(t *testing.T) {
 
 	_, body := createPODraft(t, server, token, quotationID, 0, nil)
 	draft := decodePurchaseOrder(t, body)
-	// One widget at 100000, Non-FTZ goods: PPN 11% is added on top and shown
-	// separately, so the customer pays 111000.
 	if draft.PpnBps != 1100 || draft.PpnMinor != 11000 ||
 		draft.SubtotalMinor != 100000 || draft.GrandTotalMinor != 111000 {
 		t.Errorf("PPN calculation = %+v; want 1100 bps / 11000 / grand 111000", draft)
@@ -724,7 +655,6 @@ func TestPurchaseOrderPPNIsCustomerFacingOnlyOverTheAPI(t *testing.T) {
 			draft.PrintedGrandTotalMinor)
 	}
 
-	// PPH23 never reaches a PO: services carry no customer-facing tax at all.
 	services := poSourceInput("Installation services", "Installation")
 	services["TaxZone"] = "NonFTZ"
 	services["TaxCategory"] = "SupplyInstall"
@@ -772,9 +702,6 @@ func TestPurchaseOrderCalculationRefusesInvalidInputOverTheAPI(t *testing.T) {
 			field: "range",
 		},
 		{
-			// The Judge's counterexample: exact in Go, one unit short after a
-			// JS number round-trip. The API refuses it with a named range
-			// error instead of returning a total the client cannot read.
 			name: "the judge's exact-transport counterexample",
 			body: map[string]any{
 				"paymentTerms": "45 days",
@@ -811,7 +738,6 @@ func TestPurchaseOrderCalculationRefusesInvalidInputOverTheAPI(t *testing.T) {
 		})
 	}
 
-	// Nothing refused may have been stored.
 	_, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	reopened := decodePurchaseOrder(t, body)
 	if reopened.GrandTotalMinor != draft.GrandTotalMinor ||
@@ -821,9 +747,6 @@ func TestPurchaseOrderCalculationRefusesInvalidInputOverTheAPI(t *testing.T) {
 	}
 }
 
-// purchaseOrderTestExec runs one statement against the disposable schema a test
-// server owns. The API has no endpoint that can damage a source revision, so a
-// deliberately incomplete/out-of-range source is arranged directly.
 func purchaseOrderTestExec(t *testing.T, schema, statement string, args ...any) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, schema).DSN)
@@ -836,9 +759,6 @@ func purchaseOrderTestExec(t *testing.T, schema, statement string, args ...any) 
 	}
 }
 
-// TestPurchaseOrderCreationRefusesAnIncompleteSource: a revision with no
-// totals row has no printed evidence, so creation is refused rather than
-// inventing a printed grand total of zero.
 func TestPurchaseOrderCreationRefusesAnIncompleteSource(t *testing.T) {
 	const schema = "vera_api_po_source_totals"
 	server, token := testQuotationServer(t, schema)
@@ -878,9 +798,6 @@ func TestPurchaseOrderCreationRefusesAnIncompleteSource(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderCreationRefusesAnOutOfRangeSource: printed figures above
-// 2^53-1 cannot travel to the editor exactly, so the PO is refused instead of
-// storing a total that reads back wrong.
 func TestPurchaseOrderCreationRefusesAnOutOfRangeSource(t *testing.T) {
 	const schema = "vera_api_po_source_range"
 	server, token := testQuotationServer(t, schema)
@@ -907,9 +824,6 @@ func TestPurchaseOrderCreationRefusesAnOutOfRangeSource(t *testing.T) {
 	}
 }
 
-// sharedPOCalculationCase is the fixture frontend/src/purchaseOrder.test.ts
-// reads too. Go's calculator test reads it as well, so the same order cannot be
-// accepted by the API and refused by the editor.
 type sharedPOCalculationCase struct {
 	Name  string `json:"name"`
 	Why   string `json:"why"`
@@ -936,12 +850,6 @@ type sharedPOCalculationCase struct {
 	} `json:"want"`
 }
 
-// TestPurchaseOrderAcceptsTheSharedMaximumLineCase is the round-two Judge's
-// counterexample over the real HTTP surface: two lines at the maximum exact
-// unit price, each fully discounted. Each stored amount is exact and the nets
-// sum to zero, so the API accepts it; the shared fixture's editor test then
-// proves the same order calculates and saves, which is the agreement the Judge
-// found missing.
 func TestPurchaseOrderAcceptsTheSharedMaximumLineCase(t *testing.T) {
 	raw, err := os.ReadFile("../testdata/po_calculation_cases.json")
 	if err != nil {
@@ -1035,9 +943,6 @@ func requireSharedPOCalculation(t *testing.T, testCase sharedPOCalculationCase, 
 	}
 }
 
-// finalizeBody builds the final-save payload a client sends: the stored
-// values, an explicit number, and the review acknowledgements. Tests change
-// only the field they exercise.
 func finalizeBody(row purchaseOrderRow, number string) map[string]any {
 	items := make([]map[string]any, 0, len(row.Items))
 	for _, item := range row.Items {
@@ -1085,8 +990,6 @@ func TestPurchaseOrderReviewAndFinalizeOverTheAPI(t *testing.T) {
 	draft := decodePurchaseOrder(t, body)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// The review returns the exact source and the document branch. Every PO is
-	// without its customer PDF until #472 ships.
 	code, body = doJSON(t, server, http.MethodGet, path+"/review", token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("review = %d (%v)", code, body)
@@ -1126,7 +1029,6 @@ func TestPurchaseOrderReviewAndFinalizeOverTheAPI(t *testing.T) {
 		t.Errorf("source lines = %+v; want row-discounted 108000/45000", review.Source.Lines)
 	}
 
-	// Final save requires the explicit review; none of it is preselected.
 	unconfirmed := finalizeBody(draft, " PO-API-1 ")
 	unconfirmed["documentConfirmed"] = false
 	code, body = doJSON(t, server, http.MethodPost, path+"/finalize", token, unconfirmed)
@@ -1143,10 +1045,6 @@ func TestPurchaseOrderReviewAndFinalizeOverTheAPI(t *testing.T) {
 		saved.SavedAt == nil || saved.SavedBy == nil || !saved.PdfAbsentConfirmed {
 		t.Errorf("saved = %+v; want a trimmed number and recorded identity", saved)
 	}
-	// The saved total belongs to the purchase order, not the quotation. This
-	// fixture's source is row-only (#652), so the order arrives at the same
-	// 261000 the quotation printed; the copied printed figures remain evidence
-	// and never set the saved total themselves.
 	if saved.GrandTotalMinor != 261000 {
 		t.Errorf("saved grand = %d; want the purchase order's own 261000", saved.GrandTotalMinor)
 	}
@@ -1158,7 +1056,6 @@ func TestPurchaseOrderReviewAndFinalizeOverTheAPI(t *testing.T) {
 		t.Errorf("quote number = %q; want %q", saved.QuoteNumber, quoteNumber)
 	}
 
-	// Reopen and the archive both show it saved; further edits are refused.
 	code, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK || decodePurchaseOrder(t, body).State != "saved" {
 		t.Fatalf("reopen saved = %d %v", code, body)
@@ -1178,8 +1075,6 @@ func TestPurchaseOrderReviewAndFinalizeOverTheAPI(t *testing.T) {
 		t.Errorf("saved list = %+v; want the finalized record", list.PurchaseOrders)
 	}
 
-	// A stale edit is the warnable conflict; the same edit at the current
-	// version meets the state rule.
 	code, body = doJSON(t, server, http.MethodPut, path, token, finalizeBody(draft, "PO-API-1"))
 	if code != http.StatusConflict || body["code"] != "po_version_conflict" {
 		t.Errorf("stale edit saved = %d %v; want 409 po_version_conflict", code, body)
@@ -1210,15 +1105,12 @@ func TestPurchaseOrderFinalizeEnforcesTheReviewRules(t *testing.T) {
 	draft := decodePurchaseOrder(t, body)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// The final-save minimum.
 	body = finalizeBody(draft, "   ")
 	code, response := doJSON(t, server, http.MethodPost, path+"/finalize", token, body)
 	if code != http.StatusUnprocessableEntity || response["code"] != "po_incomplete" {
 		t.Errorf("blank number = %d %v; want 422 po_incomplete", code, response)
 	}
 
-	// A changed payment-term wording is advisory evidence: no decision blocks
-	// the save.
 	body = finalizeBody(draft, "PO-RULES")
 	body["paymentTerms"] = "30 days after delivery"
 	code, response = doJSON(t, server, http.MethodPost, path+"/finalize", token, body)
@@ -1229,7 +1121,6 @@ func TestPurchaseOrderFinalizeEnforcesTheReviewRules(t *testing.T) {
 		t.Errorf("saved terms = %q", decodePurchaseOrder(t, response).PaymentTerms)
 	}
 
-	// A malformed choice value is still refused.
 	secondQuotationID, _ := exportForSelector(t, server, token, quotationInput())
 	code, body = createPODraft(t, server, token, secondQuotationID, 0, nil)
 	if code != http.StatusCreated {
@@ -1247,7 +1138,6 @@ func TestPurchaseOrderFinalizeEnforcesTheReviewRules(t *testing.T) {
 		t.Errorf("malformed choice = %d %v; want 422 po_differences_unresolved", code, response)
 	}
 
-	// A valid legacy decision is accepted even when the value still differs.
 	body["decisions"] = []map[string]any{
 		{"key": "header:paymentTerms", "choice": "quotation"},
 	}
@@ -1304,8 +1194,6 @@ func TestPurchaseOrderReviewAndFinalizeRequireASession(t *testing.T) {
 	}
 }
 
-// finalizePOOverAPI saves one draft and returns the decoded record, failing the
-// test on any refusal.
 func finalizePOOverAPI(t *testing.T, server *Server, token string, draft purchaseOrderRow,
 	number string, assign bool) purchaseOrderRow {
 	t.Helper()
@@ -1321,8 +1209,6 @@ func finalizePOOverAPI(t *testing.T, server *Server, token string, draft purchas
 	return decodePurchaseOrder(t, response)
 }
 
-// checkPOConfirmationNumber asserts the wire format independently of the Go
-// formatter: 23, the customer code, a two-digit year and the sequence.
 func checkPOConfirmationNumber(t *testing.T, row purchaseOrderRow, customerCode, sequence string) {
 	t.Helper()
 	if row.ConfirmationNumber == nil {
@@ -1357,14 +1243,11 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 	second := decodePurchaseOrder(t, mustCreatePODraft(t, server, token, secondID))
 	other := decodePurchaseOrder(t, mustCreatePODraft(t, server, token, otherID))
 
-	// The default is unassigned: the option was not requested, no sequence is
-	// consumed, and the API reports null rather than zero or an empty string.
 	firstSaved := finalizePOOverAPI(t, server, token, first, "PO-CONF-1", false)
 	if firstSaved.ConfirmationNumber != nil || firstSaved.ConfirmationAssignedAt != nil {
 		t.Errorf("unrequested save = %v / %v; want null", firstSaved.ConfirmationNumber, firstSaved.ConfirmationAssignedAt)
 	}
 
-	// Later assignment issues the first number for this customer-year cycle.
 	path := "/v1/purchase-orders/" + strconv.FormatInt(firstSaved.ID, 10) + "/confirmation-number"
 	code, body := doJSON(t, server, http.MethodPost, path, token, nil)
 	if code != http.StatusOK {
@@ -1376,7 +1259,6 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 		t.Error("assigned record has no assignment time")
 	}
 
-	// The endpoint is idempotent: the same number comes back, not a second one.
 	code, body = doJSON(t, server, http.MethodPost, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("second assign = %d (%v)", code, body)
@@ -1387,17 +1269,12 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 		t.Errorf("second assign = %v; want %v", again.ConfirmationNumber, assigned.ConfirmationNumber)
 	}
 
-	// The final save can assign too, continuing the same customer cycle.
 	secondSaved := finalizePOOverAPI(t, server, token, second, "PO-CONF-2", true)
 	checkPOConfirmationNumber(t, secondSaved, "02", "0002")
 
-	// Another customer starts at 0001; the customer code is the directory's.
 	otherSaved := finalizePOOverAPI(t, server, token, other, "PO-CONF-3", true)
 	checkPOConfirmationNumber(t, otherSaved, "03", "0001")
 
-	// A client cannot supply the number: the field is protected, so the save is
-	// refused by name (#473) rather than silently ignoring the value. A save
-	// that does not request assignment stores null.
 	thirdInput := quotationInput()
 	thirdInput["Subject"] = "Confirmation client supplied"
 	thirdID, _ := exportForSelector(t, server, token, thirdInput)
@@ -1420,8 +1297,6 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 		t.Errorf("client-supplied number was stored: %v", thirdSaved.ConfirmationNumber)
 	}
 
-	// A draft is refused: an issued identifier never lands on entry that is
-	// still changing. The refusal consumes no sequence.
 	fourthInput := quotationInput()
 	fourthInput["Subject"] = "Confirmation draft refused"
 	fourthID, _ := exportForSelector(t, server, token, fourthInput)
@@ -1432,7 +1307,6 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 		t.Fatalf("assign to draft = %d %v; want 409 po_not_saved", code, body)
 	}
 
-	// The 8000 warning threshold travels with the record.
 	purchaseOrderTestExec(t, "vera_api_po_confirmation", fmt.Sprintf(`
 		INSERT INTO %s.sequence_counters (name, next_value)
 		VALUES ($1, 8000)
@@ -1450,7 +1324,6 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 		t.Error("sequence 8000 did not report the warning")
 	}
 
-	// Exhaustion is a refusal, not a wrap, and it maps to a named API error.
 	purchaseOrderTestExec(t, "vera_api_po_confirmation", fmt.Sprintf(`
 		INSERT INTO %s.sequence_counters (name, next_value)
 		VALUES ($1, 100000)
@@ -1479,8 +1352,6 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 	}
 }
 
-// mustCreatePODraft creates the one draft for a quotation and fails the test on
-// refusal.
 func mustCreatePODraft(t *testing.T, server *Server, token string, quotationID int64) map[string]any {
 	t.Helper()
 	code, body := createPODraft(t, server, token, quotationID, 0, nil)
@@ -1490,12 +1361,6 @@ func mustCreatePODraft(t *testing.T, server *Server, token string, quotationID i
 	return body
 }
 
-// #654: the aggregate line is PO-only presentation. These tests drive the real
-// server and disposable Postgres through the HTTP contract the API and the
-// desktop share: the submitted groups, the derived total, the named refusals
-// and the legacy-client compatibility rule.
-
-// aggregateGroupPayload is one submitted group in the wire shape.
 func aggregateGroupPayload(title string, quantityScaled int64, uom string, show bool) map[string]any {
 	return map[string]any{
 		"title":                  title,
@@ -1505,10 +1370,6 @@ func aggregateGroupPayload(title string, quantityScaled int64, uom string, show 
 	}
 }
 
-// draftUpdateBody builds a draft save from a stored row: the editable values as
-// they stand, the loaded version and every line. Tests then change only the
-// field they exercise. It deliberately never names aggregateGroups, so it is
-// exactly what a client that predates #654 sends.
 func draftUpdateBody(row purchaseOrderRow) map[string]any {
 	items := make([]map[string]any, 0, len(row.Items))
 	for _, item := range row.Items {
@@ -1542,8 +1403,6 @@ func draftUpdateBody(row purchaseOrderRow) map[string]any {
 	}
 }
 
-// itemGroupIndexes sets the aggregate group index of each submitted line.
-// Missing positions stay as they are, so a test can exercise a mixed payload.
 func itemGroupIndexes(body map[string]any, indexes ...int) map[string]any {
 	items, _ := body["items"].([]map[string]any)
 	for index, item := range items {
@@ -1554,9 +1413,6 @@ func itemGroupIndexes(body map[string]any, indexes ...int) map[string]any {
 	return body
 }
 
-// appendGroupedSplitLine appends two rows of one display group (the same
-// group_key) plus one plain row, so a test can prove a package is never split
-// across aggregates.
 func appendGroupedSplitLine(body map[string]any) map[string]any {
 	items, _ := body["items"].([]map[string]any)
 	items = append(items,
@@ -1591,8 +1447,6 @@ func TestPurchaseOrderAggregateGroupsRoundTripOverTheAPI(t *testing.T) {
 		t.Fatalf("group save = %d (%v)", code, response)
 	}
 	grouped := decodePurchaseOrder(t, response)
-	// 2 x 108000 + 1 x 45000: the group total is exactly the sum of its
-	// children, and the group itself writes no money.
 	if len(grouped.AggregateGroups) != 1 {
 		t.Fatalf("groups = %d; want 1 (%+v)", len(grouped.AggregateGroups), grouped.AggregateGroups)
 	}
@@ -1619,7 +1473,6 @@ func TestPurchaseOrderAggregateGroupsRoundTripOverTheAPI(t *testing.T) {
 			draft.SubtotalMinor, grouped.SubtotalMinor, draft.GrandTotalMinor, grouped.GrandTotalMinor)
 	}
 
-	// Reopen: the server derives the same header and total from its children.
 	code, response = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d (%v)", code, response)
@@ -1635,8 +1488,6 @@ func TestPurchaseOrderAggregateGroupsRoundTripOverTheAPI(t *testing.T) {
 		t.Errorf("reopened membership = %+v", reopened.Items)
 	}
 
-	// The display quantity is presentation only: it changes the derived unit
-	// price and nothing else, and the toggle round-trips.
 	body = itemGroupIndexes(draftUpdateBody(reopened), 1, 1)
 	body["aggregateGroups"] = []map[string]any{
 		aggregateGroupPayload("Combined items", 30000, "Lot", true),
@@ -1658,7 +1509,6 @@ func TestPurchaseOrderAggregateGroupsRoundTripOverTheAPI(t *testing.T) {
 			toggled.GrandTotalMinor, draft.GrandTotalMinor)
 	}
 
-	// The deliberate ungroup is an empty array, and it keeps every line.
 	body = itemGroupIndexes(draftUpdateBody(toggled), 0, 0)
 	body["aggregateGroups"] = []map[string]any{}
 	code, response = doJSON(t, server, http.MethodPut, path, token, body)
@@ -1689,8 +1539,7 @@ func TestPurchaseOrderAggregateRefusalsAreNamed(t *testing.T) {
 	second := aggregateGroupPayload("Second package", 10000, "Set", false)
 
 	cases := []struct {
-		name string
-		// build returns the request body for one refusal.
+		name  string
 		build func(purchaseOrderRow) map[string]any
 	}{
 		{
@@ -1722,7 +1571,7 @@ func TestPurchaseOrderAggregateRefusalsAreNamed(t *testing.T) {
 		{
 			name: "non-contiguous children",
 			build: func(row purchaseOrderRow) map[string]any {
-				body := appendGroupedSplitLine(draftUpdateBody(row)) // five lines
+				body := appendGroupedSplitLine(draftUpdateBody(row))
 				body = itemGroupIndexes(body, 1, 2, 1, 0, 0)
 				body["aggregateGroups"] = []map[string]any{group, second}
 				return body
@@ -1731,7 +1580,6 @@ func TestPurchaseOrderAggregateRefusalsAreNamed(t *testing.T) {
 		{
 			name: "lines claim an absent group",
 			build: func(row purchaseOrderRow) map[string]any {
-				// No aggregateGroups key at all is the legacy client shape.
 				return itemGroupIndexes(draftUpdateBody(row), 1, 0)
 			},
 		},
@@ -1739,7 +1587,6 @@ func TestPurchaseOrderAggregateRefusalsAreNamed(t *testing.T) {
 			name: "split display group",
 			build: func(row purchaseOrderRow) map[string]any {
 				body := appendGroupedSplitLine(draftUpdateBody(row))
-				// The package's two rows disagree: one inside, one outside.
 				body = itemGroupIndexes(body, 0, 0, 1, 0, 0)
 				body["aggregateGroups"] = []map[string]any{group}
 				return body
@@ -1769,8 +1616,6 @@ func TestPurchaseOrderLegacyClientCannotUngroupOverTheAPI(t *testing.T) {
 	draft := decodePurchaseOrder(t, mustCreatePODraft(t, server, token, quotationID))
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// On an ungrouped record a payload with no aggregateGroups is exactly the
-	// pre-#654 client and must keep working.
 	code, response := doJSON(t, server, http.MethodPut, path, token, draftUpdateBody(draft))
 	if code != http.StatusOK {
 		t.Fatalf("legacy save on an ungrouped record = %d (%v)", code, response)
@@ -1791,8 +1636,6 @@ func TestPurchaseOrderLegacyClientCannotUngroupOverTheAPI(t *testing.T) {
 	}
 	groupID := grouped.AggregateGroups[0].ID
 
-	// A client that predates #654 sends no aggregateGroups at all. Saving would
-	// silently drop the customer-facing layout, so the server refuses by name.
 	legacyBody := itemGroupIndexes(draftUpdateBody(grouped), 0, 0)
 	code, response = doJSON(t, server, http.MethodPut, path, token, legacyBody)
 	if code != http.StatusConflict || response["code"] != "po_client_outdated" {
@@ -1803,8 +1646,6 @@ func TestPurchaseOrderLegacyClientCannotUngroupOverTheAPI(t *testing.T) {
 		t.Errorf("refusal message = %q; want the update-Vera copy", message)
 	}
 
-	// The refused save changed nothing: the stored header, membership and
-	// version are the grouped ones the client could not represent.
 	code, response = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen after refusal = %d (%v)", code, response)
@@ -1824,9 +1665,6 @@ func TestPurchaseOrderLegacyClientCannotUngroupOverTheAPI(t *testing.T) {
 	}
 }
 
-// aggregateHistoryRow is the correction-history wire shape this test decodes.
-// The shared history struct in po_corrections_test.go predates #654; decoding
-// here keeps this ticket's assertions beside the ticket's contract.
 type aggregateHistoryRow struct {
 	ID     int64  `json:"id"`
 	Kind   string `json:"kind"`
@@ -1873,7 +1711,6 @@ func TestPurchaseOrderCorrectionHistoryCarriesAggregateGroups(t *testing.T) {
 		t.Fatalf("saved groups = %+v; want the finalized layout", saved.AggregateGroups)
 	}
 
-	// A correction regroups the record under a new title and shows children.
 	correctBody := itemGroupIndexes(correctionBody(saved, "Regroup for the customer"), 1, 1)
 	correctBody["aggregateGroups"] = []map[string]any{
 		aggregateGroupPayload("Renamed package", 20000, "Set", true),
@@ -1891,8 +1728,6 @@ func TestPurchaseOrderCorrectionHistoryCarriesAggregateGroups(t *testing.T) {
 			corrected.AggregateGroups)
 	}
 
-	// The snapshot keeps the pre-correction layout, keyed by display order, and
-	// the corrected live record does not rewrite it.
 	code, response = doJSON(t, server, http.MethodGet, path+"/history", token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("history = %d (%v)", code, response)

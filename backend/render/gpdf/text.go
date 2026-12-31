@@ -1,16 +1,3 @@
-// Package pdfengine lays out and renders a quotation without a browser.
-//
-// It replaces the chromedp path in Quotation.build(). The document is a fixed
-// design — a card, a ribbon, a header, two info cards, an items table, a totals
-// block and a verification caption — so the layout is written out explicitly
-// rather than interpreted from CSS. That is deliberate: a general CSS engine
-// would be a browser, and this template needs none of one. Only two things are
-// genuinely dynamic and therefore measured properly:
-//
-//   - text advance widths, read from the embedded Inter hmtx, and
-//   - the one wrapping cell, the item description.
-//
-// Everything else is arithmetic on constants taken from the stylesheet.
 package gpdf
 
 import (
@@ -20,19 +7,10 @@ import (
 	"github.com/gpdf-dev/gpdf/pdf/font"
 )
 
-// ptPerPx is the CSS-pixel to PDF-point ratio for this template.
-//
-// Chrome lays the document out in CSS pixels and Skia writes the PDF with a
-// 0.24 transform, inside a layout layer that scales by 3.125; the product is
-// 0.75. Every length in the stylesheet is therefore 0.75pt, and getting this
-// wrong scales the entire document — a 30px heading is 22.5pt on the page, not
-// 30pt.
 const ptPerPx = 0.75
 
-// px converts CSS pixels to points.
 func px(v float64) float64 { return v * ptPerPx }
 
-// Faces are the two weights the template uses.
 type Face struct {
 	Regular     *font.TrueTypeFont
 	Bold        *font.TrueTypeFont
@@ -47,7 +25,6 @@ type Face struct {
 
 var facesOnce sync.Once
 
-// metricFace holds the parsed tables for one weight.
 type metricFace struct {
 	cmap map[rune]int
 	hmtx map[int]uint16
@@ -112,13 +89,6 @@ func parseCmap4(d []byte, base int) map[rune]int {
 		segX2 := int(be16(d[sub+6 : sub+8]))
 		seg := segX2 / 2
 		ends := sub + 14
-		// The two-byte reservedPad sits between the end and start arrays.
-		// Reading the start array without stepping over it shifts every segment
-		// by one, so the upper ranges of the map resolve to whatever glyph
-		// happens to sit at the wrong index. The document's own characters come
-		// out right either way because they fall in the dense lower ranges,
-		// which is what made this survivable: the damage only reaches characters
-		// nothing else in the pipeline had exercised.
 		starts := ends + segX2 + 2
 		deltas := starts + segX2
 		ranges := deltas + segX2
@@ -150,7 +120,6 @@ func parseCmap4(d []byte, base int) map[rune]int {
 	return out
 }
 
-// advance returns a glyph's width in font units.
 func (f *metricFace) advance(g int) float64 {
 	if f == nil {
 		return 0
@@ -166,7 +135,6 @@ func (f *metricFace) advance(g int) float64 {
 	return 0
 }
 
-// Width returns the advance width of s in points at sizePt.
 func (f *metricFace) Width(s string, sizePt float64) float64 {
 	if f == nil || f.upem == 0 {
 		return 0
@@ -182,15 +150,10 @@ func (f *metricFace) Width(s string, sizePt float64) float64 {
 	return total / f.upem * sizePt
 }
 
-// ShapeFor returns the shaper for a weight.
 func (e *Engine) ShapeFor(bold bool) *shaper {
 	return e.shapeFor(bold, false)
 }
 
-// shapeFor returns the shaper for a weight and style. The supported note
-// subset never nests bold inside italic, so a run that somehow carries both
-// uses the italic face rather than inventing a bold-italic face the engine
-// does not embed.
 func (e *Engine) shapeFor(bold, italic bool) *shaper {
 	if italic {
 		return e.italicShape
@@ -201,25 +164,14 @@ func (e *Engine) shapeFor(bold, italic bool) *shaper {
 	return e.regularShape
 }
 
-// Width measures s in points as the browser would set it: shaped, so ligatures
-// substitute and pairs kern.
 func (e *Engine) Width(s string, sizePt float64, bold bool) float64 {
 	return e.widthFor(s, sizePt, bold, false)
 }
 
-// widthFor measures a run in its own face, which the note's bold and italic
-// spans need so wrapping breaks where the browser breaks it.
 func (e *Engine) widthFor(s string, sizePt float64, bold, italic bool) float64 {
 	return e.shapeFor(bold, italic).ShapeWidth(s, sizePt)
 }
 
-// WidthTracked measures s with extra tracking per character, which the eyebrow's
-// letterspaced label needs.
-//
-// The tracking is added per shaped glyph rather than per source character: the
-// eyebrow's label has no ligatures, but counting source characters would add a
-// step for each space in a run that has any, and the accumulated error shows up
-// as a rule that does not reach the content edge.
 func (e *Engine) WidthTracked(s string, sizePt float64, bold bool, tracking float64) float64 {
 	gs := e.ShapeFor(bold).Shape(s, sizePt)
 	if len(gs) == 0 {
@@ -229,11 +181,6 @@ func (e *Engine) WidthTracked(s string, sizePt float64, bold bool, tracking floa
 	return last.dx + last.advance + tracking*float64(len(gs))
 }
 
-// Wrap breaks s into lines no wider than maxW points.
-//
-// Breaking follows the same rules CSS does for the description cell: at spaces.
-// A single word wider than the column is left overlong rather than broken
-// mid-word, because the cell wraps at whitespace rather than anywhere.
 func (e *Engine) Wrap(s string, sizePt, maxW float64, bold bool) []string {
 	if s == "" {
 		return []string{""}

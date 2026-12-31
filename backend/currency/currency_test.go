@@ -4,10 +4,6 @@ import (
 	"testing"
 )
 
-// The catalogue is the validation boundary: every listed code must carry all
-// six fields, and the two separators must differ within an entry. A partial
-// entry formats numbers with an empty separator, which reads as a different
-// number to whoever is quoted.
 func TestCatalogueIsComplete(t *testing.T) {
 	want := []string{"IDR", "USD", "EUR", "SGD", "MYR", "JPY", "CNY", "HKD",
 		"AUD", "GBP", "THB", "PHP", "VND", "KRW", "INR", "AED"}
@@ -40,14 +36,6 @@ func TestCatalogueIsComplete(t *testing.T) {
 	}
 }
 
-// The exponents are the application's display contract, verified rather
-// than assumed: only IDR, JPY, KRW and VND carry 0; the rest carry 2. A
-// wrong exponent stores a factor of a hundred into every figure.
-//
-// IDR deliberately deviates from ISO 4217 here, which assigns it minor unit
-// 2 (the sen): sen are defunct and every stored integer is whole rupiah, so
-// the catalogue pins 0. Do not "fix" this to 2 — that would divide every
-// displayed figure by 100.
 func TestCatalogueExponentsMatchTheApplicationContract(t *testing.T) {
 	for code, want := range map[string]int{
 		"IDR": 0, "JPY": 0, "KRW": 0, "VND": 0,
@@ -64,8 +52,6 @@ func TestCatalogueExponentsMatchTheApplicationContract(t *testing.T) {
 				code, info.Exponent, want)
 		}
 	}
-	// IDR at 0 is the deliberate ISO 4217 carve-out (sen defunct, whole
-	// rupiah stored): changing it to 2 silently divides every figure by 100.
 	if info, ok := Lookup("IDR"); !ok {
 		t.Errorf("code IDR has no entry")
 	} else if info.Exponent != 0 {
@@ -90,8 +76,6 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
-// The issue's own example, both from integers: the exponent is applied at
-// display, so the same stored integer reads differently per currency.
 func TestFormatFromMinorUnits(t *testing.T) {
 	if got := FormatAmount("USD", 1500000); got != "15,000.00" {
 		t.Errorf("USD 1500000 = %q; want %q", got, "15,000.00")
@@ -120,7 +104,6 @@ func TestFormatAmount(t *testing.T) {
 		{"KRW", 1000000, "1,000,000"},
 		{"VND", 15000, "15.000"},
 		{"GBP", 199, "1.99"},
-		// Unknown codes render as the default rather than breaking a document.
 		{"XX", 15000000, "15.000.000"},
 		{"", 1000, "1.000"},
 	}
@@ -144,8 +127,6 @@ func TestFormatSignedAmount(t *testing.T) {
 	}
 }
 
-// Symbol placement: leading symbols sit flush (as Rp always has), trailing
-// ones are spaced. IDR decorates exactly as the template always has.
 func TestDecorate(t *testing.T) {
 	cases := []struct {
 		code string
@@ -174,8 +155,6 @@ func TestDecorate(t *testing.T) {
 	}
 }
 
-// The exponent round-trips: "15000.00" in stores 1500000 and prints
-// "$15,000.00". Parse is the input half of the display contract.
 func TestParseMinorRoundTrip(t *testing.T) {
 	minor, err := ParseMinor("USD", "15000.00")
 	if err != nil {
@@ -241,8 +220,6 @@ func TestParseMinorRefuses(t *testing.T) {
 	}
 }
 
-// Format and Parse are inverses across the catalogue: every entry formats a
-// stored integer and parses it back to the same integer.
 func TestFormatParseInverse(t *testing.T) {
 	for _, code := range Codes() {
 		info, _ := Lookup(code)
@@ -262,8 +239,6 @@ func TestFormatParseInverse(t *testing.T) {
 	}
 }
 
-// The separators are load-bearing for Parse: a formatter that grouped with
-// the decimal separator could never round-trip. Pinned per entry.
 func TestSeparatorsDiffer(t *testing.T) {
 	for _, code := range Codes() {
 		info, _ := Lookup(code)

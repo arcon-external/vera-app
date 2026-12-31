@@ -37,8 +37,6 @@ func monthStart(year int, month time.Month) string {
 
 func pointer(value int64) *int64 { return &value }
 
-// fixtureCategoryCodes is the report's fixed category order. The same order is
-// used by the store and by the rendered table.
 var fixtureCategoryCodes = []string{
 	poreport.CategoryFm, poreport.CategoryFab, poreport.CategorySupplyGeneral,
 	poreport.CategoryOthers, poreport.CategoryUnassigned,
@@ -48,21 +46,11 @@ var fixtureCategoryLabels = []string{
 	"Facility Management", "Fabrication", "Goods Supply & General", "Others", "Unassigned",
 }
 
-// The two weight vectors split one period's money across the five categories.
-// Amount and uncosted share a vector so each cell's costed amount is the same
-// share as the period's costed amount, which keeps uncosted from turning
-// negative. Capital uses a different vector so a category's margin percentage
-// is its own relationship, not a copy of the period's. Unassigned carries zero
-// capital, which is what makes a null percentage a real zero-denominator case
-// rather than a hand-placed dash.
 var (
 	fixtureValueWeights   = []int64{40, 30, 20, 8, 2}
 	fixtureCapitalWeights = []int64{36, 31, 21, 12, 0}
 )
 
-// fixtureCell is one category's contribution to one period. It carries money
-// only: counts are a separate, independent partition of the same population,
-// so no fractional purchase order is invented to make a matrix add up.
 type fixtureCell struct {
 	amount   int64
 	costed   int64
@@ -71,9 +59,6 @@ type fixtureCell struct {
 	margin   int64
 }
 
-// fixtureGrid splits each period's money across the categories. Every row and
-// every column of the resulting grid sums to the same totals, and every cell's
-// costed, uncosted and margin obey the domain identities.
 func fixtureGrid(periods []poreport.Metrics) [][]fixtureCell {
 	grid := make([][]fixtureCell, len(periods))
 	for periodIndex, period := range periods {
@@ -104,9 +89,6 @@ func fixtureRatio(numerator, denominator int64) *int64 {
 	return ratio
 }
 
-// fixtureMetrics builds the metrics for one row from its cells. Every ratio is
-// computed from the row's own money with the same function the server uses; no
-// fixture sets a percentage by hand.
 func fixtureMetrics(poCount int64, cells []fixtureCell) poreport.Metrics {
 	var amount, costed, uncosted, capital, margin int64
 	for _, cell := range cells {
@@ -141,8 +123,6 @@ func fixtureCategorySeries(grid [][]fixtureCell) []poreport.CategorySeries {
 			}
 			points = append(points, ratio)
 		}
-		// The store omits a series that is null in every period; an all-null
-		// axis would claim a category was plotted when nothing was measured.
 		if !present {
 			continue
 		}
@@ -167,11 +147,6 @@ func fixtureCategories(grid [][]fixtureCell, counts []int64) []poreport.Category
 	return categories
 }
 
-// samplePeriodMetrics is the twelve actual months of the sample report. Nine
-// months carry an ordinary 28.57% margin; March is discounted below cost;
-// June has no resolved source cost at all, so its capital is zero and its
-// margin percentage is genuinely unknown; December is the partial, in-progress
-// month that also carries the odd amount and a second loss.
 func samplePeriodMetrics() []poreport.Metrics {
 	periods := make([]poreport.Metrics, 0, 12)
 	for month := 1; month <= 12; month++ {
@@ -185,18 +160,14 @@ func samplePeriodMetrics() []poreport.Metrics {
 		}
 		switch month {
 		case 3:
-			// A month discounted below cost: capital exceeds the costed amount.
 			metrics.CapitalMinor = 120_000_000
 			metrics.MarginMinor = -30_000_000
 		case 6:
-			// Nothing in this month has a resolved source cost: no costed
-			// amount and no capital, so the margin percentage is unknown.
 			metrics.CostedMinor = 0
 			metrics.UncostedMinor = 100_000_000
 			metrics.CapitalMinor = 0
 			metrics.MarginMinor = 0
 		case 12:
-			// The partial month carries the odd amount and the second loss.
 			metrics.AmountMinor = 134_567_890
 			metrics.CostedMinor = 10_000_000
 			metrics.UncostedMinor = 124_567_890
@@ -208,15 +179,6 @@ func samplePeriodMetrics() []poreport.Metrics {
 	return periods
 }
 
-// sampleReport is a complete report with every section populated: twelve
-// actual months including a negative margin and an unknown percentage, five
-// category rows, both projection series, and one disclosure note.
-//
-// Every period, category and total is built from one money grid, so the rows
-// foot and every percentage is derived from its own numerator and denominator.
-// The filter and the generated/as-of dates agree: the range ends inside
-// December 2025, which is both the clipped (partial) month and the month that
-// contains the as-of date, so the "IP" marker is a real fact.
 func sampleReport() poreport.Report {
 	base := samplePeriodMetrics()
 	grid := fixtureGrid(base)
@@ -231,8 +193,6 @@ func sampleReport() poreport.Report {
 		})
 	}
 
-	// Counts are their own partition: 8 + 6 + 5 + 3 + 2 = the same 24 POs the
-	// twelve months carry.
 	categoryCounts := []int64{8, 6, 5, 3, 2}
 	categories := fixtureCategories(grid, categoryCounts)
 
@@ -313,9 +273,6 @@ func sampleReport() poreport.Report {
 				Buckets: yearly,
 			},
 		},
-		// The sample is a custom January-December 2025 range, so the
-		// current-period projection is correctly none. The retired monthly and
-		// yearly series stay populated to prove the PDF no longer prints them.
 		CurrentProjection: unavailableCurrentProjection(
 			poreport.ProjectionModeNone, poreport.ReasonNotCurrentPeriod,
 			poreport.MethodCurrentNone, poreport.CurrentProjectionBasis{AsOf: "2025-12-20"}),
@@ -358,14 +315,6 @@ func unavailableCurrentProjection(mode, reason, method string, basis poreport.Cu
 	}
 }
 
-// dayReport is the current month bucketed by day: 30 daily actual periods
-// (19 elapsed with orders, the last 11 future zero placeholders), a day-mode
-// current projection for the 11 remaining days, and the retired projection
-// series still populated so the PDF can be checked for not printing them.
-//
-// The as-of date is 19 November 2026, matching the screen's Month fixture: the
-// PDF's period table must stop at 19 November, while the chart and the summary
-// still name 20 November and every later day as ghosts.
 func dayReport() poreport.Report {
 	snapshot := sampleReport()
 	snapshot.GeneratedAt = "2026-11-19T08:30:00Z"
@@ -438,9 +387,6 @@ func dayReport() poreport.Report {
 	return snapshot
 }
 
-// currentYearReport is the current year bucketed by month: eleven actual
-// months, a December ghost, and November carrying a stacked month-to-date plus
-// remainder forecast.
 func currentYearReport() poreport.Report {
 	snapshot := sampleReport()
 	snapshot.GeneratedAt = "2026-11-19T08:30:00Z"
@@ -530,10 +476,6 @@ func unavailableCurrentReport() poreport.Report {
 	return snapshot
 }
 
-// monthSummaryFromSnapshot derives the server's current-month readout from the
-// snapshot's own supplied evidence. Test fixtures use it so the summary they
-// print is the one BuildMonthSummary would have produced for the same rows and
-// ghost buckets, instead of a hand-typed band that no chart or total supports.
 func monthSummaryFromSnapshot(t *testing.T, snapshot poreport.Report) *poreport.MonthSummary {
 	t.Helper()
 	asOf, err := time.Parse(time.DateOnly, snapshot.AsOf)
@@ -573,9 +515,6 @@ func monthSummaryFromSnapshot(t *testing.T, snapshot poreport.Report) *poreport.
 	return summary
 }
 
-// dayMonthFixture is the current month bucketed by day with one future-dated
-// saved PO: the row is in Periods and in Totals, Actual stops at the as-of day,
-// and the server monthSummary carries that row as recorded future evidence.
 func dayMonthFixture(t *testing.T) poreport.Report {
 	t.Helper()
 	snapshot := dayReport()
@@ -613,10 +552,6 @@ func dayMonthFixture(t *testing.T) poreport.Report {
 	return snapshot
 }
 
-// yearMonthFixture is the current year bucketed by month with the server
-// monthSummary built from its own November row and its own current-month
-// remainder, so the printed actual and estimated remainder cannot contradict
-// the annual snapshot beside them.
 func yearMonthFixture(t *testing.T) poreport.Report {
 	t.Helper()
 	snapshot := currentYearReport()
@@ -624,11 +559,6 @@ func yearMonthFixture(t *testing.T) poreport.Report {
 	return snapshot
 }
 
-// emptyMonthReport is a current day-bucketed month with no purchase orders at
-// all. Every empty surface agrees: zero totals, no rows or categories, the
-// projection the server derives from an empty daily sample (elapsed days, zero
-// POs, no_data), and no missing-source evidence. The month section can print a
-// genuine zero month without a contradictory global forecast beside it.
 func emptyMonthReport(t *testing.T) poreport.Report {
 	t.Helper()
 	snapshot := dayReport()
@@ -649,14 +579,6 @@ func emptyMonthReport(t *testing.T) poreport.Report {
 	return snapshot
 }
 
-// assertMonthSummaryFootsToSnapshot checks a fixture summary against the
-// evidence printed beside it, never against BuildMonthSummary itself: actual
-// must be the elapsed period rows, recorded future must be the future period
-// rows, the day remainder must be the sum of the ghost buckets, the month-mode
-// remainder and actual must be the snapshot's own current-month figures, and a
-// day report's totals must be actual plus recorded. A hand-typed band, a
-// recorded row missing from totals, or an empty report keeping an available
-// forecast fails here even though every individual value is in range.
 func assertMonthSummaryFootsToSnapshot(t *testing.T, name string, snapshot poreport.Report) {
 	t.Helper()
 	summary := snapshot.MonthSummary
@@ -742,9 +664,6 @@ func assertMonthSummaryFootsToSnapshot(t *testing.T, name string, snapshot porep
 				t.Errorf("%s remainder source = %s; want %s", name, remainder.Source, poreport.SourceElapsedDays)
 			}
 		}
-		// A day report materializes the whole month, so its totals are the
-		// elapsed actual plus the future-dated recorded row; a projection is
-		// never part of either.
 		assertMetricSums(t, name+" actual+recorded totals",
 			[]poreport.Metrics{summary.Actual, gotRecorded}, snapshot.Totals)
 		if current.Status == poreport.ProjectionStatusAvailable &&
@@ -784,12 +703,6 @@ func sameOptionalTestInt64(left, right *int64) bool {
 	return *left == *right
 }
 
-// TestFixtureMonthSummariesFootToTheirOwnEvidence is the permanent guard behind
-// every selected-month PDF assertion. The fixtures' summaries are built by the
-// production constructor, then checked against the rows, buckets and totals that
-// the same snapshot supplies. A band that the chart cannot produce, a recorded
-// row missing from totals, an annual summary contradicting its own current-month
-// figures, or an empty snapshot keeping an available forecast fails here.
 func TestFixtureMonthSummariesFootToTheirOwnEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -808,8 +721,6 @@ func TestFixtureMonthSummariesFootToTheirOwnEvidence(t *testing.T) {
 	}
 }
 
-// distribute splits an exact integer total across fixed weights. The last
-// share absorbs the remainder, so the parts always sum back to the total.
 func distribute(total int64, weights []int64) []int64 {
 	var sum int64
 	for _, weight := range weights {
@@ -829,11 +740,6 @@ func distribute(total int64, weights []int64) []int64 {
 	return out
 }
 
-// longReport is the 120-period pagination/render fixture. It uses the same
-// money grid as the sample, so its category rows and its category series foot
-// and derive their percentages for any month count. Its range covers complete
-// months only and the as-of date sits after the range, so no period is marked
-// partial or in progress; the flags are facts, not decoration.
 func longReport(months int) poreport.Report {
 	snapshot := sampleReport()
 	snapshot.GeneratedAt = "2026-01-05T08:30:00Z"
@@ -1008,12 +914,6 @@ func assertDerivedMetrics(t *testing.T, name string, metrics poreport.Metrics) {
 	assertDerivedRatio(t, name, "coverageBps", metrics.CoverageBps, metrics.CostedMinor, metrics.AmountMinor)
 }
 
-// TestFixtureRatiosAreDerivedFromMoney is the guard the rendered percentages
-// were missing: a report's margin percentage is margin/capital and its coverage
-// is costed/amount. A fixture that prints 11.11% beside a 12.50% relationship
-// makes every visual and PDF assertion derived from it false evidence. The
-// check covers every period, category, the totals and every projected bucket,
-// and pins that a ratio is nil only when its denominator is not positive.
 func TestFixtureRatiosAreDerivedFromMoney(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -1063,8 +963,6 @@ func TestFixtureRatiosAreDerivedFromMoney(t *testing.T) {
 				}
 			}
 
-			// The category series must be the same money grid's per-period
-			// ratio, in period order. A hand-invented series cannot pass this.
 			periodMetrics := make([]poreport.Metrics, 0, len(tc.snapshot.Periods))
 			for _, period := range tc.snapshot.Periods {
 				periodMetrics = append(periodMetrics, period.Metrics)
@@ -1111,11 +1009,6 @@ func TestFixtureRatiosAreDerivedFromMoney(t *testing.T) {
 	}
 }
 
-// TestFixturesFoot is the guard behind every rendered-total assertion. The
-// renderer intentionally does no report arithmetic: if the fixture rows did
-// not sum to its totals, the PDF would faithfully print a lie and the visual
-// evidence would be worthless. Sample and 120-period fixtures are checked
-// independently, including counts.
 func TestFixturesFoot(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

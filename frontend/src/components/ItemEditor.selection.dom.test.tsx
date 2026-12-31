@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,7 +89,6 @@ function clickWith(target: Element, init: MouseEventInit = {}): void {
   });
 }
 
-/** Dispatches a mousedown and returns whether something cancelled it. */
 function mouseDown(target: Element, init: MouseEventInit = {}): boolean {
   const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true, ...init });
   act(() => {
@@ -105,7 +103,6 @@ function row(key: number): HTMLElement {
   return found;
 }
 
-// #739: the description is a wrapping textarea, the other fields inputs.
 function field(label: string): HTMLInputElement | HTMLTextAreaElement {
   const found = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(
     `input[aria-label="${label}"], textarea[aria-label="${label}"]`
@@ -123,8 +120,6 @@ describe("ItemEditor PO selection rail", () => {
       )
     ).not.toBeNull();
 
-    // #740: quotation lines are selectable too, but only when the owner
-    // passes the selection props; without them the row carries no checkbox.
     mount({ mode: "quotation", selectedItemKeys: new Set<number>(), onItemSelect: noop });
     expect(
       host.querySelector('input[type="checkbox"][aria-label="Select line 1"]')
@@ -203,8 +198,6 @@ describe("ItemEditor PO selection rail", () => {
     );
     if (menuTrigger === null) throw new Error("no row menu trigger");
     clickWith(menuTrigger);
-    // #747: the menu renders in a portal; its clicks still bubble through
-    // the React tree to the row, which must ignore them.
     const remove = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Delete line 1"]'
     );
@@ -244,9 +237,7 @@ describe("ItemEditor PO selection rail", () => {
     for (const init of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
       expect(mouseDown(row(0), init)).toBe(true);
     }
-    // Plain press keeps the browser default (drag to copy text).
     expect(mouseDown(row(0), {})).toBe(false);
-    // Typing fields keep theirs even with a modifier (select a word, extend).
     expect(mouseDown(field("Description for line 1"), { shiftKey: true })).toBe(false);
     expect(mouseDown(field("Quantity for line 1"), { metaKey: true })).toBe(false);
     const uom = host.querySelector<HTMLSelectElement>('select[aria-label="Unit of measure for line 1"]');
@@ -255,7 +246,6 @@ describe("ItemEditor PO selection rail", () => {
     const menu = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for line 1"]');
     if (menu === null) throw new Error("no menu trigger");
     expect(mouseDown(menu, { shiftKey: true })).toBe(false);
-    // The checkbox is not a typing field: shift-click on it must not highlight either.
     const box = host.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select line 1"]');
     if (box === null) throw new Error("no checkbox");
     expect(mouseDown(box, { shiftKey: true })).toBe(true);
@@ -320,10 +310,6 @@ describe("ItemEditor PO selection rail", () => {
 
     expect(row(1).getAttribute("data-selected")).toBeNull();
 
-    // #722: the checkbox shares the lead cell with the row number. A selected
-    // row shows its checked box in place of the number; an unselected row
-    // keeps its number while something else is selected and reveals the box
-    // on hover or keyboard focus.
     const selectedBox = host.querySelector<HTMLInputElement>(
       'input[type="checkbox"][aria-label="Select line 1"]'
     );
@@ -383,8 +369,6 @@ describe("ItemEditor aggregate tree", () => {
     if (wrapper === null) throw new Error("no aggregate container");
     expect(wrapper.getAttribute("role")).toBe("group");
     expect(wrapper.getAttribute("aria-labelledby")).toBe("po-aggregate-title-7");
-    // #722: a band in the list, not a card inside it -- a second border and
-    // a left margin would shift every child column off the header row's.
     expect(wrapper.className).toContain("bg-accent-50/40");
     expect(wrapper.className).not.toContain("border");
 
@@ -425,7 +409,6 @@ describe("ItemEditor aggregate tree", () => {
     const wrapper = host.querySelector<HTMLElement>('[data-aggregate-key="7"]');
     if (wrapper === null) throw new Error("no aggregate container");
     expect(wrapper.getAttribute("data-collapsed")).toBe("true");
-    // Only the loose row's description remains.
     const descriptions = Array.from(
       host.querySelectorAll<HTMLTextAreaElement>(
         '[aria-label^="Description for line"]'

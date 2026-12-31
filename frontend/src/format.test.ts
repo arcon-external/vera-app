@@ -6,19 +6,6 @@ import {
   type CurrencyInfo,
 } from "./format";
 
-// The entries below are transcribed from backend/currency/currency.go's
-// catalogue (field-for-field against the `currency.Catalogue()` JSON dump;
-// Codes() order). The EXPECTED strings are Go's own output -- the
-// `Decorate(code, FormatAmount(code, minor))` dump for minor 1500000
-// (exponent 2) or 15000000 (exponent 0), plus the zero/cent/single/signed
-// cases -- so every assertion below is an agreement check against Go, not a
-// restatement of this module's logic. If the Go catalogue changes, these
-// literals go red, which is the point.
-//
-// There is deliberately no shared JSON fixture yet: this module owns only
-// format.ts and its test (issue #336 Wave B task table), so a cross-side
-// fixture file is a follow-up, not something smuggled into this task.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -74,9 +61,6 @@ const JPY: CurrencyInfo = {
   symbolSpaced: false,
 };
 
-// The full catalogue with Go's dumped decorated strings: minor 1500000 for
-// exponent 2, 15000000 for exponent 0 (the same values Go's
-// TestFormatParseInverse uses). One row per entry, no exceptions.
 const ALL_ENTRIES: Array<{
   entry: CurrencyInfo;
   minor: number;
@@ -226,8 +210,6 @@ const ALL_ENTRIES: Array<{
 
 describe("formatMoney agrees with Go character-for-character", () => {
   it("renders the issue's own example from integers", () => {
-    // Go TestFormatFromMinorUnits: FormatAmount("USD", 1500000) is
-    // "15,000.00" and FormatAmount("IDR", 15000000) is "15.000.000".
     expect(formatMoney(USD, 1500000)).toBe("$15,000.00");
     expect(formatMoney(IDR, 15000000)).toBe("Rp15.000.000");
   });
@@ -239,8 +221,6 @@ describe("formatMoney agrees with Go character-for-character", () => {
   });
 
   it("reads the same integer differently per exponent", () => {
-    // The exponent-0/2 split: one stored integer, two readings. A switch
-    // that reinterprets integers without this split is the silent-100x bug.
     expect(formatMoney(IDR, 1500000)).toBe("Rp1.500.000");
     expect(formatMoney(USD, 1500000)).toBe("$15,000.00");
   });
@@ -253,16 +233,11 @@ describe("formatMoney agrees with Go character-for-character", () => {
   });
 
   it("keeps Go's symbol-outside-minus order for negatives", () => {
-    // Go decorates the already-signed bare figure, so the symbol leads the
-    // minus: Decorate("USD", FormatSignedAmount("USD", -150000)) is
-    // "$-1,500.00", not "-$1,500.00".
     expect(formatMoney(USD, -150000)).toBe("$-1,500.00");
     expect(formatMoney(IDR, -2500000)).toBe("Rp-2.500.000");
   });
 
   it("falls back to IDR separators for a malformed entry", () => {
-    // Mirrors Go's Normalize-to-IDR rule for unknown codes: identical
-    // separators cannot group, so the entry renders as IDR.
     const malformed: CurrencyInfo = {
       code: "XX",
       exponent: 0,
@@ -298,7 +273,6 @@ describe("parseMoneyInput mirrors Go's ParseMinor", () => {
   });
 
   it("never silently returns 0 for formatted money", () => {
-    // Today's parseIntOrZero("$1,500.00") is 0; that is the bug being fixed.
     const parsed = parseMoneyInput(USD, "$1,500.00");
     expect(parsed).not.toBe(0);
     expect(parsed).toBe(150000);
@@ -313,8 +287,6 @@ describe("parseMoneyInput mirrors Go's ParseMinor", () => {
   });
 
   it("refuses what Go refuses, returning 0", () => {
-    // Go's TestParseMinorRefuses cases: misgrouped, mixed separators,
-    // over-precise fractions, fractions on exponent-0 currencies.
     const refusals: Array<[CurrencyInfo, string]> = [
       [USD, ""],
       [USD, "abc"],
@@ -366,8 +338,6 @@ describe("formatMoneyInput", () => {
 
 describe("format and parse are inverses across the catalogue", () => {
   it("every entry parses its own formatted output back", () => {
-    // Mirrors Go's TestFormatParseInverse: format a stored integer, parse
-    // it back, get the same integer.
     for (const { entry, minor } of ALL_ENTRIES) {
       expect(parseMoneyInput(entry, formatMoney(entry, minor)), entry.code).toBe(
         minor
@@ -377,10 +347,6 @@ describe("format and parse are inverses across the catalogue", () => {
 });
 
 describe("decorateMoney agrees with Go's Decorate per entry", () => {
-  // Go's backend/currency TestZZDumpDecorate output (issue #336 Wave B U1):
-  // Decorate(code, FormatAmount(code, minor)) for minor 1500000 (exponent 2)
-  // or 15000000 (exponent 0). decorateMoney must reproduce every row from
-  // the bare string alone -- it never sees the integer.
   it("decorates every catalogue entry's bare figure exactly as Go does", () => {
     const cases: Array<[CurrencyInfo, string, string]> = [
       [AED, "15,000.00", "AED 15,000.00"],
@@ -396,9 +362,6 @@ describe("decorateMoney agrees with Go's Decorate per entry", () => {
   });
 
   it("keeps Go's symbol-outside-minus order for signed bare figures", () => {
-    // Go decorates the already-signed bare figure: the minus stays inside
-    // the affixes. The components pass Display* strings straight through,
-    // so a signed DisplayNett renders the same here as on the server.
     expect(decorateMoney(USD, "-1,500.00")).toBe("$-1,500.00");
     expect(decorateMoney(IDR, "-2.500.000")).toBe("Rp-2.500.000");
     expect(decorateMoney(EUR, "-1.234,56")).toBe("-1.234,56 €");
@@ -406,15 +369,10 @@ describe("decorateMoney agrees with Go's Decorate per entry", () => {
 
   it("decorates zero and unknown codes as Go does", () => {
     expect(decorateMoney(USD, "0.00")).toBe("$0.00");
-    // Go falls back to IDR affixes for unknown codes; this side falls back
-    // to the caller's entry, so an IDR entry decorates the same way.
     expect(decorateMoney(IDR, "1.000")).toBe("Rp1.000");
   });
 
   it("agrees with formatMoney on every catalogue entry", () => {
-    // decorateMoney(entry, bare) must equal formatMoney(entry, minor) when
-    // bare is that minor's formatted figure: one must never drift from the
-    // other, since components mix raw integers and server strings.
     for (const { entry, minor } of ALL_ENTRIES) {
       const bare = formatMoney(entry, minor)
         .replace(entry.symbol, "")
@@ -426,29 +384,14 @@ describe("decorateMoney agrees with Go's Decorate per entry", () => {
   });
 });
 
-// Issue #336 criterion 3, joined in ONE test: every hop of the chain the user
-// walks, in order, so a 100x slip between hops cannot hide. The chain:
-// keystroke -> parseMoneyInput -> stored minor units -> formatMoneyInput
-// (the field) -> formatMoney (the review figure) -> the server prints it via
-// Go's ParseMinor/FormatAmount/Decorate -> the archive decorates the bare
-// Display* back with decorateMoney.
-//
-// The Go half of the same chain is TestParseMinorRoundTrip in
-// backend/currency/currency_test.go: ParseMinor("USD", "15000.00") = 1500000
-// and Decorate(FormatAmount(...)) = "$15,000.00". Every literal below is
-// Go's own output (this file's agreement pattern), so a hop that changes
-// denomination on either side turns that side's test red.
 describe("the keystroke round trip, joined end to end", () => {
   it("type 15000.00, store 1500000, see $15,000.00 at every hop", () => {
-    // USD, the issue's own example.
     const stored = parseMoneyInput(USD, "15000.00");
     expect(stored).toBe(1500000);
     expect(formatMoneyInput(USD, String(stored))).toBe("$15,000.00");
     expect(formatMoney(USD, stored)).toBe("$15,000.00");
     expect(decorateMoney(USD, "15,000.00")).toBe("$15,000.00");
 
-    // The exponent-0 control: the same walk in IDR must read the digits its
-    // own way, never USD's.
     const idrStored = parseMoneyInput(IDR, "15.000.000");
     expect(idrStored).toBe(15000000);
     expect(formatMoneyInput(IDR, String(idrStored))).toBe("Rp15.000.000");

@@ -14,10 +14,6 @@ const STEPS: Array<{ id: HoldStep; label: string }> = [
   { id: "relaxed", label: "Relaxed" },
 ];
 
-/**
- * #746: the row actions' preferences, beside the row shortcuts. Device-local,
- * like the shortcuts: a right-hand or a trackpad user may want them different.
- */
 export function RowActionsSettings() {
   const [settings, setSettings] = useState<RowActionSettings>(() => loadRowActionSettings());
   const { pushToast } = useToast();

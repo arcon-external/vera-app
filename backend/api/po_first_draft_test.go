@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #496: authenticated HTTP coverage for PO-first drafts. These tests
-// drive the real server and a disposable Postgres schema: a source-less draft
-// is created, saved incomplete, reopened, listed under the existing Source
-// missing filter, and refused by review/finalize at the server boundary. They
-// also prove the editable pre-link basis and the frozen basis of a linked row.
-
 func createBlankPODraft(t *testing.T, server *Server, token string, extra map[string]any) (int, map[string]any) {
 	t.Helper()
 	body := map[string]any{
@@ -90,7 +84,6 @@ func TestBlankPurchaseOrderDraftSavesAndReopensOverHTTP(t *testing.T) {
 		t.Errorf("reopened = %+v; want the stored source-less draft", reopened)
 	}
 
-	// A second save updates the same row; the address confirms it landed.
 	code, body = doJSON(t, server, http.MethodPut,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, map[string]any{
 			"expectedVersion": reopened.Version,
@@ -128,7 +121,6 @@ func TestBlankPurchaseOrderDraftRefusesReviewAndFinalizeOverHTTP(t *testing.T) {
 	if code != http.StatusConflict || body["code"] != "po_source_missing" {
 		t.Fatalf("finalize = %d (%v); want 409 po_source_missing", code, body)
 	}
-	// The server's wording is neutral: a never-linked draft was not deleted.
 	if message, _ := body["error"].(string); message == "" ||
 		strings.Contains(strings.ToLower(message), "deleted") {
 		t.Errorf("refusal = %q; want neutral link guidance", message)
@@ -164,7 +156,6 @@ func TestFormerlyLinkedDraftSavesButReviewAndFinalizeStillRefuseOverHTTP(t *test
 			former.SourceState, former.PrintedTotalsKnown)
 	}
 
-	// #496 deliberately moved the old refusal: the draft still saves.
 	code, body = doJSON(t, server, http.MethodPut,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, map[string]any{
 			"expectedVersion": former.Version,
@@ -226,9 +217,6 @@ func TestBlankDraftEditsCurrencyAndTaxBasisBeforeLinking(t *testing.T) {
 		t.Errorf("edited basis = %s/%s/%s ppn %d; want USD/NonFTZ/Goods 1100",
 			edited.Currency, edited.TaxZone, edited.TaxType, edited.PpnBps)
 	}
-	// The server computed PPN from the persisted basis; a client cannot send
-	// the rate itself. A stray ppnBps is ignored and the persisted 1100 is
-	// recomputed from the same basis.
 	code, body = doJSON(t, server, http.MethodPut,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, map[string]any{
 			"expectedVersion": edited.Version,
@@ -362,7 +350,6 @@ func TestDeletingANeverLinkedDraftOverHTTP(t *testing.T) {
 	}
 	named := decodePurchaseOrder(t, body)
 
-	// The preview must not crash on the nullable source_revision.
 	preview := previewDeletionOverAPI(t, server, token, "purchase_order", named.ID)
 	if preview.PONumber != "PO-NEVER-API" || preview.DocumentNumber != "PO-NEVER-API" {
 		t.Errorf("preview document = %q / %q; want the customer PO number",
@@ -432,8 +419,6 @@ func TestLegacyServiceOnlyBasisCannotDriftOverHTTP(t *testing.T) {
 		t.Fatalf("legacy shape = %q/%q/%q", legacy.TaxType, legacy.ServiceCategory, legacy.TaxCategory)
 	}
 
-	// The reported F2b: a service-only update differing from the legacy
-	// Construction value must be refused, not written.
 	code, body = doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"expectedVersion": legacy.Version,
 		"serviceCategory": "NonConstruction",
@@ -452,7 +437,6 @@ func TestLegacyServiceOnlyBasisCannotDriftOverHTTP(t *testing.T) {
 			unchanged.TaxType, unchanged.ServiceCategory, unchanged.TaxCategory)
 	}
 
-	// A matching service-only update is a legitimate one-time population.
 	code, body = doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"expectedVersion": unchanged.Version,
 		"serviceCategory": "Construction",
@@ -466,7 +450,6 @@ func TestLegacyServiceOnlyBasisCannotDriftOverHTTP(t *testing.T) {
 			populated.TaxType, populated.ServiceCategory)
 	}
 
-	// Once populated, the basis is frozen: the old mismatching value is refused.
 	code, _ = doJSON(t, server, http.MethodPut, path, token, map[string]any{
 		"expectedVersion": populated.Version,
 		"serviceCategory": "NonConstruction",
@@ -475,7 +458,6 @@ func TestLegacyServiceOnlyBasisCannotDriftOverHTTP(t *testing.T) {
 		t.Errorf("frozen service drift = %d; want 422", code)
 	}
 
-	// Type-only matching is a legitimate population; type-only differing is not.
 	setPurchaseOrderLegacyBasisForTest(t, schema, draft.ID, "SupplyInstallConstruction")
 	_, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	legacy = decodePurchaseOrder(t, body)
@@ -502,7 +484,6 @@ func TestLegacyServiceOnlyBasisCannotDriftOverHTTP(t *testing.T) {
 		t.Errorf("legacy type-only drift = %d; want 422", code)
 	}
 
-	// Empty/omitted basis keeps the legacy fallback and populates exactly it.
 	setPurchaseOrderLegacyBasisForTest(t, schema, draft.ID, "SupplyInstallConstruction")
 	_, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	legacy = decodePurchaseOrder(t, body)

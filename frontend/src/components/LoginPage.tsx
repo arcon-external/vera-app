@@ -16,8 +16,6 @@ export interface SignedInUser {
   AvatarURL?: string;
 }
 
-/** What the sign-in submit needs: the Login binding and the three state
- *  transitions the form's lifecycle owns. */
 export interface SignInDeps {
   login: (email: string, password: string, remember: boolean) => Promise<SignedInUser>;
   onSignedIn: (user: SignedInUser) => void;
@@ -25,11 +23,6 @@ export interface SignInDeps {
   setError: (message: string) => void;
 }
 
-/** The component's deps, with the real Login binding wired in — the one
- *  place the page calls it. Exported so the wiring is pinned rather than
- *  assumed: LoginPage.test.tsx mocks the binding and asserts this object
- *  carries it, which is what proves the third argument crosses to the Go
- *  method in the order it takes it. */
 export function signInDeps(deps: {
   onSignedIn: (user: SignedInUser) => void;
   setBusy: (busy: boolean) => void;
@@ -41,12 +34,6 @@ export function signInDeps(deps: {
   };
 }
 
-/** The sign-in form's submit, extracted from the component so a test can
- *  drive it without a DOM (the house pattern — SettingsPage's saves and
- *  companySaves.ts; there are no DOM tests in this repo). The remember flag
- *  is the checkbox state, and it rides along as Login's third argument:
- *  false is the 8-hour, memory-only session; true asks the server for the
- *  30-day one, which the Go side then writes to the OS keychain. */
 export async function submitSignIn(
   state: { busy: boolean; email: string; password: string; remember: boolean },
   deps: SignInDeps
@@ -158,23 +145,13 @@ export interface LoginUpdateNoticeProps {
   latest: string;
   downloadURL: string;
   notesURL: string;
-  // Required is the Go side's verdict (backend/update.go: the running build is
-  // below the server's minimum supported version), not a version comparison
-  // repeated here. It is the state the login page must never understate: this
-  // is the one surface a staff member locked out by a rollout ever sees.
   required: boolean;
 }
 
-// UpdateBanner's rule, verbatim: the installer the server names for this
-// platform, the release notes otherwise. An unknown platform gets no URL, so
-// the button points at the notes instead of a wrong binary.
 export function updateLinkTarget(downloadURL: string, notesURL: string): string {
   return downloadURL || notesURL;
 }
 
-// What the login page shows for a resolved check, or null when nothing may
-// appear: up to date means silent. Pure so the three states are pinned
-// without a DOM (the mount effect never runs under renderToString).
 export function loginUpdateNotice(
   info: backend.UpdateInfo
 ): LoginUpdateNoticeProps | null {
@@ -188,11 +165,6 @@ export function loginUpdateNotice(
   };
 }
 
-// The mount check: fire-and-forget, and silent on every failure. A staff
-// member locked out by a rollout must be able to sign in and see the fix, so
-// the login screen must never show an error because the update check could
-// not run, and nothing here may block or delay the form — a rejection
-// resolves to null, the same as "no update".
 export async function fetchLoginUpdateNotice(
   checkForUpdates: () => Promise<backend.UpdateInfo>
 ): Promise<LoginUpdateNoticeProps | null> {
@@ -203,13 +175,6 @@ export async function fetchLoginUpdateNotice(
   }
 }
 
-// The sign-in page's update surface, above the form card. Never blocking and
-// never an error: the version you are on, the version that fixes it, one
-// action to fetch it. A build below the minimum supported version is the one
-// state that must not read as a suggestion — UpdateBanner's wording and its
-// danger tone are reused verbatim, because the login page is the only surface
-// for the user who cannot sign in at all. Pure markup — no effects — so the
-// snapshot harness can render it and the failure paths stay invisible.
 export function LoginUpdateNotice({
   current,
   latest,
@@ -222,7 +187,6 @@ export function LoginUpdateNotice({
     try {
       if (target) BrowserOpenURL(target);
     } catch {
-      // Opening the browser must never break sign-in.
     }
   };
   return (
@@ -261,8 +225,7 @@ export function LoginPage({
   sessionEnded = false,
 }: {
   onSignedIn: (user: SignedInUser) => void;
-  /** True when an involuntary session end preserved work on this device. The
-   *  form explains why it reappeared; a normal sign-in shows no notice. */
+  
   sessionEnded?: boolean;
 }) {
   const [mode, setMode] = useState<"signin" | "setup">("signin");
@@ -280,10 +243,10 @@ export function LoginPage({
   const [remember, setRemember] = useState(false);
   const [updateNotice, setUpdateNotice] = useState<LoginUpdateNoticeProps | null>(null);
 
-  // One check per mount, fire-and-forget: the form never awaits it and a
-  // failure resolves to null, so a broken or unreachable update service
-  // cannot delay, block, or put an error on the sign-in screen. The guard
-  // drops the answer when the user signs in before it lands.
+  
+  
+  
+  
   useEffect(() => {
     let live = true;
     void fetchLoginUpdateNotice(CheckForUpdates).then((notice) => {
@@ -429,12 +392,7 @@ export function LoginPage({
                 <span className="text-caption text-ink-500">Caps Lock is on.</span>
               ) : null}
             </label>
-            {/* The remember-me choice (issue #434). Unchecked by default: a
-                shared machine stays on the 8-hour session unless someone
-                asks for the 30-day one out loud. The Go side keeps that
-                choice — memory only when unchecked, the OS keychain when
-                checked — so this box is the whole decision. Sign-in mode
-                only; activation and password reset sign nobody in. */}
+            
             <label className="flex items-start gap-2.5">
               <input
                 type="checkbox"

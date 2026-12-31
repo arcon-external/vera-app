@@ -1,22 +1,11 @@
-// rc3 C8: field-level invalid helpers shared by the PO editor and quotation
-// form.
-//
-// The inputs themselves strip disallowed characters on every keystroke; these
-// functions are the blur / Final Save validation layer. They return a short
-// human message or null, and never rewrite the text the user typed: a price or
-// quantity is refused, never silently clamped.
-
 import { MAX_MARGIN_PERCENT } from "./format";
 import { QUANTITY_SCALE, parseQuantityScaled } from "./poAggregate";
 
-/** 999,999,999.9999 in 10^4-scaled minor units. */
 const MAX_QUANTITY_SCALED = 9_999_999_999_999n;
 
 const CONTROL_SELECTOR =
   "input, textarea, select, button, [tabindex], a[href]";
 
-/** Scrolls the first element matching [data-invalid-field] (document order) into view
- *  (block: "center", smooth unless prefers-reduced-motion) and focuses its control. Returns its name or null. */
 export function focusFirstInvalidField(root?: ParentNode): string | null {
   const scope = root ?? (typeof document !== "undefined" ? document : null);
   if (!scope) return null;
@@ -40,7 +29,6 @@ export function focusFirstInvalidField(root?: ParentNode): string | null {
   return field.getAttribute("data-invalid-field");
 }
 
-/** Field-level validation for PO numeric inputs; null = valid. */
 export function quantityError(raw: string): string | null {
   const text = raw.trim();
   if (text === "") return "Enter a quantity greater than 0.";
@@ -59,7 +47,6 @@ export function quantityError(raw: string): string | null {
   return null;
 }
 
-/** Field-level validation for PO numeric inputs; null = valid. */
 export function unitPriceError(
   minor: number | null,
   raw: string
@@ -73,9 +60,6 @@ export function unitPriceError(
     }
     return null;
   }
-  // A null parse can be either unparseable text or an overflowing number.
-  // Both arrive here as null; the digits tell them apart without guessing the
-  // currency's separators.
   if (text !== "" && /^[^\p{L}]+$/u.test(text)) {
     const digits = text.replace(/\D/g, "").replace(/^0+/, "");
     if (
@@ -88,7 +72,6 @@ export function unitPriceError(
   return "Enter a unit price.";
 }
 
-/** Field-level validation for the quotation margin input; null = valid. */
 export function marginPercentError(raw: string): string | null {
   const text = raw.trim();
   if (text === "") return null;

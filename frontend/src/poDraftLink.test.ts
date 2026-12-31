@@ -21,11 +21,6 @@ import {
   type PurchaseOrderEditorState,
 } from "./purchaseOrder";
 
-// Issue #497: the draft link's pure decisions. The comparison and the "Use
-// Quotation" application are the finalize implementation; these pin the link's
-// own rules -- eligibility, the tax choice, the currency remedy and the exact
-// payload that follows the applied draft save.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -191,15 +186,12 @@ describe("draft link tax vocabulary", () => {
     expect(never).not.toContain("Back without linking");
     expect(never).toContain("Source basis");
     expect(never).toContain("never converted");
-    // A formerly-linked draft is still before a new link: same remedy, no
-    // conversion.
     const former = draftLinkCurrencyRemedy("former", "IDR", "USD");
     expect(former).toContain("Change the draft currency");
     expect(former).not.toContain("Back without linking");
     expect(former).toContain("Source basis");
     expect(former).toContain("then link again");
     expect(former).toContain("never converted");
-    // A live draft is frozen: the remedy is another revision.
     const live = draftLinkCurrencyRemedy("live", "IDR", "USD");
     expect(live).toContain("Choose a quotation in IDR");
     expect(live).not.toContain("Source basis");

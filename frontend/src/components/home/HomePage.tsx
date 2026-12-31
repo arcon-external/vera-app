@@ -24,14 +24,6 @@ import { useHomeData, type HomeData, type HomeSectionKey } from "../../useHomeDa
 import { Button, Card } from "../ui";
 import { HomeMonthChart } from "./HomeMonthChart";
 
-// Issue #741 phase 2: the home dashboard, direction C "Desk". One ranked Next
-// up list on the left -- fixes first, then offers about to lapse, then your
-// drafts -- and the month beside it. Every row is one native <button> that
-// goes to the real place; the workspace dock keeps every workspace one click
-// away. `HomePage` is presentational (the snapshot harness renders it with
-// fixed data); `HomeDashboard` connects it to a HomeSource.
-
-/** The home's summary figures are IDR by contract (#741). */
 export const HOME_IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -43,11 +35,9 @@ export const HOME_IDR: CurrencyInfo = {
 };
 
 export interface HomeNavigation {
-  /** Run a Next up row: Fix, Final Save, Re-issue, Create PO or Resume. */
   onAction: (action: NextUpAction) => void;
   onNewQuotation: () => void;
   onNewPurchaseOrder: () => void;
-  /** Workspace dock. */
   onOpenQuotation: () => void;
   onOpenPurchaseOrders: () => void;
   onOpenReports: () => void;
@@ -60,20 +50,14 @@ export interface HomeNavigation {
 
 export interface HomePageProps extends HomeNavigation {
   data: HomeData;
-  /** Jakarta as-of instant, e.g. 2026-12-25T10:00:00+07:00. */
   asOf: string;
   displayName: string;
   isAdmin: boolean;
-  /** The report currency for the admin month card; null when unknown. */
   currency: CurrencyInfo | null;
   onRetry: (key: HomeSectionKey) => void;
-  /** The index of the first row Next up starts on (the snapshot harness; the page starts at 0). */
   startPage?: number;
-  /** The workspace chip that starts active (harness only). */
   startFilter?: WorkspaceId;
 }
-
-// ── Small pieces ────────────────────────────────────────────────────────────
 
 const iconProps = {
   width: 18,
@@ -183,7 +167,6 @@ const CHIP_TONES: Record<ChipTone, string> = {
   danger: "border-danger-200 bg-danger-50 text-danger-700",
 };
 
-/** A sentence-case status chip: calmer than the uppercase Badge in a list. */
 function Chip({ tone, children }: { tone: ChipTone; children: ReactNode }) {
   return (
     <span
@@ -208,10 +191,6 @@ function LinkButton({ label, onClick, children }: { label: string; onClick: () =
   );
 }
 
-/**
- * A "go to this list" link. Deliberately not the chevron LinkButton: two of
- * those side by side read as a breadcrumb ("Drafts > PO drafts").
- */
 function ListLink({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
@@ -282,8 +261,6 @@ function RetryLine({ message, onRetry, note }: { message: string; onRetry: () =>
   );
 }
 
-// ── Header ──────────────────────────────────────────────────────────────────
-
 function HomeHeader({
   asOf,
   displayName,
@@ -316,7 +293,6 @@ function HomeHeader({
   );
 }
 
-/** The one line that matters, or nothing. */
 export function homeStatusLine(data: HomeData): string | null {
   if (data.poDrafts.status !== "ready") return null;
   const blocked = data.poDrafts.data.rows.filter((po) => poDraftBlockers(po).length > 0).length;
@@ -325,8 +301,6 @@ export function homeStatusLine(data: HomeData): string | null {
   }
   return null;
 }
-
-// ── Next up ─────────────────────────────────────────────────────────────────
 
 function NextUpRow({
   item,
@@ -385,7 +359,6 @@ function WorkspaceIcon({ workspace }: { workspace: WorkspaceId }) {
   return workspace === "po" ? <PurchaseOrderIcon /> : workspace === "do" ? <DeliveryOrderIcon /> : workspace === "invoice" ? <InvoiceIcon /> : <QuotationIcon />;
 }
 
-/** A group row: three or more rows of one workspace and reason, one Review button. */
 function NextUpGroupRow({
   row,
   onReview,
@@ -433,9 +406,7 @@ function NextUpGroupRow({
   );
 }
 
-/** A side-by-side Next up row is exactly this tall; the page size is the list height over it (#748). */
 export const NEXT_UP_ROW_PX = 76;
-/** Tailwind `xl`: where Next up and the right column sit side by side. */
 const SIDE_BY_SIDE_QUERY = "(min-width: 80rem)";
 
 function useSideBySide(): boolean {
@@ -451,7 +422,6 @@ function useSideBySide(): boolean {
   return matches;
 }
 
-/** Rows that fit in the list; measured on the list itself and re-measured on resize. */
 function useRowsPerPage(listRef: RefObject<HTMLElement | null>, sideBySide: boolean, measuring: boolean): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -467,7 +437,6 @@ function useRowsPerPage(listRef: RefObject<HTMLElement | null>, sideBySide: bool
 }
 
 function PagerButton({ label, direction, disabled, onClick }: { label: string; direction: "prev" | "next"; disabled: boolean; onClick: () => void }) {
-  // aria-disabled, not disabled: focus stays on the button just pressed, even on the last page.
   return (
     <button
       type="button"
@@ -504,7 +473,6 @@ function NextUp({
   startFilter?: WorkspaceId;
 }) {
   const [filterChoice, setFilter] = useState<WorkspaceId | "all">(startFilter ?? "all");
-  // The page is kept as the index of its first row, so a resize keeps that row on screen.
   const [start, setStart] = useState(startPage);
   const sectionKeys = [...new Set(NEXT_UP_SOURCES.flatMap((source) => source.sections))];
   const sources: { key: HomeSectionKey; section: Section<unknown> }[] = sectionKeys.map((key) => ({ key, section: data[key] as Section<unknown> }));
@@ -519,7 +487,6 @@ function NextUp({
     [asOf, data]
   );
   const total = candidates.length;
-  // Chips: only workspaces that have work, and only when two or more do.
   const chips = NEXT_UP_SOURCES.map((source) => ({
     id: source.workspace,
     label: source.label,
@@ -529,7 +496,6 @@ function NextUp({
   const filter = showChips && chips.some((chip) => chip.id === filterChoice) ? filterChoice : "all";
   const inScope = useMemo(() => (filter === "all" ? candidates : candidates.filter((item) => item.workspace === filter)), [candidates, filter]);
   const ranked = useMemo(() => selectNextUp(inScope, NEXT_UP_SOURCES), [inScope]);
-  // The header links follow the filter: one per workspace that has rows in scope.
   const inView = new Set<WorkspaceId>(inScope.map((item) => item.workspace));
   const links = NEXT_UP_SOURCES.filter((source) => inView.has(source.workspace)).flatMap((source) => source.links);
   const listOf = (row: Extract<NextUpRowModel, { type: "group" }>) => () => onViewList(row.list);
@@ -538,15 +504,12 @@ function NextUp({
   const listRef = useRef<HTMLDivElement>(null);
   const showingList = !allPending && total > 0;
   const perPage = useRowsPerPage(listRef, sideBySide, showingList);
-  // Page 1 carries each workspace's best row; a chip (one workspace) is plain rank order.
   const rows = useMemo(() => arrangeForPages(ranked, perPage), [ranked, perPage]);
   const pages = pageCount(rows.length, perPage);
   const page = pageOf(start, perPage, rows.length);
   const range = pageRange(page, perPage, rows.length);
   const pageRows = rows.slice(page * perPage, (page + 1) * perPage);
   const lastPage = page === pages - 1;
-  // Non-last pages share the slack between their rows so there is no gap; the
-  // last page keeps natural rows at the top with blank space beneath.
   const fill = sideBySide && !lastPage && !pending;
   const go = (target: number) => setStart(pageStart(Math.min(pages - 1, Math.max(0, target)), perPage));
   const choose = (next: WorkspaceId | "all") => {
@@ -650,8 +613,6 @@ function NextUp({
   );
 }
 
-// ── Month cards ─────────────────────────────────────────────────────────────
-
 function MonthSkeleton({ tall }: { tall: boolean }) {
   return (
     <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading">
@@ -730,8 +691,6 @@ function AdminMonthCard({
                 : `${section.data.poCount} saved · margin ${formatReportBps(section.data.marginBps)}`}
             </p>
           </div>
-          {/* An empty month with no forecast has nothing to plot: the line
-              under the figure already says so. */}
           {section.data.amount === 0 && section.data.remainder === null ? null : (
             <HomeMonthChart
               daily={section.data.daily}
@@ -755,7 +714,6 @@ function AdminMonthCard({
   );
 }
 
-/** Thin daily columns: quotations issued per day this month. */
 function DailyBars({ values, daysInMonth, label }: { values: number[]; daysInMonth: number; label: string }) {
   const max = Math.max(...values, 1);
   return (
@@ -836,8 +794,6 @@ function StaffMonthCard({
   );
 }
 
-// ── Recent quotations ───────────────────────────────────────────────────────
-
 function RecentQuotations({
   section,
   onRetry,
@@ -892,8 +848,6 @@ function RecentQuotations({
   );
 }
 
-// ── Workspaces ──────────────────────────────────────────────────────────────
-
 interface Destination {
   key: string;
   title: string;
@@ -907,12 +861,6 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
-/**
- * Every workspace one click away, with the accessible names the previous home
- * used ("Open Quotation", "Open Purchase Orders", "Open Reports", "Open Admin
- * Dashboard", "Delivery Order (coming later)", "Invoice (coming later)").
- * Reports and Admin render only for an admin.
- */
 function WorkspaceDock({
   isAdmin,
   draftCount,
@@ -997,8 +945,6 @@ function WorkspaceDock({
   );
 }
 
-// ── Page ────────────────────────────────────────────────────────────────────
-
 export function HomePage(props: HomePageProps) {
   const { data, asOf, displayName, isAdmin, currency, onRetry } = props;
   const range = useMemo(() => monthRange(asOf), [asOf]);
@@ -1049,13 +995,10 @@ export interface HomeDashboardProps extends HomeNavigation {
   source: HomeSource;
   displayName: string;
   isAdmin: boolean;
-  /** The admin report's currency entry; its code selects the report. */
   currency: CurrencyInfo | null;
-  /** Injected in tests; the page reads the clock once per mount otherwise. */
   now?: Date;
 }
 
-/** The connected home: loads each section from the source on mount. */
 export function HomeDashboard({ source, displayName, isAdmin, currency, now, ...nav }: HomeDashboardProps) {
   const [asOf] = useState(() => jakartaNow(now ?? new Date()));
   const range = useMemo(() => monthRange(asOf), [asOf]);

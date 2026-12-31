@@ -1,18 +1,11 @@
-// rc5 (#733): active filters as removable chips under the ListToolbar. The
-// search text is never a chip -- the field already shows it.
-//
-// FROZEN INTERFACE (FilterChip, FilterChipsProps).
-
 export interface FilterChip {
   key: string;
-  /** "Category: Fabrication", "Received 1 Oct–31 Oct 2026", "Source missing only". */
   label: string;
   onRemove: () => void;
 }
 
 export interface FilterChipsProps {
   chips: readonly FilterChip[];
-  /** Shown as "Clear filters" once two or more chips are active. */
   onClearAll?: () => void;
 }
 

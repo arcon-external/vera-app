@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -59,12 +58,10 @@ describe("ReconciliationTotalsStrip (U6)", () => {
     expect(document.body.textContent).toContain("Matches the printed totals");
     expect(document.body.textContent).toContain("Derived only");
     expect(document.body.textContent?.includes("Explaining input")).toBe(false);
-    // Neutral status copy: never a danger pill.
     expect(document.querySelector(".border-danger-200, .bg-danger-50, .text-danger-700")).toBeNull();
   });
 
   it("reads different when offsetting stage differences net out", async () => {
-    // Subtotal +1000, discount +1000: the grand total matches but the stages do not.
     await renderStrip({
       calculated: { ...STAGES, subtotalMinor: 21000, discountMinor: 1000 },
       printed: { ...STAGES },

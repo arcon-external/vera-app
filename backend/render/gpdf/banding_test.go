@@ -2,12 +2,6 @@ package gpdf
 
 import "testing"
 
-// The customer template bands rows per item: tbody.item:nth-of-type(even) gets
-// the raised surface, so every part of a package shares its parent's band.
-// Numbering is stable identity now, which means a document can carry gaps where
-// a line was removed (#648). The band must follow the item's position in the
-// document, exactly like nth-of-type; banding by number parity would paint two
-// adjacent items the same and lose the alternation the browser keeps.
 func TestItemBandingFollowsPositionNotNumber(t *testing.T) {
 	e := testEngine(t)
 	in := Input{Items: []Item{

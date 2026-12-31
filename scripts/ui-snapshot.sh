@@ -1,22 +1,4 @@
 #!/usr/bin/env bash
-#
-# ui-snapshot.sh — render registered React panels to PNGs at 360 and 1280.
-#
-# Local evidence only: the output lives outside the repository and is never
-# committed. Run this for a change that alters a panel's layout, then read both
-# PNGs (360 and 1280) — the pull request states what was seen. Interactions
-# (keyboard, paste, focus) stay hand-driven.
-#
-# Steps: build the frontend (fresh CSS), run the harness (one self-contained
-# HTML per case), then screenshot every HTML in a docker Chrome twice.
-#
-# Overrides:
-#   VERA_AGENT_HOME  persistent agent workspace (default ~/dev/vera-agent)
-#   UI_SNAPSHOT_DIR  output directory   (default $VERA_AGENT_HOME/ui-snap)
-#   CHROME_DIR       unpacked Chrome dir (default the pinned build under
-#                    $VERA_AGENT_HOME/chrome-dl)
-#   UI_SNAPSHOT_WRAPPER_DIR wrapper dir  (default $VERA_AGENT_HOME/chrome-wrapper)
-#   VERA_CHROME_IMAGE docker image       (default vera-chrome-go:latest)
 
 set -euo pipefail
 
@@ -29,7 +11,16 @@ image="${VERA_CHROME_IMAGE:-vera-chrome-go:latest}"
 wrapper_dir="${UI_SNAPSHOT_WRAPPER_DIR:-$agent_home/chrome-wrapper}"
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-  sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  cat <<'EOF'
+ui-snapshot.sh — render registered React panels to PNGs at 360 and 1280.
+
+Overrides:
+  VERA_AGENT_HOME          persistent agent workspace (default ~/dev/vera-agent)
+  UI_SNAPSHOT_DIR          output directory (default $VERA_AGENT_HOME/ui-snap)
+  CHROME_DIR               unpacked Chrome dir
+  UI_SNAPSHOT_WRAPPER_DIR  wrapper dir (default $VERA_AGENT_HOME/chrome-wrapper)
+  VERA_CHROME_IMAGE        docker image (default vera-chrome-go:latest)
+EOF
   exit 0
 fi
 
@@ -49,8 +40,6 @@ if [ ! -d "$chrome_dir" ]; then
   exit 1
 fi
 
-# Chrome runs unsandboxed in the container, so the wrapper adds --no-sandbox and
-# resolves the mounted binary at /chrome.
 mkdir -p "$wrapper_dir"
 cat > "$wrapper_dir/chrome" <<'WRAPPER'
 #!/bin/sh

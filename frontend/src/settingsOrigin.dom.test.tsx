@@ -1,28 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ToastProvider } from "./toast";
-
-// Issue #494: the profile menu's workspace settings entry follows the context
-// the menu was opened in. This suite drives the real App with only the desktop
-// bindings replaced, so the assertions are the production wiring:
-//
-//   - opening Account settings from a dirty Quotation captures "quotation"
-//     only after Discard, and the settings page keeps that context;
-//   - Keep editing neither navigates nor captures (nothing is recorded for a
-//     navigation the user refused);
-//   - a settings page reached from another settings page keeps the origin;
-//   - returning Home clears it, so Account settings opened from Home offers no
-//     workspace entry;
-//   - signing out and back in does not carry a workspace entry into the next
-//     session's Account settings.
-//
-// What this cannot show: the origin is not an observable by itself. It is read
-// through the menu on a profile page, so "Keep did not capture" is asserted as
-// "the app stayed on the editor and no settings surface rendered", plus the
-// subsequent Discard capturing normally.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -231,7 +211,6 @@ function workspace(): string | null {
   );
 }
 
-/** The origin the shell was handed; absent means "no remembered context". */
 function originAttr(): string | null {
   return (
     document
@@ -259,7 +238,6 @@ function subjectField(): HTMLInputElement {
   return found;
 }
 
-/** Opens the Quotation editor and makes it dirty. */
 async function dirtyQuotation(): Promise<void> {
   await act(async () => {
     button("Open Quotation").click();
@@ -267,7 +245,6 @@ async function dirtyQuotation(): Promise<void> {
   typeInto(subjectField(), "Unsaved quotation work");
 }
 
-/** Quotation -> Account settings, discarding the dirty editor. */
 async function reachSettingsFromQuotation(): Promise<void> {
   await dirtyQuotation();
   await openMenuItem("Account settings");
@@ -293,7 +270,6 @@ describe("settings origin capture (issue #494)", () => {
       "Sign out",
     ]);
 
-    // Settings -> settings retains the origin the first visit captured.
     await act(async () => {
       menuItem("Quotation settings").click();
     });
@@ -312,21 +288,15 @@ describe("settings origin capture (issue #494)", () => {
   it("does not navigate or capture while the user keeps editing", async () => {
     await renderApp();
     await dirtyQuotation();
-    // No context is remembered yet: the app started on Home.
     expect(originAttr()).toBeNull();
 
     await openMenuItem("Account settings");
     expect(prompt()).not.toBeNull();
-    // The origin is recorded in the allowed-navigation callback, so asking the
-    // question must not record anything yet.
     expect(originAttr()).toBeNull();
     await act(async () => {
       button("Keep editing").click();
     });
     expect(prompt()).toBeNull();
-    // The refused navigation left the editor mounted, rendered no settings
-    // surface and captured nothing; the menu still speaks for the current
-    // workspace.
     expect(originAttr()).toBeNull();
     expect(workspace()).toBe("quotation");
     expect(document.querySelector("#settings-heading")).toBeNull();
@@ -338,7 +308,6 @@ describe("settings origin capture (issue #494)", () => {
       "Sign out",
     ]);
 
-    // The next attempt, now discarded, captures normally.
     await chooseMenuItem("Account settings");
     await act(async () => {
       button("Discard changes").click();
@@ -359,9 +328,6 @@ describe("settings origin capture (issue #494)", () => {
     await reachSettingsFromQuotation();
     expect(originAttr()).toBe("quotation");
 
-    // Ticket 02: Back from a settings page returns to the preserved
-    // workspace first, never straight Home. The origin survives the first
-    // step so the menu still speaks for the workspace it came from.
     await act(async () => {
       button("Back").click();
     });
@@ -374,14 +340,9 @@ describe("settings origin capture (issue #494)", () => {
       "Quotation settings",
       "Sign out",
     ]);
-    // The shell keeps the menu's open state across the navigation, so close
-    // it before leaving: the next opener click must open, not toggle shut.
     openMenu();
     expect(menuItems()).toEqual([]);
 
-    // The second Back leaves the workspace for Home, and the successful
-    // return to Home ends the remembered context itself, not merely hiding
-    // it behind Home's own null context.
     await act(async () => {
       button("Back to Home").click();
     });
@@ -449,7 +410,6 @@ describe("Purchase Order settings origin (issue #494)", () => {
   it("captures purchase-order from the Purchase Order settings entry", async () => {
     await renderApp();
     await openPurchaseOrders();
-    // The PO workspace names its own context before anything is remembered.
     expect(originAttr()).toBeNull();
 
     await openMenuItem("Purchase Order settings");

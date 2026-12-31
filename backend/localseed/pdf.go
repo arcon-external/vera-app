@@ -11,11 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Synthetic documents only. Every page says what it is, so a screenshot of a
-// seeded document cannot be mistaken for a customer's paperwork. The generator
-// lives in backend/localseed/pdfgen and is local-seed support only; nothing
-// here is a production renderer.
-
 func quotationPDF(
 	quoteNumber string,
 	revision int16,
@@ -100,9 +95,6 @@ func purchaseOrderTextPDF(poNumber, sourceQuote, customer string, items []store.
 	return pdfgen.Build([][]pdfgen.Line{lines})
 }
 
-// purchaseOrderMixedPDF is the mixed manual/scanned fixture: a text header page
-// a person could type from, followed by an image-only page with no text layer,
-// the shape a scanned table has.
 func purchaseOrderMixedPDF(poNumber string, items []store.PurchaseOrderItem, grandTotal int64) []byte {
 	header := []pdfgen.Line{
 		{Text: "FICTIONAL MOCK CUSTOMER PURCHASE ORDER - SYNTHETIC MIXED MANUAL/SCANNED", Y: 60, Size: 12},
@@ -127,8 +119,6 @@ func purchaseOrderMixedPDF(poNumber string, items []store.PurchaseOrderItem, gra
 	})
 }
 
-// syntheticScanPage is a deterministic grey "scanned table": no text, no
-// customer content, just enough structure that a reader sees a page image.
 func syntheticScanPage() pdfgen.ImagePage {
 	const width, height = 600, 800
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))

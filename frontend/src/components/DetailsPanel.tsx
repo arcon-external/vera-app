@@ -14,10 +14,6 @@ export interface DetailsState {
   recipientName: string;
   validity: number;
   paymentTerm: number;
-  // Lead time is four independent units, each 0..255, all defaulting to 0.
-  // Zero means "no lead time stated", never a duration: the inputs store 0
-  // but display empty (see formatLeadTimeSegment), while Validity/Payment
-  // above carry real defaults (30/90) and display their figures.
   leadTimeYears: number;
   leadTimeMonths: number;
   leadTimeWeeks: number;
@@ -27,7 +23,6 @@ export interface DetailsState {
   taxZone: string;
   taxType: string;
   serviceCategory: string;
-  /** The quotation-level note source (#540). One note, printed once. */
   note: string;
 }
 
@@ -41,11 +36,6 @@ interface DetailsPanelProps {
   onChange: (patch: Partial<DetailsState>) => void;
   onCustomerChange: (value: number) => void;
   onPaste: (event: React.ClipboardEvent<HTMLInputElement>) => void;
-  /**
-   * Issue #607: the Quotation tour reveals the note's formatting toolbar by
-   * focusing the note. The real editor leaves this off, so its toolbar is
-   * always visible.
-   */
   revealNoteToolbarOnFocus?: boolean;
 }
 
@@ -112,19 +102,10 @@ function NumberField({
   );
 }
 
-// parseLeadTimeSegment sanitises one lead-time segment's raw text into a
-// uint8-range figure. Digits-only, onChange-only by design: one guard site
-// covers typing, paste and autofill alike. No keystroke filter (breaks
-// IME/paste), no type="number" (spinner chrome). Three digits then clamp 255:
-// a segment can never hold more.
 export function parseLeadTimeSegment(raw: string): number {
   return Math.min(Number.parseInt(raw.replace(/\D/g, "").slice(0, 3), 10) || 0, 255);
 }
 
-// formatLeadTimeSegment is the display half of the store-0-display-empty
-// convention (the formatMoneyInput rule: untouched fields never read as
-// zero). The 0 is a sentinel for "unstated", not a duration, so it renders
-// as an empty field over a "0" placeholder.
 export function formatLeadTimeSegment(value: number): string {
   return value === 0 ? "" : String(value);
 }
@@ -141,9 +122,6 @@ function LeadTimeSegment({
   onChange: (value: number) => void;
 }) {
   return (
-    // min-w-0 on the wrapper AND the input: the four-across row overflows at
-    // narrow widths without both, because a grid item will not shrink past
-    // its content's intrinsic width otherwise.
     <div className="flex min-w-0 items-center rounded-md border border-rule bg-white pr-3 transition duration-150 focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20">
       <input
         type="text"

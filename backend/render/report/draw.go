@@ -14,9 +14,6 @@ import (
 	"vera-app/backend/theme"
 )
 
-// A4 portrait, in points. The report is an internal document rather than a
-// quotation, so it uses the whole-millimetre A4 box rather than Chrome's
-// device-pixel-snapped quotation MediaBox.
 const (
 	PageWidth  = 595.276
 	PageHeight = 841.890
@@ -28,9 +25,6 @@ const (
 	footerY      = 812.0
 )
 
-// The two Inter faces the report embeds. They are read from the fs.FS the
-// caller supplies, so the desktop passes its embedded assets and a test can
-// pass an on-disk directory without either knowing the other's paths.
 const (
 	RegularFont = "inter-medium.ttf"
 	BoldFont    = "inter-bold.ttf"
@@ -72,9 +66,6 @@ func (c rgb) pdf() pdf.Color {
 	return pdf.RGB(float64(c.r)/255, float64(c.g)/255, float64(c.b)/255)
 }
 
-// palette is the report's colour set. It derives from the same default brand
-// theme as the quotation, so an internal Vera document still looks like Vera,
-// but it adds the semantic chart colours the quotation never needs.
 type palette struct {
 	deep, accent, soft, ink rgb
 	surface, edge, rule     rgb
@@ -91,10 +82,6 @@ type palette struct {
 	category   [5]rgb
 }
 
-// defaultPalette is the built-in Vera brand palette, derived from
-// theme.DefaultTheme. It is not the company's live custom theme: the report
-// export reads no settings and never fetches one, so every PDF uses this
-// stable default until a separate API decision supplies live colours.
 func defaultPalette() palette {
 	resolved := theme.DefaultTheme().Resolve()
 	return palette{
@@ -162,10 +149,6 @@ func (f *faces) width(text string, size float64, bold bool) float64 {
 	return font.MeasureString(face, text, size)
 }
 
-// wrap breaks at whitespace, exactly as the quotation engine wraps its one
-// description column. A single overlong word is left intact rather than split
-// mid-word; the address and method text are prose, not table cells. Table
-// cells and KPI values use wrapCell, which also splits an unbroken token.
 func (f *faces) wrap(text string, size, maxWidth float64, bold bool) []string {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -190,11 +173,6 @@ func (f *faces) wrap(text string, size, maxWidth float64, bold bool) []string {
 	return lines
 }
 
-// wrapCell wraps a table/KPI value to a measured cell width. It first uses
-// word wrapping; a token that is still wider than the cell (an exact maximum
-// amount, a 128-character label) is split at a readable separator, or between
-// runes as a last resort. Every rune survives: the lines joined back together
-// are the original text, never a truncated stand-in.
 func (f *faces) wrapCell(text string, size, maxWidth float64, bold bool) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -214,9 +192,6 @@ func (f *faces) wrapCell(text string, size, maxWidth float64, bold bool) []strin
 	return lines
 }
 
-// splitOverlong breaks one unbroken token into measured lines. It prefers a
-// break after a separator (grouping dot/comma, space, hyphen) so a money
-// string stays readable; if none is available it breaks between runes.
 func (f *faces) splitOverlong(text string, size, maxWidth float64, bold bool) []string {
 	if maxWidth <= 0 {
 		return []string{text}
@@ -263,9 +238,6 @@ func isCellBreak(value rune) bool {
 	}
 }
 
-// truncateToWidth shortens one line to fit, appending an ellipsis. It is for
-// the footer's repeated company name, where the full name has already wrapped
-// in the header; table cells use wrapCell and never lose a character.
 func (f *faces) truncateToWidth(text string, size, maxWidth float64, bold bool) string {
 	if f.width(text, size, bold) <= maxWidth+0.01 {
 		return text
@@ -343,7 +315,6 @@ func (c *canvas) text(text string, x, baseline, size float64, bold bool, color r
 	})
 }
 
-// textRight draws a run whose right edge lands at x.
 func (c *canvas) textRight(text string, x, baseline, size float64, bold bool, color rgb) {
 	c.text(text, x-c.faces.width(text, size, bold), baseline, size, bold, color)
 }

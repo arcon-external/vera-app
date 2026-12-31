@@ -12,16 +12,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #474: the optional purchase-order confirmation number. These tests
-// drive the real store against a disposable schema: the format and its
-// customer/year scopes, the counter's warning, widening and hard bound, atomic
-// allocation under a real race, idempotent assignment, the immutability the
-// schema enforces, the promise that an unassigned record consumes nothing, and
-// the rule that a deleted record's number is never reissued.
-
-// poCounterNext reads a counter's next value, or 0 when the row does not
-// exist. It is the test's only window into the counter; allocation goes through
-// the store.
 func poCounterNext(t *testing.T, database *Store, key string) int64 {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -37,9 +27,6 @@ func poCounterNext(t *testing.T, database *Store, key string) int64 {
 	return next
 }
 
-// seedPOCounter forces one customer-year counter to a chosen next value. Real
-// assignment never needs it; the warning threshold, the 5-digit widening and
-// the exhaustion bound are unreachable by ordinary allocation.
 func seedPOCounter(t *testing.T, database *Store, key string, next int64) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -54,9 +41,6 @@ func seedPOCounter(t *testing.T, database *Store, key string, next int64) {
 	}
 }
 
-// allocatePOCounter runs one counter allocation in its own committed
-// transaction, so the warning/widening/bound behaviour can be exercised
-// without inventing a Purchase Order for every sequence value.
 func allocatePOCounter(t *testing.T, database *Store, customerCode, yy int) (int64, bool, error) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -80,7 +64,6 @@ func allocatePOCounter(t *testing.T, database *Store, customerCode, yy int) (int
 	return sequence, warn, nil
 }
 
-// finalizeWithConfirmation saves a draft and asks for a confirmation number.
 func finalizeWithConfirmation(t *testing.T, database *Store, ctx context.Context,
 	draft PurchaseOrder, user AuthUser, number string, assign bool) (PurchaseOrder, error) {
 	t.Helper()
@@ -117,8 +100,6 @@ func TestPOConfirmationNumberFormatAndWIBYear(t *testing.T) {
 		})
 	}
 
-	// The assignment year is the year in WIB, not the server's clock. The
-	// company context is fixed until a real setting exists (company_date.go).
 	yearCases := []struct {
 		name string
 		now  time.Time
@@ -171,8 +152,6 @@ func TestFinalizeAssignsOptionalConfirmationNumbersPerCustomerAndYear(t *testing
 		*secondSaved.ConfirmationNumber != apicontract.FormatPOConfirmationNumber(2, yy, 2) {
 		t.Errorf("second number = %v; want customer 2 year %d sequence 2", secondSaved.ConfirmationNumber, yy)
 	}
-	// A different customer starts its own cycle. Quotation issuance (which
-	// uses its own counter namespace) cannot consume either of these.
 	if otherSaved.ConfirmationNumber == nil ||
 		*otherSaved.ConfirmationNumber != apicontract.FormatPOConfirmationNumber(3, yy, 1) {
 		t.Errorf("other customer number = %v; want customer 3 sequence 1", otherSaved.ConfirmationNumber)
@@ -182,15 +161,12 @@ func TestFinalizeAssignsOptionalConfirmationNumbersPerCustomerAndYear(t *testing
 			secondSaved.ConfirmationWarn, otherSaved.ConfirmationWarn)
 	}
 
-	// The number is a customer-year cycle, not a global one.
 	if next := poCounterNext(t, database, POConfirmationSequenceKey(2, yy)); next != 3 {
 		t.Errorf("customer 2 counter = %d; want 3", next)
 	}
 	if next := poCounterNext(t, database, POConfirmationSequenceKey(3, yy)); next != 2 {
 		t.Errorf("customer 3 counter = %d; want 2", next)
 	}
-	// Assigning confirmation numbers must not consume quotation numbers: the
-	// quotation counter is exactly where issuing the three quotations left it.
 	if next := poCounterNext(t, database, SequenceKey(2, yy)); next != quoteCounterForCustomer2 {
 		t.Errorf("quotation counter for the same pair = %d; want untouched at %d",
 			next, quoteCounterForCustomer2)
@@ -219,7 +195,6 @@ func TestAssignConfirmationNumberUsesItsOwnCustomerYearCycle(t *testing.T) {
 			firstSaved.ConfirmationNumber, secondSaved.ConfirmationNumber)
 	}
 
-	// Two different assignment years, same customer: each starts at 0001.
 	inYear26, err := database.assignPurchaseOrderConfirmation(
 		ctx, firstSaved.ID, user.ID, time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -237,7 +212,6 @@ func TestAssignConfirmationNumberUsesItsOwnCustomerYearCycle(t *testing.T) {
 		t.Errorf("2027 number = %v; want 2302270001", inYear27.ConfirmationNumber)
 	}
 
-	// Reassigning the 2026 record in 2027 must not mint a second, 2027 number.
 	again, err := database.assignPurchaseOrderConfirmation(
 		ctx, firstSaved.ID, user.ID, time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -284,7 +258,6 @@ func TestAssigningTwiceReturnsTheExistingNumber(t *testing.T) {
 	if first.ConfirmationSequence == nil || *first.ConfirmationSequence != 1 {
 		t.Errorf("sequence = %v; want 1", first.ConfirmationSequence)
 	}
-	// One assignment consumed exactly one number.
 	if next := poCounterNext(t, database, POConfirmationSequenceKey(2, 26)); next != 2 {
 		t.Errorf("counter = %d after assigning twice; want 2", next)
 	}
@@ -380,7 +353,6 @@ func TestLaterAssignmentIsIdempotentUnderConcurrency(t *testing.T) {
 	if numbers[0] != apicontract.FormatPOConfirmationNumber(2, yy, 1) {
 		t.Errorf("number = %q; want the first number", numbers[0])
 	}
-	// Six concurrent calls, one assignment.
 	if next := poCounterNext(t, database, POConfirmationSequenceKey(2, yy)); next != 2 {
 		t.Errorf("counter = %d; want 2", next)
 	}
@@ -428,8 +400,6 @@ func TestConfirmationNumberCannotBeChangedClearedOrRegenerated(t *testing.T) {
 		})
 	}
 
-	// An unrelated edit is still allowed: the guard is about the identifier,
-	// not about freezing the whole row.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s.purchase_orders SET contact_email = 'edited@example.com' WHERE id = $1`,
 		schema), saved.ID); err != nil {
@@ -443,8 +413,6 @@ func TestConfirmationNumberCannotBeChangedClearedOrRegenerated(t *testing.T) {
 		t.Errorf("number after mutations = %v; want %q", reloaded.ConfirmationNumber, number)
 	}
 
-	// The store offers no regeneration or clearing path: a second assign
-	// returns the original, and a second final save is refused.
 	again, err := database.AssignPurchaseOrderConfirmationNumber(ctx, saved.ID, user.ID)
 	if err != nil {
 		t.Fatalf("reassign: %v", err)
@@ -472,9 +440,6 @@ func TestDeletedConfirmationNumberIsNeverReissued(t *testing.T) {
 	}
 	deletedNumber := *firstSaved.ConfirmationNumber
 
-	// Deletion is #480's path. At the counter level it must not release the
-	// number, so removing the row directly is the strongest proof available
-	// here: nothing in the schema decrements the sequence.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -509,7 +474,6 @@ func TestUnrequestedOrFailedSavesConsumeNoConfirmationNumber(t *testing.T) {
 	ctx := poContext(t, database)
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	// A save that does not ask for a number consumes none.
 	saved, err := finalizeWithConfirmation(t, database, ctx, draft, user, "PO-NO-NUMBER", false)
 	if err != nil {
 		t.Fatalf("finalize unassigned: %v", err)
@@ -522,7 +486,6 @@ func TestUnrequestedOrFailedSavesConsumeNoConfirmationNumber(t *testing.T) {
 		t.Errorf("unrequested save wrote counter = %d; want no row", next)
 	}
 
-	// A refused final save that asked for a number consumes none either.
 	secondQuote := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Failed save")
 	second := createFinalizeDraft(t, database, ctx, user, secondQuote)
 	if _, err := finalizeWithConfirmation(t, database, ctx, second, user, "   ", true); !errors.Is(err, ErrPurchaseOrderIncomplete) {
@@ -539,7 +502,6 @@ func TestUnrequestedOrFailedSavesConsumeNoConfirmationNumber(t *testing.T) {
 		t.Errorf("refused save changed the record: %+v", reloaded)
 	}
 
-	// The next genuine assignment starts at 0001: the failure left no gap.
 	assigned, err := database.assignPurchaseOrderConfirmation(ctx, saved.ID, user.ID, time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("assign after refusals: %v", err)
@@ -592,7 +554,6 @@ func TestPOConfirmationWarnWidenAndExhaust(t *testing.T) {
 		t.Fatalf("allocate 8000 = %d/%v/%v; want 8000/true/nil", sequence, warn, err)
 	}
 
-	// 9999 keeps the four-digit width; 10000 widens instead of wrapping.
 	seedPOCounter(t, database, key, 9999)
 	if sequence, warn, err := allocatePOCounter(t, database, 2, 26); err != nil || sequence != 9999 || !warn {
 		t.Fatalf("allocate 9999 = %d/%v/%v; want 9999/true/nil", sequence, warn, err)
@@ -604,7 +565,6 @@ func TestPOConfirmationWarnWidenAndExhaust(t *testing.T) {
 		t.Errorf("widened number = %q; want 23022610000", number)
 	}
 
-	// The hard bound refuses instead of wrapping.
 	seedPOCounter(t, database, key, 99999)
 	if sequence, _, err := allocatePOCounter(t, database, 2, 26); err != nil || sequence != 99999 {
 		t.Fatalf("allocate 99999 = %d/%v; want 99999/nil", sequence, err)
@@ -615,7 +575,6 @@ func TestPOConfirmationWarnWidenAndExhaust(t *testing.T) {
 	if next := poCounterNext(t, database, key); next != 100000 {
 		t.Errorf("counter after exhaustion = %d; want 100000 (no wrap)", next)
 	}
-	// Another customer is unaffected by one cycle's exhaustion.
 	if sequence, _, err := allocatePOCounter(t, database, 3, 26); err != nil || sequence != 1 {
 		t.Fatalf("other customer after exhaustion = %d/%v; want 1/nil", sequence, err)
 	}

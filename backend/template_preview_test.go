@@ -1,15 +1,5 @@
 package backend
 
-// Guards for the template preview (issue #425).
-//
-// The load-bearing test is TestPreviewTemplateDocumentIsStateless: the
-// preview renders a mock through the same engine the export uses, and the
-// #339 measurement showed a mock through the live binding would make the next
-// export store the mock as a real signed revision. The binding renders on a
-// scratch instance instead, and this file proves the receiver is untouched --
-// including the export half, where the bytes RenderPDF produces after a
-// preview are still the real document's.
-
 import (
 	"context"
 	"os"
@@ -23,9 +13,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// newAdminSampleQuotation is a bound-asset instance with an admin session,
-// the way the desktop calls the preview: signed in, template loaded, client
-// directory cached.
 func newAdminSampleQuotation(t *testing.T) *Quotation {
 	t.Helper()
 	q := newTestQuotation()
@@ -36,9 +23,6 @@ func newAdminSampleQuotation(t *testing.T) *Quotation {
 	return q
 }
 
-// countSamplePages counts the page dictionaries in rendered PDF bytes. gpdf
-// writes each page as "<< /Contents ... /Type /Page >>" beside the single
-// "/Type /Pages" root, so the difference is the page count.
 func countSamplePages(t *testing.T, pdf []byte) int {
 	t.Helper()
 	pages := strings.Count(string(pdf), "/Type /Page") - strings.Count(string(pdf), "/Type /Pages")
@@ -48,9 +32,6 @@ func countSamplePages(t *testing.T, pdf []byte) int {
 	return pages
 }
 
-// prepareRealQuotation prepares a small real quotation on q and returns the
-// bytes its export would print, so the statelessness test can compare
-// before/after.
 func prepareRealQuotation(t *testing.T, q *Quotation) []byte {
 	t.Helper()
 	if err := q.Prepare(QuotationInput{
@@ -89,7 +70,6 @@ func TestPreviewTemplateDocumentIsStateless(t *testing.T) {
 	data := q.Data
 	prepared := q.prepared
 
-	// Twice, with different drafts, so a leak cannot hide behind one render.
 	first, err := q.PreviewTemplateDocument(nil, "", "", "", "")
 	if err != nil {
 		t.Fatalf("first preview: %v", err)
@@ -113,8 +93,6 @@ func TestPreviewTemplateDocumentIsStateless(t *testing.T) {
 	if q.prepared != prepared {
 		t.Errorf("preview flipped prepared to %v", q.prepared)
 	}
-	// The export half: what RenderPDF produces after the previews is still
-	// the real document, byte for byte.
 	after, err := q.RenderPDF()
 	if err != nil {
 		t.Fatalf("render after preview: %v", err)
@@ -138,8 +116,6 @@ func TestPreviewTemplateDocumentAppliesDraftWording(t *testing.T) {
 	if reflect.DeepEqual(normalizePDFTimestamps(plain), normalizePDFTimestamps(reworded)) {
 		t.Errorf("a reworded title produced identical bytes: the preview ignores the draft")
 	}
-	// Clearing a label restores the built-in default: an entry cleared back
-	// to blank renders exactly what no entries render.
 	cleared, err := q.PreviewTemplateDocument(
 		[]CompanyLabelEntry{{Key: "docTitle", Value: "  "}}, "", "", "", "")
 	if err != nil {
@@ -152,9 +128,6 @@ func TestPreviewTemplateDocumentAppliesDraftWording(t *testing.T) {
 
 func TestPreviewTemplateDocumentMarksTheSample(t *testing.T) {
 	q := newAdminSampleQuotation(t)
-	// The marks are asserted on the scratch path's data rather than the PDF
-	// bytes: gpdf encodes text runs, so a byte search cannot see them, but
-	// the values the renderer reads are pinned here.
 	scratch := &Quotation{
 		ctx:               q.ctx,
 		auth:              q.auth,
@@ -202,7 +175,6 @@ func TestPreviewTemplateDocumentRejectsBadHex(t *testing.T) {
 			t.Errorf("colours %q accepted, want a field error holding the last good preview", colours)
 		}
 	}
-	// Empty means the stylesheet default and stays valid.
 	if _, err := q.PreviewTemplateDocument(nil, "", "", "", ""); err != nil {
 		t.Errorf("empty colours rejected: %v", err)
 	}
@@ -244,8 +216,6 @@ func TestTemplateSampleCoversTheShapes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sample HTML: %v", err)
 	}
-	// The discounted row: its net price is below its list price, so the
-	// After Disc. column carries a value worth printing.
 	discounted := false
 	for _, item := range scratch.Data.Items {
 		if item.DiscountEnabled && item.DisplayUnitPrice != item.DisplayListUnitPrice {
@@ -258,8 +228,6 @@ func TestTemplateSampleCoversTheShapes(t *testing.T) {
 	if !strings.Contains(page, "After Disc. IDR") {
 		t.Errorf("After Disc. column header missing from the sample")
 	}
-	// The packages: a state-B parent with scope rows and a state-C parent
-	// merged across the priced subs, both carrying detail bullets.
 	bodies := strings.Count(page, `<tbody class="item">`)
 	if bodies < 2 {
 		t.Errorf("package bodies = %d, want at least 2 (one B, one C)", bodies)
@@ -280,23 +248,11 @@ func TestTemplateSampleCoversTheShapes(t *testing.T) {
 	if !found {
 		t.Errorf("no X.Y sub numbering in the mock: the split line is missing")
 	}
-	// PPN prints: the mock is non-FTZ goods, so the totals chrome renders.
 	if scratch.Data.PpnAmount == 0 {
 		t.Errorf("sample carries no PPN: the mock must exercise the tax row")
 	}
 }
 
-// The HTML terminal (issue #432).
-//
-// The preview a settings editor judges used to be a PDF in a blob-URL
-// iframe, which is blank on some platforms. PreviewTemplateHTML hands the
-// iframe the executed template itself instead — the renderer's own input
-// body, with the stylesheet inlined and the artwork, fonts and QR carried as
-// base64 data URIs, so the string is a whole document that renders anywhere
-// the desktop does. These guards pin what that string is, and that producing
-// it is as stateless as producing the PDF is.
-
-// sampleHTML returns a rendered sample as HTML, failing the test on error.
 func sampleHTML(t *testing.T, q *Quotation, entries []CompanyLabelEntry, deep, accent, soft, ink string) string {
 	t.Helper()
 	page, err := q.PreviewTemplateHTML(entries, deep, accent, soft, ink)
@@ -306,16 +262,11 @@ func sampleHTML(t *testing.T, q *Quotation, entries []CompanyLabelEntry, deep, a
 	return page
 }
 
-// TestPreviewTemplateHTMLMatchesRenderInput pins the terminal exactly: the
-// string the binding returns is the body the renderer is handed — the one
-// execution of the template both PDF engines draw from — not a second
-// execution that could drift from what prints.
 func TestPreviewTemplateHTMLMatchesRenderInput(t *testing.T) {
 	q := newAdminSampleQuotation(t)
 	entries := []CompanyLabelEntry{{Key: "docTitle", Value: "PROPOSAL"}}
 	page := sampleHTML(t, q, entries, "#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
 
-	// The same scratch the binding built, executed through the same terminal.
 	scratch, err := q.templateSampleScratch(entries, "#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
 	if err != nil {
 		t.Fatalf("templateSampleScratch: %v", err)
@@ -329,14 +280,11 @@ func TestPreviewTemplateHTMLMatchesRenderInput(t *testing.T) {
 			len(page), len(in.HTML))
 	}
 
-	// A whole document, not a fragment: the settings iframe loads this string
-	// as srcDoc with nothing else on the page, so a bare <body> would render
-	// unstyled and an unclosed document would render nothing at all.
 	for _, want := range []string{
 		"<!DOCTYPE html>",
 		"<style>",
-		"data:image/png;base64,", // the artwork and the verification QR
-		"data:font/ttf;base64,",  // the two Inter faces
+		"data:image/png;base64,",
+		"data:font/ttf;base64,",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the sample HTML does not contain %q: srcDoc needs a self-contained document", want)
@@ -347,10 +295,6 @@ func TestPreviewTemplateHTMLMatchesRenderInput(t *testing.T) {
 	}
 }
 
-// TestPreviewTemplateHTMLAppliesTheDraft is the behavioural half: the wording
-// and the four colours the editor typed reach the rendered document, and a
-// cleared label falls back to the built-in default exactly as the PDF path
-// does.
 func TestPreviewTemplateHTMLAppliesTheDraft(t *testing.T) {
 	q := newAdminSampleQuotation(t)
 	plain := sampleHTML(t, q, nil, "", "", "", "")
@@ -361,23 +305,17 @@ func TestPreviewTemplateHTMLAppliesTheDraft(t *testing.T) {
 	if !strings.Contains(reworded, "PROPOSAL") {
 		t.Error("the reworded sample does not print the draft title")
 	}
-	// A cleared label restores the built-in default.
 	cleared := sampleHTML(t, q, []CompanyLabelEntry{{Key: "docTitle", Value: "  "}}, "", "", "", "")
 	if plain != cleared {
 		t.Error("a cleared label did not fall back to the built-in default")
 	}
 
-	// The four bases print as CSS variables, so a rebrand is judged on the
-	// document staff would actually export.
 	coloured := sampleHTML(t, q, nil, "#123456", "#234567", "#345678", "#456789")
 	for _, want := range []string{"--deep-blue: #123456", "--accent-blue: #234567", "--soft-blue: #345678", "--ink: #456789"} {
 		if !strings.Contains(coloured, want) {
 			t.Errorf("the draft colour %q is missing from the inlined stylesheet", want)
 		}
 	}
-	// The fixed colours stay fixed: the white page and the discount green
-	// survive any rebrand, which is what the palette-coverage sentence beside
-	// the colour panel promises.
 	for _, want := range []string{"--paper: #FFFFFF", "--green: #228B22"} {
 		if !strings.Contains(coloured, want) {
 			t.Errorf("fixed colour %q moved with the brand: it must not be derived from the four bases", want)
@@ -385,9 +323,6 @@ func TestPreviewTemplateHTMLAppliesTheDraft(t *testing.T) {
 	}
 }
 
-// TestPreviewTemplateHTMLIsStateless is the load-bearing half of the HTML
-// binding: the receiver is untouched by a preview, and what RenderPDF
-// produces afterwards is still the real document.
 func TestPreviewTemplateHTMLIsStateless(t *testing.T) {
 	q := newAdminSampleQuotation(t)
 	before := prepareRealQuotation(t, q)
@@ -395,7 +330,6 @@ func TestPreviewTemplateHTMLIsStateless(t *testing.T) {
 	data := q.Data
 	prepared := q.prepared
 
-	// Twice, with different drafts, so a leak cannot hide behind one render.
 	first := sampleHTML(t, q, nil, "", "", "", "")
 	second := sampleHTML(t, q, []CompanyLabelEntry{{Key: "docTitle", Value: "PROPOSAL"}},
 		"#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
@@ -412,7 +346,6 @@ func TestPreviewTemplateHTMLIsStateless(t *testing.T) {
 	if q.prepared != prepared {
 		t.Errorf("preview flipped prepared to %v", q.prepared)
 	}
-	// The export half, the same way the PDF binding is pinned.
 	after, err := q.RenderPDF()
 	if err != nil {
 		t.Fatalf("render after preview: %v", err)
@@ -423,9 +356,6 @@ func TestPreviewTemplateHTMLIsStateless(t *testing.T) {
 	}
 }
 
-// TestPreviewTemplateHTMLRejectsBadHex mirrors the PDF guard: the colours are
-// unsaved drafts that have passed no write path, so the terminal checks them
-// before rendering rather than trusting the caller.
 func TestPreviewTemplateHTMLRejectsBadHex(t *testing.T) {
 	q := newAdminSampleQuotation(t)
 	for _, colours := range [][4]string{
@@ -443,8 +373,6 @@ func TestPreviewTemplateHTMLRejectsBadHex(t *testing.T) {
 	}
 }
 
-// TestPreviewTemplateHTMLRequiresAdmin mirrors the PDF gate: the wording and
-// the colours are company settings, so the editor is admin-only.
 func TestPreviewTemplateHTMLRequiresAdmin(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -480,7 +408,6 @@ func TestDownloadTemplateSampleWritesFile(t *testing.T) {
 		t.Errorf("downloaded sample is not a PDF (%d bytes)", len(raw))
 	}
 
-	// A cancelled dialog is not an error to report, but it must not write.
 	saveFileDialog = func(context.Context, runtime.SaveDialogOptions) (string, error) {
 		return "", nil
 	}

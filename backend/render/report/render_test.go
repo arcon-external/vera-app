@@ -62,8 +62,6 @@ func TestRender120PeriodsPaginatesWithoutTruncatingTheTable(t *testing.T) {
 	if !strings.Contains(text, "Page 1 of") {
 		t.Errorf("footer page number missing")
 	}
-	// Every period must survive: the chart may chunk, the table may paginate,
-	// but no bucket is dropped.
 	for index := 0; index < 120; index++ {
 		date := time.Date(2016, time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, index, 0)
 		label := date.Format("Jan 2006")
@@ -71,8 +69,6 @@ func TestRender120PeriodsPaginatesWithoutTruncatingTheTable(t *testing.T) {
 			t.Fatalf("period %s is missing from the rendered report", label)
 		}
 	}
-	// Seven chart panels of at most 18 buckets each, and every panel names its
-	// place in the sequence.
 	for index := 1; index <= 7; index++ {
 		want := fmt.Sprintf("Actual periods  ·  %d of 7", index)
 		if !strings.Contains(text, want) {
@@ -132,8 +128,6 @@ func TestBinaryPDFTextDayReportPrintsActualDaysAndTheGhostSummary(t *testing.T) 
 		"20 Nov 2026 to 30 Nov 2026",
 		"updates as data arrives",
 	)
-	// The finished PDF's own text must prove both halves: the future day is not
-	// an actual table row, and the summary still names it as a ghost.
 	table := periodTableText(text)
 	requireText(t, table, "1 Nov 2026", "19 Nov 2026 IP")
 	requireNoText(t, "binaryPDFText's day period table", table,
@@ -167,8 +161,6 @@ func TestBinaryPDFTextCurrentYearPrintsTheStackedRemainder(t *testing.T) {
 		"Future months are hatched ghosts",
 		"Projected (ghost)",
 	)
-	// December is a ghost on the chart and a line in the summary, not an actual
-	// row in the finished PDF's period table.
 	table := periodTableText(text)
 	requireText(t, table, "Jan 2026", "Nov 2026 IP")
 	requireNoText(t, "binaryPDFText's current-year period table", table, "Dec 2026")
@@ -215,11 +207,6 @@ func TestBinaryPDFTextKeepsTheLongTableComplete(t *testing.T) {
 	}
 }
 
-// TestBinaryPDFTextPrintsTheDerivedLongMarginPercentage is the regression
-// guard for the fixture defect: 120 periods carry Rp960.000.000 of capital and
-// Rp120.000.000 of margin, which is 12.50%, not the costed-denominator 11.11%.
-// The extracted text is the finished PDF's, so the number a reader sees is what
-// fails if the fixture regresses.
 func TestBinaryPDFTextPrintsTheDerivedLongMarginPercentage(t *testing.T) {
 	pdf, err := Render(longReport(poreport.MaxPeriods), os.DirFS("../../assets"))
 	if err != nil {
@@ -248,12 +235,6 @@ func pageText(pages []*page) string {
 	return out.String()
 }
 
-// splitPDFPages turns a text reader's output into pages. pdftotext separates
-// pages with a form feed and terminates the document with one more, so a naive
-// strings.Split reports an extra empty page after the real last page. Trimming
-// exactly one trailing form feed removes that record-separator artifact while
-// preserving a genuinely blank middle or final page (which is represented by an
-// empty span between two separators).
 func splitPDFPages(text string) []string {
 	if strings.HasSuffix(text, "\f") {
 		text = strings.TrimSuffix(text, "\f")
@@ -274,11 +255,6 @@ func readPDFWithPyMuPDF(path string) (string, error) {
 	return string(out), err
 }
 
-// binaryPDFText extracts the rendered document's text with whichever external
-// reader this machine has. The repository's existing PDF tests use pdftotext
-// and skip when it is absent; PyMuPDF is the second reader because some
-// developer machines carry it without poppler. CI installs poppler-utils and
-// must not skip: a check that cannot read the PDF has not verified the text.
 func binaryPDFText(t *testing.T, pdf []byte) []string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "report.pdf")
@@ -305,11 +281,6 @@ func binaryPDFText(t *testing.T, pdf []byte) []string {
 	return splitPDFPages(text)
 }
 
-// assertReportPages verifies that an extracted page list has no empty
-// artifact page and that every real page carries its own "Page i of n" footer.
-// It is stronger than checking only the last footer: an extractor that appends
-// or drops a page fails on the page that disagrees, not on a count the test
-// computed from the same broken list.
 func assertReportPages(t *testing.T, reader string, pages []string) {
 	t.Helper()
 	if len(pages) == 0 {
@@ -328,9 +299,6 @@ func assertReportPages(t *testing.T, reader string, pages []string) {
 	}
 }
 
-// TestSplitPDFPagesNormalizesOnlyTheTerminalDelimiter pins the two reader
-// shapes: pdftotext ends with a form feed, PyMuPDF does not. Both must produce
-// the same real pages, and a blank middle or final page must survive.
 func TestSplitPDFPagesNormalizesOnlyTheTerminalDelimiter(t *testing.T) {
 	cases := []struct {
 		name string
@@ -359,10 +327,6 @@ func TestSplitPDFPagesNormalizesOnlyTheTerminalDelimiter(t *testing.T) {
 	}
 }
 
-// TestPDFTextReadersAgreeOnPageFooters exercises both reader branches when the
-// machine has them. poppler is mandatory in CI; PyMuPDF is optional. Both must
-// agree on the real page count and every page's footer, which is the check that
-// catches a terminal-delimiter page without inventing a renderer page.
 func TestPDFTextReadersAgreeOnPageFooters(t *testing.T) {
 	pdf, err := Render(longReport(poreport.MaxPeriods), os.DirFS("../../assets"))
 	if err != nil {
@@ -377,9 +341,6 @@ func TestPDFTextReadersAgreeOnPageFooters(t *testing.T) {
 	if _, err := exec.LookPath("pdftotext"); err == nil {
 		text, err := readPDFWithPoppler(path)
 		if err != nil {
-			// A present-but-unloadable poppler is an environment fault. CI
-			// must fail; a local machine may fall back to PyMuPDF exactly as
-			// binaryPDFText does.
 			if os.Getenv("CI") != "" {
 				t.Fatalf("pdftotext failed in CI: %v", err)
 			}
@@ -410,9 +371,6 @@ func TestPDFTextReadersAgreeOnPageFooters(t *testing.T) {
 	}
 }
 
-// TestPDFTextReaderIsInstalledInCI makes the CI contract explicit: the
-// portable local skip is allowed, the CI skip is not. poppler-utils is
-// installed by the Go gates workflow before this package runs.
 func TestPDFTextReaderIsInstalledInCI(t *testing.T) {
 	if os.Getenv("CI") == "" {
 		t.Skip("portable local run: the PDF text-reader checks may use PyMuPDF or skip")
@@ -422,10 +380,6 @@ func TestPDFTextReaderIsInstalledInCI(t *testing.T) {
 	}
 }
 
-// TestBinaryPDFUSDAxisAppliesTheCurrencyExponent pins the axis/table agreement
-// for a two-decimal currency. The axis takes minor-unit ticks like the table, so
-// compacting before applying the exponent printed "$150M" for $1.5M on the same
-// page whose table said "$12,345,678.90": a 100x contradiction.
 func TestBinaryPDFUSDAxisAppliesTheCurrencyExponent(t *testing.T) {
 	snapshot := sampleReport()
 	snapshot.Filter.Currency = "USD"

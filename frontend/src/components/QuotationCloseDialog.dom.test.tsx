@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,11 +6,6 @@ import {
   QuotationCloseDialog,
   closeReasonError,
 } from "./QuotationCloseDialog";
-
-// Issue #656: closing is an admin decision with a mandatory, bounded reason.
-// The dialog must not close optimistically: a server refusal has to leave the
-// typed reason and the dialog on screen so the admin can read the message and
-// retry (or cancel).
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,9 +79,6 @@ function Harness({
   onConfirm = () => {},
 }: HarnessProps) {
   const [open, setOpen] = useState(true);
-  // The server round trip is the caller's, so the harness owns the busy flag
-  // exactly as the page does: it turns on at submit and off when the request
-  // settles, while the dialog stays open throughout.
   const [busy, setBusy] = useState(false);
   return (
     <QuotationCloseDialog
@@ -164,7 +155,6 @@ describe("QuotationCloseDialog (issue #656)", () => {
       settle?.();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // The parent owns closing; a resolved promise alone does not dismiss it.
     expect(dialog()).not.toBeNull();
   });
 

@@ -16,15 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #468: a manual PO draft born from one exact issued Quotation revision.
-// These tests drive the real store against a disposable schema: snapshot
-// copying, one active record per Quotation under concurrency, replace-lines
-// updates, the draft-only guard, and the #465 organization boundary.
-
-// seedPOQuotation writes one issued revision and returns its identity. The
-// package line is deliberately a composition so the copy rules are observable:
-// a plain line and a priced package whose two parts are the customer-facing
-// lines when ShowSubPrices is on.
 func seedPOQuotation(t *testing.T, database *Store, customerName, subject string) QuotationRecord {
 	t.Helper()
 	ctx := context.Background()
@@ -117,7 +108,6 @@ func seedPOQuotation(t *testing.T, database *Store, customerName, subject string
 	return record
 }
 
-// poTestUser creates the actor a draft records.
 func poTestUser(t *testing.T, database *Store) AuthUser {
 	t.Helper()
 	user, err := database.CreateUser(context.Background(),
@@ -128,7 +118,6 @@ func poTestUser(t *testing.T, database *Store) AuthUser {
 	return user
 }
 
-// poContext attaches the seeded organization exactly as the API does.
 func poContext(t *testing.T, database *Store) context.Context {
 	t.Helper()
 	ctx := context.Background()
@@ -167,8 +156,6 @@ func TestPurchaseOrderDraftCreatesFromTheExactIssuedRevision(t *testing.T) {
 	if draft.QuoteNumber != quotation.QuoteNumber {
 		t.Errorf("quote number = %q; want %q", draft.QuoteNumber, quotation.QuoteNumber)
 	}
-	// Customer identity comes from the selected revision, not the live
-	// customer directory (story 30).
 	if draft.CustomerName != quotation.CustomerName {
 		t.Errorf("customer = %q; want %q", draft.CustomerName, quotation.CustomerName)
 	}
@@ -180,13 +167,10 @@ func TestPurchaseOrderDraftCreatesFromTheExactIssuedRevision(t *testing.T) {
 		t.Errorf("delivery address = %q; want the billing default %q",
 			draft.DeliveryAddress, quotation.RecipientAddress)
 	}
-	// Commercial basis is inherited, not recomputed.
 	if draft.Currency != "USD" || draft.TaxZone != "NonFTZ" || draft.TaxCategory != "SupplyInstall" {
 		t.Errorf("basis = %s/%s/%s; want USD/NonFTZ/SupplyInstall",
 			draft.Currency, draft.TaxZone, draft.TaxCategory)
 	}
-	// The Quotation revision stores a day count only, so its wording seeds the
-	// PO as that count in words. From here the field is free text.
 	if draft.PaymentTerms != "45 days" || draft.Incoterms != "CIF" {
 		t.Errorf("terms = %q/%q; want %q/CIF", draft.PaymentTerms, draft.Incoterms, "45 days")
 	}
@@ -201,11 +185,6 @@ func TestPurchaseOrderDraftCreatesFromTheExactIssuedRevision(t *testing.T) {
 		t.Errorf("received date = %s; want today %s", got, want)
 	}
 
-	// The customer-facing lines: the plain item carries the row-discounted
-	// quotation baseline as its negotiated price, and the package is
-	// represented by its priced parts because that is what the customer
-	// document shows (ShowSubPrices). The row discount is already inside the
-	// baseline, so no discount is copied onto the PO line.
 	if len(draft.Items) != 3 {
 		t.Fatalf("lines = %d; want 3 (%v)", len(draft.Items), draft.Items)
 	}
@@ -239,7 +218,6 @@ func TestPurchaseOrderDraftCreatesFromTheExactIssuedRevision(t *testing.T) {
 		}
 	}
 
-	// Reopen by id returns the same snapshot.
 	reopened, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen PO draft: %v", err)
@@ -295,8 +273,6 @@ func TestPurchaseOrderDraftConcurrentCreatesAllSucceed(t *testing.T) {
 	wait.Wait()
 	close(results)
 
-	// #651 removed the one-active-record rule. Drafts are advisory and do not
-	// reserve quantity, so every concurrent create is a valid second PO.
 	created, other := 0, 0
 	for err := range results {
 		switch {
@@ -412,8 +388,6 @@ func TestPurchaseOrderDraftUpdateReplacesHeaderAndLines(t *testing.T) {
 		t.Errorf("replaced lines = %+v; want the edited pair and an unmapped extra", updated.Items)
 	}
 
-	// The quotation snapshot itself is untouched: a PO edit never rewrites
-	// the issued revision.
 	reloaded, err := database.GetQuotation(ctx, quotation.ID, &quotation.RevisionNumber)
 	if err != nil {
 		t.Fatalf("reload quotation: %v", err)
@@ -481,8 +455,6 @@ func TestPurchaseOrderDraftUpdateRefusesANonDraft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	// A saved row must carry its final identity (migration 032); this test is
-	// about the draft-only write guard, so it seeds that identity directly.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s.purchase_orders
 		 SET state = 'saved', po_number = 'PO-LEGACY', po_number_key = 'po-legacy',
@@ -509,7 +481,6 @@ func TestPurchaseOrdersAreOrganizationScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	// A second tenant, inserted only to prove no query crosses the boundary.
 	var orgB string
 	if err := pool.QueryRow(ctxA, fmt.Sprintf(
 		`INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text`,
@@ -535,8 +506,6 @@ func TestPurchaseOrdersAreOrganizationScoped(t *testing.T) {
 		t.Errorf("org B updated org A's PO: %v; want ErrPurchaseOrderNotFound", err)
 	}
 
-	// The selector occupancy query is scoped the same way: org B sees the
-	// Quotation but not org A's active PO.
 	rows, _, err := database.ListPOSourceQuotations(ctxB, 1, "Scoped", false, 0)
 	if err != nil {
 		t.Fatalf("list sources for org B: %v", err)
@@ -580,8 +549,6 @@ func TestPurchaseOrderMigrationDeclaresOwnershipAndOneActiveRecord(t *testing.T)
 			t.Errorf("migration 030 missing %q", expected)
 		}
 	}
-	// The Judge's representational finding: a day count cannot hold commercial
-	// wording. A reintroduced SMALLINT column fails here.
 	if strings.Contains(sql, "payment_terms_days") {
 		t.Error("migration 030 still declares payment_terms_days; terms are free text")
 	}
@@ -605,9 +572,6 @@ func TestPurchaseOrderDraftRoundTripsCommercialPaymentWording(t *testing.T) {
 		t.Fatalf("seeded terms = %q; want the quotation's own %q", draft.PaymentTerms, "45 days")
 	}
 
-	// The two wordings the Judge named. Both are real commercial terms and
-	// neither is a day count, so both must survive an update and a reopen
-	// byte for byte.
 	for _, wording := range []string{"50% advance", "30 days after delivery"} {
 		updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 			ID:           draft.ID,
@@ -630,8 +594,6 @@ func TestPurchaseOrderDraftRoundTripsCommercialPaymentWording(t *testing.T) {
 		}
 	}
 
-	// An over-long paste is refused by the store before the schema's CHECK
-	// would, so the editor gets a named field rather than a database error.
 	_, err = updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID:           draft.ID,
 		UpdatedBy:    user.ID,
@@ -642,7 +604,6 @@ func TestPurchaseOrderDraftRoundTripsCommercialPaymentWording(t *testing.T) {
 		t.Errorf("over-long terms error = %v; want ErrPurchaseOrderInvalid", err)
 	}
 
-	// An empty draft term is allowed: a draft may omit what is not agreed yet.
 	cleared, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: draft.ID, UpdatedBy: user.ID, PaymentTerms: "   ", Items: draft.Items,
 	})
@@ -654,13 +615,6 @@ func TestPurchaseOrderDraftRoundTripsCommercialPaymentWording(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderPaymentTermsBoundaryCountsCharacters pins the one length
-// contract the editor, this store and the schema's char_length CHECK share:
-// Unicode characters, not UTF-8 bytes and not UTF-16 units.
-//
-// The red-first probe is 200 ideographs: 200 characters but 600 UTF-8 bytes.
-// A byte counter refuses a value the schema accepts, which is the defect the
-// Judge found; 500 ideographs are 1500 bytes and must still fit.
 func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 	database := openTestSchema(t, "vera_po_terms_unicode")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Unicode terms")
@@ -682,14 +636,11 @@ func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 		})
 	}
 
-	// 200 characters, 600 bytes. The old len() guard failed here.
 	shortMultiByte := strings.Repeat("界", 200)
 	if _, err := update(shortMultiByte); err != nil {
 		t.Fatalf("200 ideographs are 200 characters (600 bytes): %v", err)
 	}
 
-	// Exactly 500 characters, 1500 bytes: the boundary the schema's
-	// char_length accepts.
 	atLimit := strings.Repeat("界", maxPaymentTermsLength)
 	if got := utf8.RuneCountInString(atLimit); got != maxPaymentTermsLength {
 		t.Fatalf("fixture has %d characters, want %d", got, maxPaymentTermsLength)
@@ -711,13 +662,10 @@ func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 			utf8.RuneCountInString(reopened.PaymentTerms), maxPaymentTermsLength)
 	}
 
-	// 501 characters is one over, whatever its byte length.
 	if _, err := update(atLimit + "界"); !errors.Is(err, ErrPurchaseOrderInvalid) {
 		t.Errorf("501-character terms error = %v; want ErrPurchaseOrderInvalid", err)
 	}
 
-	// Mixed ASCII and multi-byte text at exactly 500 characters. "PO 界 #" is
-	// six characters, so 83 repeats plus "AB" is 500, not 500 code units.
 	mixed := strings.Repeat("PO 界 #", 83) + "AB"
 	if got := utf8.RuneCountInString(mixed); got != maxPaymentTermsLength {
 		t.Fatalf("mixed fixture has %d characters, want %d", got, maxPaymentTermsLength)
@@ -730,9 +678,6 @@ func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 		t.Errorf("mixed terms changed on the way through: got %q", updated.PaymentTerms)
 	}
 
-	// The schema itself must agree. 500 ideographs above already prove its
-	// char_length accepted 1500 bytes; this proves 501 characters is refused
-	// even when the store's guard is bypassed.
 	_, err = database.pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s.purchase_orders SET payment_terms = $1 WHERE id = $2`,
 		database.configSchema(),
@@ -742,12 +687,6 @@ func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 	}
 }
 
-// Issue #470: the explained calculation. A draft stores the inputs it was
-// given and the exact figures those inputs produce, so reopening it shows the
-// same arithmetic even if the calculator is later corrected.
-
-// seedPOQuotationTax is seedPOQuotation with an explicit customer-facing tax
-// basis, so PPN (Non-FTZ goods) and no-PPN (FTZ, services) are both reachable.
 func seedPOQuotationTax(t *testing.T, database *Store, zone, category string, taxRateBps int16) QuotationRecord {
 	t.Helper()
 	ctx := context.Background()
@@ -793,8 +732,6 @@ func seedPOQuotationTax(t *testing.T, database *Store, zone, category string, ta
 	return record
 }
 
-// poCalculationLines reads back only the persisted calculation, so an
-// assertion names the money it expects rather than the whole item struct.
 func poCalculationLines(items []PurchaseOrderItem) [][3]int64 {
 	out := make([][3]int64, 0, len(items))
 	for _, item := range items {
@@ -818,9 +755,6 @@ func TestPurchaseOrderDraftStoresTheExplainedCalculation(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	// Creation copies the row-discounted quotation baseline as the negotiated
-	// price, so the whole order is its lines and no legacy discount column is
-	// carried onto the PO. 3 x 600 + 2 x 400 + 1 x 450 = 3050.
 	if got := poCalculationLines(draft.Items); !reflect.DeepEqual(got, [][3]int64{
 		{1800, 0, 1800}, {800, 0, 800}, {450, 0, 450},
 	}) {
@@ -832,9 +766,6 @@ func TestPurchaseOrderDraftStoresTheExplainedCalculation(t *testing.T) {
 		draft.GrandTotalMinor != 3050 {
 		t.Errorf("created totals = %+v; want subtotal/grand 3050 and no PPN", draft)
 	}
-	// The source document's printed figures are evidence, copied once. The
-	// seeded revision printed 3050 after its own discount basis, 0 PPN and a
-	// customer grand of 3111 -- none of which the PO calculation overwrites.
 	if draft.PrintedSubtotalMinor != 3050 || draft.PrintedDiscountMinor != 0 ||
 		draft.PrintedPpnMinor != 0 || draft.PrintedGrandTotalMinor != 3111 {
 		t.Errorf("printed snapshot = %d/%d/%d/%d; want 3050/0/0/3111",
@@ -842,10 +773,6 @@ func TestPurchaseOrderDraftStoresTheExplainedCalculation(t *testing.T) {
 			draft.PrintedPpnMinor, draft.PrintedGrandTotalMinor)
 	}
 
-	// The API still accepts a legacy row discount and the retired whole-PO
-	// discount/adjustment fields so an older payload loads, but the editor no
-	// longer offers them (#653). They are sent here to prove the stored
-	// calculation and the retired-field rule rather than a UI assumption.
 	itemNo1, itemNo2 := 1, 2
 	subNo1, subNo2 := 1, 2
 	updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -876,10 +803,6 @@ func TestPurchaseOrderDraftStoresTheExplainedCalculation(t *testing.T) {
 		t.Fatalf("update with calculation: %v", err)
 	}
 
-	// 2.5 x 650 = 1625, 10% is 162.5 and truncates to 162 -> net 1463.
-	// 2 x 420 = 840. 1 x 450 = 450, 50% = 225 -> net 225.
-	// Subtotal 2528; the whole discount and the adjustment are retired, so
-	// they move nothing. SupplyInstall carries no PPN.
 	wantLines := [][3]int64{{1625, 162, 1463}, {840, 0, 840}, {450, 225, 225}}
 	if got := poCalculationLines(updated.Items); !reflect.DeepEqual(got, wantLines) {
 		t.Errorf("updated lines = %v; want %v", got, wantLines)
@@ -890,14 +813,11 @@ func TestPurchaseOrderDraftStoresTheExplainedCalculation(t *testing.T) {
 		updated.GrandTotalMinor != 2528 {
 		t.Errorf("updated totals = %+v; want 2528/0/0/0/\"\"/2528", updated)
 	}
-	// The printed source figures did not move with the PO's own numbers.
 	if updated.PrintedSubtotalMinor != 3050 || updated.PrintedGrandTotalMinor != 3111 {
 		t.Errorf("printed snapshot moved: %d/%d; want 3050/3111",
 			updated.PrintedSubtotalMinor, updated.PrintedGrandTotalMinor)
 	}
 
-	// Reopening returns the stored figures, not a recomputation: a later
-	// calculator change must not rewrite an entered PO.
 	reopened, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -923,15 +843,11 @@ func TestPurchaseOrderPPNIsStoredForNonFTZGoodsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	// 1000 goods, 11% PPN on top: the customer pays 1110 and the tax is a
-	// separate printed figure, never part of the discounted subtotal.
 	if draft.PpnBps != 1100 || draft.PpnMinor != 110 ||
 		draft.SubtotalMinor != 1000 || draft.GrandTotalMinor != 1110 {
 		t.Errorf("PPN totals = %+v; want 1100 bps / 110 / subtotal 1000 / grand 1110", draft)
 	}
 
-	// A row discount is taken before PPN: 1000 - 10% = 900, PPN 99, 999.
-	// The whole-PO discount is retired (#573), so only the row can discount.
 	discounted := make([]PurchaseOrderItem, len(draft.Items))
 	copy(discounted, draft.Items)
 	discounted[0].DiscountEnabled = true
@@ -986,11 +902,6 @@ func TestPurchaseOrderUpdateRefusesOverflowWithoutWritingHalfACalculation(t *tes
 	}
 }
 
-// TestPurchaseOrderUpdateRefusesTheJudgeCounterexample is the transport-range
-// regression: quantity 3 at 9_007_199_254_740_991 is exact in Go
-// (27_021_597_764_222_973) but the same figure cannot survive a JS number. The
-// update is refused before anything is written, rather than stored with a value
-// the editor would read back one unit lower.
 func TestPurchaseOrderUpdateRefusesTheJudgeCounterexample(t *testing.T) {
 	database := openTestSchema(t, "vera_po_calc_exact_range")
 	quotation := seedPOQuotationTax(t, database, "FTZ", "", 0)
@@ -1061,10 +972,6 @@ func TestPurchaseOrderUpdateRefusesTheJudgeCounterexample(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftRefusesASourceRevisionWithoutPrintedTotals is the
-// missing-evidence guard: a revision with no totals row must never become a PO
-// whose printed grand total is a fabricated zero. Creation fails with a named
-// source-integrity error and writes nothing.
 func TestPurchaseOrderDraftRefusesASourceRevisionWithoutPrintedTotals(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_totals")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "No printed totals")
@@ -1111,9 +1018,6 @@ func TestPurchaseOrderDraftRefusesASourceRevisionWithoutPrintedTotals(t *testing
 	}
 }
 
-// TestPurchaseOrderDraftRefusesSourceAmountsBeyondExactRange makes the source
-// path obey the same bound as an entered line: printed totals and source prices
-// that cannot round-trip through a JS number are refused at creation.
 func TestPurchaseOrderDraftRefusesSourceAmountsBeyondExactRange(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_range")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Printed too large")
@@ -1145,7 +1049,6 @@ func TestPurchaseOrderDraftRefusesSourceAmountsBeyondExactRange(t *testing.T) {
 		t.Fatalf("printed total error = %v; want ErrPurchaseOrderSourceOutOfRange", err)
 	}
 
-	// Restore the totals and push a source unit price past the bound instead.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revision_totals
 		SET customer_grand_total = 3111
@@ -1174,7 +1077,6 @@ func TestPurchaseOrderDraftRefusesSourceAmountsBeyondExactRange(t *testing.T) {
 		t.Fatalf("source price error = %v; want ErrPurchaseOrderSourceOutOfRange", err)
 	}
 
-	// Restore the price and push the source quantity past the scaled bound.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revision_items
 		SET list_unit_price = 650
@@ -1214,10 +1116,6 @@ func TestPurchaseOrderDraftRefusesSourceAmountsBeyondExactRange(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderMigration031EnforcesExactRangesAndTrimmedReasons proves the
-// schema backstops independently of the Go guards: a hand-written statement
-// cannot store an amount above 2^53-1, an untrimmed whitespace-only reason, or
-// a reason longer than 200 characters.
 func TestPurchaseOrderMigration031EnforcesExactRangesAndTrimmedReasons(t *testing.T) {
 	database := openTestSchema(t, "vera_po_calc_schema_bounds")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Schema bounds")
@@ -1251,10 +1149,6 @@ func TestPurchaseOrderMigration031EnforcesExactRangesAndTrimmedReasons(t *testin
 		WHERE id = $2`, schema), MaxExactMinor+1, draft.ID)
 	requirePGConstraint(t, err, "purchase_orders_exact_range_check")
 
-	// Every code point the shared fixture calls blank must be refused as the
-	// whole reason, and every code point it calls content must be storable.
-	// The grand formula is kept consistent so the reason check is the one that
-	// fails. The fixture is read by the Go calculator and the editor tests too.
 	whitespace := poWhitespaceFixture(t)
 	for _, point := range whitespace.Blank {
 		_, err = pool.Exec(ctx, fmt.Sprintf(`
@@ -1287,8 +1181,6 @@ func TestPurchaseOrderMigration031EnforcesExactRangesAndTrimmedReasons(t *testin
 				point.Name, point.CodePoint, err)
 		}
 	}
-	// Put the row back to an unexplained zero adjustment before the length
-	// check below, so only that CHECK can fail.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders
 		SET adjustment_minor = 0, adjustment_reason = '',
@@ -1297,9 +1189,6 @@ func TestPurchaseOrderMigration031EnforcesExactRangesAndTrimmedReasons(t *testin
 		t.Fatalf("reset the adjustment: %v", err)
 	}
 
-	// The dormant column keeps its 200-character CHECK even though the editor
-	// no longer writes it (#573). The bound is Unicode characters, the same
-	// unit the schema's char_length uses.
 	const maxAdjustmentReasonLength = 200
 	_, err = pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders
@@ -1331,12 +1220,6 @@ func requirePGConstraint(t *testing.T, err error, constraint string) {
 	}
 }
 
-// TestPurchaseOrderMigration031RefusesAnEmptyReasonForANonzeroAdjustment pins
-// the empty string at the real constraint. The blank class is negated, and a
-// negated "+" matches the empty string: the explained-adjustment CHECK then
-// passed for a nonzero adjustment with no reason at all, while Go's
-// strings.TrimSpace and the editor both refused the same input (issue #470,
-// wave 4). The class must be "*" so "no reason" is blank, not content.
 func TestPurchaseOrderMigration031RefusesAnEmptyReasonForANonzeroAdjustment(t *testing.T) {
 	database := openTestSchema(t, "vera_po_calc_empty_reason")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Empty reason")
@@ -1360,8 +1243,6 @@ func TestPurchaseOrderMigration031RefusesAnEmptyReasonForANonzeroAdjustment(t *t
 		t.Fatalf("draft subtotal = %d; want a positive base for the adjustment", draft.SubtotalMinor)
 	}
 
-	// writeReason is the hand-written path the CHECK exists for: the Go store
-	// would have normalised the reason, so only direct SQL can reach it.
 	writeReason := func(amount int64, reason string) error {
 		t.Helper()
 		_, err := pool.Exec(ctx, fmt.Sprintf(`
@@ -1373,22 +1254,16 @@ func TestPurchaseOrderMigration031RefusesAnEmptyReasonForANonzeroAdjustment(t *t
 		return err
 	}
 
-	// The regression: nonzero with no reason at all.
 	requirePGConstraint(t, writeReason(1, ""), "purchase_orders_adjustment_explained_check")
 	requirePGConstraint(t, writeReason(-1, ""), "purchase_orders_adjustment_explained_check")
 
-	// Whitespace-only was already refused; keep it beside the empty case so a
-	// future rewrite of the class cannot trade one for the other.
 	requirePGConstraint(t, writeReason(1, "\t"), "purchase_orders_adjustment_explained_check")
 	requirePGConstraint(t, writeReason(1, "\u00a0"), "purchase_orders_adjustment_explained_check")
 
-	// A real reason is what the column is for.
 	if err := writeReason(1, "Match the printed total"); err != nil {
 		t.Fatalf("a real reason was refused: %v", err)
 	}
 
-	// A zero adjustment carries no reason, and that stays legal: it is how
-	// every ordinary draft is stored.
 	if err := writeReason(0, ""); err != nil {
 		t.Fatalf("a zero adjustment with no reason was refused: %v", err)
 	}
@@ -1409,7 +1284,6 @@ func TestPurchaseOrderLinesMatchNestedQuotationSubItems(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	itemNo, subNo := 2, 2
-	// Item 2.2 is a line of the frozen revision; 2.3 is not.
 	accepted, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: draft.ID, UpdatedBy: user.ID, PaymentTerms: "45 days",
 		Items: []PurchaseOrderItem{{
@@ -1485,14 +1359,6 @@ func TestPurchaseOrderMigration031DeclaresTheCalculation(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderMigration031BackfillsAPreCalculationDraft exercises the
-// embedded backfill against a row shaped like a #468 draft: entered lines, no
-// discounts, no adjustment, no stored calculation. The integration branch is
-// unreleased, so no production row can be pre-031 -- but the migration must
-// still leave a disposable schema's draft correct rather than reading zero.
-//
-// It runs the migration's own UPDATE statements (not a copy) after zeroing the
-// calculated columns, so a change to the embedded SQL is what this test reads.
 func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 	database := openTestSchema(t, "vera_po_calc_backfill")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Backfill")
@@ -1513,9 +1379,6 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 	}
 	schema := database.configSchema()
 
-	// Reshape the lines to two rounding boundaries the backfill must match the
-	// Go calculator on: 0.5000 x 1 = 0.5 -> 1 (half away from zero), and
-	// 0.3333 x 300 = 99.99 -> 100.
 	lines := []struct {
 		qty   int64
 		price int64
@@ -1549,9 +1412,6 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 		t.Fatalf("zero the calculation: %v", err)
 	}
 
-	// loadMigrations quotes the schema itself, so hand it the store's schema
-	// (a clone's is "public") rather than the name this test asked for: the SQL
-	// is executed below against the store's own database.
 	migrations, err := loadMigrations(database.config.Schema)
 	if err != nil {
 		t.Fatalf("load migrations: %v", err)
@@ -1562,16 +1422,11 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 			migrationSQL = migration.sql
 		}
 	}
-	start := strings.Index(migrationSQL, "-- Drafts created before this migration")
-	end := strings.Index(migrationSQL, "-- The two totals invariants")
+	start := strings.Index(migrationSQL, fmt.Sprintf("UPDATE %s.purchase_order_items", schema))
+	end := strings.Index(migrationSQL, fmt.Sprintf("ALTER TABLE %s.purchase_orders\n    ADD CONSTRAINT purchase_orders_discount_bound_check", schema))
 	if start < 0 || end < 0 || end <= start {
 		t.Fatal("cannot locate the backfill block in migration 031")
 	}
-	// The backfill runs before 031 adds its total invariants, so the
-	// simulation removes them first and re-adds the migration's own block
-	// afterwards -- otherwise a legitimate intermediate state (subtotal set,
-	// grand still zero) would be refused by a constraint that did not exist
-	// when the backfill was written.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		ALTER TABLE %s.purchase_orders
 			DROP CONSTRAINT purchase_orders_grand_formula_check,
@@ -1599,8 +1454,6 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 	}) {
 		t.Errorf("backfilled lines = %v; want 1/1 and 100/100", got)
 	}
-	// FTZ goods in the seed carry no PPN; the printed figures come back from
-	// the source revision the draft was created from.
 	if reopened.SubtotalMinor != 101 || reopened.PpnBps != 0 ||
 		reopened.PpnMinor != 0 || reopened.GrandTotalMinor != 101 {
 		t.Errorf("backfilled totals = %+v; want subtotal/grand 101 and no PPN", reopened)
@@ -1611,11 +1464,6 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals builds a real
-// pre-031 schema, writes a draft shaped exactly like a #468 record, removes the
-// source revision's totals row, and runs the real migrator. 031 must fail and
-// roll back -- no printed column may exist to read back as zero -- then succeed
-// once the evidence is restored.
 func TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals(t *testing.T) {
 	dsn := testDSN(t)
 	schema := "vera_po_calc_backfill_missing"
@@ -1712,8 +1560,6 @@ func TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals(t *testing.T) 
 		t.Error("031 left its printed columns behind after rolling back; a zero could be read as evidence")
 	}
 
-	// Restore the evidence and migrate again: the same draft must backfill to
-	// the figures the source revision actually printed, not to zero.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_revision_totals (
 			revision_id, original_subtotal, original_discount, original_grand_total,
@@ -1745,10 +1591,6 @@ func TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals(t *testing.T) 
 	}
 }
 
-// migrateThrough applies the embedded migrations up to and including version
-// `through`, recording them in a fresh schema exactly as Migrate does. It lets
-// a test hold a schema at the shape a draft was written against before the next
-// migration existed.
 func migrateThrough(t *testing.T, dsn, schema string, through int) *pgxpool.Pool {
 	t.Helper()
 	resetTestSchema(t, dsn, schema)
@@ -1811,9 +1653,6 @@ func migrateThrough(t *testing.T, dsn, schema string, through int) *pgxpool.Pool
 	return pool
 }
 
-// seedPOQuotationModernTax writes a revision under the current tax model:
-// tax_type and service_category carry the basis, and the legacy tax_category is
-// empty, exactly as a quotation prepared by today's editor stores it.
 func seedPOQuotationModernTax(t *testing.T, database *Store, zone, taxType, serviceCategory string) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -1858,11 +1697,6 @@ func seedPOQuotationModernTax(t *testing.T, database *Store, zone, taxType, serv
 	return record
 }
 
-// TestPurchaseOrderPPNResolvesTheCurrentTaxModel is the regression guard for a
-// quotation issued after the Goods/Services split: its legacy tax_category is
-// empty, so a resolver that read only the legacy field refused to create the PO
-// at all. The rate is stored once, and an update reuses it rather than
-// re-resolving against a later tax model.
 func TestPurchaseOrderPPNResolvesTheCurrentTaxModel(t *testing.T) {
 	database := openTestSchema(t, "vera_po_calc_modern_tax")
 	user := poTestUser(t, database)
@@ -1882,9 +1716,6 @@ func TestPurchaseOrderPPNResolvesTheCurrentTaxModel(t *testing.T) {
 		t.Errorf("goods PPN = %+v; want 1100 bps / 110 / grand 1110", draft)
 	}
 
-	// An update keeps the stored rate: it is a snapshot of the source's basis,
-	// not a fresh resolution. A 10% row discount makes the taxed subtotal 900,
-	// so the retained 11% rate charges 99 and the grand is 999.
 	discounted := make([]PurchaseOrderItem, len(draft.Items))
 	copy(discounted, draft.Items)
 	discounted[0].DiscountEnabled = true

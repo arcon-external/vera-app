@@ -1,19 +1,3 @@
-// Issue #654: the PO-only aggregate line, as pure domain rules.
-//
-// One customer-facing aggregate line may group one or more existing PO display
-// groups (a plain line, or a split line and its sub-items). The aggregate is
-// presentation only: its header has a title, a display quantity, a display
-// unit, a "show children to the customer" toggle and a *derived* total. It
-// never has a price, a cost, a variance or a stored total of its own, and the
-// child rows stay the priced truth with their own allocations.
-//
-// This module owns every grouping rule and the exact arithmetic the editor,
-// the customer projection and the save payload share. It has no React or DOM
-// imports. It imports only types from purchaseOrder.ts, so the runtime
-// dependency stays one-way: purchaseOrder.ts imports the runtime functions
-// here, never the other way round. That is why the exact input parsing lives
-// in this lower layer and purchaseOrder.ts re-exports it.
-
 import { MAX_DISCOUNT_PERCENT, tryParseMoneyInput, type CurrencyInfo } from "./format";
 import type {
   PurchaseOrderAggregateGroupInput,
@@ -22,36 +6,14 @@ import type {
   PurchaseOrderLine,
 } from "./purchaseOrder";
 
-// The discount ceiling is the same 100% cap the quotation pricing uses; keeping
-// one definition in format.ts stops the two layers drifting.
 export { MAX_DISCOUNT_PERCENT };
 
-/** The fixed four-decimal quantity scale shared with the Go store. */
 export const QUANTITY_SCALE = 10000;
 
-/**
- * The supported money range: 2^53-1, JavaScript's Number.MAX_SAFE_INTEGER.
- *
- * Every amount crosses JSON as a `number`, which can only name every integer up
- * to this bound. Go's int64 is wider, but 27_021_597_764_222_973 reads back one
- * minor unit lower, so the store, the schema CHECK and this module all refuse
- * anything above it rather than display an inexact total. The Go constant is
- * MaxExactMinor in backend/store/po_calc.go.
- */
 export const MAX_EXACT_MINOR = Number.MAX_SAFE_INTEGER;
 
 const MAX_EXACT_MINOR_BIGINT = BigInt(MAX_EXACT_MINOR);
 
-/**
- * Sanitizes one quantity keystroke for display: digits and at most one decimal
- * separator, with four places. A comma is accepted as the decimal separator and
- * normalized to a dot, because the office types both and `parseQuantityScaled`
- * reads both; dropping the comma would silently turn "2,5" into 25.
- *
- * This is the one implementation the quotation editor's line fields and the
- * aggregate header's display quantity share, so the two fields cannot drift.
- * It never parses, rounds or validates — saving does that.
- */
 export function sanitizeQuantityInput(raw: string): string {
   const cleaned = raw.replace(/[^\d.,]/g, "").replace(/,/g, ".");
   const dot = cleaned.indexOf(".");
@@ -62,13 +24,6 @@ export function sanitizeQuantityInput(raw: string): string {
     .slice(0, 4)}`;
 }
 
-/**
- * Parses a quantity typed as a decimal string into the exact 10^4-scaled
- * integer. Up to four decimal places; a comma is accepted as the decimal
- * separator because the office types both. Positive only: a zero-quantity
- * line is not an order line, and the database refuses it too. Null means the
- * field cannot be saved.
- */
 export function parseQuantityScaled(raw: string): number | null {  const text = raw.trim();
   if (text === "") return null;
   const match = /^(\d+)(?:([.,])(\d{0,4}))?$/.exec(text);
@@ -85,11 +40,6 @@ export function parseQuantityScaled(raw: string): number | null {  const text = 
   return scaled;
 }
 
-/**
- * Parses a unit-price field in the PO's own currency. Null means not a
- * number; zero is a real, valid price. `tryParseMoneyInput` is the strict
- * variant of parseMoneyInput, so unparseable text cannot silently become 0.
- */
 export function parseUnitPriceMinor(
   currency: CurrencyInfo,
   raw: string
@@ -106,12 +56,6 @@ export function parseUnitPriceMinor(
   return parsed;
 }
 
-/**
- * Parses a discount field as a whole percentage from 0 to 100. Empty means no
- * discount. A decimal ("10.5") is refused rather than rounded, because the
- * stored column is an integer percentage and a silent round would print a
- * different discount from the one entered.
- */
 export function parseDiscountPercent(raw: string): number | null {
   const text = raw.trim();
   if (text === "") return 0;
@@ -122,17 +66,11 @@ export function parseDiscountPercent(raw: string): number | null {
   return percent;
 }
 
-/** The one range check every exact minor-unit result passes through. */
 export function toMoneyMinor(value: bigint): number | null {
   if (value < 0n || value > MAX_EXACT_MINOR_BIGINT) return null;
   return Number(value);
 }
 
-/**
- * Exact `quantity × price ÷ 10^4` with the half-away-from-zero rounding the Go
- * calculator uses. A big-int intermediate is what makes an overflowing line
- * detectable instead of silently wrapped.
- */
 export function lineGrossMinor(
   quantityScaled: number,
   unitPriceMinor: number
@@ -145,7 +83,6 @@ export function lineGrossMinor(
   return toMoneyMinor(rounded);
 }
 
-/** `amount × percent ÷ 100`, truncated, exactly as the quotation does it. */
 export function rowDiscountMinor(
   amountMinor: number,
   percent: number
@@ -153,11 +90,6 @@ export function rowDiscountMinor(
   return toMoneyMinor((BigInt(amountMinor) * BigInt(percent)) / 100n);
 }
 
-/**
- * One line's exact net: gross minus its legacy row discount. Null when any
- * field cannot be parsed or an intermediate exceeds the supported range, so a
- * caller never totals an order from a partial figure.
- */
 export function lineNetMinor(
   line: PurchaseOrderLine,
   currency: CurrencyInfo
@@ -175,20 +107,11 @@ export function lineNetMinor(
   return gross - discount;
 }
 
-/**
- * The aggregate membership of one line. A single accessor, so callers never
- * reach into the field and an absent key can never be confused with group 0.
- */
 export function aggregateKeyOf(line: PurchaseOrderLine): number | null {
   const key = line.aggregateKey;
   return typeof key === "number" && Number.isSafeInteger(key) ? key : null;
 }
 
-/**
- * The derived header total: the sum of its child lines' nets. Null when any
- * child cannot be totalled (never a partial sum) or the exact sum exceeds the
- * supported range.
- */
 export function aggregateTotalMinor(
   lines: PurchaseOrderLine[],
   aggregateKey: number,
@@ -204,12 +127,6 @@ export function aggregateTotalMinor(
   return toMoneyMinor(total);
 }
 
-/**
- * The derived display unit price: `round_half_away(total × 10^4 ÷ quantity)`.
- * It is a display figure only; the total is authoritative, quantities are
- * never summed across units (AGENTS.md §10), and an exact value outside the
- * safe range is null rather than an inexact number.
- */
 export function aggregateDisplayUnitPriceMinor(
   totalMinor: number,
   quantityScaled: number
@@ -229,15 +146,6 @@ export function aggregateDisplayUnitPriceMinor(
   return toMoneyMinor(rounded);
 }
 
-/**
- * The #573 display-group key of one row, mirrored from the quotation editor's
- * grouping: a stored group key wins; a pre-migration row with a quotation
- * sub-number still belongs to its item, under the key migration 048 backfills;
- * a plain line has no display key.
- *
- * It lives here because a whole display group is the unit an aggregate moves,
- * and one implementation is what keeps a split package from being torn apart.
- */
 export function displayGroupKeyOf(line: PurchaseOrderLine): string {
   if (line.groupKey !== "") return line.groupKey;
   if (line.quotationItemNo !== null && line.quotationSubNo !== null) {
@@ -251,11 +159,6 @@ interface DisplayGroup {
   lines: PurchaseOrderLine[];
 }
 
-/**
- * Rows grouped into display groups at the position of their first row, exactly
- * as the quotation editor presents a split line: one package, never a row-by-
- * row walk. A plain line is a group of one with an empty key.
- */
 function displayGroupsOf(lines: PurchaseOrderLine[]): DisplayGroup[] {
   const groups: DisplayGroup[] = [];
   const byKey = new Map<string, DisplayGroup>();
@@ -277,24 +180,6 @@ function displayGroupsOf(lines: PurchaseOrderLine[]): DisplayGroup[] {
   return groups;
 }
 
-/**
- * Moves the selected display groups into one aggregate run.
- *
- * - A selected ghost is materialized first, in the order the caller supplies.
- * - Selecting any row of a split package selects the whole package.
- * - The chosen groups move together to the earliest selected display group's
- *   position, preserving their relative order.
- * - A child already inside another aggregate is reparented, never nested.
- * - When only ghosts were selected there is no position to anchor to, so they
- *   join the end of the order.
- * - When the target key already owns rows, the selection joins that run's end
- *   so the aggregate stays contiguous.
- *
- * The caller owns the header (title, quantity, unit, toggle): this function
- * only decides which rows belong and where they sit. A source aggregate left
- * with no children is not removed here (there is no header list to edit); the
- * caller dispatches `aggregatePruned` after the move.
- */
 export function groupIntoAggregate(
   lines: PurchaseOrderLine[],
   selectedKeys: number[],
@@ -325,14 +210,12 @@ export function groupIntoAggregate(
 
   let insertAt: number;
   if (retained.some((line) => aggregateKeyOf(line) === aggregateKey)) {
-    // Merge into the aggregate that already owns rows: append at its end.
     let lastTarget = -1;
     retained.forEach((line, index) => {
       if (aggregateKeyOf(line) === aggregateKey) lastTarget = index;
     });
     insertAt = lastTarget + 1;
   } else if (earliestPosition >= 0) {
-    // Count the retained rows that sat before the earliest selected row.
     insertAt = lines
       .slice(0, earliestPosition)
       .filter((line) => !chosenKeys.has(line.key)).length;
@@ -345,11 +228,6 @@ export function groupIntoAggregate(
   return out;
 }
 
-/**
- * Clears one aggregate's membership. The rows keep their order, their prices,
- * their allocations and their display groups; only the presentation wrapper
- * goes away.
- */
 export function ungroupAggregate(
   lines: PurchaseOrderLine[],
   aggregateKey: number
@@ -359,12 +237,6 @@ export function ungroupAggregate(
   );
 }
 
-/**
- * Removes headers left with no child rows after a removal, and clears any
- * membership that would dangle. `nextAggregateKey` is kept: keys are session
- * identity and are never reused, so a later group cannot collide with a stale
- * reference.
- */
 export function pruneEmptyAggregates(
   state: PurchaseOrderEditorState
 ): PurchaseOrderEditorState {
@@ -392,30 +264,19 @@ export function pruneEmptyAggregates(
   };
 }
 
-/** The store's title bound for an aggregate header, in code points. */
 export const MAX_AGGREGATE_TITLE_LENGTH = 500;
-/** The store's unit-label bound, in code points. Label only; no conversion. */
 export const MAX_AGGREGATE_UOM_LENGTH = 80;
 
 function codePointCount(value: string): number {
   return Array.from(value).length;
 }
 
-/** The header fields and item indices a save submits (#654). */
 export interface AggregatePayload {
   groups: PurchaseOrderAggregateGroupInput[];
-  /** Editor group key → its 1-based position in `groups`. */
   indexByGroupKey: Map<number, number>;
   error: string | null;
 }
 
-/**
- * Builds the submitted headers and the 1-based position each line's group
- * occupies. Positions mirror the store's placement rules: a group is a
- * contiguous run of rows, a split display group never straddles two
- * aggregates, every header has at least one child, and no row names a header
- * that does not exist. The first violation is named with its group or line.
- */
 export function buildAggregatePayload(
   groups: PurchaseOrderAggregateGroupState[],
   lines: PurchaseOrderLine[]
@@ -541,13 +402,6 @@ export function buildAggregatePayload(
   return { groups: inputs, indexByGroupKey, error: null };
 }
 
-/**
- * The editor's full layout check before a save: the store's placement rules
- * (through `buildAggregatePayload`) plus the one rule the editor owns — every
- * child must be totallable in the PO's currency, because the header total and
- * display unit price are derived from the children and a partial sum would
- * lie. Null means the layout may be saved.
- */
 export function validateAggregateLayout(
   state: PurchaseOrderEditorState,
   currency: CurrencyInfo
@@ -566,4 +420,3 @@ export function validateAggregateLayout(
   }
   return null;
 }
-

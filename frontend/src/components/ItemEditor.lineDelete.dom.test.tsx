@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -135,7 +134,6 @@ describe("quotation line selection, delete and undo", () => {
     click(row(3), { metaKey: true });
     expect(bar()?.textContent).toContain("2 selected");
     click(row(0), { shiftKey: true });
-    // anchor is row 3 (last toggle): range 0..3 replaces the selection
     expect(bar()?.textContent).toContain("4 selected");
   });
 

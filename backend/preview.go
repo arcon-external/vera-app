@@ -8,16 +8,6 @@ import (
 	"vera-app/backend/render/quotation"
 )
 
-// CustomerPreviewItem is one line of the customer's document, plus the cost
-// figures the review screen's "before margin" table shows for it.
-//
-// Like CustomerPreview, it carries no margin: the amount a line earned is on
-// InternalPreviewItem, which is where the panel reads it from.
-//
-// DescriptionLines are the plain item's "- " bullet lines, numbered X.Y
-// after the item's No. They are customer-safe -- number and text only, no
-// margin, no PPH23, no profit -- because the review panel reads the same
-// lines the document prints.
 type CustomerPreviewItem struct {
 	Description              string
 	DisplayDesc              template.HTML
@@ -37,25 +27,9 @@ type CustomerPreviewItem struct {
 	Qty                      uint32
 }
 
-// CustomerPreview is the quotation as the customer sees it, plus the cost side
-// the review screen shows beside it.
-//
-// The cost side is here on purpose: ReviewPanel renders its "before margin"
-// table from Items, and those figures are what staff check the margin against.
-// What must never appear here is the internal economics -- what a line earned,
-// the PPH23 withheld, the nett profit. Those belong to InternalBreakdown, which
-// is where the one caller that wants them reads them from.
-//
-// This struct has been wrong before. It was written in #28 with none of those
-// figures, and #48 added three nett totals to it as collateral while adding the
-// cost side. Nothing read them for a month, because a comment describing a
-// boundary is not a boundary. TestCustomerPreviewCarriesNoInternalEconomics is.
 type CustomerPreview struct {
-	Incoterm string
-	Subject  string
-	// Note is the quotation-level note the customer document prints once under
-	// the line items (#534). It is the restricted Markdown source (#540).
-	// Empty means no note.
+	Incoterm               string
+	Subject                string
 	Note                   string
 	RecipientName          string
 	RecipientCompany       string
@@ -77,26 +51,15 @@ type CustomerPreview struct {
 	OriginalDiscountAmount uint64
 	RevisionID             uint16
 	DiscountPercent        uint8
-	// DisplayLeadTime is the composed sentence ("2 Years, 10 Months, 4 Weeks,
-	// and 5 Days", "-" when none is stated), so the review screen shows the
-	// customer exactly what the document prints. The four numerics beside it
-	// are the figures as entered, for the editor to restore.
-	DisplayLeadTime string
-	LeadTimeYears   uint8
-	LeadTimeMonths  uint8
-	LeadTimeWeeks   uint8
-	LeadTimeDays    uint8
-	Validity        uint8
-	PaymentTerm     uint8
+	DisplayLeadTime        string
+	LeadTimeYears          uint8
+	LeadTimeMonths         uint8
+	LeadTimeWeeks          uint8
+	LeadTimeDays           uint8
+	Validity               uint8
+	PaymentTerm            uint8
 }
 
-// InternalPreviewItem shows the cost vs sell economics of one line.
-//
-// SubItems carries the line's priced composition when it is a main item with
-// sub-items, and the blended fields describe the margin the composition
-// earned overall: total profit over total cost. The blend is not any single
-// rate -- it is what the summed money works out to -- so a fractional result
-// is rounded half-up and marked approximate the same way the editor shows it.
 type InternalPreviewItem struct {
 	DisplayOriginalUnitPrice string
 	DisplayMarginAmount      string
@@ -123,13 +86,9 @@ type InternalPreviewItem struct {
 	MarginEnabled            bool
 	DiscountEnabled          bool
 	MarginBlendedApprox      bool
-	// ListUnitPrice is what the row would have been charged without its
-	// discount, so staff can see what came off. Internal only.
-	ListUnitPrice uint64
+	ListUnitPrice            uint64
 }
 
-// InternalPreviewSubItem is one priced sub-item inside the internal
-// breakdown: both sides, its margin, and its detail lines.
 type InternalPreviewSubItem struct {
 	Description              string
 	DisplayOriginalUnitPrice string
@@ -154,10 +113,6 @@ type InternalPreviewSubItem struct {
 	DiscountEnabled          bool
 }
 
-// blendedMarginPercent is total profit over total cost, in whole percent.
-// Exact integer results pass through; fractions round half-up and report
-// approximate so the caller can mark them. Mirrored by blendedMargin in the
-// frontend's format module.
 func blendedMarginPercent(costTotal, sellTotal uint64) (uint32, bool) {
 	if costTotal == 0 {
 		return 0, false
@@ -172,8 +127,6 @@ func blendedMarginPercent(costTotal, sellTotal uint64) (uint32, bool) {
 	return uint32(percent), approx
 }
 
-// InternalBreakdown is the internal-only economics view. It must never be
-// rendered into the customer-facing PDF.
 type InternalBreakdown struct {
 	DisplayMarginalizedGrand    string
 	DisplayNett                 string
@@ -219,8 +172,6 @@ type InternalBreakdown struct {
 	DiscountPercent             uint8
 }
 
-// GetCustomerPreview returns the customer-facing quotation derived from the
-// last successful Prepare call. It fails if Prepare has not been called.
 func (q *Quotation) GetCustomerPreview() (CustomerPreview, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return CustomerPreview{}, err
@@ -285,8 +236,6 @@ func (q *Quotation) GetCustomerPreview() (CustomerPreview, error) {
 	}, nil
 }
 
-// GetQuotationPreviewHTML renders the same customer-facing HTML used by PDF
-// export. It intentionally exposes no internal pricing fields to the frontend.
 func (q *Quotation) GetQuotationPreviewHTML() (string, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return "", err
@@ -296,10 +245,6 @@ func (q *Quotation) GetQuotationPreviewHTML() (string, error) {
 	}
 
 	var body bytes.Buffer
-	// The preview must match the PDF byte for byte, and the PDF executes the
-	// display copy (UoMs resolved to labels, see renderInput), so this path
-	// executes the same copy: a stale preview that still printed raw values
-	// would show the editor one document and the customer another.
 	data := q.displayData()
 	if err := q.Data.HtmlTemplate.Execute(&body, data); err != nil {
 		return "", fmt.Errorf("execute quotation preview template: %w", err)
@@ -311,9 +256,6 @@ func (q *Quotation) GetQuotationPreviewHTML() (string, error) {
 	return body.String(), nil
 }
 
-// GetInternalBreakdown returns the internal-only cost/margin/tax/nett view
-// derived from the last successful Prepare call. It fails if Prepare has
-// not been called.
 func (q *Quotation) GetInternalBreakdown() (InternalBreakdown, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return InternalBreakdown{}, err
@@ -348,10 +290,6 @@ func (q *Quotation) GetInternalBreakdown() (InternalBreakdown, error) {
 			No:                       item.No,
 			Qty:                      item.Qty,
 		}
-		// SubItems is set before the conditional below so a plain line marshals
-		// as [] and never as null. A nil slice becomes JSON null, and the
-		// review panel reads .length on this field -- null there threw and
-		// unmounted the whole app (white screen after Prepare).
 		view.SubItems = make([]InternalPreviewSubItem, 0)
 		if len(item.SubItems) > 0 {
 			subs := make([]InternalPreviewSubItem, 0, len(item.SubItems))

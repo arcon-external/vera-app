@@ -9,31 +9,11 @@ import type { RowActionSet } from "../rowActions";
 import { Select } from "./Select";
 import { fieldClass } from "./ui";
 
-/**
- * #654: one aggregate line's header, as the editor renders it above its child
- * display groups.
- *
- * It is presentation only. The total and unit price shown here are derived
- * from the child rows on every render; the header stores neither. There is no
- * cost, margin, variance, supplier or PPN input because an aggregate line has
- * no economics of its own (Story 42) and no quantity that allocates anything:
- * the display quantity and unit are the customer-facing "1 Lot" label.
- *
- * #722: the main row sits on the shared PO_LINE_GRID so the collapse chevron
- * (lead column), the title block (description column), the customer-display
- * summary, the total and the overflow menu line up with the line rows below
- * it. Customer display and Ungroup live in the overflow menu; below @3xl the
- * header stacks into two lines.
- */
 export interface PurchaseOrderAggregateHeaderProps {
   group: PurchaseOrderAggregateGroupState;
-  /** 0-based position in the editor's headers; used only for unique labels. */
   index: number;
-  /** The number of child display groups (a split package counts once). */
   childCount: number;
-  /** The derived sum of the child nets; null when a child cannot be totalled. */
   totalMinor: number | null;
-  /** round_half_away(total÷display qty); null when out of the safe range. */
   displayUnitPriceMinor: number | null;
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
@@ -46,15 +26,9 @@ export interface PurchaseOrderAggregateHeaderProps {
     >
   ) => void;
   onUngroup: () => void;
-  /** Collapse state of the aggregate tree; omitted renders expanded. */
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
-  /** A childless orphan aggregate: red border and "Ungroup to clear". */
   invalid?: boolean;
-  /**
-   * #746: moves the whole aggregate block one place among the top-level
-   * lines. Absent, the header offers no Move up / Move down.
-   */
   onMove?: (direction: -1 | 1) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
@@ -85,8 +59,6 @@ export function PurchaseOrderAggregateHeader({
   const [titleFocused, setTitleFocused] = useState(false);
   const label = `aggregate line ${index + 1}`;
   const title = group.title.trim() === "" ? label : group.title.trim();
-  // The shared field class, tightened horizontally for the grid's narrow
-  // title column where the Aggregate chip, input and item count share col 3.
   const titleFieldClass = fieldClass
     .replace("px-3", "px-2.5")
     .replace("py-2", "h-9 py-0");
@@ -122,10 +94,6 @@ export function PurchaseOrderAggregateHeader({
       onSelect: onUngroup,
     },
   ];
-  // #746: inside the editors the header takes the grip, the ring and the
-  // hold like every row; its adds and Delete stay dimmed (an aggregate is
-  // undone with Ungroup, never deleted). Outside a row-actions host (a
-  // standalone render) it keeps its ⋯.
   const actionSet: RowActionSet = {
     label: title,
     moveUp:
@@ -235,9 +203,6 @@ export function PurchaseOrderAggregateHeader({
           </span>
         </div>
 
-        {/* #747: the shared portal menu: above the page, flips upward,
-            Esc/outside/scroll/resize close it and focus returns to ⋯.
-            #746: only outside a row-actions host; inside, the grip holds it. */}
         {hosted ? null : (
           <div className="order-3 -mt-1 inline-flex shrink-0 @3xl:col-start-7 @3xl:row-start-1 @3xl:mt-0 @3xl:h-9 @3xl:items-center @3xl:justify-self-end">
             <RowMenu label={title} items={menuItems} />
@@ -245,8 +210,6 @@ export function PurchaseOrderAggregateHeader({
         )}
 
         <div className="order-4 flex basis-full items-center justify-between gap-3 pl-8 @3xl:contents">
-          {/* At grid widths the item count moves out of the title column so
-              the title keeps its width; it reads with the display summary. */}
           <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-500 @3xl:col-start-3 @3xl:col-end-6 @3xl:row-start-1 @3xl:h-9 @3xl:justify-end @3xl:pr-2.5">
             <span className="hidden shrink-0 whitespace-nowrap @3xl:inline">
               {itemCount}

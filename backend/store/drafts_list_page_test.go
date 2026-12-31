@@ -9,12 +9,6 @@ import (
 	"testing"
 )
 
-// Issue #725: the drafts list gains a paged, searchable read beside the
-// unpaged ListDrafts. These tests drive the real store against disposable
-// Postgres: paging keeps the newest-changed-first order, totals count only the
-// caller's own drafts, search tokens cover label, customer name and subject
-// with wildcards escaped, and the shared bounds refuse rather than clamp.
-
 func listPageDraft(
 	t *testing.T, database *Store, ownerID int64, label, customerName, subject string,
 ) Draft {
@@ -43,7 +37,6 @@ func TestListDraftsPageIsolatesOwnersAndPages(t *testing.T) {
 			fmt.Sprintf("Intruder draft %02d", index), "PT. Intruder", "Secret subject")
 	}
 
-	// Change the oldest draft last: it must move to the front of the listing.
 	updated, err := database.UpdateDraft(ctx, created[0].ID, owner.ID,
 		"Owner draft 01 revised", "Owner subject", "PT. Owner Buyer", nil, 2,
 		json.RawMessage(`{"v":2}`))
@@ -89,7 +82,6 @@ func TestListDraftsPageIsolatesOwnersAndPages(t *testing.T) {
 			len(beyond.Drafts), beyond.Total, beyond.TotalPages)
 	}
 
-	// Another account's drafts never appear or count for the owner.
 	intruderPage, err := database.ListDraftsPage(ctx, intruder.ID, ListQuery{Page: 1, PageSize: 25})
 	if err != nil {
 		t.Fatalf("intruder ListDraftsPage: %v", err)
@@ -103,7 +95,6 @@ func TestListDraftsPageIsolatesOwnersAndPages(t *testing.T) {
 		}
 	}
 
-	// A search matching both accounts counts only the caller's rows.
 	secret, err := database.ListDraftsPage(ctx, owner.ID,
 		ListQuery{Page: 1, PageSize: 25, Search: "subject"})
 	if err != nil {
@@ -132,7 +123,6 @@ func TestListDraftsPageSearchesLabelCustomerAndSubject(t *testing.T) {
 	byCustomer := listPageDraft(t, database, owner.ID, "", "PT. Angkasa Nusantara", "Plain")
 	bySubject := listPageDraft(t, database, owner.ID, "", "PT. Tiga", "Reinforced Gasket Assembly")
 	escaped := listPageDraft(t, database, owner.ID, `Discount 50%_off\path`, "PT. Empat", "Escapes")
-	// Another user's draft with every search field matching must not be counted.
 	listPageDraft(t, database, other.ID, "Factory roof estimate", "PT. Angkasa Nusantara",
 		"Reinforced Gasket Assembly")
 
@@ -169,7 +159,6 @@ func TestListDraftsPageSearchesLabelCustomerAndSubject(t *testing.T) {
 	expectIDs("roof", byLabel.ID)
 	expectIDs("angkasa", byCustomer.ID)
 	expectIDs("gasket assembly", bySubject.ID)
-	// Tokens are ANDed and may match different fields.
 	expectIDs("  ROOF   factory ", byLabel.ID)
 	expectIDs("angkasa plain", byCustomer.ID)
 	expectIDs("angkasa gasket")

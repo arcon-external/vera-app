@@ -7,20 +7,12 @@ import (
 	"testing"
 )
 
-// Issue #655: line_kind crosses the HTTP contract. These tests drive the real
-// server and disposable Postgres. The read carries every line's kind, an
-// absent write value is the compatible quotation, an explicit extra
-// round-trips through save, finalize and the correction snapshot, and an
-// unknown kind or an extra that names a quotation reference is a named 422.
-
 func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_line_kind")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
 	draft := decodePurchaseOrder(t, mustCreatePODraft(t, server, token, quotationID))
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// Every line the server copied from the quotation is quotation-kind. This
-	// is the read half: before #655 the field did not exist on the wire.
 	if len(draft.Items) != 2 {
 		t.Fatalf("items = %d; want the two source lines", len(draft.Items))
 	}
@@ -30,9 +22,6 @@ func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 		}
 	}
 
-	// Save: the quotation lines omit lineKind exactly as an older client does,
-	// and one explicit extra (no reference) is added. Absent must read back as
-	// quotation, the extra as extra.
 	body := draftUpdateBody(draft)
 	items, _ := body["items"].([]map[string]any)
 	items = append(items, map[string]any{
@@ -64,7 +53,6 @@ func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 		t.Errorf("extra values = %+v; want the editable entry", extra)
 	}
 
-	// Reopen: the stored kind is what a new session reads.
 	code, response = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d (%v)", code, response)
@@ -74,8 +62,6 @@ func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 		t.Errorf("reopened lines = %+v; want the extra preserved", reopened.Items)
 	}
 
-	// Finalize the record so its correction snapshot can be read. An extra
-	// line is an acknowledged difference; the body states each line's kind.
 	finalBody := finalizeBody(reopened, "PO-655-KIND")
 	finalItems, _ := finalBody["items"].([]map[string]any)
 	for index := range finalItems {
@@ -94,8 +80,6 @@ func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 		t.Errorf("saved record = %+v; want the extra still extra", saved)
 	}
 
-	// The correction snapshots the kinds it replaced, so the history can tell
-	// an intentional extra from a legacy free line.
 	correctBody := correctionBody(saved, "Restate the freight line")
 	correctItems, _ := correctBody["items"].([]map[string]any)
 	for index := range correctItems {
@@ -133,8 +117,6 @@ func TestPurchaseOrderLineKindRoundTripsOverTheAPI(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderLineKindRefusalsAreNamed proves the store's typed refusal
-// reaches a client as the promised 422 code, not a 500.
 func TestPurchaseOrderLineKindRefusalsAreNamed(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_line_kind_refusals")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -147,15 +129,12 @@ func TestPurchaseOrderLineKindRefusalsAreNamed(t *testing.T) {
 	}{
 		{name: "unknown kind", patch: map[string]any{"lineKind": "pass_through"}},
 		{
-			name: "extra names a quotation reference",
-			// overwrite the source reference after the kind: an extra line was
-			// never on the quotation, so a reference is a contradiction.
+			name:  "extra names a quotation reference",
 			patch: map[string]any{"lineKind": "extra"},
 		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			// Reload so a case never reuses a version an earlier case moved.
 			code, snapshot := doJSON(t, server, http.MethodGet, path, token, nil)
 			if code != http.StatusOK {
 				t.Fatalf("reload = %d (%v)", code, snapshot)
@@ -185,9 +164,6 @@ func TestPurchaseOrderLineKindRefusalsAreNamed(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderAggregateAcceptsAnExtraChildOverTheAPI proves an explicit
-// extra can be an aggregate child, the group total includes it, and neither
-// the line nor the header carries internal economics (Story 42).
 func TestPurchaseOrderAggregateAcceptsAnExtraChildOverTheAPI(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_line_kind_aggregate")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -197,8 +173,6 @@ func TestPurchaseOrderAggregateAcceptsAnExtraChildOverTheAPI(t *testing.T) {
 	body := draftUpdateBody(draft)
 	items, _ := body["items"].([]map[string]any)
 	items[0]["aggregateGroupIndex"] = 1
-	// Groups must be contiguous: the extra joins the first quotation line and
-	// the second source line stays ungrouped.
 	items = append([]map[string]any{items[0], {
 		"description":         "Freight surcharge",
 		"quantityScaled":      20000,
@@ -219,7 +193,6 @@ func TestPurchaseOrderAggregateAcceptsAnExtraChildOverTheAPI(t *testing.T) {
 	if len(saved.AggregateGroups) != 1 {
 		t.Fatalf("groups = %d; want 1", len(saved.AggregateGroups))
 	}
-	// 2 x 108000 (the quotation line) + 2 x 500000 (the extra) = 1216000.
 	group := saved.AggregateGroups[0]
 	if group.TotalMinor != 1216000 || !group.ShowChildrenToCustomer {
 		t.Errorf("group = %+v; want total 1216000 with children shown", group)
@@ -238,14 +211,11 @@ func TestPurchaseOrderAggregateAcceptsAnExtraChildOverTheAPI(t *testing.T) {
 	if saved.Items[2].AggregateGroupID != nil {
 		t.Errorf("ungrouped line membership = %v; want none", saved.Items[2].AggregateGroupID)
 	}
-	// Grouping is presentation only: the extra's amount is still its own.
 	if saved.SubtotalMinor != saved.Items[0].NetMinor+saved.Items[1].NetMinor+saved.Items[2].NetMinor {
 		t.Errorf("subtotal %d does not equal the sum of its lines (%+v)",
 			saved.SubtotalMinor, saved.Items)
 	}
 
-	// Story 42 on the wire: no cost, margin, variance, PPH or supplier key on
-	// the extra line or the aggregate header.
 	forbidden := []string{"cost", "margin", "variance", "pph", "supplier"}
 	assertNoInternalEconomics := func(what string, encoded map[string]any) {
 		t.Helper()

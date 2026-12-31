@@ -7,15 +7,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Store owns the Postgres pool and schema configuration. Repository methods
-// are intentionally kept behind this type so transactions remain centralized.
 type Store struct {
 	pool   *pgxpool.Pool
 	config Config
 }
 
-// Open connects to Postgres, verifies the connection, and applies all pending
-// migrations before returning a usable store.
 func Open(ctx context.Context, config Config) (*Store, error) {
 	poolConfig, err := pgxpool.ParseConfig(config.DSN)
 	if err != nil {

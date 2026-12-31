@@ -8,11 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #725: desktop bindings for the paged quotation archive and drafts
-// list. The wrapper always sends page and page_size (with defaults for zero
-// fields) and search only when non-empty, then maps every row field and the
-// page metadata the server answered.
-
 func TestListQuotationsPageSendsParamsAndMapsFields(t *testing.T) {
 	var seenQuery map[string][]string
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {

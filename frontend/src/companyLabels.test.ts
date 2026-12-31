@@ -10,12 +10,6 @@ import {
   type CompanyLabelEntry,
 } from "./companyLabels";
 
-// The served shape, as GET /v1/company/labels answers it: every label in
-// document order, each carrying its built-in default (the wording lives on the
-// server, so this fixture mirrors it — the fields are pinned against the Go
-// declaration in backend/labels, which is what a real server serves). Two
-// entries are overridden so the override paths are exercised; the rest print
-// their built-in default.
 function entry(
   Key: string,
   Default: string,
@@ -80,9 +74,6 @@ describe("groupCompanyLabels", () => {
     expect(flat).toHaveLength(27);
     expect(new Set(flat).size).toBe(27);
     expect(groups.map((group) => group.entries.length)).toEqual([10, 7, 4, 4, 2]);
-    // The group a key lands in is a presentation choice (the closing sentence
-    // reads with the document but is served after the columns); what must hold
-    // is that no group reorders what the server served it.
     for (const group of groups) {
       const servedOrder = entries
         .filter((entry) => group.entries.some((owned) => owned.Key === entry.Key))
@@ -192,8 +183,6 @@ describe("validateCompanyLabelSet mirrors the store", () => {
   });
 
   it("checks placeholders only on the terms sentences", () => {
-    // Braces are plain text everywhere except the four terms lines, exactly as
-    // backend/labels.ValidateOverride treats them.
     expect(
       validateCompanyLabelSet(patchCompanyLabel(served(), "subject", "Subject {payment}"))
     ).toEqual({});
@@ -218,11 +207,6 @@ describe("validateCompanyLabelSet mirrors the store", () => {
 });
 
 describe("companyLabelsRefusal", () => {
-  // The wording saves manually now (#432), so the refusal that used to hold the
-  // autosave ("held" — a set the store would refuse never leaves the machine)
-  // disables the save row instead. Same rule, same mirror of the store; it is
-  // pinned here and the sequence that used to carry it lives in
-  // companySaves.test.ts.
 
   it("lets a served set be saved", () => {
     expect(companyLabelsRefusal(served())).toBeNull();
@@ -237,13 +221,10 @@ describe("companyLabelsRefusal", () => {
     expect(companyLabelsRefusal(two)).toBe(
       "2 fields are highlighted below and must be fixed before anything saves."
     );
-    // The per-key map it is built from still points at the row.
     expect(Object.keys(validateCompanyLabelSet(two)).sort()).toEqual(["docTitle", "subject"]);
   });
 
   it("refuses for the same reasons the store does, not only markup", () => {
-    // An over-long value, an unknown placeholder and a stray brace are all
-    // store refusals; each must disable the button rather than bounce.
     expect(companyLabelsRefusal(patchCompanyLabel(served(), "docTitle", "x".repeat(25)))).toContain(
       "must be fixed before anything saves"
     );
@@ -255,4 +236,3 @@ describe("companyLabelsRefusal", () => {
     ).toContain("must be fixed before anything saves");
   });
 });
-

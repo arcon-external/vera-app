@@ -30,54 +30,25 @@ import { Button } from "./ui";
 import { SearchEmptyState } from "./search/SearchEmptyState";
 import { SearchField } from "./search/SearchField";
 
-// Issue #467, revised for rc3 C2: the shared two-step source selector. Step 1
-// chooses an issued quotation and step 2 its exact issued revision; the step 2
-// primary button (Link revision N) commits. There is no leaf checklist step
-// and no third confirmation page. Both draft linking and admin repair mount
-// this same component; the caller receives an exact {quotationId,
-// revisionNumber} and the selector stays open with an inline message if the
-// caller rejects it (for example a closed or fully bought target).
-//
-// The data loaders are injected rather than imported so the component has no
-// hidden transport, and the pure decisions live in ../poSelector. The view is
-// exported separately because it is what the SSR suite renders.
-
 export interface POQuotationSelectorProps {
   open: boolean;
   onClose: () => void;
-  /**
-   * "link" starts or replaces a draft's link; "repair" (#475) moves a saved
-   * record's link and keeps its own Quotation selectable through excludePOID.
-   * The server gates repair mode on an admin, not this prop. "entry" remains
-   * accepted for older callers but follows the same two-step rules.
-   */
   mode?: "entry" | "repair" | "link";
-  /** The saved record being repaired; absent for ordinary entry. */
   excludePOID?: number;
-  /** Receives the confirmed pair. The caller may return a promise: a
-   * rejected promise keeps the dialog at step 2 with its plain error message. */
   onConfirm: (
     selection: POSourceSelection,
     items?: POSourceSelectionItem[]
   ) => void | Promise<void>;
-  /** Reopens the draft that already occupies a Quotation (#468). */
   onOpenDraft?: (activePO: POSourceActivePO) => void;
-  /** One page of issued Quotations (15 per page, server-fixed). */
   loadPage: (query: POSourceQuery) => Promise<POSourcePage>;
-  /** Issued revisions of one Quotation, newest first. */
   loadRevisions: (quotationId: number) => Promise<POSourceRevision[]>;
-  /** Confirm-time server revalidation of the exact pair. */
   validate: (selection: POSourceSelection) => Promise<POSourceValidation>;
-  /** Remaining-quantity/closure read for each revision shown at step 2. */
   loadAvailability: (
     quotationId: number,
     revision: number
   ) => Promise<POSourceAvailability>;
-  /** Formats the quoted unit price in the source currency. */
   currency?: CurrencyInfo;
-  /** Issue #595: adds the Features Tutorial anchors and practice wording. */
   tutorial?: boolean;
-  /** rc3: the inline tax-basis choice shown while a link awaits its answer. */
   taxPrompt?: PurchaseOrderLinkTaxPrompt | null;
 }
 
@@ -86,30 +57,18 @@ export interface POQuotationSelectorViewProps {
   dispatch: (action: POSourceSelectorAction) => void;
   onClose: () => void;
   onConfirm: () => void;
-  /** "entry", "repair" or "link"; changes the wording, never the two-step rules. */
   mode?: "entry" | "repair" | "link";
-  /** Opens the existing draft instead of starting a second PO. */
   onOpenDraft?: (activePO: POSourceActivePO) => void;
-  /** The dialog element: the programmatic focus target on open. */
   dialogRef?: RefObject<HTMLDivElement | null>;
-  /** The step 1 search input, focused by the container when step 1 shows. */
   searchRef?: RefObject<HTMLInputElement | null>;
-  /** Escape and Tab containment, owned by the container. */
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
-  /** Issue #595: the tutorial selector's single practice quotation. */
   tutorial?: boolean;
-  /** Formats the quoted unit price in the source currency. */
   currency?: CurrencyInfo;
-  /** Per-revision availability loaded at step 2 (keyed by revision number). */
   revisionAvailability?: Readonly<Record<number, POSourceAvailability>>;
-  /** True while the step 2 availability reads are in flight. */
   availabilityLoading?: boolean;
-  /** rc3: the inline tax-basis choice shown while a link awaits its answer. */
   taxPrompt?: PurchaseOrderLinkTaxPrompt | null;
 }
 
-// Everything the modal can focus. Disabled buttons (used Quotation rows) are
-// deliberately absent: Tab skips what a pointer cannot use.
 const FOCUSABLE_SELECTOR = [
   "a[href]",
   "button:not([disabled])",
@@ -130,17 +89,9 @@ function validationMessage(reason?: string): string {
 }
 
 function issuedDate(issuedAt: string): string {
-  // The API sends RFC3339. The date is what distinguishes revisions in a
-  // picker; the clock time adds noise, and slicing avoids locale drift
-  // between the desktop and the rendered test.
   return issuedAt.length >= 10 ? issuedAt.slice(0, 10) : issuedAt;
 }
 
-/**
- * Why a revision cannot be linked: the quotation is closed or every leaf of
- * this revision is already bought. Plain words, shared with the inline
- * refusal and the disabled revision row.
- */
 export function revisionBlockReason(
   availability: POSourceAvailability | null | undefined,
   quotationClosed = false
@@ -154,7 +105,6 @@ export function revisionBlockReason(
   return null;
 }
 
-/** Whether the step 2 primary action may commit the exact pair. */
 export function canLinkRevision(
   state: POSourceSelectorState,
   availability: POSourceAvailability | null | undefined,
@@ -201,8 +151,6 @@ function StepOne({
   const isEntry = mode === "entry";
   return (
     <div className="grid gap-4">
-      {/* Pinned above the scrolling list: the field and the used-filter share
-          one row, and the row stays put while the quotations scroll. */}
       <div className="sticky -top-5 z-10 -mx-6 -mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-rule bg-white px-6 pb-3 pt-5">
         <SearchField
           size="picker"
@@ -254,12 +202,6 @@ function StepOne({
             const blocked = isEntry && quotationBlocked(row);
             const draft = draftOf(row);
             const reasonId = `po-source-blocked-${row.id}`;
-            // A closed quotation is a different refusal from a fully bought
-            // one: reopening restores Unsold, while an all-bought source needs
-            // a revision. Closure wins the badge so the two are never confused.
-            // Advisory drafts do not buy anything: a quotation with only
-            // drafts still reads Open (plus its "in draft" count). "Partial"
-            // means at least one saved PO consumed quantity (#651 NB2).
             const badge = closed
               ? "Closed"
               : allBought
@@ -340,11 +282,6 @@ function StepOne({
                     ) : null}
                   </span>
                 </button>
-                {/* The refusal message is outside the disabled button: a
-                    disabled control's descendants are not uniformly exposed,
-                    so the description is a sibling the button points at. Both
-                    it and the draft action live in the card's own footer, so
-                    each quotation is one self-contained unit. */}
                 {showFooter ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-rule px-4 py-2.5">
                     {blocked ? (
@@ -719,22 +656,22 @@ export function POQuotationSelector({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  // The search term behind the last request. Only a changed term is paused;
-  // page and filter changes keep this value and query immediately.
+  
+  
   const lastSearch = useRef(state.search);
 
-  // Read by the confirm continuation after its await. A prop update is not
-  // synchronous, so the ref records "still open" at render time.
+  
+  
   const openRef = useRef(open);
   openRef.current = open;
-  // Advances whenever an outstanding confirmation must be ignored: open,
-  // close, cancel, unmount, or any step/selection change. A resolution that
-  // no longer owns the current token never reaches onConfirm.
+  
+  
+  
   const confirmToken = useRef(0);
 
-  // Loaders are kept in refs: App may pass fresh closures each render, and a
-  // loader identity in the dependency list would refetch on every keystroke
-  // elsewhere in the page.
+  
+  
+  
   const pageLoader = useRef(loadPage);
   pageLoader.current = loadPage;
   const revisionLoader = useRef(loadRevisions);
@@ -754,9 +691,9 @@ export function POQuotationSelector({
     }
   }, [open]);
 
-  // Keyboard modality: opening moves focus into the dialog, closing returns
-  // it to whatever opened the modal. The dialog is the programmatic target
-  // (tabIndex -1), so its label is announced before the first control.
+  
+  
+  
   useEffect(() => {
     if (!open) return;
     const opener =
@@ -769,19 +706,19 @@ export function POQuotationSelector({
     };
   }, [open]);
 
-  // The search field takes focus when step 1 shows. It is focused here, after
-  // the effect above has recorded the opener, rather than through autoFocus,
-  // which would run first and make the field the "opener".
+  
+  
+  
   useEffect(() => {
     if (open && state.step === 1) searchRef.current?.focus();
   }, [open, state.step]);
 
-  // Focus has to survive every commit, not just the open transition. Choosing
-  // a Quotation removes the row that held focus, and continuing removes the
-  // Continue button; without this the active element falls back to <body> and
-  // Escape never reaches the dialog's handler. A control that becomes
-  // disabled under focus is treated the same way: focus returns to the dialog
-  // rather than to a dead control.
+  
+  
+  
+  
+  
+  
   useEffect(() => {
     if (!open) return;
     const dialog = dialogRef.current;
@@ -796,7 +733,7 @@ export function POQuotationSelector({
     if (abandoned) dialog.focus();
   });
 
-  // Every one of these makes an in-flight confirmation stale.
+  
   useEffect(() => {
     confirmToken.current += 1;
     setConfirmError(null);
@@ -810,9 +747,9 @@ export function POQuotationSelector({
     []
   );
 
-  // Cancel, Escape and the backdrop all close through here, so the token is
-  // invalidated in the same click that closes the modal rather than waiting
-  // for the next commit.
+  
+  
+  
   const handleClose = useCallback(() => {
     confirmToken.current += 1;
     setBusy(false);
@@ -820,9 +757,9 @@ export function POQuotationSelector({
     onClose();
   }, [onClose]);
 
-  // Escape closes; Tab and Shift+Tab wrap inside the dialog. The view passes
-  // this to the dialog, and App ignores global shortcuts while the modal is
-  // open, so a keypress cannot act on the page behind it.
+  
+  
+  
   const handleDialogKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.key === "Escape") {
@@ -853,11 +790,11 @@ export function POQuotationSelector({
     if (!open || state.step !== 1) return;
     let stale = false;
     dispatch({ type: "rowsLoading" });
-    // A search is typed one character at a time; without a pause the modal
-    // would send a request per keystroke. The list keeps its previous rows
-    // visible while the answer is in flight, so the pause is not a blank
-    // screen. Paging, filtering, the first render and clearing the box are
-    // explicit actions and query immediately.
+    
+    
+    
+    
+    
     const delay = poSourceQueryDelay(lastSearch.current, state.search);
     lastSearch.current = state.search;
     const timer = setTimeout(() => {
@@ -909,8 +846,8 @@ export function POQuotationSelector({
     };
   }, [open, state.step, selectedID]);
 
-  // Step 2 reads availability for every issued revision so a closed or fully
-  // bought revision can be disabled before staff try to link it.
+  
+  
   useEffect(() => {
     if (!open || state.step !== 2 || selectedID === null) {
       setRevisionAvailability({});
@@ -972,8 +909,8 @@ export function POQuotationSelector({
     setConfirmError(null);
     try {
       const outcome = await validator.current(selection);
-      // Cancel, close, unmount, or a step/selection change invalidates this
-      // request while it was in flight. Its answer must not select anything.
+      
+      
       if (token !== confirmToken.current || !openRef.current) return;
       if (!outcome.valid) {
         setConfirmError(validationMessage(outcome.reason));

@@ -9,24 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #658: the production backfill is #659's human run, never this ticket's
-// write. What #658 must prove is that the real migration chain, applied on top
-// of the three production purchase-order shapes, reaches the figures the
-// operator saw after the audited corrections -- using a disposable schema that
-// is dropped with the test.
-//
-// The rehearsal replays the exact order: build a schema through migration 053,
-// seed the pre-allocation shapes, then let the store's own Migrate apply
-// 054-056 before any correction runs. Seeding before those migrations is the
-// point: it proves the defaulted columns read the legacy rows as quotation
-// lines, not as extra expenses, and that the audited correction path can still
-// backfill them afterwards.
-
-// seedPreAllocationPurchaseOrder writes the production shape directly: a saved
-// record whose only line names no quotation leaf, so no allocation exists. It
-// runs at migration 053, where the post-allocation columns do not exist yet, so
-// raw SQL is the only writer that can produce a genuine legacy row. The shape
-// is the shared #650 fixture.
 func seedPreAllocationPurchaseOrder(
 	t *testing.T,
 	database *Store,
@@ -114,8 +96,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 		t.Fatalf("default organization: %v", err)
 	}
 
-	// The disposable schema stops at 053: no item groups, no line kind, no
-	// closure. Pin that so the rehearsal cannot silently seed a later shape.
 	for _, probe := range []struct {
 		table  string
 		column string
@@ -155,8 +135,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 			t, database, ctx, user, org.ID, quotation, shape))
 	}
 
-	// This is the production deployment step: the store applies only the
-	// migrations the ledger says are pending.
 	if err := database.Migrate(ctx); err != nil {
 		t.Fatalf("apply migrations 054-056 over the production shapes: %v", err)
 	}
@@ -168,8 +146,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 		}
 	}
 
-	// Before the audited correction, the three records are exactly the
-	// production hole: full revenue, no resolved cost, no margin.
 	before := mustReport(t, database, ctx,
 		reportQuery("2026-01-01", "2027-01-01", poreport.BucketMonth, poreport.CategoryAll, "IDR"))
 	if before.Totals.PoCount != 3 {
@@ -183,7 +159,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 			before.Totals.CostedMinor, before.Totals.UncostedMinor)
 	}
 
-	// #659's human-approved correction, replayed as the store's audited path.
 	for index, orderID := range orderIDs {
 		current, err := database.GetPurchaseOrder(ctx, orderID)
 		if err != nil {
@@ -226,9 +201,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 		t.Errorf("margin bps = %v; want 8133", report.Totals.MarginBps)
 	}
 
-	// Quotation 70 still has six units unbought, valued at its row baseline;
-	// 61 and 45 are fully bought. Nothing was closed, and nothing was bought at
-	// a price that differs from the quotation.
 	if report.Pipeline.UnsoldAmountMinor != 105_600_000 ||
 		report.Pipeline.UnsoldMarginMinor != 39_600_000 {
 		t.Errorf("unsold = %d/%d; want 105.600.000/39.600.000",
@@ -246,8 +218,6 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 		t.Errorf("quantity extra income = %d; want 0", report.Variance.QuantityExtraIncomeAmountMinor)
 	}
 
-	// The drill-down is the per-quotation view: 6 Pc unsold on the quote, and
-	// the other two quotations fully bought.
 	page, err := database.ReportPurchaseOrderFulfillment(ctx, poreport.FulfillmentQuery{
 		Currency: "IDR", Status: string(poreport.FulfillmentStatusAll),
 	}, time.Now())

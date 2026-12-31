@@ -5,11 +5,6 @@ import { ToastProvider } from "../toast";
 import type { PagedListState } from "../usePagedList";
 import { ArchiveView } from "./ArchivePage";
 
-// rc5 (#733): the quotation Archive is the reference migration of the shared
-// search pattern. Fetching, debounce and paging are ListPaging.dom.test.tsx's;
-// this file pins the composition: one toolbar, the shared field, Refresh as a
-// secondary list action, highlights and the shared no-match state.
-
 const ROW: ArchivedQuotationSummary = {
   ID: 1,
   QuoteNumber: "1502260042",
@@ -61,7 +56,6 @@ describe("Quotation Archive search (#733)", () => {
     expect(toolbar).toContain('aria-label="Search quotations"');
     expect(toolbar).toContain('placeholder="Number, customer, subject"');
     expect(toolbar.indexOf("Search quotations")).toBeLessThan(toolbar.indexOf(">Refresh<"));
-    // Refresh left the page header; New quotation is the header's one action.
     const header = html.slice(0, html.indexOf("data-list-toolbar"));
     expect(header).not.toContain(">Refresh<");
     expect(header).toContain(">New quotation<");

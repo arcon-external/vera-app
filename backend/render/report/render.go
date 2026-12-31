@@ -8,11 +8,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Render lays the supplied snapshot out as an A4 portrait PDF.
-//
-// It validates the snapshot first, so a caller can never print a document the
-// decoder would refuse. The renderer reads no clock, makes no network call and
-// computes no report figure: every number on the page came from the snapshot.
 func Render(snapshot poreport.Report, fonts fs.FS) ([]byte, error) {
 	if err := ValidateSnapshot(snapshot); err != nil {
 		return nil, err
@@ -20,11 +15,6 @@ func Render(snapshot poreport.Report, fonts fs.FS) ([]byte, error) {
 	return renderDocument(snapshot, nil, nil, fonts)
 }
 
-// RenderView prints one versioned export view. The overview source owns the
-// header, KPI strip, chart, category table and notes; the selected month
-// section replaces the legacy bucket-following period table. Every figure is
-// read from a frozen source snapshot: this function makes no network call,
-// reads no clock and computes no financial result.
 func RenderView(view ViewEnvelope, fonts fs.FS) ([]byte, error) {
 	if err := ValidateView(view); err != nil {
 		return nil, err
@@ -36,9 +26,6 @@ func RenderView(view ViewEnvelope, fonts fs.FS) ([]byte, error) {
 	return renderDocument(resolved.Overview, &view, &resolved, fonts)
 }
 
-// RenderExport prints either accepted export payload through its own
-// composition. Legacy is never upgraded into a view; a view never falls back to
-// the legacy period table.
 func RenderExport(document ExportDocument, fonts fs.FS) ([]byte, error) {
 	switch {
 	case document.Legacy != nil:
@@ -68,18 +55,13 @@ func renderDocument(snapshot poreport.Report, view *ViewEnvelope, resolved *reso
 }
 
 type reportRenderer struct {
-	snapshot poreport.Report
-	view     *ViewEnvelope
-	resolved *resolvedView
-	faces    *faces
-	pal      palette
-	canvas   *canvas
-	// cards records the comparison-card boxes the layout drew. It is evidence
-	// for the geometry tests (pair widths, odd full-width final card, one page
-	// per card); it carries no financial value and is never printed.
-	cards []cardBox
-	// categoryCards records the same boxes for the selected-category section,
-	// kept separate so #642's month geometry stays independently verifiable.
+	snapshot      poreport.Report
+	view          *ViewEnvelope
+	resolved      *resolvedView
+	faces         *faces
+	pal           palette
+	canvas        *canvas
+	cards         []cardBox
 	categoryCards []cardBox
 }
 
@@ -103,9 +85,6 @@ func (r *reportRenderer) draw() {
 	r.drawFooters()
 }
 
-// periodsScope resolves the PDF's period composition. A legacy snapshot (no
-// view) prints the bucket-following actual table, exactly like an overview
-// scope; only an explicit view selection prints the selected-month section.
 func (r *reportRenderer) periodsScope() string {
 	if r.resolved == nil {
 		return ViewPeriodsScopeOverview
@@ -148,9 +127,6 @@ func (r *reportRenderer) drawHeader() {
 	pal := r.pal
 	top := c.y
 
-	// The thin accent rule is the report's one piece of brand decoration. It
-	// is drawn before anything else so the page reads as a Vera document at a
-	// glance, without pretending to be the customer quotation.
 	c.rect(marginX, top, contentWidth, 2.5, &pal.accent, nil, 0)
 	c.text("INTERNAL REPORT  ·  PURCHASE ORDERS", marginX, top+16, 7, true, pal.accent)
 	c.text("Purchase Order Performance Report", marginX, top+41, 17, true, pal.emphasis)
@@ -256,9 +232,6 @@ func (r *reportRenderer) drawKPIs() {
 	coverage := ""
 	switch {
 	case totals.ExtraExpenseMinor != 0 && totals.AmountMinor != totals.ExtraExpenseMinor:
-		// #655: an extra line is pass-through, so it is its own bucket and the
-		// coverage denominator is the non-extra amount. Printing costed against
-		// the gross amount would quote a percentage the server did not compute.
 		nonExtra := totals.AmountMinor - totals.ExtraExpenseMinor
 		coverage = fmt.Sprintf("Costed %s of %s (%s) of the non-extra amount",
 			r.money(totals.CostedMinor), r.money(nonExtra), formatSignedPct(totals.CoverageBps))
@@ -270,8 +243,6 @@ func (r *reportRenderer) drawKPIs() {
 		coverage += fmt.Sprintf("  ·  Extra expense %s is pass-through: no cost and no margin",
 			r.money(totals.ExtraExpenseMinor))
 	case totals.ExtraExpenseMinor != 0:
-		// The non-extra denominator is zero: coverage is unknown, never 0% or
-		// 100% profit.
 		coverage = fmt.Sprintf("This range carries only extra expense  ·  Coverage %s  ·  Extra expense %s is pass-through: no cost and no margin",
 			formatSignedPct(totals.CoverageBps), r.money(totals.ExtraExpenseMinor))
 	case totals.UncostedMinor != 0:
@@ -357,13 +328,8 @@ func (r *reportRenderer) drawReportNotes() {
 }
 
 func (r *reportRenderer) drawDefinitions() {
-	// Keep the heading with the first definition instead of leaving an orphan
-	// title at the foot of the previous page.
 	r.canvas.ensure(70)
 	r.sectionTitle("Definitions", "")
-	// A view replaces the legacy bucket-following period table with selected
-	// month rows, so the legacy partial/in-progress marker sentence would be
-	// false there. The legacy composition keeps it unchanged.
 	periodDefinition := "Partial and in-progress periods are marked in the period table. They should not be compared with complete periods as if the same amount of time had passed."
 	if r.view != nil && r.periodsScope() == ViewPeriodsScopeSelection {
 		periodDefinition = "Selected-month rows are not marked partial or in progress. The current month is actual to date (month-to-date); a future month is recorded evidence or a forecast, not a complete month."

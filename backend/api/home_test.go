@@ -13,11 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #741 phase 2: the staff home month summary. It is a requireSession-only
-// read with no admin fields; the money is the IDR sell grand after discount
-// (PPN excluded), the day counts follow the Asia/Jakarta calendar, and saved
-// POs are counted by their received date.
-
 type homeSummaryBody struct {
 	Month                  string `json:"month"`
 	AsOf                   string `json:"asOf"`
@@ -124,10 +119,6 @@ func TestHomeSummaryMonthBoundariesAndMath(t *testing.T) {
 	server, token := testQuotationServer(t, identity)
 	wib := time.FixedZone("WIB", 7*60*60)
 
-	// One quotation with two revisions in July: rev 0 opens July at 00:30 WIB
-	// (still June 30 in UTC), rev 1 closes July at 23:30 WIB on the 31st. The
-	// NonFTZ 10% row discount makes each sell grand 90% of the list price and
-	// separates the PPN-excluded figure from the 111% customer total.
 	quotationID, number := exportForSelector(t, server, token,
 		homeQuotationInput("July opening", 100_000, 10, "NonFTZ"))
 	exportNextRevision(t, server, token, number, 1,
@@ -135,25 +126,19 @@ func TestHomeSummaryMonthBoundariesAndMath(t *testing.T) {
 	setHomeRevisionIssue(t, identity, quotationID, 0, time.Date(2026, 7, 1, 0, 30, 0, 0, wib))
 	setHomeRevisionIssue(t, identity, quotationID, 1, time.Date(2026, 7, 31, 23, 30, 0, 0, wib))
 
-	// June's last local half hour belongs to June.
 	juneID, _ := exportForSelector(t, server, token,
 		homeQuotationInput("June last half hour", 500_000, 0, "FTZ"))
 	setHomeRevisionIssue(t, identity, juneID, 0, time.Date(2026, 6, 30, 23, 30, 0, 0, wib))
 
-	// August's first local half hour belongs to August, not July (its UTC date
-	// is still July 31).
 	augustID, _ := exportForSelector(t, server, token,
 		homeQuotationInput("August first half hour", 300_000, 0, "FTZ"))
 	setHomeRevisionIssue(t, identity, augustID, 0, time.Date(2026, 8, 1, 0, 30, 0, 0, wib))
 
-	// A USD revision in July is counted as issued/revised but never enters the
-	// IDR quoted amount.
 	usdID, _ := exportForSelector(t, server, token,
 		homeQuotationInput("July USD", 200_000, 0, "FTZ"))
 	setHomeRevisionIssue(t, identity, usdID, 0, time.Date(2026, 7, 15, 12, 0, 0, 0, wib))
 	setHomeRevisionCurrency(t, identity, usdID, "USD")
 
-	// Saved POs count by received date; a draft does not count at all.
 	finalizeHomePO(t, server, token, "PO-HOME-JUL-01", "2026-07-01")
 	finalizeHomePO(t, server, token, "PO-HOME-JUL-31", "2026-07-31")
 	finalizeHomePO(t, server, token, "PO-HOME-JUN-30", "2026-06-30")
@@ -180,8 +165,6 @@ func TestHomeSummaryMonthBoundariesAndMath(t *testing.T) {
 	if july.QuotationsRevised != 1 {
 		t.Errorf("July revised = %d; want 1", july.QuotationsRevised)
 	}
-	// 90000 (100000 less 10%) + 180000 (200000 less 10%); PPN excluded and
-	// the USD quotation excluded.
 	if july.QuotedAmountMinor != 270_000 {
 		t.Errorf("July quoted amount = %d; want 270000 (PPN and USD excluded)",
 			july.QuotedAmountMinor)
@@ -199,8 +182,6 @@ func TestHomeSummaryMonthBoundariesAndMath(t *testing.T) {
 		t.Errorf("July POs received = %d; want 2 saved July records", july.PurchaseOrdersReceived)
 	}
 
-	// The same local boundaries decide June and August, so the UTC dates of
-	// those instants cannot leak a neighbouring month into either total.
 	june := getHomeSummary(t, server, token, "?month=2026-06")
 	if june.QuotationsIssued != 1 || june.QuotationsRevised != 0 ||
 		june.QuotedAmountMinor != 500_000 || june.PurchaseOrdersReceived != 1 {
@@ -231,8 +212,6 @@ func TestHomeSummaryDefaultsToJakartaMonthAndServesStaffWithoutAdminFields(t *te
 	if code != http.StatusOK {
 		t.Fatalf("staff GET /v1/home/summary = %d (%v); want 200", code, body)
 	}
-	// The summary is exactly the eight frozen fields; no admin report figure
-	// (and no awaitingPurchaseOrder duplicate) may appear.
 	expectedKeys := map[string]bool{
 		"month": true, "asOf": true, "currency": true,
 		"quotationsIssued": true, "quotationsRevised": true,

@@ -2,28 +2,20 @@ import type { PurchaseOrderLine } from "./purchaseOrder";
 import { aggregateKeyOf, displayGroupKeyOf } from "./poAggregate";
 import { parseRowKey, planBlockMove } from "./selectionTree";
 
-/**
- * #746: what moves. A line is a display group (a plain line, or a split
- * line with its sub-items) named by any of its rows' keys; an aggregate is a
- * header with its whole block.
- */
 export type PoMoveUnit =
   | { kind: "line"; key: number }
   | { kind: "aggregate"; key: number };
 
-/** The display group a row belongs to: its stored or derived key, else itself. */
 function groupId(line: PurchaseOrderLine): string {
   const key = displayGroupKeyOf(line);
   return key === "" ? `line:${line.key}` : `group:${key}`;
 }
 
-/** At the top level an aggregate block is one sibling. */
 function topId(line: PurchaseOrderLine): string {
   const aggregate = aggregateKeyOf(line);
   return aggregate === null ? groupId(line) : `aggregate:${aggregate}`;
 }
 
-/** Buckets rows by unit id, in order of first appearance; each bucket keeps its rows' order. */
 function bucket(
   lines: PurchaseOrderLine[],
   idOf: (line: PurchaseOrderLine) => string
@@ -52,10 +44,6 @@ function swap<T>(list: T[], at: number, direction: -1 | 1): T[] | null {
   return out;
 }
 
-/**
- * Moves one unit past its neighbour at the same level, or null at an edge
- * (or when the unit is not found). Rows are reordered, never rewritten.
- */
 export function movePoUnit(
   lines: PurchaseOrderLine[],
   unit: PoMoveUnit,
@@ -95,7 +83,6 @@ export function canMovePoUnit(
   return movePoUnit(lines, unit, direction) !== null;
 }
 
-/** The ordered sibling ids at a row's level, and the row's own id. */
 function siblingsOf(
   lines: PurchaseOrderLine[],
   row: PurchaseOrderLine
@@ -112,14 +99,6 @@ function siblingsOf(
   };
 }
 
-/**
- * #746: moves the PO selection one place: whole lines (plain, split, or
- * lines inside one aggregate) among their siblings, or sub-items and
- * sub-sub-items through the shared tree plan. The block must be contiguous
- * at one level under one parent; otherwise, or at an edge, null. The
- * returned roots are the moved rows' keys after the move (a split line is
- * named by its first row, so moving a sub-item to the top renames it).
- */
 export function planPoBlockMove<
   S extends { id: number; bullets: string[] },
   T extends { key: number; subItems: S[] },
@@ -144,8 +123,6 @@ export function planPoBlockMove<
     if (positions.some((at, index) => index > 0 && at !== positions[index - 1] + 1)) {
       return null;
     }
-    // Leading member first in the direction of travel: each swap then
-    // carries the block one step without reordering it.
     const ordered = (members as PurchaseOrderLine[])
       .map((member, index) => ({ member, at: placed[index].ids.indexOf(placed[index].id) }))
       .sort((a, b) => (direction === -1 ? a.at - b.at : b.at - a.at));
@@ -192,7 +169,6 @@ export function planPoBlockMove<
     }
     return next;
   });
-  // A split line's key is its first row's; follow it.
   const renamed = new Map<number, number>();
   for (const [itemKey, ids] of order) renamed.set(itemKey, ids[0]);
   const nextRoots = plan.roots.map((key) => {

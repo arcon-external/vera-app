@@ -1,12 +1,3 @@
--- 008_numbering: UUID identity + per-customer yearly numbering.
---
--- Numbers become 15CCYYNNNN (plain digits): per-(customer, year) counter keys
--- starting at 1 every January, allocated in store/sequences.go. The old global
--- UNIQUE(quote_number) would forbid that, so it becomes a composite guard on
--- (customer_id, quote_number): duplicates inside one customer-year cycle are
--- unrepresentable, while different customers may hold identical strings.
--- The mock-era global 'quotation' counter key is dropped; fresh keys are
--- created on demand per customer-year.
 ALTER TABLE {{schema}}.quotations
     ADD COLUMN IF NOT EXISTS uuid UUID NOT NULL DEFAULT gen_random_uuid();
 

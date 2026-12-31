@@ -71,8 +71,6 @@ func TestBuildPricingUsesOriginalAndMarginalizedGrandTotals(t *testing.T) {
 	if pricing.OriginalSubtotal != 250000 {
 		t.Errorf("original subtotal = %d; want 250000", pricing.OriginalSubtotal)
 	}
-	// The cost side carries no discount: a price cut to the customer does not
-	// move what we pay suppliers, so original grand is the cost subtotal.
 	if pricing.OriginalDiscount != 0 || pricing.OriginalGrand != 250000 {
 		t.Errorf("original discount/grand = %d/%d; want 0/250000", pricing.OriginalDiscount, pricing.OriginalGrand)
 	}
@@ -85,7 +83,6 @@ func TestBuildPricingUsesOriginalAndMarginalizedGrandTotals(t *testing.T) {
 	if pricing.TaxAmount != 5220 || pricing.MarginalizedGrandAfterTax != 255780 {
 		t.Errorf("tax/after-tax grand = %d/%d; want 5220/255780", pricing.TaxAmount, pricing.MarginalizedGrandAfterTax)
 	}
-	// Profit 261.000 - 250.000; nett takes the services tax off first.
 	if pricing.ProfitAmount != 11000 {
 		t.Errorf("profit amount = %d; want 11000", pricing.ProfitAmount)
 	}
@@ -122,10 +119,6 @@ func TestPrepareRejectsItemMarginOverCeiling(t *testing.T) {
 	}
 }
 
-// TestRowDiscountFollowsTheConfirmedFlow pins the three rules #274 landed:
-// the discount comes off the marginalised price, the cost side never moves,
-// and the line's margin is read after the discount so a discount below cost
-// shows a loss instead of wrapping round as a huge uint64 gain.
 func TestRowDiscountFollowsTheConfirmedFlow(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -140,32 +133,24 @@ func TestRowDiscountFollowsTheConfirmedFlow(t *testing.T) {
 		wantMargin     int64
 	}{
 		{
-			// 100.000 cost, 20% margin -> 120.000 list, 10% off -> 108.000.
-			// Profit per unit is +8.000, not the +20.000 the margin alone
-			// would have suggested.
 			name: "margin then discount, cost untouched", cost: 100000, qty: 2,
 			margin: 20, discount: 10,
 			wantListUnit: 120000, wantUnit: 108000, wantTotal: 216000,
 			wantDiscAmount: 24000, wantMargin: 8000,
 		},
 		{
-			// No margin: the list price IS the cost, so the discount is taken
-			// straight off it and profit follows.
 			name: "discount with no margin", cost: 100000, qty: 1,
 			discount:     10,
 			wantListUnit: 100000, wantUnit: 90000, wantTotal: 90000,
 			wantDiscAmount: 10000, wantMargin: -10000,
 		},
 		{
-			// A discount that exceeds the margin: the line is below cost.
-			// That is a real answer and has to survive as a negative number.
 			name: "discount below cost shows a loss", cost: 100000, qty: 1,
 			margin: 10, discount: 30,
 			wantListUnit: 110000, wantUnit: 77000, wantTotal: 77000,
 			wantDiscAmount: 33000, wantMargin: -23000,
 		},
 		{
-			// A 100% discount is a free line: legal, and the loss is the cost.
 			name: "a hundred percent discount is a free line", cost: 50000, qty: 4,
 			discount:     100,
 			wantListUnit: 50000, wantUnit: 0, wantTotal: 0,
@@ -200,8 +185,6 @@ func TestRowDiscountFollowsTheConfirmedFlow(t *testing.T) {
 			if item.DiscountAmount != tc.wantDiscAmount {
 				t.Errorf("discount amount = %d; want %d", item.DiscountAmount, tc.wantDiscAmount)
 			}
-			// The whole point of #270 applied per row: the cost side does not
-			// move when the customer's price does.
 			if item.OriginalUnitPrice != tc.cost || item.OriginalTotal != tc.cost*uint64(tc.qty) {
 				t.Errorf("cost side = %d/%d; want %d/%d -- a discount is not a cost cut",
 					item.OriginalUnitPrice, item.OriginalTotal, tc.cost, tc.cost*uint64(tc.qty))
@@ -213,9 +196,6 @@ func TestRowDiscountFollowsTheConfirmedFlow(t *testing.T) {
 	}
 }
 
-// TestUndiscountedLineIsUnchanged is the regression guard for the common case:
-// a quotation with no row discounts has to price byte-for-byte as it did
-// before this feature existed.
 func TestUndiscountedLineIsUnchanged(t *testing.T) {
 	items := mustBuildItems(t, []QuotationItemInput{{
 		Description: "Control panel", Qty: 2, UoM: "Lot", UnitPrice: 15000000,

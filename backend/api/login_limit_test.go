@@ -6,21 +6,9 @@ import (
 	"testing"
 )
 
-// The login endpoint now has two limiters and they defend different things:
-// backend/auth's, keyed by the email in the request body, protects one account;
-// this one, keyed by address, bounds the endpoint. A flood of distinct addresses
-// passes the first and not the second, which is the whole point.
-
-// TestLoginLimiterRefusesBeforeDoingAnyWork is the property that matters most.
-//
-// The limiter is checked before the body is read and before the service is
-// called, so a flood is refused as cheaply as possible. This server has a nil
-// service, which would panic the moment the handler got that far -- so reaching
-// a 429 is itself the proof that nothing downstream ran.
 func TestLoginLimiterRefusesBeforeDoingAnyWork(t *testing.T) {
 	server := NewServer(nil, nil, nil)
 
-	// Fill one address's budget directly, so the test does not need a database.
 	const address = "203.0.113.7"
 	for i := 0; i < loginAttemptsPerMinute; i++ {
 		if !server.loginLimiter.allow(address) {
@@ -40,12 +28,6 @@ func TestLoginLimiterRefusesBeforeDoingAnyWork(t *testing.T) {
 	}
 }
 
-// TestLoginLimiterIsKeyedByAddressNotByEmail is the distinction from the
-// per-account limiter, stated as a test.
-//
-// Two different addresses, each inside its own budget, must both be let through
-// even though they carry the same email in the body -- otherwise this would just
-// be the email limiter again with extra steps.
 func TestLoginLimiterIsKeyedByAddressNotByEmail(t *testing.T) {
 	server := NewServer(nil, nil, nil)
 
@@ -53,7 +35,6 @@ func TestLoginLimiterIsKeyedByAddressNotByEmail(t *testing.T) {
 		server.loginLimiter.allow("203.0.113.7")
 	}
 
-	// The exhausted address is refused; a different one still has its budget.
 	if server.loginLimiter.allow("203.0.113.7") {
 		t.Fatal("an exhausted address was allowed again")
 	}
@@ -62,13 +43,6 @@ func TestLoginLimiterIsKeyedByAddressNotByEmail(t *testing.T) {
 	}
 }
 
-// TestLoginLimiterRejectsSpoofedForwardedFor checks the bucket cannot be chosen
-// by the caller.
-//
-// clientIP trusts only the *last* X-Forwarded-For entry, because the platform
-// appends the real peer after anything the client sent. So a client that prepends
-// a fake address still lands in its own bucket -- which is what makes this limiter
-// worth having at all.
 func TestLoginLimiterRejectsSpoofedForwardedFor(t *testing.T) {
 	server := NewServer(nil, nil, nil)
 
@@ -77,7 +51,6 @@ func TestLoginLimiterRejectsSpoofedForwardedFor(t *testing.T) {
 		server.loginLimiter.allow(realAddress)
 	}
 
-	// A client-supplied prefix must not become the bucket key.
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
 	request.Header.Set("X-Forwarded-For", "10.0.0.1, "+realAddress)
 	recorder := httptest.NewRecorder()

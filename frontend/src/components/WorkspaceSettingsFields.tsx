@@ -1,11 +1,6 @@
 import type { ReactNode } from "react";
 import { fieldClass } from "./ui";
 
-// Issue #492: the two shared settings controls. Both settings pages render the
-// same label/hint block and the same clamped number field, so the two surfaces
-// cannot drift into different validation or spacing.
-
-/** One labelled settings control, with the reason under it. */
 export function SettingsField({
   label,
   hint,
@@ -24,12 +19,6 @@ export function SettingsField({
   );
 }
 
-/**
- * A whole-number setting that cannot store a value outside its bounds. The
- * digits are taken exactly as typed and clamped on the way in, which is the
- * rule the lead-time segments already use: one guard site covers typing and
- * paste, and no invalid value ever reaches storage.
- */
 export function NumberSetting({
   label,
   ariaLabel,

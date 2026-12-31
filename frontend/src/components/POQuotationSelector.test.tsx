@@ -9,13 +9,6 @@ import {
 } from "../poSelector";
 import { POQuotationSelectorView } from "./POQuotationSelector";
 
-// Issue #467: the modal's markup, rendered without a DOM. renderToString
-// prints the attributes React will actually set, so `disabled` below is the
-// button's real state, not a source scan.
-//
-// What this suite cannot prove: clicks, focus trapping, escape handling, or how
-// the dialog reads at 360/1280. Those are hand-driven and the snapshot case.
-
 const QUOTATION: POSourceQuotation = {
   id: 12,
   quoteNumber: "1502260001",
@@ -204,9 +197,6 @@ function render(
     availabilityLoading?: boolean;
   } = {}
 ): string {
-  // renderToString inserts comment nodes between dynamic text and its
-  // neighbours ("Step <!-- -->2<!-- --> of 2"). They are not content, so the
-  // assertions read the text as a user would.
   return renderToString(
     <POQuotationSelectorView
       state={state}
@@ -234,11 +224,6 @@ function buttonTagFor(html: string, label: string): string {
   return button.slice(0, button.indexOf(">") + 1);
 }
 
-// Issue #730: a grid with a max height and overflow, holding items with
-// overflow-hidden, shrinks every row track to fit (a grid item with non-visible
-// overflow has min size 0), so 15 rows collapsed to ~45px slivers. Rows keep
-// their natural height; the modal body is the only scroll region and the pager
-// sits in the modal footer.
 describe("POQuotationSelectorView layout (issue #730)", () => {
   const many = Array.from({ length: 15 }, (_, i) => ({
     ...QUOTATION,
@@ -374,8 +359,6 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
         chunk.includes('aria-label="Quotation 1502260003, PT. Datalec Global Solution"')
       );
     expect(draftCard).toBeTruthy();
-    // The bordered card is the list item itself, so its footer — action or
-    // refusal — is inside the same self-contained unit, never between cards.
     const cardTag = "<li" + draftCard!.slice(0, draftCard!.indexOf(">") + 1);
     expect(cardTag).toContain("rounded-lg border");
     const rowTag = buttonTagFor(
@@ -428,14 +411,11 @@ describe("POQuotationSelectorView step 1 (issue #467)", () => {
       "Open draft for Quotation 1502260003"
     );
     expect(action).not.toContain(" disabled=");
-    // A saved record never offers the draft action.
     expect(html).not.toContain("Open draft for Quotation 1502260002");
   });
 
   it("puts keyboard focus on a dialog the trap can own", () => {
     const html = render(stepOneState());
-    // The container is a programmatic focus target (negative tabindex), so
-    // opening the modal moves focus into it; the Tab handler keeps it there.
     const dialogTag = /<div[^>]*role="dialog"[^>]*>/.exec(html)?.[0];
     expect(dialogTag).toBeTruthy();
     expect(dialogTag).toContain('tabindex="-1"');
@@ -528,9 +508,6 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
   });
 });
 
-// Issue #656: closure and expiry share the row's badge area but mean different
-// things. A closed quotation is disabled with its own reason; an expired but
-// unclosed one stays selectable because its remainder is still Unsold.
 const CLOSED_ROW: POSourceQuotation = {
   ...QUOTATION,
   id: 21,
@@ -566,8 +543,6 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
     expect(html).toContain(`id="${describedBy}"`);
     expect(html).toContain("Closed");
     expect(html).toContain("Reopen it before ordering.");
-    // The all-bought reason stays distinct: a closed quotation is not
-    // "fully bought", and its remedy is a reopen, not a revision.
     expect(html).not.toContain("Revise the quotation to order more.");
   });
 

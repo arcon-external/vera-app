@@ -9,21 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Issue #651: bought-state availability. Each quotation leaf reports the
-// quantity that saved purchase-order allocations have consumed, the quantity
-// sitting in drafts (advisory only), and what remains orderable. Supplier cost
-// never appears here: this shape feeds the selector and the workspace, which
-// are customer-facing (Story 42).
-//
-// Bought state is keyed by (quotation_id, quotation_item_no, quotation_sub_no)
-// across every revision. A revision that adds an item starts at zero bought; a
-// revision that lowers the quantity below the bought quantity clamps remaining
-// to zero and reports the difference as over-bought; a removed item simply has
-// no leaf to show, while its saved allocations stay in history.
-
-// QuotationAvailabilityItem is one priced leaf of the revision the caller asked
-// about. QuotedUnitPriceMinor is the row-discounted quotation baseline, never a
-// supplier cost.
 type QuotationAvailabilityItem struct {
 	QuotationItemNo          int
 	QuotationSubNo           *int
@@ -41,19 +26,6 @@ type QuotationAvailabilityItem struct {
 	QuotedUnitPriceMinor     int64
 }
 
-// QuotationAvailability is one quotation's bought state for one revision.
-// RevisionNumber is the revision whose leaves are listed (normally the latest);
-// AllBought is derived from those leaves, so it is false when even one leaf has
-// room. LegacyHeaderDiscount reports a stored whole-order quotation discount:
-// the plan blocks new allocation-backed POs on such a revision until it is
-// reissued with row-only pricing.
-//
-// Closure and expiry are quotation-level facts (#656), reported here because
-// this one read feeds the selector, the workspace and the quotation detail.
-// Closed means the remainder is Closed Loss, not Unsold; ClosedByName carries
-// who made that call. ValidUntil is the last valid day of the latest issued
-// revision (a new revision resets the clock); ExpiredUnclosed is true only while
-// the quotation is open, because expiry never becomes a loss by itself.
 type QuotationAvailability struct {
 	QuotationID          int64
 	RevisionNumber       int16
@@ -71,15 +43,10 @@ type QuotationAvailability struct {
 	Items                []QuotationAvailabilityItem
 }
 
-// GetQuotationAvailability answers the selector and workspace for a quotation's
-// latest issued revision.
 func (s *Store) GetQuotationAvailability(ctx context.Context, quotationID int64) (QuotationAvailability, error) {
 	return s.quotationAvailability(ctx, quotationID, -1)
 }
 
-// GetQuotationAvailabilityForRevision answers the same read for the exact
-// revision the selector is showing. Bought quantities still span every revision;
-// only the listed leaves and the quoted baseline come from the chosen revision.
 func (s *Store) GetQuotationAvailabilityForRevision(
 	ctx context.Context, quotationID int64, revision int16,
 ) (QuotationAvailability, error) {
@@ -95,9 +62,6 @@ func (s *Store) quotationAvailability(
 	return s.quotationAvailabilityAt(ctx, quotationID, revision, time.Now())
 }
 
-// quotationAvailabilityAt is the clock-injected seam: the expiry boundary is
-// calendar arithmetic in WIB, so a test pins it with a fixed now instead of
-// sleeping or waiting for a real month to pass.
 func (s *Store) quotationAvailabilityAt(
 	ctx context.Context, quotationID int64, revision int16, now time.Time,
 ) (QuotationAvailability, error) {
@@ -115,9 +79,6 @@ func (s *Store) quotationAvailabilityAt(
 	return getQuotationAvailabilityAt(ctx, pool, s.configSchema(), org.ID, quotationID, revision, now)
 }
 
-// getQuotationAvailability is the production clock's answer for callers that
-// have no as-of instant of their own (the selector, the workspace, the quotation
-// detail).
 func getQuotationAvailability(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -128,12 +89,6 @@ func getQuotationAvailability(
 	return getQuotationAvailabilityAt(ctx, q, schema, orgID, quotationID, revision, time.Now())
 }
 
-// getQuotationAvailabilityAt reads one revision's leaves and the cross-revision
-// allocation sums beside them. A revision below zero selects the latest issued
-// revision. The caller owns any transaction; the read is repeatable within it.
-// Closure and expiry always come from the quotation and its latest revision,
-// even when the caller asked for an older one: a quotation is not expired while
-// its reissued document is valid, and it is not open while it is closed.
 func getQuotationAvailabilityAt(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -290,7 +245,6 @@ func getQuotationAvailabilityAt(
 	return availability, nil
 }
 
-// availabilityLeaf finds one requested item/sub pair in the availability rows.
 func availabilityLeaf(availability QuotationAvailability, itemNo int, subNo *int) (QuotationAvailabilityItem, bool) {
 	wantSub := 0
 	if subNo != nil {
@@ -308,15 +262,6 @@ func availabilityLeaf(availability QuotationAvailability, itemNo int, subNo *int
 	return QuotationAvailabilityItem{}, false
 }
 
-// quotationExpiryAt answers "when does this quotation's offer lapse, and has it
-// yet?" for the latest issued revision. The issue date is the revision's
-// created_at read in the company's WIB calendar (a document issued at 00:30 in
-// Jakarta is dated that Jakarta day, not the previous UTC one), and
-// validity_days counts whole calendar days from there. The last valid day itself
-// is still valid: only the day after expires the offer.
-//
-// Expiry is never a loss: the caller keeps reporting Unsold and flags
-// ExpiredUnclosed until an admin closes the quotation explicitly (#656).
 func quotationExpiryAt(issuedAt time.Time, validityDays int16, now time.Time) (time.Time, bool) {
 	issued := issuedAt.In(companyLocation)
 	issuedDay := time.Date(issued.Year(), issued.Month(), issued.Day(), 0, 0, 0, 0, time.UTC)

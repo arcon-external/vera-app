@@ -12,27 +12,6 @@ import type { CompanyUnitOption } from "../companyUnits";
 import { COMPANY_TAB_SAVES } from "../companySaves";
 import { Badge, Button, Card, SaveRow, SectionHeading, type SaveState, fieldClass } from "./ui";
 
-// Presentational slice of the Company settings Units tab: the canonical-unit
-// picker and the unit-list editor. Like the General and Theme panels, this
-// holds no state — the parent (CompanyProfileCard) owns the list, the canonical
-// unit and the save. The canonical unit moved to this tab's save (#432): it is
-// written in the same transaction as the list, because a list that drops the
-// canonical must be refused as one write, not corrected afterwards. See
-// companyUnits.ts for the edit-time rules and frontend/src/companySaves.ts for
-// why a slice never saves on its own.
-
-// The native-select chevron idiom, the one UoMSelect in ItemEditor.tsx uses:
-// `appearance-none` strips the platform arrow, and this inline SVG is drawn as
-// the background at 10px, right 0.6rem from the centre — the same chevron the
-// house Select draws. The house Select itself is deliberately not extended here
-// (it has no disabled prop, and the picker is disabled while the catalogue
-// loads); copying the idiom costs one constant.
-//
-// The xmlns attribute is load-bearing, not decoration: a data-URI SVG used as
-// a background image is parsed in image mode, which has no HTML parser to
-// imply the SVG namespace — without the attribute Chrome paints nothing at all,
-// silently (verified in the ui-snapshot container: the same SVG with and
-// without it). ItemEditor's copy now carries it too (#430).
 const canonicalChevronStyle = {
   backgroundImage:
     "url(\"data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23767469' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -42,17 +21,12 @@ const moveButtonClass =
   "flex h-10 w-10 items-center justify-center rounded-md text-ink-300 transition-colors duration-150 hover:bg-paper-muted hover:text-ink-700 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 disabled:opacity-30 disabled:hover:bg-transparent";
 
 export function CompanyUnitsPanel(props: {
-  /** The served unit list in display order, or null while it loads. */
   units: CompanyUnitOption[] | null;
-  /** The current canonical unit (a value on the list). */
   canonical: string;
   onUnitsChange: (units: CompanyUnitOption[]) => void;
   onCanonicalChange: (value: string) => void;
-  /** The live save state, shown on the save row's chip. */
   status: SaveState;
-  /** True while a units save is in flight. */
   busy: boolean;
-  /** A units-save error to show, or null. */
   error: string | null;
   onSaveUnits: () => void;
 }): JSX.Element {
@@ -68,12 +42,7 @@ export function CompanyUnitsPanel(props: {
   }
 
   const canonicalTrimmed = canonical.trim();
-  // Live edit-time validation, mirroring the store boundary: it disables Save
-  // and shows the reason, so a list that the server would refuse is never
-  // offered as saved.
   const invalid = validateCompanyUnits(units, canonical);
-  // The canonical picker must always name its current value, even one that has
-  // slipped off the list, so saving the profile cannot silently clear it.
   const canonicalOptions: CompanyUnitOption[] =
     canonicalTrimmed !== "" && !units.some((unit) => unit.value === canonicalTrimmed)
       ? [{ value: canonicalTrimmed, label: canonicalTrimmed }, ...units]
@@ -177,9 +146,6 @@ export function CompanyUnitsPanel(props: {
                     />
                   </label>
                 </div>
-                {/* The badge and the controls read as the row's footer: full
-                    width and justified apart below the inputs at 360 (where the
-                    two captioned fields stack), inline beside them from sm up. */}
                 <div className="flex w-full items-center justify-between sm:w-auto">
                   {isCanonical ? (
                     <Badge tone="accent">Canonical</Badge>
@@ -212,10 +178,6 @@ export function CompanyUnitsPanel(props: {
                     <button
                       type="button"
                       aria-label={`Remove unit ${index + 1}`}
-                      // The canonical unit may not be removed while it is the
-                      // default: the store refuses a replacement that drops it
-                      // (the profile FK). Disabling it here prevents a save that
-                      // could only bounce.
                       disabled={isCanonical}
                       onClick={() => onUnitsChange(removeCompanyUnit(units, index))}
                       className={`${moveButtonClass} hover:bg-danger-50 hover:text-danger-500`}
@@ -231,9 +193,6 @@ export function CompanyUnitsPanel(props: {
           })}
         </ul>
 
-        {/* The tab's own save row (#432), the shared shape all four Company
-            tabs now render: the button, the chip, the store's reason when it
-            would refuse the list, and the save's error in a banner. */}
         <SaveRow
           label={COMPANY_TAB_SAVES.units.button}
           busyLabel={COMPANY_TAB_SAVES.units.busy}

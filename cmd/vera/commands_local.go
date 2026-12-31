@@ -4,18 +4,10 @@ import (
 	"flag"
 )
 
-// localCommands need no server at all, which is what makes them useful when
-// something is wrong with the server.
 func localCommands() []*command {
 	return []*command{schemaCommand()}
 }
 
-// schemaCommand prints a worked input file.
-//
-// It exists because the input shape is the one thing a CLI user cannot guess:
-// the field names, the fact that money is plain rupiah, that a split line takes
-// its price from its parts, and that `--input -` reads stdin. Printing a file
-// that runs as-is beats documenting it and hoping.
 func schemaCommand() *command {
 	var blank bool
 	return &command{
@@ -44,9 +36,6 @@ func schemaCommand() *command {
 	}
 }
 
-// exampleInput is a quotation that exercises every shape the format has: a plain
-// margined line, a discounted line, a line split into priced parts, and scope
-// bullets at both levels.
 const exampleInput = `{
   "customerCode": 2,
   "subject": "Supply and installation of electrical and mechanical systems",
@@ -106,7 +95,6 @@ const exampleInput = `{
   ]
 }`
 
-// blankInput is the skeleton: every required field present, nothing filled in.
 const blankInput = `{
   "customerCode": 0,
   "subject": "",
@@ -120,8 +108,6 @@ const blankInput = `{
   ]
 }`
 
-// inputReference is the field list, with the two things that are easy to get
-// wrong called out where they are.
 func inputReference() string {
 	return `Fields
   customerCode      required. The two-digit client code; 'vera clients list' shows them.

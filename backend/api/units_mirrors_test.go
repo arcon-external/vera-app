@@ -11,35 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// The company's unit list is mirrored by hand at three hops, and unlike the
-// profile's four (which company_mirrors_test.go guards), the store is the
-// only side named "CompanyUnit" more than once:
-//
-//  1. store.CompanyUnit (backend/store/units.go) — the struct, the only truth
-//     anything else is derived from.
-//  2. companyUnitsDTO (company.go:162) — what GET /v1/company/units and
-//     PUT /v1/admin/company/units render.
-//  3. the store's unitColumnList (backend/store/units.go) — what is actually
-//     persisted.
-//
-// The failure modes mirror the profile's. A key missing from the DTO row is
-// omitted from the response, the desktop decodes it as "", the readers pass ""
-// on, and the next save writes "" over the column — a wipe by round trip with
-// nothing wrong on either side in isolation. A field missing from the column
-// list is never persisted: loss, not a wipe, and nobody notices until someone
-// reads the field back and finds it empty.
-//
-// The one deliberate absence is SortOrder. The wire contract is the ordered
-// array itself ("units": [{value, label}, ...]) and a redundant number on the
-// wire could drift from the array; the API never emits it and the desktop
-// CompanyUnit (backend/admin.go) models only Value and Label for that reason.
-// The DTO test asserts its absence so the contract stays visible instead of
-// implied, and the column test pins the store side by reflection.
-
-// companyUnitWireKey maps a CompanyUnit struct field to the JSON key the
-// units wire carries it under. Value and Label travel as "value" and "label"
-// (both mechanical lowercasing); SortOrder never travels — the ordered array
-// IS the order, so a redundant number on the wire could drift from it.
 func companyUnitWireKey(field string) (string, bool) {
 	switch field {
 	case "SortOrder":
@@ -48,16 +19,9 @@ func companyUnitWireKey(field string) (string, bool) {
 	return strings.ToLower(field), true
 }
 
-// companyUnitsDTOIsWired reports whether every CompanyUnit field appears in
-// the DTO rows with its sentinel, and no row carries a key outside the wire
-// set. It is the same reflection shape as markCompanyProfile: a new field
-// lands here automatically because the expected set is derived from the
-// struct, never listed by hand.
 func TestCompanyUnitsDTOCarriesEveryField(t *testing.T) {
-	// Two rows with distinct sentinels per row, so a row that copies its
-	// neighbor's value — or a swapped key — fails naming the row and field.
 	var units []store.CompanyUnit
-	var want []map[string]string // wire -> Go field name, per row
+	var want []map[string]string
 	for i := 0; i < 2; i++ {
 		var unit store.CompanyUnit
 		unit.SortOrder = i + 1
@@ -70,8 +34,6 @@ func TestCompanyUnitsDTOCarriesEveryField(t *testing.T) {
 			if !onWire {
 				continue
 			}
-			// The row sentinel is the row index plus the field name, so the
-			// first row's "Lot" cannot be confused with the second's "Lot".
 			sentinel := fmt.Sprintf("row%d:%s", i, field.Name)
 			switch field.Type.Kind() {
 			case reflect.String:
@@ -146,10 +108,6 @@ func TestCompanyUnitsDTOCarriesEveryField(t *testing.T) {
 	}
 }
 
-// TestCompanyUnitsDTORoundTripsThroughJSON pins the actual served bytes, not
-// just the map: the DTO's rows are []map[string]any, and encoding/json renders
-// exactly the keys they hold. This is the shape Wave 2 of #337 consumes, and
-// it doubles as the wire documentation (see the report).
 func TestCompanyUnitsDTORoundTripsThroughJSON(t *testing.T) {
 	units := []store.CompanyUnit{
 		{Value: "Lot", Label: "Lot", SortOrder: 1},

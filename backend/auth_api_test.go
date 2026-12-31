@@ -10,21 +10,6 @@ import (
 	"vera-app/backend/apiclient"
 )
 
-// The desktop sign-in storage contract (issue #434).
-//
-// A remembered sign-in earns a session that outlives the process, so the
-// token is written to the OS keychain. An unremembered one must not be:
-// leaving a previously remembered token in the keychain would restore that
-// stale 30-day session on the next launch through SessionToken's keychain
-// fallback — "keep me signed in" unchecked would still keep the machine
-// signed in, on a token this sign-in never issued.
-//
-// The keychain is reached through the package vars in session.go (keyringSave,
-// keyringLoad, keyringDelete), which default to the real auth.* calls and are
-// swapped here for recorders: whether the keychain was written is exactly
-// what these tests assert, and the machine running them has no keychain.
-
-// fakeKeyring stands in for the OS keychain and records every call.
 type fakeKeyring struct {
 	mu      sync.Mutex
 	stored  string
@@ -74,9 +59,6 @@ func (f *fakeKeyring) storedToken() string {
 	return f.stored
 }
 
-// stubSessionKeyring points the package's keychain seam at the fake, with the
-// keyring path enabled (VERA_NO_KEYRING unset would do, but an environment
-// that sets it must not silently turn these into memory-only tests).
 func stubSessionKeyring(t *testing.T, fake *fakeKeyring) {
 	t.Helper()
 	t.Setenv("VERA_NO_KEYRING", "0")
@@ -91,17 +73,12 @@ func stubSessionKeyring(t *testing.T, fake *fakeKeyring) {
 	})
 }
 
-// loginRequestBody is what the desktop posts to /v1/auth/login, as the server
-// decodes it. Remember is the field W1 added; an absent field decodes false,
-// which is why the desktop may always send it.
 type loginRequestBody struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Remember bool   `json:"remember"`
 }
 
-// loginServer answers the two endpoints a sign-in touches and records the
-// login body into seen.
 func loginServer(t *testing.T, seen *loginRequestBody, token string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -137,8 +114,6 @@ func pointAPIClientAt(t *testing.T, server *httptest.Server) {
 	t.Cleanup(func() { apiClient = previous })
 }
 
-// forgetMemory simulates the next launch: the process starts with an empty
-// in-memory token, so only the keychain can still hold a session.
 func forgetMemory() {
 	sessionMu.Lock()
 	sessionToken = ""
@@ -199,8 +174,6 @@ func TestLoginUnrememberedSetsMemoryAndDeletesTheStoredToken(t *testing.T) {
 	}
 }
 
-// The stale-token trap, end to end: an unchecked sign-in after a remembered
-// one must leave the next launch with nothing to restore.
 func TestUncheckedSignInLeavesNothingForTheNextLaunchToRestore(t *testing.T) {
 	keyring := &fakeKeyring{stored: "stale-30d-token"}
 	stubSessionKeyring(t, keyring)
@@ -253,11 +226,6 @@ func TestLogoutClearsMemoryAndTheKeychainAfterBothSignIns(t *testing.T) {
 	}
 }
 
-// --- Issue #531: typed session check -------------------------------------
-
-// issue531APIClient points the shared client at a URL and restores the
-// previous one afterwards. Unlike pointAPIClientAt it takes a URL, so a test
-// can close the server first and exercise the unreachable branch.
 func issue531APIClient(t *testing.T, url string) {
 	t.Helper()
 	previous := apiClient
@@ -265,7 +233,6 @@ func issue531APIClient(t *testing.T, url string) {
 	t.Cleanup(func() { apiClient = previous })
 }
 
-// issue531Server answers /v1/auth/me with one fixed status and body.
 func issue531Server(t *testing.T, status int, body string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -280,9 +247,6 @@ func issue531Server(t *testing.T, status int, body string) *httptest.Server {
 	return server
 }
 
-// TestCheckSessionClassifiesEveryOutcome is the status matrix the desktop acts
-// on. A status is data, never an error, so every expected outcome (including
-// transport and malformed responses) has to arrive as a value.
 func TestCheckSessionClassifiesEveryOutcome(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -376,8 +340,6 @@ func TestCheckSessionClassifiesEveryOutcome(t *testing.T) {
 	}
 }
 
-// TestCheckSessionReportsUnreachable covers a request that never reaches the
-// server: the laptop is offline, not signed out.
 func TestCheckSessionReportsUnreachable(t *testing.T) {
 	stubSessionKeyring(t, &fakeKeyring{})
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -405,9 +367,6 @@ func TestCheckSessionWithoutATokenIsInvalid(t *testing.T) {
 	}
 }
 
-// TestCheckSessionClearsTheTokenOnlyOnARealSessionEnd pins the token
-// lifecycle: a real session end is the only poll outcome allowed to clear the
-// keychain. 5xx, 429 and transport failures keep it.
 func TestCheckSessionClearsTheTokenOnlyOnARealSessionEnd(t *testing.T) {
 	t.Run("expired clears", func(t *testing.T) {
 		keyring := &fakeKeyring{}
@@ -454,9 +413,6 @@ func TestCheckSessionClearsTheTokenOnlyOnARealSessionEnd(t *testing.T) {
 	}
 }
 
-// TestChangePasswordWrongCurrentKeepsTheSession is the desktop half of the
-// wrong-password contract: a 401 carrying current_password_incorrect is a
-// refusal, not a session end, and the token must survive it.
 func TestChangePasswordWrongCurrentKeepsTheSession(t *testing.T) {
 	keyring := &fakeKeyring{}
 	stubSessionKeyring(t, keyring)
@@ -487,9 +443,6 @@ func TestChangePasswordWrongCurrentKeepsTheSession(t *testing.T) {
 	}
 }
 
-// TestAnotherUnauthorizedDoesNotClearTheToken is the regression for the removed
-// global "any 401 clears the token" hook. Only CheckSession's session-end path
-// and a manual Logout may clear it.
 func TestAnotherUnauthorizedDoesNotClearTheToken(t *testing.T) {
 	keyring := &fakeKeyring{}
 	stubSessionKeyring(t, keyring)
@@ -512,11 +465,6 @@ func TestAnotherUnauthorizedDoesNotClearTheToken(t *testing.T) {
 		t.Error("an unrelated 401 deleted the keychain token")
 	}
 }
-
-// Ticket #536: the session check now carries the expiry the desktop needs for
-// the "Stay signed in" window, and renewal is the same typed contract —
-// data for every expected outcome, and a real session end is the only outcome
-// that clears the token.
 
 func sessionServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
@@ -615,9 +563,6 @@ func TestRenewSessionOnARealEndClearsTheToken(t *testing.T) {
 	}
 }
 
-// TestRenewSessionOperationalFailuresKeepTheSession is #531's poll rule
-// applied to the renewal button: a 5xx, a 429, a transport failure or a
-// rejected binding must never sign the user out.
 func TestRenewSessionOperationalFailuresKeepTheSession(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -669,8 +614,6 @@ func TestRenewSessionOperationalFailuresKeepTheSession(t *testing.T) {
 	})
 }
 
-// isSessionEndState mirrors the frontend's isSessionEnd so the test states
-// the contract rather than the absence of one status.
 func isSessionEndState(state string) bool {
 	switch state {
 	case SessionStateExpired, SessionStateRevoked, SessionStateInactive, SessionStateInvalid:

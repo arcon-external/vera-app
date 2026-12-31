@@ -11,25 +11,16 @@ export interface PurchaseOrderSourceCardProps {
   quoteNumber: string;
   sourceRevision: number;
   customerName: string;
-  /**
-   * The editable lines in display order; the comparison's extra line numbers
-   * are 1-based references into this list for their descriptions.
-   */
   lines: ReadonlyArray<{ description: string }>;
-  /** Advisory differences from the linked quotation, when a live source exists. */
   quoteComparison: POComparison | null;
   correcting?: boolean;
   onLinkQuotation?: () => void;
   className?: string;
-  /** Groups that start open; for static renders only, staff open them by click. */
   initiallyOpenGroups?: ReadonlyArray<"differences" | "missing" | "extra">;
 }
 
 type ComparisonGroup = "differences" | "missing" | "extra";
 
-// Rows share one box: label block left, count right, text on the card's content
-// edge. The button rows bleed their hover fill 4px outward (-mx-1 + px-1) so a
-// static row and a button row put the same text on the same line.
 const ROW_BUTTON =
   "-mx-1 grid w-[calc(100%+0.5rem)] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-1.5 text-left text-small transition-colors hover:bg-paper-subtle focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40";
 const ROW_STATIC =
@@ -217,14 +208,6 @@ function ComparisonSection({
   );
 }
 
-/**
- * Issue #723: the quotation identity and its advisory comparison as one rail
- * card. The card is rendered inside the sticky rail on the page layout, or at
- * the top of the editor column when the view is rendered on its own.
- *
- * Memoized so selection gestures inside the standalone editor do not re-render
- * this static chrome (the reducer state and comparison are unchanged).
- */
 export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
   sourceState,
   quoteNumber,

@@ -13,14 +13,6 @@ func TestLoadMigrationsReplacesSchemaPlaceholder(t *testing.T) {
 	if len(migrations) == 0 {
 		t.Fatal("no migrations loaded")
 	}
-	// Order and uniqueness rather than contiguity. Migration numbers are
-	// assignments from the #648 register, not merge order: #654 owns 054, #655
-	// owns 055 and #656 owns 056, so a branch that merges before its neighbour
-	// leaves a temporary gap that the later ticket fills forward (a lower number
-	// applied after a higher one is a gap-fill, never a re-run). What must still
-	// hold is that no two files claim one version -- a duplicate would apply one
-	// of them and silently skip the other -- and that the sequence starts at 1
-	// and only increases.
 	if migrations[0].version != 1 {
 		t.Fatalf("migration at position 0 is version %d; want 1", migrations[0].version)
 	}

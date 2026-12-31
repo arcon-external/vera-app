@@ -23,7 +23,6 @@ describe("Next up paging (issue #748)", () => {
   });
 
   it("the page follows the first visible row: a resize keeps it on screen", () => {
-    // Page 2 of 5-per-page starts at row 5; with 3-per-page that row is on page 2 (index 1).
     expect(pageOf(5, 5, 12)).toBe(1);
     expect(pageOf(5, 3, 12)).toBe(1);
     expect(pageOf(5, 8, 12)).toBe(0);

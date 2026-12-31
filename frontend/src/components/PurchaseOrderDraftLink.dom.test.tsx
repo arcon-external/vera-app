@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,13 +14,6 @@ import type { PurchaseOrderDTO, PurchaseOrderUpdateInput } from "../purchaseOrde
 import { blankPurchaseOrderDraft } from "../purchaseOrder";
 import { usePurchaseOrderWorkspace } from "../poWorkspace";
 import { PurchaseOrderWorkspacePage } from "./PurchaseOrderWorkspace";
-
-// Issue #497: the Staff draft link in a real DOM. The workspace controller, the
-// real editor, the real Source link panel, the real difference review and the
-// real reducers are production code; only the desktop bindings are replaced.
-// These cover the selector -> review -> link path, a currency mismatch with the
-// edit-and-retry remedy, the required tax choice, value preservation, and ten
-// manual lines explicitly matched one by one.
 
 const {
   createMock,
@@ -372,10 +364,6 @@ function chooseFile(name = "Customer PO.pdf"): void {
 
 function Harness({ opened }: { opened: PurchaseOrderDTO }) {
   const workspace = usePurchaseOrderWorkspace();
-  // #655: a never-linked draft is a stored record opened through the workspace
-  // controller, exactly as a row from the Drafts list is. The transient
-  // source-less editor no longer exists; linking is reachable only from a row
-  // that already exists.
   useEffect(() => {
     workspace.open(opened);
   }, [opened, workspace.open]);
@@ -428,9 +416,6 @@ function Harness({ opened }: { opened: PurchaseOrderDTO }) {
 }
 
 async function render(draft?: PurchaseOrderDTO, opened?: PurchaseOrderDTO): Promise<void> {
-  // Both parameters now name the stored never-linked draft to open: the first
-  // is kept so existing cases read the same, and the second stays for a case
-  // that needs a specific stored version.
   const stored = opened ?? draft ?? createdRow();
   latestOrder = stored;
   await act(async () => {
@@ -440,7 +425,6 @@ async function render(draft?: PurchaseOrderDTO, opened?: PurchaseOrderDTO): Prom
   await flush();
 }
 
-/** Clicks the top affordance and waits for the persisted draft + review. */
 async function openReview(): Promise<void> {
   act(() => button("Link quotation").click());
   await flush();
@@ -462,24 +446,18 @@ describe("draft source link (issue #497)", () => {
     expect(preSave.PONumber).toBe("KEEP-497");
     expect(previewMock).toHaveBeenCalledWith(41, 12, 0);
 
-    // The source is previewed and linked in the same action; the editor shows
-    // the quotation values inline instead of a review screen.
     expect(linkMock).toHaveBeenCalledTimes(1);
     const linkInput = linkMock.mock.calls[0][0] as PurchaseOrderDraftLinkInput;
     expect(linkInput.ID).toBe(41);
     expect(linkInput.ExpectedVersion).toBe(2);
     expect(linkInput.TargetQuotationID).toBe(12);
     expect(linkInput.TargetRevisionNumber).toBe(0);
-    // The empty order keeps no value and leaves the quotation line off; the
-    // ghost below the line is where staff decide to add it.
     expect(linkInput.AcknowledgedMissing).toEqual(["1"]);
     expect(linkInput.AcknowledgedExtra).toEqual([]);
     expect(linkInput.TaxChoice).toBe("keep");
     expect(document.body.textContent).not.toContain(
       "Link this draft to a quotation"
     );
-    // The unclaimed quotation line stays available in the advisory comparison
-    // disclosure; it is never lost from the report evidence.
     const comparison = document.querySelector(
       'section[aria-label="Comparison with the quotation"]'
     );
@@ -515,15 +493,9 @@ describe("draft source link (issue #497)", () => {
     await openReview();
     await flush();
 
-    // The link stores what staff typed; the quotation's differing values are
-    // offered in blue, not adopted behind their back.
     expect(input("Customer PO number").value).toBe("KEEP-BEFORE-LINK");
     expect(input("Payment terms").value).toBe("45 days");
     expect(linkMock).toHaveBeenCalledTimes(1);
-    // The typed value stays; focusing the field offers the quotation's own
-    // value instead of adopting it. A stored draft keeps the editor mounted
-    // across the link, so the field is already the user's own value (the
-    // retired transient draft used to remount and repaint it as "available").
     act(() => input("Payment terms").focus());
     await flush();
     expect(document.body.textContent).toContain("Value from quotation");
@@ -531,7 +503,6 @@ describe("draft source link (issue #497)", () => {
     expect(document.body.textContent).toContain("Using your value");
     expect(input("Payment terms").value).toBe("45 days");
     expect(button("Incoterms").textContent).toContain("EXW");
-    // The old link review is gone: linking never opens a difference page.
     expect(document.body.textContent).not.toContain(
       "Choose a side for each difference"
     );
@@ -561,14 +532,10 @@ describe("draft source link (issue #497)", () => {
     chooseFile();
     await flush();
 
-    // The row exists, so the upload attaches straight to it; there is no
-    // transient create and no pre-save to produce an id.
     expect(createMock).not.toHaveBeenCalled();
     expect(attachMock).toHaveBeenCalledTimes(1);
     expect(updateMock).not.toHaveBeenCalled();
 
-    // The link preview persists the working copy at the stored version so the
-    // typed PO number is what the link compares.
     await openReview();
     expect(updateMock).toHaveBeenCalledTimes(1);
     const linkSave = updateMock.mock.calls[0][0] as PurchaseOrderUpdateInput;
@@ -582,7 +549,6 @@ describe("draft source link (issue #497)", () => {
     reviewForTest = review();
     await render(undefined, createdRow({ Version: 4 }));
 
-    // Save the open draft: the server returns the next version.
     act(() => button("Save draft").click());
     await flush();
     expect(updateMock).toHaveBeenCalledTimes(1);
@@ -590,8 +556,6 @@ describe("draft source link (issue #497)", () => {
     expect(save.ID).toBe(41);
     expect(save.ExpectedVersion).toBe(4);
 
-    // The link's pre-save must write against the version the save produced,
-    // not the one the editor opened with.
     await openReview();
     expect(updateMock).toHaveBeenCalledTimes(2);
     const linkSave = updateMock.mock.calls[1][0] as PurchaseOrderUpdateInput;
@@ -627,8 +591,6 @@ describe("draft source link (issue #497)", () => {
     await render();
     await openReview();
 
-    // rc3 C2: an untouched draft adopts the source basis; no inline question
-    // interrupts the link.
     expect(linkMock).toHaveBeenCalledTimes(1);
     const linkInput = linkMock.mock.calls[0][0] as PurchaseOrderDraftLinkInput;
     expect(linkInput.TaxChoice).toBe("source");
@@ -669,9 +631,6 @@ describe("draft source link (issue #497)", () => {
     await render();
     await openReview();
 
-    // The editor stays open on the mismatch, so the currency is editable
-    // without leaving the page. No amount is converted; the same amounts are
-    // relabelled USD.
     chooseSelect("Currency", "USD");
     await flush();
     act(() => button("Link quotation").click());
@@ -742,8 +701,6 @@ describe("draft source link (issue #497)", () => {
       })
     );
 
-    // A formerly-linked draft is before a new link, so the basis card is
-    // editable and says the former source is only a reference.
     const editorText = document.body.textContent ?? "";
     expect(editorText).toContain("Source basis");
     expect(editorText).toContain("former quotation remains the reference");
@@ -779,8 +736,6 @@ describe("draft source link (issue #497)", () => {
     await flush();
     await flush();
 
-    // An incomplete transient draft must not leave a blank stored row behind:
-    // the builder refuses it before ensurePersisted can create one.
     expect(createMock).not.toHaveBeenCalled();
     expect(previewMock).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Received date must be YYYY-MM-DD.");

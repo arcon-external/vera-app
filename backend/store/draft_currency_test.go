@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// TestDraftCurrencyTravelsWithTheDraft pins the B4 contract: the currency is
-// stamped at creation, read back on load, and never moved by an update. The
-// editor compares it against the live company profile before opening, so a
-// draft saved in IDR that is opened under USD blocks instead of silently
-// reinterpreting every stored integer.
 func TestDraftCurrencyTravelsWithTheDraft(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
@@ -34,8 +29,6 @@ func TestDraftCurrencyTravelsWithTheDraft(t *testing.T) {
 		t.Errorf("loaded currency = %q; want USD", loaded.Currency)
 	}
 
-	// An update under a new company currency must not relabel old integers:
-	// the stamp stays what creation wrote.
 	updated, err := database.UpdateDraft(ctx, draft.ID, owner.ID, "USD draft",
 		"Subject", "Client", nil, 1, json.RawMessage(`{"v":2}`))
 	if err != nil {
@@ -46,10 +39,6 @@ func TestDraftCurrencyTravelsWithTheDraft(t *testing.T) {
 	}
 }
 
-// TestDraftCurrencyDefaultsToIDR covers drafts that predate the column and
-// callers that pass nothing: the migration default and the empty-write
-// default agree, so both read back as what the company currency can only
-// have been when no other code existed.
 func TestDraftCurrencyDefaultsToIDR(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
@@ -74,9 +63,6 @@ func TestDraftCurrencyDefaultsToIDR(t *testing.T) {
 	}
 }
 
-// TestDraftCurrencyRejectsUnknownCodes is the catalogue validation on write:
-// anything outside the shipped set fails naming the field, like the company
-// profile's own check, rather than storing a code nothing can format.
 func TestDraftCurrencyRejectsUnknownCodes(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)

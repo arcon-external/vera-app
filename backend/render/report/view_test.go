@@ -11,11 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #641: the versioned export view. These tests pin the two-path decode
-// (strict legacy versus version-1 view, never a fallback), the scope/reference
-// rules, and the PDF composition of a selected month. The financial arithmetic
-// is pinned in backend/poreport; this package only selects frozen values.
-
 func viewCodes(report poreport.Report) []string {
 	codes := make([]string, 0, len(report.Categories))
 	for _, category := range report.Categories {
@@ -69,7 +64,6 @@ func TestDecodeExportKeepsTheLegacyReportOnlyPath(t *testing.T) {
 	}
 	text := strings.Join(binaryPDFText(t, pdf), "\n")
 	requireText(t, text, "By period", "PERIOD")
-	// The legacy composition still prints its bucket-following table.
 	requireText(t, text, "Partial and in-progress periods are marked in the period table.")
 	if strings.Contains(text, "By period —") {
 		t.Error("legacy export printed the versioned selected-month heading")
@@ -110,8 +104,6 @@ func TestDecodeExportRejectsEveryUnsupportedVersionShape(t *testing.T) {
 		})
 	}
 
-	// A missing version is not a view: it must be decoded as strict legacy and
-	// refused because a view's sources/periods are unknown legacy fields.
 	delete(object, "version")
 	mutated, err := json.Marshal(object)
 	if err != nil {
@@ -215,8 +207,6 @@ func TestValidateViewEnforcesScopeAndReferences(t *testing.T) {
 		if err := ValidateView(view); err != nil {
 			t.Fatalf("a period source in the inherited category should be valid: %v", err)
 		}
-		// The snapshot's rows still carry all categories, but the period source
-		// itself is category=all under an FM overview: refused.
 		other := currentYearReport()
 		view.Sources = []poreport.Report{overview, other}
 		view.Periods.Sources = []int{1}
@@ -225,8 +215,6 @@ func TestValidateViewEnforcesScopeAndReferences(t *testing.T) {
 		}
 	})
 	t.Run("category source may differ for the category section", func(t *testing.T) {
-		// #643 regression: the category section will use category=all under an FM
-		// overview. That must be a valid envelope now, not a permanent invariant.
 		overview := currentYearReport()
 		overview.Filter.Category = poreport.CategoryFm
 		categories := currentYearReport()
@@ -315,8 +303,6 @@ func TestValidateViewEnforcesScopeAndReferences(t *testing.T) {
 		if err := ValidateView(view); err == nil {
 			t.Fatal("accepted an unknown period layout")
 		}
-		// Aggregate is frozen vocabulary, but it requires all twelve months of
-		// one calendar year; one month is not an aggregate.
 		view = base
 		view.Periods.Layout = ViewLayoutAggregate
 		if err := ValidateView(view); err == nil {
@@ -381,8 +367,6 @@ func TestRenderViewPrintsTheSelectedMonthAndSeparateEvidence(t *testing.T) {
 			formatMoney("IDR", remainder.HighMinor)),
 		formatMoney("IDR", recorded.AmountMinor),
 		formatMoney("IDR", summary.Actual.AmountMinor),
-		// The future-dated row is inside this snapshot's totals; the PDF must
-		// print a total that the same supplied Periods foot to.
 		formatMoney("IDR", overview.Totals.AmountMinor),
 		"Actual figures only",
 		"As of 2026-11-19",
@@ -391,7 +375,6 @@ func TestRenderViewPrintsTheSelectedMonthAndSeparateEvidence(t *testing.T) {
 	if strings.Contains(text, "Estimated (not actual) — Estimated remainder: POs 1") {
 		t.Error("the estimated remainder printed a PO count it does not forecast")
 	}
-	// An estimate is never added to actual or recorded evidence.
 	for _, mixed := range []int64{
 		summary.Actual.AmountMinor + remainder.BaseMinor,
 		recorded.AmountMinor + remainder.BaseMinor,
@@ -462,8 +445,6 @@ func TestRenderViewFutureMonthUsesOnlyTheCurrentYearForecast(t *testing.T) {
 	}
 }
 
-// monthSectionText isolates one selected-month section so a value assertion
-// cannot be satisfied by the KPI strip, the category table or the chart.
 func monthSectionText(text, heading string) string {
 	prefix := "By period — " + heading
 	start := strings.Index(text, prefix)
@@ -480,9 +461,6 @@ func monthSectionText(text, heading string) string {
 	return text[start : start+len(prefix)+end]
 }
 
-// TestRenderViewPrintsAPastMonthsSixRecordedMetrics is the rendered-PDF evidence
-// for the past branch: all six metrics come from the supplied period row, and a
-// past month never grows an estimated line.
 func TestRenderViewPrintsAPastMonthsSixRecordedMetrics(t *testing.T) {
 	overview := currentYearReport()
 	row := overview.Periods[9].Metrics
@@ -520,10 +498,6 @@ func TestRenderViewPrintsAPastMonthsSixRecordedMetrics(t *testing.T) {
 	requireNoText(t, "past month section", section, "Estimated", "Forecast unavailable")
 }
 
-// TestRenderViewPrintsACurrentYearFutureMonthForecast covers the in-year future
-// branch with an available forecast: the supplied current-year bucket is the
-// only value printed as an estimate, and nothing is invented for the missing
-// recorded row.
 func TestRenderViewPrintsACurrentYearFutureMonthForecast(t *testing.T) {
 	overview := currentYearReport()
 	forecast := overview.CurrentProjection.Buckets[0]
@@ -559,8 +533,6 @@ func TestRenderViewPrintsACurrentYearFutureMonthForecast(t *testing.T) {
 			formatMoney("IDR", forecast.AmountLowMinor),
 			formatMoney("IDR", forecast.AmountHighMinor)),
 	)
-	// No recorded row was supplied, so the six actual metrics are dashes, not
-	// an invented zero, and the retired series is never a fallback.
 	requireNoText(t, "future month section", section,
 		fmt.Sprintf("POs %s", formatCount(0)),
 		formatMoney("IDR", 0),
@@ -568,9 +540,6 @@ func TestRenderViewPrintsACurrentYearFutureMonthForecast(t *testing.T) {
 	)
 }
 
-// TestRenderViewPrintsAnUnavailableFutureForecastReason covers the in-year
-// future branch when the annual source's guard fails: the stable reason prints
-// and no estimate is invented.
 func TestRenderViewPrintsAnUnavailableFutureForecastReason(t *testing.T) {
 	overview := currentYearReport()
 	overview.CurrentProjection = unavailableCurrentProjection(
@@ -607,9 +576,6 @@ func TestRenderViewPrintsAnUnavailableFutureForecastReason(t *testing.T) {
 	requireNoText(t, "unavailable future month section", section, "Estimated forecast")
 }
 
-// TestRenderViewReplacesTheLegacyPartialPeriodDefinition pins the view-only
-// copy: a selected-month PDF has no partial/in-progress period table, so it must
-// not claim one, while the legacy report keeps that sentence unchanged.
 func TestRenderViewReplacesTheLegacyPartialPeriodDefinition(t *testing.T) {
 	const (
 		legacyDefinition = "Partial and in-progress periods are marked in the period table."
@@ -665,8 +631,6 @@ func TestRenderViewCategorySectionUsesItsOwnSource(t *testing.T) {
 		"Total",
 		formatMoney("IDR", categories.Totals.AmountMinor),
 	)
-	// The section's caption names its own all-category source, never
-	// Performance's restricted FM filter.
 	requireNoText(t, "category section", section, "Facility Management (FM)")
 }
 
@@ -882,14 +846,9 @@ func TestRenderViewPrintsAZeroMonthUnderAnEmptyOverview(t *testing.T) {
 		"Forecast unavailable",
 		"No purchase orders in the current period yet",
 		"Unavailable",
-		// The projection still knows how many calendar days elapsed; it knows
-		// zero purchase orders.
 		"19 elapsed days",
 		"0 purchase orders",
 	)
-	// An empty month has no global 19-PO forecast and no missing-source
-	// evidence beside its zero actuals: every surface describes the same empty
-	// snapshot.
 	requireNoText(t, "empty month overview", text,
 		"19 purchase orders",
 		"purchase order(s) in this range have no live source link",
@@ -897,10 +856,6 @@ func TestRenderViewPrintsAZeroMonthUnderAnEmptyOverview(t *testing.T) {
 	)
 }
 
-// Issue #642: the v1 envelope now covers an empty, subset and cross-year
-// selection plus one-calendar-year Aggregate, without a version bump. These
-// helpers build immutable annual snapshots for the tests; no source is
-// re-fetched and no figure is recalculated.
 func annualViewReport(year int, asOf string, amounts []int64) poreport.Report {
 	snapshot := currentYearReport()
 	snapshot.AsOf = asOf
@@ -1024,9 +979,6 @@ func TestDecodeViewAllowsAnEmptyMonthSelection(t *testing.T) {
 	requireNoText(t, "empty selection section", section,
 		"Recorded total", "Estimated", "POs ", formatMoney("IDR", 0))
 
-	// The layout preference is independent of an empty selection: the same
-	// explicit empty section prints whether the last preference was Individual
-	// or Aggregate, and neither invents a year or a total.
 	aggregateEmpty := view
 	aggregateEmpty.Periods.Layout = ViewLayoutAggregate
 	aggregatePDF, err := RenderView(aggregateEmpty, os.DirFS("../../assets"))
@@ -1037,8 +989,6 @@ func TestDecodeViewAllowsAnEmptyMonthSelection(t *testing.T) {
 	requireText(t, aggregateSection, "No months selected", "0 months selected")
 	requireNoText(t, "empty aggregate section", aggregateSection, "Recorded total", "all months in")
 
-	// An empty selection cannot claim that one month is the current-month
-	// override, and it cannot carry a foreign source reference.
 	bad := view
 	bad.Periods.CurrentMonthSource = intPointer(0)
 	if err := ValidateView(bad); err == nil {
@@ -1166,7 +1116,6 @@ func TestValidateViewKeepsTheSourceAndSpanBounds(t *testing.T) {
 		t.Fatalf("120-month inclusive span refused: %v", err)
 	}
 
-	// Seventeen immutable sources are still refused by the existing cap.
 	tooMany := view
 	tooMany.Sources = append([]poreport.Report{}, sources...)
 	for year := 2000; year <= 2006; year++ {
@@ -1176,8 +1125,6 @@ func TestValidateViewKeepsTheSourceAndSpanBounds(t *testing.T) {
 		t.Fatal("accepted more than sixteen sources")
 	}
 
-	// One hundred twenty selected months spanning 121 inclusive months is
-	// refused: both the count cap and the inclusive span cap remain in force.
 	spanSources := []poreport.Report{overview}
 	spanRefs := make([]int, 0, 11)
 	spanMonths := make([]string, 0, 120)
@@ -1188,8 +1135,6 @@ func TestValidateViewKeepsTheSourceAndSpanBounds(t *testing.T) {
 	}
 	spanRefs = append(spanRefs, 0)
 	spanMonths = append(spanMonths, "2026-01")
-	// Drop one middle month so the count stays at 120 while the inclusive span
-	// becomes 121 months.
 	spanMonths = append(spanMonths[:54], spanMonths[55:]...)
 	spanView := ViewEnvelope{
 		Version:  ViewVersion,
@@ -1239,8 +1184,6 @@ func TestResolveViewUsesTheCurrentMonthOverrideOnce(t *testing.T) {
 		"Future-dated recorded",
 		formatMoney("IDR", day.MonthSummary.RecordedFuture.AmountMinor),
 	)
-	// The annual November row is the recorded month, including any
-	// future-dated row; the override must not be printed as the actual card.
 	annualRow := annual.Periods[10].Metrics
 	if annualRow.AmountMinor == actual.AmountMinor {
 		t.Fatal("fixture error: the annual and actual amounts are indistinguishable")
@@ -1254,15 +1197,6 @@ func TestResolveViewUsesTheCurrentMonthOverrideOnce(t *testing.T) {
 	}
 }
 
-// Issue #643: the category section is one v1 envelope selection, not a version
-// bump and not a second report. These tests pin the two category displays, the
-// category source's inherited scope, the canonical supplied order and the
-// rendered empty / individual / aggregate sections.
-
-// categoryComparisonSource is the all-category snapshot the category section
-// reads. It keeps the five supplied rows in their canonical order, makes OTHERS
-// a supplied zero row and FAB a row discounted below cost, so exact money, a
-// zero row and a negative margin are all printable from supplied evidence.
 func categoryComparisonSource(t *testing.T) poreport.Report {
 	t.Helper()
 	source := currentYearReport()
@@ -1274,8 +1208,6 @@ func categoryComparisonSource(t *testing.T) poreport.Report {
 	return source
 }
 
-// restrictedCategoryOverview is a Performance snapshot filtered to FM. Its
-// category section still reads its own category=all source.
 func restrictedCategoryOverview() poreport.Report {
 	overview := currentYearReport()
 	overview.Filter.Category = poreport.CategoryFm
@@ -1307,8 +1239,6 @@ func categoryComparisonView(t *testing.T, layout string, codes []string, restric
 	}
 }
 
-// categorySectionText isolates the printed category section so a figure
-// assertion cannot be satisfied by the KPI strip, the chart or the month cards.
 func categorySectionText(text string) string {
 	start := strings.Index(text, "By business category")
 	if start < 0 {
@@ -1439,8 +1369,6 @@ func TestValidateViewRefusesCategoryScopeAndOrder(t *testing.T) {
 		}
 	})
 	t.Run("foreign restricted category", func(t *testing.T) {
-		// The overview is FM; a FAB category source would make the section's
-		// rows and its caption disagree with the report it was exported from.
 		view := base
 		view.Sources = append([]poreport.Report{}, base.Sources...)
 		source := view.Sources[1]
@@ -1512,8 +1440,6 @@ func TestRenderViewPrintsOneIndividualCategoryCard(t *testing.T) {
 		"As of 2026-11-19",
 		"Snapshot 19 Nov 2026 08:30:00 UTC",
 	)
-	// The card names the selected category, never Performance's restricted
-	// filter, and it prints no total and no ghost estimate.
 	requireNoText(t, "one-category card", section,
 		"Facility Management (FM)", "Total", "Estimated", "Forecast", "Projected",
 	)
@@ -1546,8 +1472,6 @@ func TestRenderViewPrintsAnIndividualCategorySubsetWithoutAnInventedTotal(t *tes
 		"PO margin %",
 	)
 	requireInOrder(t, section, "Facility Management", "Fabrication", "Unassigned")
-	// A subset has no total of its own, invented or otherwise, and the section
-	// never reprints the whole source's server total.
 	requireNoText(t, "category subset", section,
 		"Total", "Estimated", "Forecast", "Projected",
 		formatMoney("IDR", subsetAmount), formatMoney("IDR", source.Totals.AmountMinor),
@@ -1589,21 +1513,13 @@ func TestRenderViewAggregateCategoriesUseTheServerTotalNotARowSum(t *testing.T) 
 		"not a sum of the printed rows",
 		"Facility", "Fabrication", "Goods Supply &", "Others", "Unassigned",
 	)
-	// The category column is 86pt wide, so the long labels wrap across lines and
-	// a row's words are separated by the row's figures in extracted text. The
-	// row order is still the source's supplied order.
 	requireInOrder(t, section, "Facility", "Fabrication", "Goods Supply &", "Others", "Unassigned")
-	// The caption names the all-category source, never Performance's FM filter;
-	// and the printed total is the server's, not the row sum.
 	requireNoText(t, "category aggregate", section,
 		"Facility Management (FM)", formatMoney("IDR", rowSum),
 	)
 }
 
 func TestRenderViewRestrictedCategorySourceNamesItsOwnFilter(t *testing.T) {
-	// #641 compatibility: a category source may be restricted to the overview's
-	// own category. It is printed, and the section names that filter honestly
-	// instead of claiming to be an all-category comparison.
 	overview := restrictedCategoryOverview()
 	view := ViewEnvelope{
 		Version:  ViewVersion,

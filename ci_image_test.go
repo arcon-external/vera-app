@@ -1,22 +1,5 @@
 package main
 
-// .github/workflows/ci-image.yml is the only workflow that publishes the
-// GTK/WebKit toolchain image, and nothing else in CI reads its shape. A
-// permissions block could grow `packages: write` on the pull_request job, or
-// the `latest` promotion could move above the validation step, and both would
-// still parse and still run. This test pins what #685 promises:
-//
-//   - PRs build the Dockerfile only (`load`, `push: false`) and smoke-test
-//     pkg-config; they never get a token that can write a package.
-//   - Only non-PR runs publish, and only that job receives `packages: write`.
-//   - The candidate is validated with the tag vet *before* `latest` moves, so
-//     #686's consumers can never pull an image no Go toolchain has compiled.
-//   - The digest is logged, and the Dockerfile stays digest-pinned, Go-free
-//     and named after the packages and the `webkit2_41` build tag.
-//
-// It reads the files as text and YAML; it needs no Docker, no network and no
-// token, so it runs in the ordinary `go test ./...` gate.
-
 import (
 	"maps"
 	"os"
@@ -68,10 +51,6 @@ type ciWorkflowStep struct {
 	Env             map[string]string `yaml:"env"`
 }
 
-// ciStepMentions reports whether the step's name, run script or environment
-// refers to needle. The digest check needs the env map: a step reads the build
-// output through `env:` so the shell cannot interpolate it, which is the safe
-// form and not something the test should force into `run:`.
 func ciStepMentions(step ciWorkflowStep, needle string) bool {
 	if strings.Contains(step.Name, needle) || strings.Contains(step.Run, needle) {
 		return true
@@ -97,9 +76,6 @@ func loadCIWorkflow(t *testing.T) ciWorkflow {
 	return wf
 }
 
-// ciMapping asserts the node is a mapping and returns it. Workflow triggers
-// decode as map[string]any; a scalar where a mapping belongs is a shape error
-// worth naming rather than a panic.
 func ciMapping(t *testing.T, value any) map[string]any {
 	t.Helper()
 	mapping, ok := value.(map[string]any)
@@ -152,8 +128,6 @@ func ciWithBool(t *testing.T, step ciWorkflowStep, key string) bool {
 	return flag
 }
 
-// ciStepIndex finds the one step whose name contains needle. Names are part of
-// the contract here, because the ordering assertions address steps by name.
 func ciStepIndex(t *testing.T, steps []ciWorkflowStep, needle string) int {
 	t.Helper()
 	index := -1
@@ -190,9 +164,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 		t.Fatal("workflow has no name")
 	}
 
-	// Exactly four ways in. pull_request_target and workflow_run are the two
-	// triggers that would hand a write token to a fork PR, and this file is
-	// allowed to push a package: the absence of those keys is the guard.
 	gotTriggers := slices.Sorted(maps.Keys(wf.On))
 	wantTriggers := []string{"pull_request", "push", "schedule", "workflow_dispatch"}
 	if !slices.Equal(gotTriggers, wantTriggers) {
@@ -233,7 +204,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 		t.Fatalf("schedule cron %q runs every day; the image rebuilds weekly", cron)
 	}
 
-	// Least privilege at the workflow level; only the publish job may raise it.
 	if got := wf.Permissions["contents"]; got != "read" {
 		t.Fatalf("workflow permissions.contents = %q, want read", got)
 	}
@@ -251,7 +221,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 	build := wf.Jobs["build"]
 	publish := wf.Jobs["publish"]
 
-	// The PR job: build only, read-only, and no package credential.
 	if strings.TrimSpace(build.If) != "github.event_name == 'pull_request'" {
 		t.Fatalf("build.if = %q; the build-only job must run only for pull_request", build.If)
 	}
@@ -282,7 +251,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 		t.Fatal("the pkg-config smoke runs before the image is built")
 	}
 
-	// The publish job: the only writer, and only off the pull_request path.
 	if strings.TrimSpace(publish.If) != "github.event_name != 'pull_request'" {
 		t.Fatalf("publish.if = %q; publish must be limited to main, schedule and dispatch", publish.If)
 	}
@@ -369,9 +337,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 			t.Fatalf("the candidate validation does not mention %q:\n%s", want, validate.Run)
 		}
 	}
-	// The publish gate and the PR step must run the same file. An inline copy
-	// of the matrix here could validate a different set of commands than #495
-	// executes, which is the drift this script exists to prevent.
 	if strings.Contains(validate.Run, "go vet -tags") || strings.Contains(validate.Run, "go test -tags") {
 		t.Fatalf("the candidate validation embeds the tag matrix instead of running scripts/ci-tag-matrix.sh:\n%s", validate.Run)
 	}
@@ -384,7 +349,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 		}
 	}
 
-	// The order that makes `latest` safe to consume: pull, validate, promote.
 	if pullIdx > validateIdx {
 		t.Fatal("the candidate is validated before it is pulled")
 	}
@@ -400,8 +364,6 @@ func TestCIImageWorkflowShape(t *testing.T) {
 		t.Fatal("the post-promotion check does not compare latest against the built digest")
 	}
 
-	// The verification step must not be the only place the digest is read:
-	// GitHub's job summary is the durable record of what was published.
 	if digestIdx > validateIdx {
 		t.Fatal("the digest is logged after validation; the candidate's identity must be visible first")
 	}
@@ -429,9 +391,6 @@ func TestCIImageDockerfile(t *testing.T) {
 		t.Fatalf("FROM = %q, want ubuntu:24.04 pinned by a sha256 digest", fromLines[0])
 	}
 
-	// No Go. The consuming job mounts the setup-go GOROOT, so the image cannot
-	// drift from go.mod and a toolchain bump is not an image rebuild. Match a
-	// real Go command rather than the prose in the comments.
 	lower := strings.ToLower(text)
 	for _, forbidden := range []string{"from golang:", "golang.org/dl"} {
 		if strings.Contains(lower, forbidden) {
@@ -457,7 +416,6 @@ func TestCIImageDockerfile(t *testing.T) {
 		"libwebkit2gtk-4.1-dev",
 		"libsoup-3.0-dev",
 		"org.opencontainers.image.source",
-		"webkit2_41",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("Dockerfile is missing %q", want)

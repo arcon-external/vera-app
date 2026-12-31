@@ -9,11 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// seedRecipientCompanyColumnOnLegacySchema adds migration 045's column to a
-// schema deliberately held at an earlier migration. Those tests seed their
-// fixtures through the current SaveRevision, which writes every current
-// column; without this the old schema rejects the write for a reason unrelated
-// to the migration under test. Applying 045 later is then a no-op.
 func seedRecipientCompanyColumnOnLegacySchema(t *testing.T, pool *pgxpool.Pool, schema string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), fmt.Sprintf(
@@ -24,10 +19,6 @@ func seedRecipientCompanyColumnOnLegacySchema(t *testing.T, pool *pgxpool.Pool, 
 	}
 }
 
-// TestRecipientCompanySnapshotMigration pins the migration that adds the
-// immutable recipient company snapshot. Old revision rows must read back empty
-// -- not inherit today's customer name -- because an empty snapshot is the
-// documented signal to fall back to the live customer row.
 func TestRecipientCompanySnapshotMigration(t *testing.T) {
 	migrations, err := loadMigrations("vera_test")
 	if err != nil {

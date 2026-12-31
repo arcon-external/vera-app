@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,11 +24,6 @@ import {
   PurchaseOrderReportsView,
   type PurchaseOrderReportsViewProps,
 } from "./PurchaseOrderReportsPage";
-
-// Issue #644: the pure Overview is the upper Reports workspace — controls,
-// actual KPIs, coverage and the embedded Performance chart. These tests drive
-// it directly, so they pin the composition without the live page (#641 owns
-// that wiring) and cannot move the report-wide query.
 
 const { reportMock } = vi.hoisted(() => ({
   reportMock: vi.fn(),
@@ -249,11 +243,6 @@ async function typeDate(label: string, value: string): Promise<void> {
   await flush();
 }
 
-/**
- * Text a sighted user can read in the default state: collapsed Details and
- * screen-reader-only prose are excluded, so a hidden method paragraph cannot
- * satisfy an "always visible" assertion by accident.
- */
 function visibleText(element: HTMLElement): string {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
@@ -308,7 +297,6 @@ function historicalReport(): PurchaseOrderReportData {
   return report;
 }
 
-/** April is a saved purchase order whose only line is a passed-through extra. */
 function extraOnlyReport(): PurchaseOrderReportData {
   const report = purchaseOrderReportExtraExpenseFixture();
   const april = report.periods[1];
@@ -392,9 +380,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(page.querySelectorAll('[aria-label="Chart legend"]')).toHaveLength(1);
     expect(page.querySelector("[data-chart-svg]")).not.toBeNull();
 
-    // This coherent year fixture is fully costed: no denominator-less or
-    // invented 0% coverage sentence is allowed here. The visible-coverage case
-    // is exercised against the month fixture below.
     expect(view.querySelector("[data-report-coverage]")).toBeNull();
 
     const details = page.querySelector<HTMLDetailsElement>("details");
@@ -448,8 +433,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(page.querySelector("[data-chart-marks]")).toBe(marks);
     expect(marks?.getAttribute("data-chart-motion")).toBe(motion);
 
-    // A live filter change re-renders the view with the previous snapshot
-    // still on screen. The chart must keep that exact object and its marks.
     await act(async () => {
       root.render(
         <PurchaseOrderReportsView
@@ -497,8 +480,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(page.querySelector("details")).toBeNull();
     expect(visibleText(view)).not.toContain("PO amount");
     expect(view.querySelector("[data-report-overview-updating]")).toBeNull();
-    // #653 NB1: Pipeline is period/category independent, so the two cards
-    // stay visible even when the selected Actual period has no saved POs.
     expect(page.querySelector("[data-report-pipeline-card]")).not.toBeNull();
     expect(page.querySelector("[data-report-variance-card]")).not.toBeNull();
     expect(reportMock).not.toHaveBeenCalled();
@@ -607,8 +588,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     expect(summary?.textContent).toContain("1 Jan 2026");
     expect(summary?.textContent).toContain("31 Dec 2026");
     expect(summary?.textContent).toContain("monthly");
-    // The old oversized current-period box and its xl:col-span-3 grid cell
-    // are gone.
     expect(overview().querySelector("[data-report-current-period]")).toBeNull();
   });
 
@@ -774,8 +753,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
     );
     expect(pipeline?.textContent).toContain("Fulfillment");
     expect(pipeline?.textContent).toContain("60.00%");
-    // It is not a cost-coverage restatement: the coverage disclosure keeps its
-    // own ratio and its own sentence.
     const coverage = overview().querySelector<HTMLElement>(
       "[data-report-coverage]"
     );
@@ -791,8 +768,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
       "[data-report-pipeline-card]"
     );
     expect(pipeline?.textContent).toContain("Fulfillment");
-    // 0 is the server's own value when nothing is quoted, not an unavailable
-    // figure, so it reads as a measured percentage.
     expect(pipeline?.textContent).toContain("0.00%");
   });
 
@@ -823,9 +798,6 @@ describe("PurchaseOrderReportOverview (issue #644)", () => {
   });
 });
 
-// Issue #656: Closed Loss is no longer a placeholder. A closed quotation's
-// unbought remainder is a realized deduction: it appears in the variance card
-// as a red figure and in the net, and it never enters Actual.
 describe("PurchaseOrderReportOverview cards (issue #732)", () => {
   it("prints every card figure with a true minus and pins both summaries to the bottom", async () => {
     const report = purchaseOrderReportYearFixture();
@@ -861,7 +833,6 @@ describe("PurchaseOrderReportOverview cards (issue #732)", () => {
     expect(pipeline.textContent).toContain("of quoted quantity bought");
     const kpi = pipeline.querySelector("[data-unsold-kpi]");
     expect(kpi?.textContent).toContain("Unsold amount");
-    // margin % = unsoldMargin / unsoldAmount in basis points, from the fixture.
     expect(kpi?.querySelector("[data-unsold-margin]")?.textContent).toMatch(
       /^margin .+ · \d+\.\d{2}%$/
     );
@@ -887,7 +858,6 @@ describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
     const closedLossRow = Array.from(
       variance?.querySelectorAll<HTMLElement>("dl > div") ?? []
     ).find((node) => node.querySelector("dt")?.textContent === "Closed loss");
-    // A closed loss is a negative contribution: a true minus, like Price loss.
     expect(closedLossRow?.querySelector("dd")?.textContent).toBe(
       "−Rp20.000.000"
     );
@@ -903,9 +873,6 @@ describe("PurchaseOrderReportOverview closed loss (issue #656)", () => {
   });
 });
 
-// Issue #655: an extra line is a pass-through expense. It keeps its own bucket
-// under the coverage disclosure, is never a sixth KPI, and never enters cost,
-// margin or the coverage denominator.
 describe("PurchaseOrderReportOverview extra expense (issue #655)", () => {
   it("shows Extra Expense as its own line and never as a sixth KPI", async () => {
     await render({
@@ -918,7 +885,6 @@ describe("PurchaseOrderReportOverview extra expense (issue #655)", () => {
     expect(kpi?.querySelectorAll("div")).toHaveLength(5);
     expect(kpi?.textContent).not.toContain("Extra expense");
     expect(kpiValue("PO amount")).toBe("Rp2.050.000");
-    // The extra adds no margin: 50.000 costed - 30.000 capital.
     expect(kpiValue("PO margin")).toBe("Rp20.000");
     expect(kpiValue("PO margin %")).toBe("66.67%");
 
@@ -933,7 +899,6 @@ describe("PurchaseOrderReportOverview extra expense (issue #655)", () => {
     const coverage = view.querySelector<HTMLElement>("[data-report-coverage]");
     expect(coverage).not.toBeNull();
     expect(coverage?.textContent).toContain("of the non-extra amount");
-    // 50.000 costed / (2.050.000 - 2.000.000), not 50.000 / 2.050.000.
     expect(coverage?.textContent).toContain("100.00%");
     expect(coverage?.textContent).toContain("Rp50.000");
     expect(coverage?.closest("details")).toBeNull();
@@ -950,7 +915,6 @@ describe("PurchaseOrderReportOverview extra expense (issue #655)", () => {
     expect(coverage?.textContent).not.toContain("0.00%");
     expect(coverage?.textContent).not.toContain("100.00%");
 
-    // Zero capital and zero costed amount: no margin and no margin percentage.
     expect(kpiValue("PO margin")).toBe("Rp0");
     expect(kpiValue("PO margin %")).toBe("-");
     expect(

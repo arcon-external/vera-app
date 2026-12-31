@@ -14,14 +14,8 @@ import (
 
 func TestGeneratePDF(t *testing.T) {
 	if testing.Short() {
-		// Kept so a fast local loop is still possible; CI runs it. The old
-		// reason here -- a Chrome sandbox -- stopped applying at v0.4.0, when
-		// the default renderer became native Go. A build that selects the
-		// browser engine does still need one, which is what the next line
-		// covers.
 		t.Skip("skipping the end-to-end export test in short mode")
 	}
-	// Renders through whichever engine the build selected.
 	render.RequireUsable(t)
 	ctx := context.Background()
 	q := newTestQuotation()
@@ -391,10 +385,6 @@ func TestPrepareValidation(t *testing.T) {
 			name: "unrecognised item UoM",
 			input: QuotationInput{
 				CustomerID: 2,
-				// The shape this bug actually took: a pasted description whose
-				// cell contained a tab, so parseRow split it and the tail of the
-				// sentence was read as the UoM, then printed in the customer
-				// PDF's UoM column.
 				Items: []QuotationItemInput{{
 					Description: "Repair leaking pipe 2 inch RO reject at toilet block 1",
 					Qty:         1,
@@ -505,12 +495,6 @@ func TestPrepareValidation(t *testing.T) {
 	}
 }
 
-// TestPrepareRejectsUnrecognisedUoMWithLocation pins the message, because the
-// operator has to be told which row to fix and what they got.
-//
-// The line number and the offending value are the whole point: a quotation can
-// carry dozens of lines and only one of them is wrong, and the value is often a
-// long sentence from a paste rather than something recognisable at a glance.
 func TestPrepareRejectsUnrecognisedUoMWithLocation(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -541,13 +525,7 @@ func TestPrepareRejectsUnrecognisedUoMWithLocation(t *testing.T) {
 	}
 }
 
-// TestMarginPercentCeiling pins the new limit and the ones it must not have
-// moved. The margin ceiling went from 100 to 1000, which meant widening a uint8
-// that topped out at 255 -- so the risk in this change is a limit that was raised
-// somewhere it should not have been.
 func TestMarginPercentCeiling(t *testing.T) {
-	// The types differ on purpose: margin widened to uint16 for the new ceiling,
-	// discount is still uint8 because its ceiling never moved.
 	prepare := func(margin uint16, discount uint8) error {
 		q := newTestQuotation()
 		q.SetAuthService(auth.StaffTestService())
@@ -575,12 +553,9 @@ func TestMarginPercentCeiling(t *testing.T) {
 		t.Fatalf("MaxMarginPercent = %d, want 1000", MaxMarginPercent)
 	}
 
-	// A uint8 cannot hold the ceiling, so if this compiles the type is wide
-	// enough; a margin at the limit must be accepted, not merely storable.
 	if err := prepare(1000, 0); err != nil {
 		t.Errorf("a 1000%% margin was rejected: %v", err)
 	}
-	// An existing quotation at the old ceiling must still price unchanged.
 	if err := prepare(100, 0); err != nil {
 		t.Errorf("a 100%% margin was rejected: %v", err)
 	}
@@ -588,8 +563,6 @@ func TestMarginPercentCeiling(t *testing.T) {
 		t.Errorf("a 0%% margin was rejected: %v", err)
 	}
 
-	// Above the ceiling is refused, and the message must name the real limit
-	// rather than repeating the old one.
 	err := prepare(1001, 0)
 	if err == nil {
 		t.Fatal("a 1001% margin was accepted")
@@ -598,13 +571,9 @@ func TestMarginPercentCeiling(t *testing.T) {
 		t.Errorf("error %q should name the 1000 limit", err)
 	}
 
-	// Discount is a different setting and its ceiling must not have moved with
-	// the margin. A 200% discount is nonsense and must still be refused.
 	if err := prepare(0, 200); err == nil {
 		t.Error("a 200% discount was accepted; only the margin ceiling was meant to move")
 	}
-	// #652 retired the whole-order discount entirely: any nonzero value is a
-	// new-revision refusal, not a ceiling case.
 	if err := prepare(0, 100); err == nil {
 		t.Error("a 100% whole-order discount was accepted; new revisions are row-only")
 	}
@@ -613,9 +582,6 @@ func TestMarginPercentCeiling(t *testing.T) {
 	}
 }
 
-// TestMarginCeilingPricesAsElevenTimesCost is the arithmetic the ceiling exists
-// for: a 1000% margin is eleven times cost, and a low-cost fitting has to be
-// able to carry a real number.
 func TestMarginCeilingPricesAsElevenTimesCost(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -641,7 +607,6 @@ func TestMarginCeilingPricesAsElevenTimesCost(t *testing.T) {
 	}
 
 	item := q.Data.Items[0]
-	// 150000 * 11 = 1,650,000 per unit, times 2.
 	if item.UnitPrice != 1_650_000 {
 		t.Errorf("UnitPrice = %d, want 1650000", item.UnitPrice)
 	}
@@ -651,24 +616,16 @@ func TestMarginCeilingPricesAsElevenTimesCost(t *testing.T) {
 	if item.OriginalUnitPrice != 150000 {
 		t.Errorf("OriginalUnitPrice = %d, want 150000 (the cost side must not move)", item.OriginalUnitPrice)
 	}
-	// Per unit, not per line: buildItems sets MarginAmount from the unit price
-	// alone, which is why the editor renders it as "+Rp.../unit". Unchanged here.
 	if item.MarginAmount != 1_500_000 {
 		t.Errorf("MarginAmount = %d, want 1500000 (per unit, not the line total)", item.MarginAmount)
 	}
 }
 
-// TestPlausibleUoM pins the bound that keeps prose out of the UoM column.
-//
-// The accept cases are the point as much as the reject ones: the editor only
-// offers five units, and a bound that were tightened into an allowlist would
-// start refusing "Month" on a maintenance line and "Unit" on a general one, both
-// of which real quotations carry.
 func TestPlausibleUoM(t *testing.T) {
 	accepted := []string{
-		"Lot", "PC", "EA", "Set", "Meter", // the units the editor offers
-		"Month", "Unit", "Box", "Pack", // real, but not offered by the editor
-		"m2", "linear-m", "pack/6", "Lt", // punctuation units use
+		"Lot", "PC", "EA", "Set", "Meter",
+		"Month", "Unit", "Box", "Pack",
+		"m2", "linear-m", "pack/6", "Lt",
 	}
 	for _, s := range accepted {
 		if !plausibleUoM(s) {
@@ -681,8 +638,6 @@ func TestPlausibleUoM(t *testing.T) {
 		in   string
 	}{
 		{"whitespace only", "   "},
-		// The reported bug, verbatim: the tail of a description that arrived as
-		// its own column because the source cell contained a tab.
 		{"a description", "pipe 2 inch RO reject at toilet block 1"},
 		{"a full sentence", "Monthly preventive maintenance for HVAC system"},
 		{"a whole description", "Repair leaking pipe 2 inch RO reject at toilet block 1"},
@@ -699,10 +654,6 @@ func TestPlausibleUoM(t *testing.T) {
 	}
 }
 
-// TestPrepareReportsEmptyUoMAsMissing keeps the two failures distinct. An absent
-// unit and a unit that is not a unit need different corrections, and collapsing
-// them into one message would tell an operator to retype a value that was never
-// there.
 func TestPrepareReportsEmptyUoMAsMissing(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -725,21 +676,7 @@ func TestPrepareReportsEmptyUoMAsMissing(t *testing.T) {
 	}
 }
 
-// TestPrepareFoldsUnitsOntoTheCompanyList pins the #337 contract at the
-// gate that replaced the editor-list decision below.
-//
-// The old design, recorded under TestPlausibleUoM's comment, was: enforce
-// nothing on the server except shape, because the editor's five options
-// would have rejected "Month" and "Unit" that real quotations carry. #337
-// moves the list into the database, so the server can (and must) validate
-// against the company's own catalog instead of a global allowlist -- a
-// plausible label that no company unit (or legacy spelling) covers is refused
-// here and now, named, instead of arriving on a customer document. The values
-// the old decision was protecting all survive: "Month" is a seed, and "Unit"
-// is one of the legacy spellings every historical quotation may carry.
 func TestPrepareFoldsUnitsOntoTheCompanyList(t *testing.T) {
-	// Fold cases: a seed, legacy spellings, and a paste
-	// case-variant of the canonical, all of which climb the same gate.
 	for _, uom := range []string{"Month", "Unit", "PC", "meter", "lot"} {
 		t.Run(uom, func(t *testing.T) {
 			q := newTestQuotation()
@@ -760,8 +697,6 @@ func TestPrepareFoldsUnitsOntoTheCompanyList(t *testing.T) {
 		})
 	}
 
-	// A plausible label that is neither a company unit nor a legacy spelling
-	// is refused, with the unit and the row named.
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
 	err := q.Prepare(QuotationInput{
@@ -816,7 +751,7 @@ func TestFormatDescription(t *testing.T) {
 		{
 			name: "empty string",
 			raw:  "",
-			want: "", // html.EscapeString("") = ""
+			want: "",
 		},
 		{
 			name: "windows line endings",

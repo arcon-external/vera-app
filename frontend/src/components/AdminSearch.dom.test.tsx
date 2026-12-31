@@ -1,13 +1,9 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../toast";
 import { ClientsPage } from "./ClientsPage";
 import { UsersPage } from "./UsersPage";
-
-// rc5 (#733): Admin > Users and Clients adopt the shared search pattern:
-// the shared field and toolbar, token matching, highlights and no-match state.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

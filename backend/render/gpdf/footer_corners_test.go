@@ -7,11 +7,6 @@ import (
 	"github.com/gpdf-dev/gpdf/document"
 )
 
-// TestFooterCardsSquareOnlyTheApprovedCorners pins the three-corner rule from
-// the approved layout: the terms card keeps its top-left square, the totals
-// card keeps its top-right square, and every other corner stays at the card
-// radius. The boxes are found by their measured footer geometry; the radii
-// themselves come from the two helpers the draw layer calls.
 func TestFooterCardsSquareOnlyTheApprovedCorners(t *testing.T) {
 	e := testEngine(t)
 	in := sampleInput()
@@ -56,9 +51,6 @@ func TestFooterCardsSquareOnlyTheApprovedCorners(t *testing.T) {
 		assertNear(t, "totals corner", gotTotals[i], want, 0.001)
 	}
 
-	// The helper values are not enough: the path itself must put the square
-	// corner at the top-left. A rounded top-left starts at x+r and carries a
-	// curve ending there; a square one starts at x.
 	first := tnc.path.Segments[0]
 	if first.Op != document.PathMoveTo || len(first.Points) != 1 {
 		t.Fatalf("terms path starts with %v, want a MoveTo", first.Op)

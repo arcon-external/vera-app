@@ -18,16 +18,6 @@ import type {
   POSourceSelectorState,
 } from "./poSelector";
 
-// Issue #467, rc3 C2: the two-step selector's decisions are pure. The modal
-// renders them, the API answers them, and this suite pins the parts a later
-// ticket (#468) builds on: guarded confirm at step 2, back navigation,
-// sole-revision auto-select, disabled used rows, the optional filter, and the
-// exact payload. There is no step 3 and no leaf checklist.
-//
-// What this suite cannot prove: that a click reaches these transitions, that
-// focus stays inside the dialog, or that the assembled modal reads well at
-// 360/1280. Those are the view test's markup plus the snapshot case.
-
 function quotation(overrides: Partial<POSourceQuotation> = {}): POSourceQuotation {
   return {
     id: 12,
@@ -59,7 +49,6 @@ function revisions(...numbers: number[]): POSourceRevision[] {
   }));
 }
 
-/** Drives the reducer through actions, returning the final state. */
 function run(
   actions: Parameters<typeof poSourceSelectorReducer>[1][],
   start: POSourceSelectorState = initialPOSourceSelectorState
@@ -67,7 +56,6 @@ function run(
   return actions.reduce(poSourceSelectorReducer, start);
 }
 
-/** A state sitting on step 2 with the given revisions already answered. */
 function atRevisionStep(
   revisionList: POSourceRevision[],
   overrides: Partial<POSourceSelectorState> = {}
@@ -116,7 +104,6 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(state.selected?.id).toBe(12);
     expect(state.revisions).toEqual([]);
     expect(state.selectedRevision).toBeNull();
-    // No revision answered yet: linking stays disabled.
     expect(canContinue(state)).toBe(false);
     expect(canConfirm(state)).toBe(false);
   });
@@ -161,7 +148,6 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(confirming.step).toBe(2);
     expect(confirming.confirming).toBe(true);
     expect(confirming.confirmError).toBeNull();
-    // While a confirm is in flight, a second click cannot dispatch again.
     expect(canConfirm(confirming)).toBe(false);
   });
 
@@ -170,7 +156,6 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(complete.step).toBe(2);
     expect(canConfirm(complete)).toBe(true);
 
-    // Step 2 alone is not enough: a state without a revision must not confirm.
     const broken: POSourceSelectorState = { ...complete, selectedRevision: null };
     expect(canConfirm(broken)).toBe(false);
     expect(selectionOf(broken)).toBeNull();
@@ -200,7 +185,6 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(backToQuotations.confirming).toBe(false);
     expect(backToQuotations.confirmError).toBeNull();
 
-    // Back on step 1 is a no-op.
     expect(poSourceSelectorReducer(backToQuotations, { type: "back" })).toEqual(
       backToQuotations
     );
@@ -377,13 +361,9 @@ describe("PO source selector state machine (issue #467)", () => {
 
 describe("PO source selector request timing and focus order (issue #467)", () => {
   it("queries immediately for paging and filtering, and pauses only while typing", () => {
-    // First render and page/filter changes keep the search unchanged: there
-    // is nothing to debounce, so the request is immediate.
     expect(poSourceQueryDelay("", "")).toBe(0);
     expect(poSourceQueryDelay("infineon", "infineon")).toBe(0);
-    // Typing a filter term pauses once, so each keystroke does not query.
     expect(poSourceQueryDelay("inf", "infi")).toBe(PO_SOURCE_SEARCH_PAUSE_MS);
-    // Clearing, or typing only whitespace, is an immediate query as well.
     expect(poSourceQueryDelay("infi", "")).toBe(0);
     expect(poSourceQueryDelay("", "   ")).toBe(0);
   });
@@ -396,7 +376,6 @@ describe("PO source selector request timing and focus order (issue #467)", () =>
     expect(tabStopIndex(3, 2, false)).toBe(0);
     expect(tabStopIndex(3, 0, true)).toBe(2);
     expect(tabStopIndex(3, 2, true)).toBe(1);
-    // An active element the list no longer contains falls back to the edge.
     expect(tabStopIndex(3, 7, false)).toBe(0);
   });
 

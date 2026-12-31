@@ -1,9 +1,3 @@
-// @vitest-environment jsdom
-// #747: one line-item row grammar in both editors. The description takes the
-// full content width on its own line (tier 1), the fields sit on the line
-// below (tier 2), the total and the ⋯ menu at the right edge. Both grids share
-// the frame — lead column, menu column, column gap — so the description is the
-// same width in the PO and the quotation at any container width.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,7 +13,6 @@ import { QUOTE_LINE_GRID, QUOTE_LINE_WIDE_SPAN } from "./quoteLineGrid";
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Parses "@3xl:grid-cols-[a_b_c]" and "@3xl:gap-x-N" out of a grid class. */
 function frameOf(grid: string) {
   const cols = /grid-cols-\[([^\]]+)\]/.exec(grid)?.[1].split("_") ?? [];
   const gap = /@3xl:gap-x-(\d+)/.exec(grid)?.[1];

@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// EmailChangeRequest is a pending or decided email-change request. Staff
-// file one with a proposed address; an admin approves or rejects it.
-// Admins change emails directly via SetUserEmail and never need a row here.
 type EmailChangeRequest struct {
 	RequestedAt   time.Time
 	Email         string
@@ -20,9 +17,6 @@ type EmailChangeRequest struct {
 	UserID        int64
 }
 
-// validEmailFormat is deliberately light: trimmed, non-empty, with address
-// parts on both sides of a single @. Uniqueness (case-insensitive) and
-// admin approval are the real guards; this system has no SMTP loop.
 func validEmailFormat(email string) bool {
 	trimmed := strings.TrimSpace(email)
 	if trimmed == "" || strings.Contains(trimmed, " ") {
@@ -32,9 +26,6 @@ func validEmailFormat(email string) bool {
 	return found && local != "" && domain != "" && !strings.Contains(domain, "@")
 }
 
-// SetUserEmail changes a user's login email immediately and revokes every
-// session, including the current one: email is a credential, so a flip
-// signs the account out everywhere like a password change does.
 func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (oldEmail, newEmail string, err error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -81,8 +72,6 @@ func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (o
 	return oldEmail, trimmed, nil
 }
 
-// RequestEmailChange opens a pending request for a proposed address. A
-// second request while one is pending returns the existing row.
 func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEmail string) (EmailChangeRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -118,7 +107,6 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEm
 		RETURNING id, user_id, proposed_email, status, requested_at`, s.configSchema()),
 		userID, trimmed).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
 	if err != nil {
-		// Conflict hit an existing pending row: return it instead.
 		err2 := pool.QueryRow(ctx, fmt.Sprintf(`
 			SELECT id, user_id, proposed_email, status, requested_at
 			FROM %s.email_change_requests
@@ -133,8 +121,6 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEm
 	return request, nil
 }
 
-// ListUserEmailChangeRequests returns a user's own requests, newest first,
-// including decided ones so staff can see outcomes.
 func (s *Store) ListUserEmailChangeRequests(ctx context.Context, userID int64) ([]EmailChangeRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -165,7 +151,6 @@ func (s *Store) ListUserEmailChangeRequests(ctx context.Context, userID int64) (
 	return requests, nil
 }
 
-// ListEmailChangeRequests returns pending requests newest first with user info.
 func (s *Store) ListEmailChangeRequests(ctx context.Context) ([]EmailChangeRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -197,9 +182,6 @@ func (s *Store) ListEmailChangeRequests(ctx context.Context) ([]EmailChangeReque
 	return requests, nil
 }
 
-// DecideEmailChange approves (flip email + revoke sessions) or rejects a
-// pending request in one transaction. The collision check reruns inside
-// the transaction: the proposed address may have been taken since filing.
 func (s *Store) DecideEmailChange(ctx context.Context, requestID int64, deciderID int64, approve bool) (EmailChangeRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {

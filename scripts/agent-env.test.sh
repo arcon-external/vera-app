@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# Behavioral test for scripts/agent-env.sh (#556).
-#
-# Drives the script against a throwaway VERA_AGENT_HOME and fake docker, curl
-# and go binaries in a throwaway PATH. No real container, API, database or
-# browser is started: the fake docker records calls and tracks container
-# liveness in files, the fake curl answers only /healthz, and the fake go
-# writes a stub server that touches a marker and sleeps.
-#
-#   bash scripts/agent-env.test.sh
-#
-# Needs bash, jq and python3; nothing else from the host is used.
-#
-# Exits 0 when every assertion passes, 1 otherwise.
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,8 +15,6 @@ chrome_dir="$home/chrome-dl/chrome/linux-155.0.8059.39/chrome-linux64"
 
 mkdir -p "$fake_bin" "$docker_state"
 : > "$all_output"
-
-# --- fakes -----------------------------------------------------------------
 
 cat > "$fake_bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -58,7 +43,6 @@ case "$cmd" in
     exit 0
     ;;
   inspect|container)
-    # docker [container] inspect --format ... NAME
     name="$(last_arg "$@")"
     if [[ -f "$FAKE_DOCKER_STATE/$name" ]]; then printf 'true\n'; exit 0; fi
     exit 1
@@ -160,8 +144,6 @@ export FAKE_API_RUNNING="$tmp/api-running"
 : > "$FAKE_CURL_CALLS"
 : > "$FAKE_GO_CALLS"
 
-# --- helpers ---------------------------------------------------------------
-
 checks=0
 failures=0
 
@@ -219,8 +201,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- 1. status on an untouched workspace -----------------------------------
-
 printf '\n== status on an untouched workspace ==\n'
 run_script status --json
 assert_eq "status exits 0" 0 "$last_status"
@@ -234,8 +214,6 @@ assert_eq "chrome is missing" "missing" "$(json '.chrome.state')"
 assert_eq "wrappers are missing" "missing" "$(json '.wrappers.state')"
 assert_absent_path "status created no workspace" "$home"
 
-# --- 2. check on an untouched workspace ------------------------------------
-
 printf '\n== check on an untouched workspace ==\n'
 run_script check --json
 assert_eq "check exits 1 when the stack is down" 1 "$last_status"
@@ -243,8 +221,6 @@ assert_eq "check reports not ok" "false" "$(json '.ok')"
 assert_eq "check names failed components" "true" \
   "$(jq -e '[.checks[] | select(.ok == false)] | length > 0' "$out" >/dev/null 2>&1 && echo true || echo false)"
 assert_absent_path "check created no workspace" "$home"
-
-# --- 2b. up fails fast when docker run fails -------------------------------
 
 printf '\n== up fails fast when docker run fails ==\n'
 export FAKE_DOCKER_FAIL_RUN=1
@@ -259,8 +235,6 @@ else
   fail "up waited ${elapsed}s for a container that never started"
 fi
 assert_eq "failed up writes no state file" "no" "$([[ -f "$home/state.json" ]] && echo yes || echo no)"
-
-# --- 3. up -----------------------------------------------------------------
 
 printf '\n== up ==\n'
 mkdir -p "$chrome_dir"
@@ -318,14 +292,10 @@ assert_absent "admin password is not in the state file" "$home/state.json" "$adm
 assert_absent "signing key is not in the env file" "$home/env" "$signing_key"
 assert_absent "admin password is not in the env file" "$home/env" "$admin_password"
 
-# --- 4. check after up -----------------------------------------------------
-
 printf '\n== check after up ==\n'
 run_script check --json
 assert_eq "check exits 0 when the stack is up" 0 "$last_status"
 assert_eq "check reports ok" "true" "$(json '.ok')"
-
-# --- 4b. check fails when testdb is down -----------------------------------
 
 printf '\n== check fails when testdb is down ==\n'
 rm -f "$docker_state/vera-agent-testdb"
@@ -338,16 +308,12 @@ assert_eq "check names the failed testdb component" "true" \
   "$(jq -e '[.checks[] | select(.name == "testdb" and .ok == false)] | length == 1' "$out" >/dev/null 2>&1 && echo true || echo false)"
 touch "$docker_state/vera-agent-testdb"
 
-# --- 5. up is idempotent ---------------------------------------------------
-
 printf '\n== up is idempotent ==\n'
 runs_before="$(grep -c '^run ' "$FAKE_DOCKER_CALLS" || true)"
 run_script up --json
 assert_eq "second up exits 0" 0 "$last_status"
 runs_after="$(grep -c '^run ' "$FAKE_DOCKER_CALLS" || true)"
 assert_eq "second up creates no second container" "$runs_before" "$runs_after"
-
-# --- 5b. up recovers a lost state file -------------------------------------
 
 printf '\n== up recovers a lost state file ==\n'
 recovered_pid="$(json '.api.pid')"
@@ -356,8 +322,6 @@ run_script up --json
 assert_eq "up after a lost state file exits 0" 0 "$last_status"
 assert_eq "up adopts the running API" "$recovered_pid" "$(json '.api.pid')"
 assert_eq "up rewrites the state file" "yes" "$([[ -f "$home/state.json" ]] && echo yes || echo no)"
-
-# --- 6. down ---------------------------------------------------------------
 
 printf '\n== down ==\n'
 api_pid="$(json '.api.pid')"
@@ -374,14 +338,10 @@ assert_eq "down removed the testdb liveness marker" "no" \
 if [[ -f "$docker_state/vera-agent-decoy" ]]; then pass "down left the decoy container"; else fail "down removed the decoy container"; fi
 if grep -qF 'vera-agent-decoy' "$FAKE_DOCKER_CALLS"; then fail "down touched the decoy container"; else pass "down never named the decoy"; fi
 
-# --- 7. down is idempotent -------------------------------------------------
-
 printf '\n== down is idempotent ==\n'
 run_script down --json
 assert_eq "second down exits 0" 0 "$last_status"
 assert_eq "second down still reports down" "down" "$(json '.state')"
-
-# --- 8. reset refuses without --yes ---------------------------------------
 
 printf '\n== reset refuses without --yes ==\n'
 run_script up --json
@@ -393,8 +353,6 @@ assert_eq "reset without --yes exits 2" 2 "$last_status"
 calls_after="$(wc -l < "$FAKE_DOCKER_CALLS")"
 assert_eq "reset without --yes touches nothing" "$calls_before" "$calls_after"
 assert_contains "reset refusal names --yes" "$err" "--yes"
-
-# --- 8b. reset refuses before dropping when go is missing ------------------
 
 printf '\n== reset refuses before dropping when go is missing ==\n'
 : > "$FAKE_DOCKER_CALLS"
@@ -416,8 +374,6 @@ else
 fi
 assert_contains "reset without go names go" "$err" "go is required"
 
-# --- 9. reset drops and recreates the agent schema -------------------------
-
 printf '\n== reset ==\n'
 : > "$FAKE_DOCKER_CALLS"
 run_script reset --yes --json
@@ -438,8 +394,6 @@ else
   pass "reset stopped the old API"
 fi
 
-# --- 10. usage -------------------------------------------------------------
-
 printf '\n== usage ==\n'
 run_script
 assert_eq "no command exits 2" 2 "$last_status"
@@ -456,16 +410,12 @@ for word in up down status check reset VERA_AGENT_HOME \
   assert_contains "--help mentions $word" "$out" "$word"
 done
 
-# --- 11. human status ------------------------------------------------------
-
 printf '\n== human status ==\n'
 run_script status
 assert_eq "human status exits 0" 0 "$last_status"
 for word in postgres testdb api chrome wrappers; do
   assert_contains "human status names $word" "$out" "$word"
 done
-
-# --- summary ---------------------------------------------------------------
 
 printf '\n%d checks, %d failures\n' "$checks" "$failures"
 if [[ "$failures" -ne 0 ]]; then

@@ -6,13 +6,6 @@ import (
 	"time"
 )
 
-// Issue #656: an explicit quotation close moves the unbought remainder out of
-// Unsold and into Closed Loss. The worked example is the one the parent plan
-// pins: five units quoted at 10.000 with a 6.000 cost, three bought, then the
-// quotation closed. Actual stays the three sold units; the remaining two are a
-// realized loss of 20.000 revenue / 8.000 margin, and the net realized variance
-// is exactly that loss.
-
 func assertClosedLossReport(
 	t *testing.T, report PurchaseOrderReportSnapshot,
 	unsoldAmount, unsoldMargin, closedLossAmount, closedLossMargin, netAmount, netMargin int64,
@@ -24,8 +17,6 @@ func assertClosedLossReport(
 			report.Pipeline.UnsoldAmountMinor, report.Pipeline.UnsoldMarginMinor,
 			unsoldAmount, unsoldMargin)
 	}
-	// The variance object mirrors Unsold for the screen that shows both. It must
-	// mirror the pipeline figure, never the pre-close one.
 	if report.Variance.UnsoldAmountMinor != unsoldAmount ||
 		report.Variance.UnsoldMarginMinor != unsoldMargin {
 		t.Errorf("variance unsold mirror = %d/%d; want %d/%d",
@@ -83,9 +74,6 @@ func TestPurchaseOrderReportClosedLoss(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportClosedLossIsNotUnsold keeps the no-double-count rule:
-// the closed remainder belongs to exactly one bucket, and the full quoted
-// population is still accounted for across Actual and Closed Loss.
 func TestPurchaseOrderReportClosedLossIsNotUnsold(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_closed_loss_once")
 	ctx := poContext(t, database)
@@ -120,9 +108,6 @@ func TestPurchaseOrderReportClosedLossIsNotUnsold(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportReopenRestoresUnsold pins the reversal: reopening the
-// quotation moves the same remainder back to Unsold and the net back to zero,
-// without touching the allocation the saved PO already owns.
 func TestPurchaseOrderReportReopenRestoresUnsold(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_closed_reopen")
 	ctx := poContext(t, database)
@@ -174,9 +159,6 @@ func TestPurchaseOrderReportReopenRestoresUnsold(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportExpiredUnclosedStaysUnsold is the proof that expiry is
-// never a loss by itself: the offer lapses, the badge says so, and the remaining
-// quantity still reports as Unsold until an admin closes the quotation.
 func TestPurchaseOrderReportExpiredUnclosedStaysUnsold(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_expired_unclosed")
 	ctx := poContext(t, database)
@@ -210,10 +192,6 @@ func TestPurchaseOrderReportExpiredUnclosedStaysUnsold(t *testing.T) {
 	assertClosedLossReport(t, report, 20_000, 8_000, 0, 0, 0, 0)
 }
 
-// TestPurchaseOrderReportClosedLossAndQuantityExtraDoNotDoubleCount seeds both
-// directions at once: one leaf is over-bought (quantity extra income) and the
-// other is under-bought on a closed quotation (closed loss). Each unit belongs
-// to exactly one component, so the net is extra income minus closed loss.
 func TestPurchaseOrderReportClosedLossAndQuantityExtraDoNotDoubleCount(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_closed_mixed")
 	ctx := poContext(t, database)
@@ -254,11 +232,6 @@ func TestPurchaseOrderReportClosedLossAndQuantityExtraDoNotDoubleCount(t *testin
 	assertClosedLossReport(t, report, 0, 0, 30_000, 12_000, -10_000, -4_000)
 }
 
-// TestPurchaseOrderReportClosedLossIgnoresARemovedBoughtLeaf pins the FULL
-// OUTER JOIN's honesty: a bought allocation whose leaf the latest revision
-// removed has no quoted quantity to close. Closing the quotation must not turn
-// those bought units into a loss; only the current revision's unbought one unit
-// is closed.
 func TestPurchaseOrderReportClosedLossIgnoresARemovedBoughtLeaf(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_closed_removed")
 	ctx := poContext(t, database)
@@ -273,7 +246,6 @@ func TestPurchaseOrderReportClosedLossIgnoresARemovedBoughtLeaf(t *testing.T) {
 				varianceDecision("line:1:quantity"),
 			}
 		})
-	// Revision 1 drops the bought item and quotes one different unit instead.
 	if _, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode: 2, CustomerName: "PT. Removed", CustomerAddress: "Jl. Report Billing 1",
 		RecipientName: "Budi Santoso", RecipientAddress: "Jl. Report Recipient 9",
@@ -299,9 +271,6 @@ func TestPurchaseOrderReportClosedLossIgnoresARemovedBoughtLeaf(t *testing.T) {
 	}
 
 	report := varianceReport(t, database)
-	// 30.000 of bought revenue survives as price variance zero; the removed
-	// leaf contributes neither unsold nor closed loss. Only revision 1's one
-	// unbought unit is closed: 10.000 revenue / 4.000 margin.
 	assertClosedLossReport(t, report, 0, 0, 10_000, 4_000, -10_000, -4_000)
 	if report.Totals.AmountMinor != 30_000 {
 		t.Errorf("actual amount = %d; want the 30.000 bought before the revision",

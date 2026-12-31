@@ -1,8 +1,3 @@
-// The customer's view of a quotation: the prices that print on their document,
-// plus the cost figures the review panel's "before margin" table shows beside
-// it. What a line *earned* is not here -- that is InternalPreviewItem, which is
-// where the panel reads it from. The Go side is pinned by
-// TestCustomerPreviewCarriesNoInternalEconomics.
 export interface CustomerPreviewItem {
   Description: string;
   UoM: string;
@@ -14,7 +9,6 @@ export interface CustomerPreviewItem {
   OriginalTotal: number;
   UnitPrice: number;
   Total: number;
-  /** The row's own discount, taken off the marginalised price. */
   DiscountEnabled: boolean;
   DiscountPercent: number;
   No: number;
@@ -42,11 +36,6 @@ export interface CustomerPreview {
   OriginalDiscountAmount: number;
   OriginalGrandTotal: number;
   DiscountPercent: number;
-  // The composed lead-time sentence the document prints ("2 Years, 10 Months,
-  // 4 Weeks, and 5 Days", "-" when none is stated), built once in Go and
-  // consumed verbatim here: the frontend never composes it client-side, so
-  // the review screen cannot disagree with the quotation. The four numerics
-  // beside it are the figures as entered.
   DisplayLeadTime: string;
   LeadTimeYears: number;
   LeadTimeMonths: number;
@@ -66,11 +55,8 @@ export interface InternalPreviewSubItem {
   MarginalizedTotal: number;
   MarginEnabled: boolean;
   MarginPercent: number;
-  /** The row's own discount, taken off the marginalised price. */
   DiscountEnabled: boolean;
   DiscountPercent: number;
-  /** The marginalised price before the discount: what the row would have
-   *  been without it. Internal only -- never printed on a customer document. */
   ListUnitPrice: number;
   MarginAmount: number;
   DisplayOriginalUnitPrice: string;
@@ -101,11 +87,8 @@ export interface InternalPreviewItem {
   MarginBlendedApprox: boolean;
   MarginEnabled: boolean;
   MarginPercent: number;
-  /** The row's own discount, taken off the marginalised price. */
   DiscountEnabled: boolean;
   DiscountPercent: number;
-  /** The marginalised price before the discount: what the row would have
-   *  been without it. Internal only -- never printed on a customer document. */
   ListUnitPrice: number;
   MarginAmount: number;
   No: number;

@@ -8,16 +8,7 @@ import (
 	"vera-app/backend/store"
 )
 
-// Item and sub numbers are the stable identity a bought quantity, an Unsold
-// remainder and a ghost row point at (#648). The builder used to number by
-// array position, so removing a line ahead of a bought leaf shifted every
-// following number and silently re-pointed the purchase history at a
-// different product. These tests pin the rule: a submitted number survives,
-// a new line numbers above every preserved one, and removals leave gaps.
-
 func TestBuildItemsPreservesRemovedLineNumbers(t *testing.T) {
-	// Line 1 of 3 was removed before export. The surviving lines must keep
-	// their numbers rather than closing the gap.
 	items, err := buildItems([]QuotationItemInput{
 		{No: 2, Description: "Line two", Qty: 1, UoM: "Lot", UnitPrice: 2000},
 		{No: 3, Description: "Line three", Qty: 1, UoM: "Lot", UnitPrice: 3000},
@@ -35,9 +26,6 @@ func TestBuildItemsPreservesRemovedLineNumbers(t *testing.T) {
 }
 
 func TestBuildItemsAssignsANewLineAboveTheMaximum(t *testing.T) {
-	// A line added to a quotation whose surviving lines are 2 and 3 takes the
-	// next number above every submitted one, in the position the editor put
-	// it. It must not take a number that was ever used.
 	items, err := buildItems([]QuotationItemInput{
 		{Description: "New line", Qty: 1, UoM: "Lot", UnitPrice: 1000},
 		{No: 2, Description: "Line two", Qty: 1, UoM: "Lot", UnitPrice: 2000},
@@ -56,9 +44,6 @@ func TestBuildItemsAssignsANewLineAboveTheMaximum(t *testing.T) {
 }
 
 func TestBuildItemsPreservesSubItemNumbersAndGaps(t *testing.T) {
-	// A package's parts follow the same rule inside their parent: part 2 was
-	// removed, so 1 and 3 stay 1 and 3, and a new part takes 4. The printed
-	// labels derive from the preserved numbers.
 	items, err := buildItems([]QuotationItemInput{{
 		No:          2,
 		Description: "Package line",
@@ -119,8 +104,6 @@ func TestBuildItemsRefusesADuplicateSubItemNumber(t *testing.T) {
 	}
 }
 
-// TestPreparePreservesSubmittedNumbers is the preview/export seam: the builder
-// rule must reach a prepared quotation, not only a direct builder call.
 func TestPreparePreservesSubmittedNumbers(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -171,8 +154,6 @@ func TestPreparePreservesSubmittedNumbers(t *testing.T) {
 		}
 	}
 
-	// The stored identity is the same number, not the array position: the
-	// revision draft is what SaveRevision compares with the previous revision.
 	draft, err := q.DraftRevision("<html></html>", nil, "")
 	if err != nil {
 		t.Fatalf("DraftRevision: %v", err)
@@ -191,8 +172,6 @@ func TestPreparePreservesSubmittedNumbers(t *testing.T) {
 	}
 }
 
-// draftItems names the item numbers in failure output without importing the
-// store package into every assertion above.
 func draftItems(items []store.RevisionItem) []int {
 	numbers := make([]int, 0, len(items))
 	for _, item := range items {

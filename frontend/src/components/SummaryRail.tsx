@@ -5,9 +5,6 @@ import { applyDiscount, applyMargin, formatMoney, parseIntOrZero, type CurrencyI
 import { subItemsRollup } from "./ItemEditor";
 import type { EditorSubItem } from "./ItemEditor";
 
-// The IDR entry, transcribed field-for-field from
-// backend/currency/currency.go. This is the prop default only -- the live
-// entry always arrives from the caller -- not a catalogue mirror.
 const IDR_ENTRY: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -25,7 +22,6 @@ export interface PricedItem {
   marginPercent: string;
   discountEnabled: boolean;
   discountPercent: string;
-  /** Present when the line is a main item with priced sub-items. */
   subItems?: EditorSubItem[];
 }
 
@@ -35,14 +31,7 @@ interface SummaryRailProps {
   taxZone: string;
   taxType: string;
   serviceCategory: string;
-  /**
-   * Issue #622: the caller's single pricing computation. The Quotation editor
-   * prices once and hands the same object to this rail and the Quotation hero,
-   * so the two figures cannot disagree. Omitted, the rail prices on its own.
-   */
   pricing?: QuotationPricing;
-  /** The live profile currency: this rail prices un-exported editor input,
-   * so every figure is a raw minor-unit integer rendered with it. */
   currency?: CurrencyInfo;
   variant?: "editor" | "internal";
   footer?: ReactNode;
@@ -62,8 +51,6 @@ export function computePricing(
   for (const item of items) {
     const subs = item.subItems ?? [];
     if (subs.length > 0) {
-      // A main item with sub-items prices through them: the line totals the
-      // rollup, so the summary counts the same money the backend will.
       const rollup = subItemsRollup(subs);
       costSubtotal += rollup.cost;
       sellSubtotal += rollup.sell;
@@ -74,26 +61,16 @@ export function computePricing(
     }
     const qty = parseIntOrZero(item.qty);
     const cost = parseIntOrZero(item.unitPrice);
-    // Margin first, then this row's own discount -- the same order and the
-    // same truncation as buildItems in backend/builder.go. The
-    // whole-quotation discount below applies on top, to the summed subtotal.
     const sellUnit = applyDiscount(
       applyMargin(cost, parseIntOrZero(item.marginPercent), item.marginEnabled),
       parseIntOrZero(item.discountPercent),
       item.discountEnabled
     );
-    // The cost side carries no discount at all: giving the customer a lower
-    // price does not make our purchase cheaper (issue #270).
     costSubtotal += qty * cost;
     sellSubtotal += qty * sellUnit;
     if (item.marginEnabled || item.discountEnabled) marginedLines += 1;
   }
 
-  // A discount is a price cut, so it moves only the sell side. Mirrors
-  // buildPricing in backend/builder.go, and the two must never disagree about a
-  // number the customer is quoted -- which is enforced rather than hoped for:
-  // backend/testdata/pricing_cases.json is read by this file's test and by
-  // backend's, so a rule change on either side breaks the other.
   const originalDiscount = 0;
   const originalGrand = costSubtotal;
   const sellDiscount = Math.trunc((sellSubtotal * discountPercent) / 100);
@@ -104,8 +81,6 @@ export function computePricing(
   const customerGrand = sellGrand + ppnAmount;
   const servicesBps = servicesRateBps(taxType, serviceCategory);
   const servicesTax = Math.trunc((sellGrand * servicesBps) / 10000);
-  // The after-tax figure and both profits read the sell grand, never the
-  // customer total, so PPN collected for the state cannot land in them.
   const grandAfterTax = sellGrand - servicesTax;
 
   return {
@@ -206,11 +181,6 @@ export function SummaryRail({
           {pricing.taxAmount > 0 ? (
             <AmountRow label="PPH23 (internal)" value={-pricing.taxAmount} currency={currency} />
           ) : null}
-          {/* PPN is collected for the state, so it has to be shown
-              leaving the figure the way PPH23 is -- otherwise the grand
-              total and the nett below it look unrelated on a goods
-              quotation. It comes off the customer total, not out of the
-              sale: the bridge is Grand total - PPN = Nett after Tax. */}
           {pricing.ppnAmount > 0 ? (
             <AmountRow
               label="PPN collected"

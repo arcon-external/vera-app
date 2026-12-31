@@ -4,11 +4,6 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Select } from "./Select";
 
-// ---------------------------------------------------------------------------
-// Verbatim copy of the pre-rc3 Select, kept here as the parity oracle for the
-// unchanged default markup (rc3 C8).
-// ---------------------------------------------------------------------------
-
 interface OldSelectOption {
   value: string | number;
   label: string;

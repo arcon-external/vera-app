@@ -1,12 +1,3 @@
-// Issue #641: the independent monthly browser's pure decisions.
-//
-// The overview report owns Performance. This module owns the second source
-// identity (one exact calendar year per selected month), the selection rules
-// for current/past/future months, and the normalized readout the table and the
-// native export share. It performs no financial arithmetic: every value is
-// selected from a server snapshot, and percentages are the server's own basis
-// points.
-
 import type {
   PurchaseOrderReportCategory,
   PurchaseOrderReportCurrentProjectionRemainder,
@@ -52,28 +43,24 @@ function isoDate(year: number, monthIndex: number, day: number): string {
   )}-${String(day).padStart(2, "0")}`;
 }
 
-/** The selected month of a report's WIB as-of date, or "" for a malformed date. */
 export function monthKeyFromDate(asOf: string): string {
   const trimmed = asOf.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed.slice(0, 7);
   return "";
 }
 
-/** "November 2026", the heading the table prints. */
 export function monthLabel(month: string): string {
   const parsed = parseMonth(month);
   if (parsed === null) return month;
   return `${MONTH_NAMES[parsed.monthIndex]} ${parsed.year}`;
 }
 
-/** The first day of a canonical month, or "" when malformed. */
 export function monthStart(month: string): string {
   const parsed = parseMonth(month);
   if (parsed === null) return "";
   return isoDate(parsed.year, parsed.monthIndex, 1);
 }
 
-/** The first day of the following month, or "" when malformed. */
 export function nextMonthStart(month: string): string {
   const parsed = parseMonth(month);
   if (parsed === null) return "";
@@ -82,7 +69,6 @@ export function nextMonthStart(month: string): string {
   return isoDate(year, monthIndex, 1);
 }
 
-/** Moves a canonical month by whole calendar months. */
 export function shiftMonth(month: string, delta: number): string {
   const parsed = parseMonth(month);
   if (parsed === null) return month;
@@ -95,30 +81,23 @@ export function shiftMonth(month: string, delta: number): string {
   )}`;
 }
 
-/** Issue #642: the selection cap the native view enforces. */
 export const MAX_COMPARISON_MONTHS = 120;
-/** The inclusive first-to-last month span the native view enforces. */
 export const MAX_COMPARISON_MONTH_SPAN = 120;
 
-/** The shared All display preference; subset/single always use individual cards. */
 export type ReportComparisonLayout = "aggregate" | "individual";
-/** The #642 month shape's historical name for the same union. */
 export type ReportMonthLayout = ReportComparisonLayout;
 
-/** Valid canonical months, deduplicated and chronological. */
 export function canonicalMonths(months: readonly string[]): string[] {
   return Array.from(new Set(months.filter((month) => parseMonth(month) !== null))).sort(
     (left, right) => (left < right ? -1 : left > right ? 1 : 0)
   );
 }
 
-/** The four-digit year of a canonical month, or "". */
 export function monthYear(month: string): string {
   const parsed = parseMonth(month);
   return parsed === null ? "" : String(parsed.year).padStart(4, "0");
 }
 
-/** January through December of one year, or [] for a malformed year. */
 export function allMonthsOfYear(year: string | number): string[] {
   const text = String(year).trim();
   if (!/^\d{4}$/.test(text) || Number(text) < 1) return [];
@@ -127,10 +106,6 @@ export function allMonthsOfYear(year: string | number): string[] {
   );
 }
 
-/**
- * The year when the selection is exactly one calendar year's twelve months.
- * Twelve months that cross a year boundary are a subset, not All.
- */
 export function allYearForMonths(months: readonly string[]): string | null {
   const canonical = canonicalMonths(months);
   if (canonical.length !== 12) return null;
@@ -142,7 +117,6 @@ export function allYearForMonths(months: readonly string[]): string | null {
     : null;
 }
 
-/** Inclusive count from the first selected month to the last; 0 when empty. */
 export function monthSpanCount(months: readonly string[]): number {
   const canonical = canonicalMonths(months);
   if (canonical.length === 0) return 0;
@@ -152,7 +126,6 @@ export function monthSpanCount(months: readonly string[]): number {
   return last.year * 12 + last.monthIndex - (first.year * 12 + first.monthIndex) + 1;
 }
 
-/** "" when the set is selectable; otherwise the concise refusal message. */
 export function selectionLimitViolation(months: readonly string[]): string {
   if (months.length > MAX_COMPARISON_MONTHS) {
     return `A comparison can include at most ${MAX_COMPARISON_MONTHS} months. Deselect a month before adding another.`;
@@ -169,11 +142,6 @@ export interface MonthSelectionChange {
   message: string;
 }
 
-/**
- * One specific-month click. While All is selected a specific click focuses that
- * month (Q642-2); afterwards clicks toggle membership. A refused candidate
- * preserves the previous set exactly.
- */
 export function toggleMonthInSelection(
   months: readonly string[],
   month: string
@@ -203,7 +171,6 @@ export function toggleMonthInSelection(
   return { months: candidate, rejected: false, message: "" };
 }
 
-/** `All months in YEAR`: replaces the selection with that year's twelve months. */
 export function allYearSelection(year: string | number): MonthSelectionChange {
   const months = allMonthsOfYear(year);
   if (months.length === 0) {
@@ -216,7 +183,6 @@ export function allYearSelection(year: string | number): MonthSelectionChange {
   return { months, rejected: false, message: "" };
 }
 
-/** A concise, honest name for the current selection. */
 export function monthSelectionSummary(months: readonly string[]): string {
   const canonical = canonicalMonths(months);
   if (canonical.length === 0) return "No months selected";
@@ -230,10 +196,6 @@ export function monthSelectionSummary(months: readonly string[]): string {
   return `${canonical.length} months · ${yearLabel}`;
 }
 
-/**
- * The picker page a fresh open shows: the active card's year, else the newest
- * selected month's year, else the server's current year. Never a browser clock.
- */
 export function initialPickerYear(
   months: readonly string[],
   activeMonth: string | null,
@@ -247,7 +209,6 @@ export function initialPickerYear(
   return /^\d{4}$/.test(serverYear) ? serverYear : "";
 }
 
-/** Moves active focus within the selected set without changing membership. */
 export function nextActiveMonth(
   months: readonly string[],
   activeMonth: string | null,
@@ -266,11 +227,6 @@ function normalizedCategory(category: string): string {
   return category.trim() === "" ? "all" : category.trim();
 }
 
-/**
- * The exact annual source query for a month's calendar year. It is the whole
- * year, not the "This year to today" preset: only the complete-year range earns
- * the current-year forecast and continuous zero months.
- */
 export function annualMonthQuery(
   year: number,
   category: string,
@@ -285,7 +241,6 @@ export function annualMonthQuery(
   };
 }
 
-/** The annual source key: exact query plus the overview's as-of generation. */
 export function annualSourceKey(
   query: PurchaseOrderReportQuery,
   asOf: string
@@ -293,7 +248,6 @@ export function annualSourceKey(
   return reportSourceKey(query, asOf);
 }
 
-/** True when a source is exactly a complete calendar-year monthly query. */
 export function annualSourceCoversMonth(
   source: PurchaseOrderReportData,
   month: string
@@ -306,7 +260,6 @@ export function annualSourceCoversMonth(
   );
 }
 
-/** True when the overview itself is the exact annual source for the month. */
 export function overviewIsAnnualForMonth(
   overview: PurchaseOrderReportData,
   month: string
@@ -314,11 +267,6 @@ export function overviewIsAnnualForMonth(
   return annualSourceCoversMonth(overview, month);
 }
 
-/**
- * True when the overview is a full current-month/day report whose server
- * monthSummary can own the selected current month. That is the daily-parity
- * path: the table reads the same snapshot and readout the day chart used.
- */
 export function overviewCanSupplyCurrentMonth(
   overview: PurchaseOrderReportData,
   month: string
@@ -333,7 +281,6 @@ export function overviewCanSupplyCurrentMonth(
   );
 }
 
-/** The annual source identity the selected month needs, when it needs one. */
 export interface AnnualMonthSourceRequest {
   year: number;
   query: PurchaseOrderReportQuery;
@@ -357,17 +304,9 @@ export interface MonthSourceResolution {
   source: PurchaseOrderReportData | null;
   error: string;
   sourceLabel: MonthSourceLabel;
-  /** The current month is read from the overview's server monthSummary. */
   usesOverviewMonthSummary: boolean;
 }
 
-/**
- * Chooses the one source that owns the selected month. The current month is
- * taken from a matching full-current-month/day overview first (daily parity),
- * then from an exact annual source; an exact annual overview serves as its own
- * annual source. A loading or failed annual source leaves the section without
- * old money under its new heading.
- */
 export function resolveMonthSource(input: {
   overview: PurchaseOrderReportData;
   month: string;
@@ -442,7 +381,6 @@ export function resolveMonthSource(input: {
   };
 }
 
-/** One estimated quantity: the current month's remainder or a future month's forecast. */
 export interface PurchaseOrderMonthEstimate {
   kind: "remainder" | "forecast";
   low: number;
@@ -459,35 +397,24 @@ export interface PurchaseOrderMonthEstimate {
 export type MonthPrimaryLabel = "Actual to date" | "Recorded" | "";
 
 export interface PurchaseOrderMonthReadout {
-  /** Canonical YYYY-MM. */
   month: string;
   status: MonthSourceStatus;
   error: string;
-  /** The last-known snapshot is no longer current evidence for this scope. */
   stale?: boolean;
-  /** A re-read is in flight while the last-known snapshot stays visible. */
   refreshing?: boolean;
-  /** The source's own WIB business date; "" while loading or failed. */
   asOf: string;
   generatedAt: string;
   category: string;
   currency: string;
   sourceLabel: MonthSourceLabel;
-  /** True when the current month came from the overview's monthSummary. */
   usesOverviewMonthSummary: boolean;
-  /** The source supplied the server-owned monthSummary for this month. */
   hasMonthSummary: boolean;
   primary: PurchaseOrderReportMetrics | null;
   primaryLabel: MonthPrimaryLabel;
-  /** Recorded future-dated evidence for the current month; omitted when none. */
   recordedFuture: PurchaseOrderReportMetrics | null;
-  /** A forecast/remainder; null when unavailable or not applicable. */
   estimate: PurchaseOrderMonthEstimate | null;
-  /** A stable reason code, or a local code such as outside_current_year. */
   unavailableReason: string;
-  /** A non-forecast explanation (for example a missing monthly row). */
   message: string;
-  /** Same as-of, Business category and currency as the overview. */
   scopeMatchesOverview: boolean;
 }
 
@@ -537,7 +464,6 @@ function estimateFromBucket(
   };
 }
 
-/** True when a source's scope matches the overview for a combined export. */
 export function sourceScopeMatches(
   overview: PurchaseOrderReportData,
   source: PurchaseOrderReportData
@@ -559,12 +485,6 @@ function periodForMonth(
   return source.periods.find((period) => period.periodStart === start) ?? null;
 }
 
-/**
- * The section readout for one selected month. It selects fields only: actual,
- * recorded future-dated evidence, and an estimate stay three distinct
- * quantities; no percentage is recomputed and no forecast is summed with a
- * recorded value.
- */
 export function resolveMonthReadout(input: {
   overview: PurchaseOrderReportData;
   month: string;
@@ -636,9 +556,6 @@ export function resolveMonthReadout(input: {
           summary.projection.reason ?? "not_current_period";
       }
     } else if (legacyMonth !== null && legacyMonth !== undefined) {
-      // Older API compatibility: the #638 shape has the month-to-date actual
-      // and remainder but no recorded-future line. The values remain
-      // server-owned; this is not a client forecast.
       readout.primary = legacyMonth.actual;
       readout.primaryLabel = "Actual to date";
       if (
@@ -676,9 +593,6 @@ export function resolveMonthReadout(input: {
     return readout;
   }
 
-  // Future month: recorded evidence (if any) stays solid; the full-month
-  // forecast is a separate alternative. A zero future period is not displayed
-  // as a recorded zero.
   if (period !== null && period.poCount > 0) {
     readout.primary = period;
     readout.primaryLabel = "Recorded";
@@ -706,12 +620,6 @@ export function resolveMonthReadout(input: {
   return readout;
 }
 
-/**
- * Whether the selected month is complete enough for an export. Current and
- * past months need actual/recorded evidence; a future month may legitimately
- * carry only an unavailable-forecast reason or no recorded row. A scope
- * mismatch always blocks the combined current view.
- */
 export function monthReadoutExportable(
   readout: PurchaseOrderMonthReadout,
   overview: PurchaseOrderReportData
@@ -726,9 +634,6 @@ export function monthReadoutExportable(
     return false;
   }
   if (readout.month === monthKeyFromDate(overview.asOf)) {
-    // The current month must come from the server-owned monthSummary; the
-    // older currentMonth fallback can display but cannot be exported because
-    // the native view requires the frozen summary.
     return readout.hasMonthSummary && readout.primary !== null;
   }
   if (readout.month < monthKeyFromDate(overview.asOf)) {
@@ -741,7 +646,6 @@ export function monthReadoutExportable(
   );
 }
 
-/** The sentence a readout's unavailable reason stands for. */
 export function monthUnavailableLabel(reason: string): string {
   switch (reason) {
     case "outside_current_year":
@@ -776,19 +680,12 @@ function projectionReasonLabelOrFallback(reason: string): string {
   }
 }
 
-// Issue #642: the All/Aggregate readout. It is the one-calendar-year annual
-// snapshot printed as twelve month rows plus that snapshot's own total. A row
-// sum is never computed, and a future month without recorded evidence is a gap
-// (`-`), not a zero observation.
-
 export interface PurchaseOrderMonthAggregateRow {
   month: string;
-  /** The supplied annual row, or null when it carries no recorded evidence. */
   metrics: PurchaseOrderReportMetrics | null;
   recorded: boolean;
   current: boolean;
   future: boolean;
-  /** The current annual row carries at least one future-dated record. */
   futureDated: boolean;
 }
 
@@ -801,9 +698,7 @@ export interface PurchaseOrderMonthAggregate {
   year: string;
   status: MonthSourceStatus;
   error: string;
-  /** The retained annual snapshot is no longer current evidence. */
   stale?: boolean;
-  /** A re-read is in flight while the retained annual snapshot stays visible. */
   refreshing?: boolean;
   asOf: string;
   generatedAt: string;
@@ -811,14 +706,11 @@ export interface PurchaseOrderMonthAggregate {
   currency: string;
   sourceLabel: MonthSourceLabel;
   rows: PurchaseOrderMonthAggregateRow[];
-  /** The annual snapshot's own `totals`; never a sum of `rows`. */
   total: PurchaseOrderReportMetrics | null;
-  /** Future-month forecasts, always separate from rows and total. */
   forecasts: PurchaseOrderMonthAggregateForecast[];
   unavailableReason: string;
   includesFutureDated: boolean;
   scopeMatchesOverview: boolean;
-  /** Every one of the twelve months has a supplied row, so the native page can print it. */
   complete: boolean;
 }
 
@@ -836,11 +728,6 @@ function sameMetrics(
   );
 }
 
-/**
- * True when the annual current-month row differs from the server's actual-to-date
- * readout. That difference is future-dated recorded evidence; it is compared,
- * never subtracted and never added to an estimate.
- */
 function aggregateRowCarriesFutureDated(
   source: PurchaseOrderReportData,
   row: PurchaseOrderReportMetrics
@@ -990,16 +877,6 @@ export function resolveMonthAggregate(input: {
   return aggregate;
 }
 
-// Issue #643: the independent business-category comparison.
-//
-// Performance's category filter is not this section's filter. The section owns
-// one source identity — the overview's exact from/to/bucket/currency with
-// `category=all` — and one local selection over the rows that source supplies.
-// All supplied rows are selectable, including zero-activity rows and
-// `UNASSIGNED`; nothing is invented from the client dropdown or from click
-// order. The aggregate total is always the server's own `totals`; no row sum is
-// ever computed here.
-
 export type CategorySourceStatus = MonthSourceStatus;
 export type CategorySourceLabel =
   | "Performance snapshot"
@@ -1007,21 +884,17 @@ export type CategorySourceLabel =
   | "";
 
 export interface CategorySourceRequest {
-  /** The overview's exact from/to/bucket/currency with category "all". */
   query: PurchaseOrderReportQuery;
-  /** reportSourceKey(query, overview.asOf). */
   key: string;
 }
 
 export interface CategorySelectionChange {
-  /** null means explicit All (all supplied rows of the active source). */
   explicitCodes: string[] | null;
   activeCode: string | null;
 }
 
 export interface PurchaseOrderCategoryItem {
   code: string;
-  /** Row label trimmed, falling back to the code; disambiguated on collision. */
   label: string;
   metrics: PurchaseOrderReportMetrics;
 }
@@ -1029,26 +902,19 @@ export interface PurchaseOrderCategoryItem {
 export interface PurchaseOrderCategoryReadout {
   status: CategorySourceStatus;
   error: string;
-  /** The retained all-category snapshot is no longer current evidence. */
   stale?: boolean;
-  /** A re-read is in flight while the retained snapshot stays visible. */
   refreshing?: boolean;
-  /** The inherited overview range label (from-to inclusive). */
   rangeLabel: string;
   currency: string;
   asOf: string;
   generatedAt: string;
   sourceLabel: CategorySourceLabel;
-  /** Every row the category=all source supplies, in supplied order. */
   supplied: PurchaseOrderCategoryItem[];
-  /** Selected rows in supplied order; [] for an explicit empty selection. */
   selected: PurchaseOrderCategoryItem[];
-  /** The server-owned totals row; null whenever the source is not ready. */
   total: PurchaseOrderReportMetrics | null;
   scopeMatchesOverview: boolean;
 }
 
-/** One stable source identity: the exact query plus its as-of generation. */
 export function reportSourceKey(
   query: PurchaseOrderReportQuery,
   asOf: string
@@ -1056,11 +922,6 @@ export function reportSourceKey(
   return `${reportFilterKey(query)}#${asOf}`;
 }
 
-/**
- * The exact all-category source for the overview's inherited scope. The range
- * is never rounded to a calendar month, and the category is always "all" even
- * when Performance is restricted.
- */
 export function categorySourceQuery(
   overviewFilter: PurchaseOrderReportQuery
 ): PurchaseOrderReportQuery {
@@ -1073,7 +934,6 @@ export function categorySourceQuery(
   };
 }
 
-/** The one all-category read the section may need, and its registry key. */
 export function categorySourceRequest(
   overview: PurchaseOrderReportData
 ): CategorySourceRequest {
@@ -1081,18 +941,12 @@ export function categorySourceRequest(
   return { query, key: reportSourceKey(query, overview.asOf) };
 }
 
-/** True when the overview itself is the unrestricted all-category snapshot. */
 export function overviewSuppliesAllCategories(
   overview: PurchaseOrderReportData
 ): boolean {
   return normalizedCategory(overview.filter.category) === "all";
 }
 
-/**
- * Exact from/to/bucket/currency equality plus an all-category source. A
- * restricted snapshot is never accepted as the independent universe.
- * The as-of check is separate: a stale as-of is a notice, not a scope mismatch.
- */
 export function categorySourceMatchesOverview(
   overview: PurchaseOrderReportData,
   source: PurchaseOrderReportData
@@ -1107,11 +961,6 @@ export function categorySourceMatchesOverview(
   );
 }
 
-/**
- * The displayed label per supplied code. An empty row label falls back to the
- * code. Duplicate labels gain their code in parentheses only where needed, so
- * codes stay the identity even when two labels collide.
- */
 export function categoryDisplayLabels(
   rows: readonly PurchaseOrderReportCategory[]
 ): Map<string, string> {
@@ -1138,11 +987,6 @@ function uniqueCodes(codes: readonly string[]): string[] {
   return Array.from(new Set(codes));
 }
 
-/**
- * The effective selection in supplied source order. An explicit list is
- * filtered to codes the source actually supplied; null is All, which includes
- * every supplied row (zero rows and UNASSIGNED included).
- */
 export function resolveSelectedCategoryCodes(
   explicitCodes: readonly string[] | null,
   suppliedCodes: readonly string[]
@@ -1153,7 +997,6 @@ export function resolveSelectedCategoryCodes(
   return supplied.filter((code) => explicit.has(code));
 }
 
-/** All is exactly every supplied row; an empty universe is never "All". */
 export function isAllCategoriesSelected(
   selectedCodes: readonly string[],
   suppliedCodes: readonly string[]
@@ -1167,11 +1010,6 @@ export function isAllCategoriesSelected(
   );
 }
 
-/**
- * One specific-category click. While All is selected a click focuses that
- * category (Q643-4); afterwards clicks toggle membership, canonicalized to
- * supplied order. Removing the last code leaves the explicit empty state.
- */
 export function toggleCategoryInSelection(
   explicitCodes: readonly string[] | null,
   suppliedCodes: readonly string[],
@@ -1205,7 +1043,6 @@ export function toggleCategoryInSelection(
   return { explicitCodes: candidate, activeCode: code };
 }
 
-/** All is a select-all action; the remembered layout preference is untouched. */
 export function selectAllCategories(
   suppliedCodes: readonly string[]
 ): CategorySelectionChange {
@@ -1213,11 +1050,6 @@ export function selectAllCategories(
   return { explicitCodes: null, activeCode: supplied[0] ?? null };
 }
 
-/**
- * Moves active focus within the selected set without changing membership.
- * Callers use it only for subset and All/Individual navigation; a single
- * selection replaces membership instead.
- */
 export function nextActiveCategory(
   codes: readonly string[],
   activeCode: string | null,
@@ -1232,7 +1064,6 @@ export function nextActiveCategory(
   return codes[nextIndex];
 }
 
-/** A concise, honest name for the trigger and the picker's selected count. */
 export function categorySelectionSummary(
   selected: readonly PurchaseOrderCategoryItem[],
   suppliedCount: number,
@@ -1264,12 +1095,6 @@ function copyCategoryMetrics(
   };
 }
 
-/**
- * The category section's readout. A ready source must match the overview's
- * exact range/bucket/currency and be unrestricted; otherwise the section is an
- * error, never a zero. An as-of mismatch keeps the supplied evidence visible
- * but marks the scope stale so export is blocked and the UI can show a notice.
- */
 export function resolveCategoryReadout(input: {
   overview: PurchaseOrderReportData;
   source: PurchaseOrderReportData | null;

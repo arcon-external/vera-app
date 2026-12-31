@@ -49,9 +49,7 @@ func TestReportJSONUsesContractNamesAndNullRatios(t *testing.T) {
 		},
 		Periods: []Period{{
 			PeriodStart: "2026-01-01",
-			// The range starts on this bucket's first day and the as-of date is
-			// later in the same year, so neither flag is true.
-			Partial: false,
+			Partial:     false,
 			Metrics: Metrics{
 				PoCount: 2, AmountMinor: 300, CostedMinor: 300, UncostedMinor: 0,
 				CapitalMinor: 300, MarginMinor: 0, MarginBps: &marginBps, CoverageBps: &coverageBps,

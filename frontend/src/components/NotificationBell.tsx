@@ -48,7 +48,6 @@ function loadSeen(kind: string, userID: number): Set<number> {
       return new Set(parsed.filter((id): id is number => typeof id === "number"));
     }
   } catch {
-    // Corrupt storage must never break notifications.
   }
   return new Set();
 }
@@ -57,7 +56,6 @@ function saveSeen(kind: string, userID: number, seen: Set<number>) {
   try {
     window.localStorage.setItem(seenKey(kind, userID), JSON.stringify([...seen]));
   } catch {
-    // Storage failures must never break notifications.
   }
 }
 
@@ -153,7 +151,6 @@ export function NotificationBell({
         saveSeen("email", user.ID, seenEmailRef.current);
       }
     } catch {
-      // Poll failures stay silent; the session poll owns connectivity errors.
     } finally {
       saveSeen("deletion", user.ID, seenDeletionRef.current);
       saveSeen("email", user.ID, seenEmailRef.current);
@@ -171,10 +168,6 @@ export function NotificationBell({
     onOpenTeam?.();
   };
 
-  // Badge counts items needing attention: pending reviews for admins,
-  // the staffer's own pending requests for staff. Decided outcomes arrive
-  // via toast exactly once (seen-gated above), so the badge never depends
-  // on mutable ref state and cannot go stale.
   const badgeCount = isAdmin
     ? pending.length
     : mine.filter((request) => request.Status === "pending").length;

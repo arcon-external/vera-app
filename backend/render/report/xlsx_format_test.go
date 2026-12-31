@@ -16,15 +16,12 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// --- helpers for the rc3 workbook spec tests -------------------------------
-
 func worksheetXML(t *testing.T, parts map[string]string, sheet string) string {
 	t.Helper()
 	workbook := parts["xl/workbook.xml"]
 	sheetPattern := regexp.MustCompile(`<sheet[^>]*name="` + regexp.QuoteMeta(sheet) + `"[^>]*r:id="([^"]+)"`)
 	match := sheetPattern.FindStringSubmatch(workbook)
 	if match == nil {
-		// Some writers put r:id before name; try the other attribute order.
 		sheetPattern = regexp.MustCompile(`<sheet[^>]*r:id="([^"]+)"[^>]*name="` + regexp.QuoteMeta(sheet) + `"`)
 		match = sheetPattern.FindStringSubmatch(workbook)
 	}
@@ -62,8 +59,6 @@ func autoFilterRef(t *testing.T, parts map[string]string, sheet string) string {
 	return match[1]
 }
 
-// findRowWithLabel is rowWithLabel without the failure: used to assert that a
-// row is absent.
 func findRowWithLabel(t *testing.T, workbook *excelize.File, sheet, label string) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -88,8 +83,6 @@ func chartContentForSheet(t *testing.T, parts map[string]string, sheet string) [
 	}
 	return found
 }
-
-// --- rc3 #715 finding 1: header alignment matches column data --------------
 
 func cellHorizontalAlignment(t *testing.T, workbook *excelize.File, sheet, cell string) string {
 	t.Helper()
@@ -157,17 +150,10 @@ func TestXLSXHeaderAlignmentMatchesColumnData(t *testing.T) {
 	}
 }
 
-// --- B2: widths ------------------------------------------------------------
-
-// extremeCellValue is the boundary a signed 53-bit report figure may reach.
 const extremeCellValue int64 = 9_007_199_254_740_991
 
 func exactCellPointer(value int64) *int64 { return &value }
 
-// extremeValuesReport is the largest-values fixture: every money, count and
-// percentage cell carries an extreme positive or negative value on every
-// sheet, so the content-fitted widths must accommodate the longest formatted
-// strings available without reaching a fixed gulf.
 func extremeValuesReport() poreport.Report {
 	snapshot := currentYearReport()
 	maximum, minimum := extremeCellValue, -extremeCellValue
@@ -251,8 +237,6 @@ func displayCountTest(count int64) string {
 	return formatCount(count)
 }
 
-// writtenDisplay reconstructs what the workbook cell shows, independently of
-// the width calculator, from the stored raw value and the cell's number format.
 func writtenDisplay(t *testing.T, workbook *excelize.File, sheet, col string, row int, info currency.Info) (string, bool) {
 	t.Helper()
 	raw, err := workbook.GetCellValue(sheet, fmt.Sprintf("%s%d", col, row), excelize.Options{RawCellValue: true})
@@ -307,8 +291,6 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", sheet.name, err)
 			}
-			// A merged multi-column prose band (title, subtitle, metadata,
-			// section or empty message) is not one column's data width.
 			mergedWide := map[string]bool{}
 			merges, err := book.GetMergeCells(sheet.name)
 			if err != nil {
@@ -360,8 +342,6 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 					}
 				}
 				if longest == 0 {
-					// A forecast sheet with no available projection writes no
-					// numeric bucket cells; there is nothing to fit there.
 					continue
 				}
 				width, err := book.GetColWidth(sheet.name, col)
@@ -390,14 +370,12 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 		check(t, "extreme-"+code, snapshot)
 	}
 
-	// The ordinary fixture is no longer a sparse 28-wide gulf.
 	book := openWorkbook(t, renderXLSXSnapshot(t, currentYearReport()))
 	if width, err := book.GetColWidth("Periods", "C"); err != nil {
 		t.Fatalf("GetColWidth Periods C: %v", err)
 	} else if width >= 28 || width != 18 {
 		t.Errorf("Periods C width = %v; want content-fitted 18 (was fixed 28)", width)
 	}
-	// The notes code column fits the longest legacy note code.
 	notes := openWorkbook(t, renderXLSXSnapshot(t, sampleReport()))
 	if width, err := notes.GetColWidth("Notes", "A"); err != nil {
 		t.Fatalf("GetColWidth Notes A: %v", err)
@@ -410,8 +388,6 @@ func TestXLSXWidthsAreContentFittedAndCoverLongestWrittenValue(t *testing.T) {
 		}
 	}
 }
-
-// --- rc3 #715 finding 3: human period labels --------------------------------
 
 func periodRowLabels(t *testing.T, workbook *excelize.File, sheet string, headerRow int) []string {
 	t.Helper()
@@ -437,7 +413,6 @@ func periodRowLabels(t *testing.T, workbook *excelize.File, sheet string, header
 	return labels
 }
 
-// columnALabels reads exactly count rows of column A starting at firstRow.
 func columnALabels(t *testing.T, workbook *excelize.File, sheet string, firstRow, count int) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -468,8 +443,6 @@ func TestXLSXPeriodLabelsAreHumanReadable(t *testing.T) {
 		if len(forecast) != 1 || forecast[0] != "Dec 2026" {
 			t.Errorf("Forecast monthly bucket label = %v; want [Dec 2026]", forecast)
 		}
-		// The period charts use column A as their category axis, so the chart
-		// axis labels are the same human labels.
 		parts := workbookParts(t, raw)
 		for _, content := range chartContentForSheet(t, parts, "Periods") {
 			if !strings.Contains(content, "Periods!$A$5:$A$15") {
@@ -522,21 +495,16 @@ func TestXLSXPeriodLabelsAreHumanReadable(t *testing.T) {
 	})
 }
 
-// --- #715 round 2 finding 1: indent a text column after a numeric one -------
-
 func TestXLSXTextColumnAfterNumericGetsIndentAndExtraWidth(t *testing.T) {
 	raw := renderXLSXSnapshot(t, currentYearReport())
 	book := openWorkbook(t, raw)
 
-	// Periods: J (Status) follows I (Uncosted, right-aligned).
 	for _, cell := range []string{"J4", "J5", "J15"} {
 		align := cellAlignment(t, book, "Periods", cell)
 		if align.Horizontal != "left" || align.Indent != 1 {
 			t.Errorf("Periods!%s alignment = %+v; want left indent 1 after numeric column I", cell, align)
 		}
 	}
-	// Text columns without a numeric left neighbour stay unindented, and
-	// numeric columns stay right-aligned without indent.
 	for _, sheetCell := range []struct{ sheet, cell string }{
 		{"Periods", "A4"}, {"Periods", "A5"}, {"Periods", "C4"}, {"Periods", "C5"},
 		{"Categories", "A4"}, {"Categories", "B4"}, {"Categories", "B5"}, {"Categories", "D4"},
@@ -551,7 +519,6 @@ func TestXLSXTextColumnAfterNumericGetsIndentAndExtraWidth(t *testing.T) {
 		}
 	}
 
-	// Fitted width carries +2 for the indent: "In progress" (11) + 3 + 2 = 16.
 	rows, err := book.GetRows("Periods")
 	if err != nil {
 		t.Fatalf("read Periods: %v", err)
@@ -575,8 +542,6 @@ func TestXLSXTextColumnAfterNumericGetsIndentAndExtraWidth(t *testing.T) {
 		t.Errorf("Periods J width = %v; want %v (longest %d + 3 + 2 indent)", width, want, longest)
 	}
 }
-
-// --- #715 round 2 finding 2: chart width fits the table and page ------------
 
 func drawingAnchorColumns(t *testing.T, parts map[string]string, sheet string) [][2]int {
 	t.Helper()
@@ -639,13 +604,12 @@ func TestXLSXChartWidthsFitTheTableAndPrintSetup(t *testing.T) {
 	cases := []struct {
 		name        string
 		snapshot    poreport.Report
-		lastColumns map[string]int // zero-based last table column per charted sheet
+		lastColumns map[string]int
 		charts      map[string]int
 	}{
 		{
-			name:     "current year",
-			snapshot: currentYearReport(),
-			// J for Periods/Categories/Forecast current-month table.
+			name:        "current year",
+			snapshot:    currentYearReport(),
 			lastColumns: map[string]int{"Periods": 9, "Categories": 9, "Forecast": 9},
 			charts:      map[string]int{"Periods": 2, "Categories": 1, "Forecast": 1},
 		},
@@ -703,14 +667,11 @@ func TestXLSXChartWidthsFitTheTableAndPrintSetup(t *testing.T) {
 	}
 }
 
-// --- B3: chart types, axes and labels --------------------------------------
-
 func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
 	raw := renderXLSXSnapshot(t, currentYearReport())
 	parts := workbookParts(t, raw)
 	book := openWorkbook(t, raw)
 
-	// No "Overall" wording anywhere in the workbook: cells or chart parts.
 	for name, content := range parts {
 		if strings.Contains(content, "Overall") {
 			t.Errorf("workbook part %s contains the forbidden Overall wording", name)
@@ -730,7 +691,6 @@ func TestXLSXChartsAreColumnsWithMoneyAxesAndPoMarginSeries(t *testing.T) {
 		}
 	}
 
-	// Headers name PO margin % (the chart series name references these cells).
 	if got := cellAt(rowWithLabel(t, book, "Periods", "Period"), 6); got != "PO margin %" {
 		t.Errorf("Periods margin header = %q; want PO margin %%", got)
 	}
@@ -902,8 +862,6 @@ func TestXLSXForecastChartUsesScaledMoneyAxis(t *testing.T) {
 		t.Errorf("forecast valAx title is not Amount (IDR millions)")
 	}
 
-	// The same scale rule applies to other currencies: code in the title,
-	// millions number format unchanged.
 	for _, code := range []string{"USD", "EUR"} {
 		snapshot := currentYearReport()
 		snapshot.Filter.Currency = code
@@ -930,8 +888,6 @@ func TestXLSXUnknownMarginCell(t *testing.T) {
 	if got := rawCell(t, book, "Periods", june, 6); got != "-" {
 		t.Errorf("June margin %% table cell = %q; want a dash", got)
 	}
-	// Hidden helper column L feeds the chart: an unknown margin must be blank
-	// (no false zero).
 	visible, err := book.GetColVisible("Periods", "L")
 	if err != nil {
 		t.Fatalf("GetColVisible Periods L: %v", err)
@@ -951,8 +907,6 @@ func TestXLSXUnknownMarginCell(t *testing.T) {
 		t.Errorf("UNASSIGNED margin %% = %q; want a dash", got)
 	}
 }
-
-// --- B4: forecast from CurrentProjection ------------------------------------
 
 func cellAlignment(t *testing.T, workbook *excelize.File, sheet, cell string) *excelize.Alignment {
 	t.Helper()
@@ -990,7 +944,6 @@ func TestXLSXForecastMetadataRowsCentreLabelsAndValues(t *testing.T) {
 
 func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testing.T) {
 	snapshot := currentYearReport()
-	// Give the retired monthly series a value that must never reach the sheet.
 	snapshot.Projection.Monthly = poreport.ProjectionSeries{
 		Status: poreport.ProjectionStatusAvailable,
 		Method: poreport.MethodMonthly,
@@ -1036,7 +989,6 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 	assertNumber(t, "forecast margin", numberAt(t, book, "Forecast", december, 5), 30_000_000)
 	assertNumber(t, "forecast margin %", numberAt(t, book, "Forecast", december, 6), 0.4286)
 
-	// No prose rows duplicate the table or embed money in a string.
 	if row := findRowWithLabel(t, book, "Forecast", "Per future month"); row != nil {
 		t.Errorf("Forecast kept the prose Per future month row: %v", row)
 	}
@@ -1055,7 +1007,6 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 		}
 	}
 
-	// The current-month block is a real numeric table, not a prose row.
 	if findRowWithLabel(t, book, "Forecast", "Current month (not charted; not part of any total)") == nil {
 		t.Error("Forecast current-month block lost its section label")
 	}
@@ -1109,8 +1060,6 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 	assertNumber(t, "remainder margin", numberAt(t, book, "Forecast", remainderRow, 8), float64(remainder.MarginMinor))
 	assertNumber(t, "remainder margin %", numberAt(t, book, "Forecast", remainderRow, 9), float64(*remainder.MarginBps)/10000)
 
-	// Same number formats as the bucket table: money cells use the money
-	// format, J the percent format, B the count format.
 	moneyFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("B%d", december))
 	percentFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("G%d", december))
 	countFormat := cellNumberFormat(t, book, "Forecast", fmt.Sprintf("B%d", monthToDateRow))
@@ -1146,15 +1095,12 @@ func TestXLSXForecastMonthModeUsesCurrentProjectionAndCurrentMonthBlock(t *testi
 			t.Errorf("forecast chart does not plot the %s bucket column", column)
 		}
 	}
-	// Only the bucket row (9) is plotted: not the current-month table below.
 	if !strings.Contains(content, "Forecast!$B$9:$B$9") || !strings.Contains(content, "Forecast!$C$9:$C$9") {
 		t.Errorf("forecast chart does not plot only CurrentProjection.Buckets")
 	}
 	refPattern := regexp.MustCompile(`Forecast!\$[A-Z]+\$(\d+)`)
 	for _, match := range refPattern.FindAllStringSubmatch(content, -1) {
 		rowNumber, _ := strconv.Atoi(match[1])
-		// Row 8 is the header cell a series is named from; the only plotted
-		// data row is the bucket row.
 		if rowNumber != 8 && rowNumber != december {
 			t.Errorf("forecast chart references Forecast row %d, not only the bucket row %d", rowNumber, december)
 		}
@@ -1267,16 +1213,12 @@ func TestXLSXForecastDayModeAndUnavailableModes(t *testing.T) {
 	})
 }
 
-// --- B5/B6: styling, print, panes, autofilter, formulas ---------------------
-
 func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 	snapshot := currentYearReport()
 	raw := renderXLSXSnapshot(t, snapshot)
 	parts := workbookParts(t, raw)
 	book := openWorkbook(t, raw)
 
-	// Freeze panes: Periods/Categories row 4, Forecast row 8, Notes row 4,
-	// Summary none.
 	expectPanes := map[string]struct {
 		topLeft string
 		ySplit  int
@@ -1301,9 +1243,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("Summary has freeze panes: %+v", panes)
 	}
 
-	// AutoFilter excludes the total row.
-	// currentYearReport: Periods rows 5..15 (11 months), total row 16;
-	// Categories rows 5..9, total row 10; Forecast bucket row 9.
 	normalizeRef := func(value string) string { return strings.ReplaceAll(value, "$", "") }
 	if got := normalizeRef(autoFilterRef(t, parts, "Periods")); got != "A4:J15" {
 		t.Errorf("Periods autoFilter = %q; want A4:J15 (excludes the total row)", got)
@@ -1315,7 +1254,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("Forecast autoFilter = %q; want A8:G9", got)
 	}
 
-	// Page setup: landscape fit-to-width, margins, print titles and print area.
 	for _, sheet := range []string{"Periods", "Categories", "Forecast", "Notes", "Summary"} {
 		layout, err := book.GetPageLayout(sheet)
 		if err != nil {
@@ -1361,7 +1299,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Error("workbook has no print area defined name")
 	}
 
-	// Document properties come from the snapshot's GeneratedAt, never a clock.
 	docProps, err := book.GetDocProps()
 	if err != nil {
 		t.Fatalf("GetDocProps: %v", err)
@@ -1380,7 +1317,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("app props company = %q; want %q", appProps.Company, snapshot.Company.Name)
 	}
 
-	// Title/subtitle/section/header bands and wrapped note rows have heights.
 	for _, sheet := range []string{"Summary", "Periods", "Categories", "Forecast", "Notes"} {
 		height, err := book.GetRowHeight(sheet, 1)
 		if err != nil {
@@ -1427,8 +1363,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("wrapped note row height = %v; want 30..45", noteHeight)
 	}
 
-	// Alternating table rows use different fills, and every data cell has a
-	// border. Styles are reused: a fixed small style table, not one per cell.
 	first := rowNumberWithFirstCell(t, book, "Periods", "Jan 2026")
 	second := first + 1
 	styleA, err := book.GetCellStyle("Periods", fmt.Sprintf("A%d", first))
@@ -1459,7 +1393,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("style table has %d cell formats; want a reusable small set", styleCount)
 	}
 
-	// Variance loses are red, ordinary money is not.
 	varianceFormat := cellNumberFormat(t, book, "Summary",
 		fmt.Sprintf("B%d", rowNumberWithLabel(t, book, "Summary", "Net realized amount")))
 	if !strings.Contains(varianceFormat, "[Red]") {
@@ -1471,7 +1404,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		t.Errorf("ordinary money format = %q; want no red", amountFormat)
 	}
 
-	// Charts sit below their tables (anchored at column A, past the table).
 	drawingRows := regexp.MustCompile(`<xdr:from><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>`)
 	for name, content := range parts {
 		if !strings.HasPrefix(name, "xl/drawings/drawing") || !strings.HasSuffix(name, ".xml") {
@@ -1489,7 +1421,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 		}
 	}
 
-	// No formulas, no cached errors.
 	for name, content := range parts {
 		if strings.HasPrefix(name, "xl/worksheets/") && strings.Contains(content, "<f>") {
 			t.Errorf("worksheet %s carries a formula; the workbook is value-only", name)
@@ -1504,8 +1435,6 @@ func TestXLSXStylingPanesFiltersPrintAndDocProps(t *testing.T) {
 
 func TestXLSX31RowWorkbookWithFourChartsIsFastAndSmall(t *testing.T) {
 	snapshot := longReport(31)
-	// Make the current projection available so the workbook carries four charts:
-	// periods money, periods margin, categories, forecast.
 	snapshot.AsOf = "2026-12-31"
 	snapshot.CurrentProjection = poreport.CurrentProjection{
 		Mode:   poreport.ProjectionModeMonth,
@@ -1551,11 +1480,6 @@ func TestXLSX31RowWorkbookWithFourChartsIsFastAndSmall(t *testing.T) {
 	}
 }
 
-// --- B4: realistic sample workbook artifact --------------------------------
-
-// fourCategoryYearReport is a realistic current-year-November fixture with the
-// four business categories, available month-mode projection and a stacked
-// current-month actual/remainder.
 func fourCategoryYearReport() poreport.Report {
 	snapshot := currentYearReport()
 	base := make([]poreport.Metrics, 0, 12)

@@ -9,20 +9,6 @@ import {
 import type { CompanyProfileLike } from "./company";
 import { backend } from "@backend/models";
 
-// The company save is per-tab (#432): the General tab writes its six columns
-// through UpdateCompanyGeneral, the Units tab writes the list plus the
-// canonical unit, the Quotation tab writes the wording and its four colours,
-// the Portal tab writes its four. Those payloads are pinned in
-// companySaves.test.ts, against the endpoints that receive them.
-//
-// What is pinned here is the read side, and it is still the whole record: the
-// narrow endpoints each write one slice, so the page must hold every served
-// value — including the phone, email, tax ID and currency that have no inputs
-// of their own — or the General save would clear them. "A field was lost"
-// cannot be asserted through the UI (no DOM tests), so it fails here instead.
-
-// Every field carries a distinct, recognisable value, so a swap or a drop
-// points at exactly the field that broke.
 const FULL_PROFILE: CompanyProfileLike = {
   LegalName: "PT Arcon Penta Persada",
   Address: "Jl. Merdeka 1, Jakarta",
@@ -43,9 +29,6 @@ const FULL_PROFILE: CompanyProfileLike = {
 
 describe("company profile load", () => {
   it("reads every field the tabs edit, and the hidden ones they re-send", () => {
-    // The whole record reaches the form: the two displayed fields, the six the
-    // General save re-sends without showing, and the eight colours split
-    // between the Quotation and Portal tabs.
     expect(formFromProfile(FULL_PROFILE)).toEqual({
       legalName: "PT Arcon Penta Persada",
       address: "Jl. Merdeka 1, Jakarta",
@@ -95,16 +78,12 @@ describe("company profile load", () => {
       for (const value of [...Object.values(form), ...Object.values(extras), ...Object.values(theme)]) {
         expect(value).toBe("");
       }
-      // Belt and suspenders: the coercion bug this guards against is
-      // String(undefined) === "undefined" leaking into a saved column.
       expect(JSON.stringify({ form, extras, theme })).not.toContain("undefined");
       expect(JSON.stringify({ form, extras, theme })).not.toContain("null");
     }
   );
 
   it("keeps the quotation and portal colours apart, so one tab cannot edit the other's", () => {
-    // The two halves of the brand are four columns each and two saves; a
-    // reader that crossed them would let the Portal tab paint the document.
     const theme = themeFromProfile(FULL_PROFILE);
     expect(theme.qDeep).not.toBe(theme.pDeep);
     expect(theme.qInk).not.toBe(theme.pInk);
@@ -113,9 +92,6 @@ describe("company profile load", () => {
 
 describe("THEME_FIELDS", () => {
   it("covers every CompanyTheme key exactly once, four per section", () => {
-    // Keys are derived from EMPTY_THEME (typed CompanyTheme), so adding a
-    // colour to CompanyTheme without adding a THEME_FIELDS entry fails this
-    // test instead of silently leaving the new colour unsaveable/unrendered.
     const themeKeys = Object.keys(EMPTY_THEME).sort();
     const fieldKeys = THEME_FIELDS.map((field) => field.key).sort();
 
@@ -129,26 +105,6 @@ describe("THEME_FIELDS", () => {
 
 describe("CompanyProfile load shape", () => {
   it("reads every generated backend.CompanyProfile field except HasLogo", () => {
-    // CompanyProfileLike plus the three *FromProfile readers are a
-    // hand-written mirror of the generated backend.CompanyProfile: a Go field
-    // missing from the readers never reaches the form, and the General save —
-    // which writes the six columns it knows about — would clear the column it
-    // never read. This test fails — naming the field — the moment the two
-    // drift apart.
-    //
-    // Wails model constructors assign every declared field (to undefined
-    // when the source omits it, so JSON.stringify shows {}), which is why
-    // Object.keys(new backend.CompanyProfile()) is the full field list.
-    // Each model field gets a distinct sentinel, so a reader that dropped
-    // or swapped a field fails here naming exactly which one was lost.
-    //
-    // HasLogo is the one deliberate exception: it is not part of the profile
-    // load at all. CompanyProfileCard's load ignores profile.HasLogo and takes
-    // hasLogo from GetCompanyLogo instead (setHasLogo(!logo.BuiltIn)), and the
-    // update endpoints never write it either — the store recomputes HasLogo
-    // from logo_bytes (len(LogoBytes) > 0). A reader that skipped HasLogo
-    // therefore cannot wipe the column, so excluding it here is safe. The
-    // assertion below pins that the readers genuinely do not consume it.
     const modelKeys = Object.keys(new backend.CompanyProfile()).sort();
     const expected = modelKeys.filter((key) => key !== "HasLogo");
     const probe: Record<string, string> = {};

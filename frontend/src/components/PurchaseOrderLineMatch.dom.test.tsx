@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -443,7 +442,6 @@ describe("PurchaseOrderLineMatch picker filtering and keyboard", () => {
     dispatchKey(trigger, " ");
     expect(document.querySelector('[role="listbox"]')).not.toBeNull();
     const listbox = document.querySelector('[role="listbox"]') ?? trigger;
-    // Selected 3.1 (index 1) is active; ArrowDown skips disabled 3.2.
     expect(listbox.getAttribute("aria-activedescendant")).toBe(
       `${listbox.id}-opt-1`
     );

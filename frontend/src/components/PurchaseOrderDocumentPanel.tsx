@@ -21,13 +21,6 @@ import {
 import { Dialog } from "./Dialog";
 import { Button, Card, SectionHeading, StatusBanner } from "./ui";
 
-// Issue #472: the one optional customer PO PDF.
-//
-// The panel is deliberately not a supporting-file manager: it shows the single
-// current document, its version against the retained document versions, and
-// the four operations staff need. Attaching or replacing a PDF never saves the
-// purchase order, so a checked draft stays exactly as entered.
-
 export type DocumentPanelBusy = "idle" | "uploading" | "removing";
 
 export interface PurchaseOrderDocumentPanelViewProps {
@@ -35,24 +28,11 @@ export interface PurchaseOrderDocumentPanelViewProps {
   busy?: DocumentPanelBusy;
   loading?: boolean;
   error?: string | null;
-  /** The inline removal confirmation; no second dialog exists elsewhere. */
   pendingRemoval?: boolean;
-  /** True when the saved record recorded a deliberate no-PDF final save. */
   absenceConfirmed?: boolean;
-  /**
-   * #610: the card belongs to a saved record rather than a draft, so the empty
-   * state says the PDF can be attached later without a correction. A saved
-   * record always renders the compact card, so this implies `compact`.
-   */
   savedRecord?: boolean;
   preview?: { url: string; filename: string } | null;
-  /**
-   * Blocks every document control, including the hidden file input. The editor
-   * sets it while a draft Save is in flight, so an upload cannot attach to a row
-   * the Save is about to remount.
-   */
   disabled?: boolean;
-  /** The sticky rail's narrow card: stacked heading and full-width action. */
   compact?: boolean;
   onChooseFile: () => void;
   onView: () => void;
@@ -80,15 +60,11 @@ export function PurchaseOrderDocumentPanelView({
   onCancelRemove,
   onClosePreview,
 }: PurchaseOrderDocumentPanelViewProps) {
-  // A saved record's card is always compact; deriving it here means the two
-  // props cannot drift into the non-compact draft layout.
   const compact = compactProp || savedRecord;
   const active: PurchaseOrderDocumentDTO | null = state.Document ?? null;
   const disabled = busy !== "idle" || loading || disabledProp;
   const versionLabel = documentVersionLabel(state);
   const uploadedDate = active?.UploadedAt ? active.UploadedAt.slice(0, 10) : "";
-  // The DTO carries the uploader id only, so the card names that and never
-  // invents a person. Earlier versions are metadata: nothing here reads bytes.
   const uploaderLabel =
     active !== null && active.UploadedBy > 0 ? `user #${active.UploadedBy}` : "";
   const earlierVersions =
@@ -295,38 +271,16 @@ export function PurchaseOrderDocumentPanelView({
 
 export interface PurchaseOrderDocumentPanelProps {
   purchaseOrderId: number;
-  /**
-   * Persists a transient draft the first time an upload needs a stored owner.
-   * Returns the created (or existing) id; the panel never creates a second row.
-   */
   resolvePurchaseOrderId?: () => Promise<number>;
-  /** Server state when the parent already has it (snapshots, saved views). */
   initialState?: PurchaseOrderDocumentStateDTO | null;
   absenceConfirmed?: boolean;
-  /** #610: the saved record's card, compact and attachable later. */
   savedRecord?: boolean;
   onStateChange?: (state: PurchaseOrderDocumentStateDTO) => void;
-  /**
-   * Blocks every document control, including the hidden file input, and makes
-   * `attach` refuse a synthetic or stale file event. The editor sets it while a
-   * draft Save is in flight.
-   */
   disabled?: boolean;
-  /**
-   * Issue #595: the Features Tutorial is a practice order. The panel keeps
-   * the real empty/attached shape but never reads or writes a server row.
-   */
   tutorial?: boolean;
-  /** Renders the narrow sticky-rail card. A saved record always does. */
   compact?: boolean;
 }
 
-/**
- * The connected panel. It owns the file picker and the content preview; the
- * purchase order page only supplies the id. A successful attach refreshes the
- * state so history and version labels come from the server, never from a
- * guessed local increment.
- */
 export function PurchaseOrderDocumentPanel({
   purchaseOrderId,
   resolvePurchaseOrderId,
@@ -348,9 +302,6 @@ export function PurchaseOrderDocumentPanel({
   const [preview, setPreview] = useState<{ url: string; filename: string } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const previewUrl = useRef<string | null>(null);
-  // Every state read carries the generation it was requested for. A read that
-  // started before a replacement (or removal) must not overwrite the state the
-  // later read reported, even if it lands afterwards.
   const stateGeneration = useRef(0);
 
   const applyState = (next: PurchaseOrderDocumentStateDTO) => {
@@ -381,8 +332,6 @@ export function PurchaseOrderDocumentPanel({
       return;
     }
     if (purchaseOrderId < 1) {
-      // A transient draft has no row to read. The first upload asks
-      // resolvePurchaseOrderId to create one and then refreshes with that id.
       setLoading(false);
       return;
     }
@@ -418,8 +367,6 @@ export function PurchaseOrderDocumentPanel({
     };
   }, [preview]);
 
-  // The hidden input follows the view's disabled rule, plus the parent's block.
-  // The view also disables every visible control while `disabled` is true.
   const controlsDisabled =
     tutorial || disabled || busy !== "idle" || loading;
 

@@ -82,7 +82,6 @@ export function UsersPage() {
     try {
       setUsers((await ListUsers()) as ManagedUser[]);
     } catch {
-      // List errors already surfaced by load(); stay silent on background refresh.
     }
   }, []);
 

@@ -1,19 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArchivePage } from "./ArchivePage";
 import { ToastProvider } from "../toast";
-
-// Issue #645: a confirmed quotation deletion can change report evidence. A
-// whole-chain deletion removes the linked purchase order; a record deletion
-// leaves it as Source missing, which changes its cost and margin. The page must
-// tell its caller, and only after the server actually confirmed the deletion --
-// never on cancel, on a failed confirmation, or while the dialog is open.
-//
-// The list, preview and confirm bindings are replaced at their module boundary,
-// which is what the desktop provides; the page and the real DeletionDialog above
-// them are production code.
 
 const { listMock, previewMock, challengeMock, confirmMock, catalogueMock } =
   vi.hoisted(() => ({
@@ -317,8 +306,6 @@ describe("quotation deletion success callback (issue #645)", () => {
   });
 });
 
-// Issue #656: a closed quotation is part of the archive's history, so the row
-// carries its own badge. It is not hidden and not confused with a revision.
 describe("archive closure badge (issue #656)", () => {
   it("marks a closed quotation", async () => {
     listMock.mockResolvedValue(listPage([quotationRow({ Closed: true })]));

@@ -12,9 +12,6 @@ import (
 	gpdfrender "vera-app/backend/render/gpdf"
 )
 
-// itemHeadCellRe pulls the header cells out of the item table, and only that
-// table: the document has other <th>s nowhere, but scoping it to the head table
-// keeps the test honest if it ever grows one.
 var (
 	itemHeadTableRe = regexp.MustCompile(`(?s)<table class="items-head-table">(.*?)</table>`)
 	headCellRe      = regexp.MustCompile(`<th>(.*?)</th>`)
@@ -34,7 +31,6 @@ func templateHeadLabels(t *testing.T, html string) []string {
 	return out
 }
 
-// templateColumnPercents reads the head table's colgroup widths, in order.
 func templateColumnPercents(t *testing.T, html string) []float64 {
 	t.Helper()
 	table := itemHeadTableRe.FindStringSubmatch(html)
@@ -52,23 +48,9 @@ func templateColumnPercents(t *testing.T, html string) []float64 {
 	return out
 }
 
-// wantItemColumns is the item table's single column set: the list Unit Price
-// and the After Disc. net price print on every quotation, whether or not any
-// row carries a discount.
 var wantItemColumns = []string{"No.", "Description", "Qty.", "UoM", "Unit Price IDR", "After Disc. IDR", "Total IDR"}
 
-// TestRenderersAgreeOnItemTableColumns is the check whose absence let a release
-// ship a PDF that disagreed with its own preview.
-//
-// The template once added a Disc. column only when some row carried a per-row
-// discount, and the native engine used to have a fixed six-column model with no
-// idea the column existed. Nothing compared the two: the equivalence tests
-// compare pagination, and they skip without a Chrome runtime anyway.
-//
-// This needs no browser. It renders the real template and asks the engine what
-// it would print, which is exactly the pair that drifted.
 func TestRenderersAgreeOnItemTableColumns(t *testing.T) {
-	// Renders through whichever engine the build selected.
 	render.RequireUsable(t)
 	templates := &Quotation{}
 	if err := Startup(templates, context.Background()); err != nil {
@@ -150,14 +132,6 @@ func TestRenderersAgreeOnItemTableColumns(t *testing.T) {
 				}
 			}
 
-			// The geometries have to agree too, not just the labels: the
-			// template lays the table out from its colgroup percentages and
-			// the engine from its pixel grid, and a change to one side alone
-			// moves every border on that side. The table is 646px wide on
-			// both (see TestColumnEdgesOnWholePixels); the browser hands the
-			// odd pixel to a different track than truncation does, so the
-			// comparison allows a pixel and a half rather than demanding the
-			// browser's own distribution, which only a browser can read.
 			const tablePx = 646.0
 			pcts := templateColumnPercents(t, html)
 			edges := gpdfrender.ColumnEdgesPx()
@@ -180,12 +154,6 @@ func TestRenderersAgreeOnItemTableColumns(t *testing.T) {
 				}
 			}
 
-			// And the engine has to survive producing the document, not just
-			// describe it. Rendering the column set is where a missing column's
-			// track index gets used: asserting the columns alone would not
-			// notice an export that indexes off the end of the layout and
-			// takes itself down. This is the difference between the two
-			// renderers agreeing on paper and agreeing in the file.
 			if _, err := q.build(); err != nil {
 				t.Fatalf("the engine could not render this quotation: %v", err)
 			}
@@ -193,12 +161,7 @@ func TestRenderersAgreeOnItemTableColumns(t *testing.T) {
 	}
 }
 
-// TestRenderersAgreeOnItemTableColumnsForCurrency holds the template and the
-// native engine to the same dynamic headers: a non-IDR company prints its
-// own code in the three price headers on both. The default path above pins
-// IDR; this pins that the code travels end to end.
 func TestRenderersAgreeOnItemTableColumnsForCurrency(t *testing.T) {
-	// Renders through whichever engine the build selected.
 	render.RequireUsable(t)
 	templates := &Quotation{}
 	if err := Startup(templates, context.Background()); err != nil {
@@ -243,14 +206,9 @@ func TestRenderersAgreeOnItemTableColumnsForCurrency(t *testing.T) {
 		}
 	}
 
-	// The totals carry the symbol while the cells stay bare: the template's
-	// existing shape, now in the company's currency. 1000000 minor units is
-	// $10,000.00 — the exponent is the point.
 	if !strings.Contains(html, "<span>$10,000.00</span>") {
 		t.Error("the USD grand total carries no $ prefix in the template")
 	}
-	// Matched on the cell opening, not the bare letters: the embedded
-	// logo and font blobs contain "Rp" as base64 noise.
 	if strings.Contains(html, "<span>Rp") || strings.Contains(html, "<td>Rp") {
 		t.Error("an Rp survived into a USD document")
 	}

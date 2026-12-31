@@ -42,8 +42,6 @@ describe("Features Tutorial practice data", () => {
       "Tutorial scope A2",
     ]);
 
-    // Lines 1, 2.1, 2.2 and 3 claim their leaves by reference, even where the
-    // practice order's values differ; only the untouched item 4 is a ghost.
     expect([...claimedRefs(state.lines).claimed].sort()).toEqual([
       "1",
       "2.1",

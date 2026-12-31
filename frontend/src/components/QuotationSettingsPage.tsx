@@ -10,13 +10,6 @@ import { Button, Card, SectionHeading, fieldClass } from "./ui";
 import { FeaturesTutorialCard } from "./FeaturesTutorialCard";
 import { NumberSetting, SettingsField } from "./WorkspaceSettingsFields";
 
-// Issue #492: the Quotation defaults surface. It is a profile surface like
-// Account settings: no workspace tabs, and the shell's back arrow returns Home.
-//
-// Every change is written as it is made, so there is no unsaved state to lose
-// and no second leave guard to add. Clear removes this account's overlay and
-// the controls fall back to the built-in defaults.
-
 export function QuotationSettingsPage({
   settings,
   onChange,
@@ -86,9 +79,6 @@ export function QuotationSettingsPage({
                 if (value === "Services") {
                   patch({
                     taxType: "Services",
-                    // The server refuses a service without a category, so the
-                    // switch supplies one rather than leaving a default that
-                    // cannot be Prepared.
                     serviceCategory: settings.serviceCategory || "NonConstruction",
                   });
                   return;

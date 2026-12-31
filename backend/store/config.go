@@ -14,30 +14,13 @@ const defaultSchema = "vera"
 
 var schemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
-// Config contains the non-secret database settings used by the persistence
-// layer. DSN is read from the process environment and is never logged.
 type Config struct {
-	DSN    string
-	Schema string
-	// StrictPOAllocations is the #658 cutover: false (the zero value) is the
-	// compatibility server that accepts every pre-v0.24.0 payload, true refuses
-	// new free quotation lines and purchase-order discounts while still allowing
-	// source-less blank drafts (Final Save requires a live source). It is read
-	// once, from VERA_PO_ALLOCATIONS_STRICT, so the API layer carries no second
-	// copy that could disagree.
+	DSN                 string
+	Schema              string
 	StrictPOAllocations bool
-	// Tracer, when set, observes every statement the store runs. It is nil in
-	// production and exists so a test can assert what a path does -- and does not
-	// -- ask the database for. That is otherwise invisible, which is how an
-	// endpoint that fetched a whole PDF to return a list of integers went
-	// unnoticed for as long as it did.
-	Tracer pgx.QueryTracer
+	Tracer              pgx.QueryTracer
 }
 
-// LoadConfig reads the primary VERA_POSTGRES_DSN setting, falling back to the
-// standard PG* environment variables supported by libpq and Postgres tools.
-// getenv is injectable so configuration can be tested without mutating the
-// process environment.
 func LoadConfig(getenv func(string) string) (Config, error) {
 	dsn := strings.TrimSpace(getenv("VERA_POSTGRES_DSN"))
 	if dsn == "" {
@@ -63,9 +46,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	return Config{DSN: dsn, Schema: schema, StrictPOAllocations: strict}, nil
 }
 
-// strictPOAllocationsFromEnvironment reads the one cutover switch. An unknown
-// value stops the server rather than falling back to compatibility mode: an
-// operator who typed the flip must never believe strict is on while it is not.
 func strictPOAllocationsFromEnvironment(getenv func(string) string) (bool, error) {
 	raw := strings.TrimSpace(getenv("VERA_PO_ALLOCATIONS_STRICT"))
 	switch strings.ToLower(raw) {
@@ -118,8 +98,6 @@ func buildDSNFromEnvironment(getenv func(string) string) string {
 	return connectionURL.String()
 }
 
-// RedactedDSN is safe for diagnostics because the password is removed before
-// the value is returned. Callers must never log Config.DSN directly.
 func (c Config) RedactedDSN() string {
 	parsed, err := url.Parse(c.DSN)
 	if err != nil {

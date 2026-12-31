@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,18 +8,6 @@ import type { PurchaseOrderReviewDTO } from "../poFinalize";
 import { usePurchaseOrderWorkspace } from "../poWorkspace";
 import { PurchaseOrderDiscardPrompt } from "./PurchaseOrderEditor";
 import { PurchaseOrderWorkspacePage } from "./PurchaseOrderWorkspace";
-
-// Issue #473 wave 3: Cancel from the saved-record correction transition must
-// show the saved view, not the stale draft editor.
-//
-// The regression renders the real page composition -- the workspace
-// controller, the real archive/saved-view/editor branch, App's real leave
-// guard and its real discard prompt -- and never replaces `onCancel` with a
-// spy. The two conflict paths are the ones the Judge probed: a draft write
-// whose conflict names `saved`, and Overwrite racing into `po_not_draft`.
-//
-// Bindings are replaced at their module boundary, which is what the desktop
-// provides; everything above it is production code.
 
 const {
   getMock,
@@ -179,7 +166,6 @@ const CONFLICT = {
   UpdatedAt: "2026-10-21T10:15:00+07:00",
 };
 
-/** The list page's page DTO; an empty archive unless a test supplies rows. */
 function emptyListPage() {
   return {
     PurchaseOrders: [] as Record<string, unknown>[],
@@ -242,11 +228,6 @@ function typeInto(label: string, value: string) {
   });
 }
 
-/**
- * The production composition: App's PO branch (the extracted page), the
- * controller that owns its transitions, and App's real leave guard with its
- * real discard prompt. Only the desktop bindings are mocked.
- */
 function Harness({
   initialId,
   onRefreshError,
@@ -263,14 +244,10 @@ function Harness({
   const poLeave = usePurchaseOrderLeaveGuard("po", () => undefined);
   const workspace = usePurchaseOrderWorkspace({ onRefreshError });
   useEffect(() => {
-    // App's open path: the row id is fetched, then the controller opens it.
     void getMock(initialId).then((record: PurchaseOrderDTO) => {
       workspace.open(record);
-      // App's repair path: the candidate review is read after the record is
-      // open, then the workspace replaces the saved view with the panel.
       if (repairReview !== undefined) workspace.repair(repairReview);
     });
-    // The open path runs once, as it does when a row is clicked.
   }, []);
   return (
     <>
@@ -302,7 +279,6 @@ function Harness({
   );
 }
 
-/** Every indication that the read-only saved record is the page on screen. */
 function expectSavedView() {
   expect(document.body.textContent).toContain(
     "Finalized entry data for later documents"
@@ -313,7 +289,6 @@ function expectSavedView() {
   expect(queryButton("Cancel correction")).toBeNull();
 }
 
-/** Cancel, keep the discard guard real, and let its Discard run. */
 async function cancelCorrectionAndDiscard() {
   await act(async () => {
     button("Cancel correction").click();
@@ -348,7 +323,6 @@ describe("cancel from a saved-record correction (issue #473)", () => {
     });
     expect(document.body.textContent).toContain("Correct saved record");
 
-    // The transition keeps the working copy and adopts the server's version.
     await act(async () => {
       button("Correct saved record").click();
     });
@@ -360,8 +334,6 @@ describe("cancel from a saved-record correction (issue #473)", () => {
 
     await cancelCorrectionAndDiscard();
 
-    // The saved view, loaded from the server's record: not the stale draft
-    // editor, and not the working copy Cancel discarded.
     expectSavedView();
     expect(getMock).toHaveBeenCalledTimes(2);
     expect(getMock).toHaveBeenLastCalledWith(7);
@@ -394,8 +366,6 @@ describe("cancel from a saved-record correction (issue #473)", () => {
     });
     expect(queryButton("Overwrite")).not.toBeNull();
 
-    // The draft was finalized between load and Overwrite; the refusal is the
-    // SavedRecord answer, and the correction transition keeps the work.
     await act(async () => {
       button("Overwrite").click();
     });
@@ -440,7 +410,6 @@ describe("cancel from a saved-record correction (issue #473)", () => {
     await cancelCorrectionAndDiscard();
 
     expectSavedView();
-    // The other writer's version is what the saved view must show.
     expect(document.body.textContent).toContain("Jl. Someone Else 6");
     expect(document.body.textContent).not.toContain("Jl. Loaded Snapshot 1");
     expect(document.body.textContent).not.toContain("Jl. Working Copy 9");
@@ -470,8 +439,6 @@ describe("cancel from a saved-record correction (issue #473)", () => {
     });
     await cancelCorrectionAndDiscard();
 
-    // There is no truthful record to show, so the Editor tab's entry surface is
-    // shown rather than the stale correction editor.
     expect(onRefreshError).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("New purchase order");
     expect(queryButton("Save correction")).toBeNull();
@@ -659,8 +626,6 @@ describe("source-missing record repair from the saved view (issue #481)", () => 
     await flush();
     expect(document.body.textContent).toContain("Former source (deleted)");
 
-    // The review starts from the record's own values with nothing preselected,
-    // and continuing is allowed because every compared value matches.
     await act(async () => {
       button("Continue to repair").click();
     });
@@ -678,8 +643,6 @@ describe("source-missing record repair from the saved view (issue #481)", () => 
     expect(input.Reason).toBe("recover the deleted source");
     expect(input.DeliveryAddress).toBe("Jl. Deleted Source 1");
 
-    // The server's repaired record replaces the saved view: the missing-source
-    // banner is gone and the new link is what the page names.
     expectSavedView();
     expect(document.body.textContent).not.toContain(
       "The quotation this purchase order followed was permanently deleted"
@@ -688,9 +651,6 @@ describe("source-missing record repair from the saved view (issue #481)", () => 
   });
 });
 
-// Issue #645: the report workspace listens to the PO archive's confirmed
-// deletions. The workspace owns the tab composition, so the callback must pass
-// through it untouched -- and a cancelled dialog must not reach the caller.
 describe("deletion callback forwarding (issue #645)", () => {
   async function flush(): Promise<void> {
     await act(async () => {

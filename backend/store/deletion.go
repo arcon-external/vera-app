@@ -6,9 +6,6 @@ import (
 	"time"
 )
 
-// Audit records an authentication-related event. Actor and target may be nil
-// for system-initiated entries. Audit writes never fail the enclosing
-// operation; callers log and continue on error.
 func (s *Store) Audit(ctx context.Context, actorID *int64, action string, targetID *int64, details string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -23,7 +20,6 @@ func (s *Store) Audit(ctx context.Context, actorID *int64, action string, target
 	return nil
 }
 
-// UpdatePassword replaces a user's hash and clears the must-change flag.
 func (s *Store) UpdatePassword(ctx context.Context, userID int64, passwordHash string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -45,7 +41,6 @@ func (s *Store) UpdatePassword(ctx context.Context, userID int64, passwordHash s
 	return nil
 }
 
-// DeletionRequest is a pending or decided account-deletion request.
 type DeletionRequest struct {
 	RequestedAt time.Time
 	Email       string
@@ -55,8 +50,6 @@ type DeletionRequest struct {
 	UserID      int64
 }
 
-// RequestDeletion opens a pending deletion request for a user. A second
-// request while one is pending returns the existing row.
 func (s *Store) RequestDeletion(ctx context.Context, userID int64) (DeletionRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -71,7 +64,6 @@ func (s *Store) RequestDeletion(ctx context.Context, userID int64) (DeletionRequ
 		RETURNING id, user_id, status, requested_at`, s.configSchema()),
 		userID).Scan(&request.ID, &request.UserID, &request.Status, &request.RequestedAt)
 	if err != nil {
-		// Conflict hit an existing pending row: return it instead.
 		err2 := pool.QueryRow(ctx, fmt.Sprintf(`
 			SELECT id, user_id, status, requested_at
 			FROM %s.deletion_requests
@@ -90,8 +82,6 @@ func (s *Store) RequestDeletion(ctx context.Context, userID int64) (DeletionRequ
 	return request, nil
 }
 
-// ListUserDeletionRequests returns a user's own requests, newest first,
-// including decided ones so staff can see outcomes.
 func (s *Store) ListUserDeletionRequests(ctx context.Context, userID int64) ([]DeletionRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -122,7 +112,6 @@ func (s *Store) ListUserDeletionRequests(ctx context.Context, userID int64) ([]D
 	return requests, nil
 }
 
-// ListDeletionRequests returns pending requests newest first with user info.
 func (s *Store) ListDeletionRequests(ctx context.Context) ([]DeletionRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -154,8 +143,6 @@ func (s *Store) ListDeletionRequests(ctx context.Context) ([]DeletionRequest, er
 	return requests, nil
 }
 
-// DecideDeletion approves (soft-delete + revoke sessions) or rejects a
-// pending request in one transaction.
 func (s *Store) DecideDeletion(ctx context.Context, requestID int64, deciderID int64, approve bool) (DeletionRequest, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -216,11 +203,6 @@ func (s *Store) DecideDeletion(ctx context.Context, requestID int64, deciderID i
 			request.UserID); err != nil {
 			return DeletionRequest{}, fmt.Errorf("revoke sessions: %w", err)
 		}
-		// Drafts are unexported work that only ever existed for this account.
-		// Deactivation is a soft delete, so the ON DELETE CASCADE from 019
-		// never fires here and the rows have to go explicitly -- inside the
-		// same transaction, so an approved deletion can never leave a
-		// recoverable copy of someone's unsaved quotations behind.
 		if _, err := tx.Exec(ctx, fmt.Sprintf(
 			`DELETE FROM %s.quotation_drafts WHERE user_id = $1`, s.configSchema()),
 			request.UserID); err != nil {

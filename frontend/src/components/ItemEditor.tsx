@@ -48,9 +48,6 @@ import {
   PO_LINE_WIDE_SPAN,
 } from "./poLineGrid";
 
-// The IDR entry, transcribed field-for-field from
-// backend/currency/currency.go. This is the prop default only -- the live
-// entry always arrives from the caller -- not a catalogue mirror.
 const IDR_ENTRY: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -61,21 +58,6 @@ const IDR_ENTRY: CurrencyInfo = {
   symbolSpaced: false,
 };
 
-/**
- * Parses one money keystroke into the stored minor-unit digit string, using
- * the live profile currency's own separators and exponent.
- *
- * Pure digit typing stays in minor-unit digits (the stored semantic
- * computePricing parses with parseIntOrZero): routing it through
- * parseMoneyInput's major-unit semantics would 100x every keystroke --
- * typing "5" would store 500 instead of 5. Text carrying the entry's
- * separators or symbol is half-typed major-unit input ("15.5"), pasted
- * grouping ("15,000") or fed-back formatted output ("$1,500.00"), parsed
- * with major-unit semantics so it displays correctly. Unparseable
- * separator text falls back to its digits (the old strip behaviour) rather
- * than zeroing what the user typed; text with no digits at all stores ""
- * so a half-typed field renders empty, never a silently wrong number.
- */
 export function parseMoneyKeystroke(entry: CurrencyInfo, raw: string): string {
   if (raw === "") return "";
   const text = raw.replace(/\u00a0/g, " ");
@@ -91,16 +73,8 @@ export function parseMoneyKeystroke(entry: CurrencyInfo, raw: string): string {
   return String(parsed);
 }
 
-/** One priced sub-item of a main item. */
 export interface EditorSubItem {
   id: number;
-  /**
-   * #648: the sub-item's stable allocation identity. A purchase order names
-   * its bought quantity by this number, so it never follows position: removing
-   * an earlier sub-item or reordering the list leaves it alone. 0 means "not
-   * numbered yet", the shape a component default has before the editor assigns
-   * one.
-   */
   no: number;
   description: string;
   qty: string;
@@ -108,66 +82,32 @@ export interface EditorSubItem {
   unitCost: string;
   marginEnabled: boolean;
   marginPercent: string;
-  /** The sub-item's own discount, exactly as the parent line's. */
   discountEnabled: boolean;
   discountPercent: string;
-  /** Detail lines under the sub-item: plain text with no values of their own. */
   bullets: string[];
-  /** #653: the quotation baseline and remaining quantity for variance badges. */
   quotedUnitPriceMinor?: number | null;
   remainingQuantityScaled?: number | null;
 }
 
 export interface EditorItem {
   key: number;
-  /**
-   * #648: the line's stable allocation identity, matching the revision's
-   * `ItemNo`. A purchase order names its bought quantity by this number, so it
-   * must survive removal and reordering and never be reused. 0 means "not
-   * numbered yet" -- a component default before the editor assigns one.
-   */
   no: number;
-  /**
-   * #648: the per-line high-water mark for sub-item numbers. It is stored on
-   * the line rather than derived from the sub-items so removing the last
-   * sub-item cannot release its number for a different product.
-   */
   nextSubNo?: number;
   description: string;
-  /**
-   * Description bullets for a plain line. They convert into priced sub-items
-   * when the line is split, which is why both fields exist side by side.
-   */
   bullets: string[];
   qty: string;
   uom: string;
   unitPrice: string;
   marginEnabled: boolean;
   marginPercent: string;
-  /**
-   * The row's own discount, taken off the marginalised price. Same shape as
-   * the margin above and for the same reason: a line that needs 15% off and a
-   * line that needs none are different lines.
-   */
   discountEnabled: boolean;
   discountPercent: string;
-  /** The priced composition. Empty means a plain line. */
   subItems: EditorSubItem[];
-  /**
-   * Customer copy choice: true prices every sub-item beneath a title parent,
-   * false leaves the full price on the main item and prints the sub-items as
-   * unbilled scope lines. The pricing is identical either way.
-   */
   showSubPrices: boolean;
-  /** #653: the quotation baseline and remaining quantity for variance badges. */
   quotedUnitPriceMinor?: number | null;
   remainingQuantityScaled?: number | null;
 }
 
-/** Builds one empty priced sub-item with its stable id. The unit is the
- *  company's canonical unit, passed in by the caller (#337): there is no
- *  hardcoded "Lot" default any more, because a company may have removed that
- *  unit or set a different canonical one. */
 export function newSubItem(
   id: number,
   description = "",
@@ -176,8 +116,6 @@ export function newSubItem(
 ): EditorSubItem {
   return {
     id,
-    // #648: an unnumbered sub-item unless the caller hands over the line's
-    // next stable number. The quotation editor does; a bare fixture does not.
     no,
     description,
     qty: "1",
@@ -191,7 +129,6 @@ export function newSubItem(
   };
 }
 
-/** The sell price of one sub-item unit, mirroring the backend's truncation. */
 export function subItemSellUnit(sub: EditorSubItem): number {
   return applyDiscount(
     applyMargin(
@@ -204,11 +141,6 @@ export function subItemSellUnit(sub: EditorSubItem): number {
   );
 }
 
-/**
- * A PO quantity is a decimal with up to four places; a quotation quantity is a
- * whole count. Scaling first and dividing once keeps the line total on the
- * same arithmetic the store uses, including its half-away-from-zero rounding.
- */
 function scaledQuantity(raw: string): number {
   const value = Number(raw.replace(",", "."));
   if (!Number.isFinite(value) || value <= 0) return 0;
@@ -225,8 +157,6 @@ function quantityTimes(unitMinor: number, rawQty: string): number {
   return Number(rounded);
 }
 
-/** One inline PO variance badge set. The text and tone come from the pure
- *  rule in purchaseOrder.ts; this only paints them. */
 function VarianceBadges({ badges }: { badges: PurchaseOrderVarianceBadge[] }) {
   if (badges.length === 0) return null;
   return (
@@ -250,13 +180,6 @@ function VarianceBadges({ badges }: { badges: PurchaseOrderVarianceBadge[] }) {
   );
 }
 
-/**
- * #648: how much of this line a purchase order already bought. The number
- * comes from the quotation's availability answer only -- no answer, or no
- * entry for the leaf, paints nothing. A fabricated "Bought 0" would read as a
- * confirmed empty purchase history, which is a different fact from "we could
- * not ask".
- */
 function BoughtBadge({
   quantityScaled,
   what,
@@ -277,7 +200,6 @@ function BoughtBadge({
   );
 }
 
-/** The line rollup: cost, sell, and the blended margin between them. */
 export function subItemsRollup(subItems: EditorSubItem[]): {
   cost: number;
   sell: number;
@@ -292,11 +214,6 @@ export function subItemsRollup(subItems: EditorSubItem[]): {
   return { cost, sell, margin: blendedMargin(cost, sell) };
 }
 
-/**
- * Renders the line's overall margin exactly as the rule wants it: a whole
- * percent as-is, anything else rounded half-up and prefixed with ≈. "Overall"
- * because it is the margin of the summed money, not any single sub-item's.
- */
 export function blendedMarginLabel(margin: {
   percent: number;
   approx: boolean;
@@ -304,7 +221,6 @@ export function blendedMarginLabel(margin: {
   return `${margin.approx ? "≈" : ""}${margin.percent}% overall`;
 }
 
-/** The line fields a PO commits to its reconciliation session on blur. */
 export type EditorLineField =
   | "description"
   | "uom"
@@ -322,60 +238,23 @@ export type ItemFieldError = (
 
 interface ItemEditorProps {
   items: EditorItem[];
-  /** The live profile currency: money inputs display and parse in it. Qty
-   * and percent fields are counts, not money, and stay digit-stripped. */
   currency?: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
-  /** Text the UoM selects show while `uomOptions` is still empty (the served
-   *  list is loading or failed to load). Kept honest rather than rendering a
-   *  stale list or a "(not recognised)" that would look like a stored fault. */
   uomPendingLabel?: string;
-  /** Quotation keeps margin and sub-items; the PO hides them and keeps the
-   *  same container, rows, description input, discounts and footer. */
   mode?: "quotation" | "purchase-order";
-  /** Optional row metadata (a source-match badge and its control). Rendered
-   *  under the description line so ItemEditor stays unaware of POs. */
   renderItemMeta?: (item: EditorItem, index: number) => React.ReactNode;
-  /** Optional content rendered directly after one row, used by the PO editor
-   *  to place a quotation ghost under the line it belongs to. */
   renderAfterItem?: (item: EditorItem, index: number) => React.ReactNode;
-  /**
-   * #654: the aggregate presentation key of one display group; "" means it
-   * stands on its own. Present only on a grouped-capable PO editor. When this
-   * and `renderAggregateHeader` are both absent, every row renders exactly as
-   * it always has (the quotation editor passes neither).
-   */
   aggregateKeyOf?: (item: EditorItem) => string;
-  /**
-   * #654: the header rendered once before the consecutive rows sharing one
-   * aggregate key. The header owns its own controls; the wrapper stops its
-   * keydowns so typing a title or quantity cannot move the line grid focus.
-   */
   renderAggregateHeader?: (key: string, items: EditorItem[]) => React.ReactNode;
-  /** Optional sub-item metadata, rendered under the sub-item description. */
   renderSubItemMeta?: (
     item: EditorItem,
     sub: EditorSubItem,
     index: number,
     subIndex: number
   ) => React.ReactNode;
-  /** The quotation can convert a split line back to a plain one. The PO
-   *  hides it because the sub-items are matched customer lines; merging them
-   *  would discard prices the customer's order carries. */
   allowMergeSubItems?: boolean;
-  /**
-   * Issue #607: render the Quotation tour's stable first-line anchors. Only
-   * the tour's practice editor sets this, so the real editor and the PO ghosts
-   * stay unmarked.
-   */
   tutorialAnchors?: boolean;
-  /**
-   * #580: a PO draft may be emptied, so the last line is removable there.
-   * Quotation mode keeps its at-least-one-line guard by leaving this false.
-   */
   allowEmpty?: boolean;
-  /** Optional reconciliation hooks. The quotation leaves them absent; the PO
-   *  commits one line field on blur and records focus for Final Save. */
   onLineFieldFocus?: (
     itemKey: number,
     field: EditorLineField,
@@ -386,21 +265,13 @@ interface ItemEditorProps {
     field: EditorLineField,
     subId?: number
   ) => void;
-  /** The discount switch does not blur, so its new state commits explicitly. */
   onLineDiscountCommit?: (
     itemKey: number,
     enabled: boolean,
     percent: string,
     subId?: number
   ) => void;
-  /**
-   * #648: bought quantities by stable leaf key (`boughtLeafKey`), read from
-   * the edited quotation's availability answer. Absent means "no answer":
-   * every badge stays hidden rather than claiming nothing was bought.
-   */
   boughtQuantities?: ReadonlyMap<string, number>;
-  /** A select commits its NEW value immediately; blur would read the previous
-   *  render because React has not applied the change yet. */
   onLineSelectCommit?: (
     itemKey: number,
     field: EditorLineField,
@@ -417,9 +288,7 @@ interface ItemEditorProps {
   onAddBullet: (key: number) => void;
   onRemoveBullet: (key: number, bulletIndex: number) => void;
   onBulletChange: (key: number, bulletIndex: number, value: string) => void;
-  /** Converts the line: description bullets become sub-items, Qty 1 / Lot. */
   onEnableSubItems: (key: number) => void;
-  /** Reverts the line: sub-item descriptions return as description bullets. */
   onDisableSubItems: (key: number) => void;
   onAddSubRow: (key: number) => void;
   onRemoveSubRow: (key: number, subId: number) => void;
@@ -429,23 +298,9 @@ interface ItemEditorProps {
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  /**
-   * #746: moves a top-level line one place. Absent, lines offer no Move up /
-   * Move down (sub-items always can, within their line).
-   */
   onMoveItem?: (key: number, direction: -1 | 1) => void;
-  /**
-   * #746: whether a line can move. Absent, a line's edges are the list's; the
-   * purchase order passes its own, because a line inside an aggregate moves
-   * only among that aggregate's lines.
-   */
   canMoveItem?: (key: number, direction: -1 | 1) => boolean;
-  /**
-   * #746: the selection's batch actions. A ring, a shortcut or the list on a
-   * selected row acts on the whole selection when more than one row is in it.
-   */
   selectionActions?: SelectionRowActions;
-  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
   onPasteSubRows?: (
     key: number,
     event: React.ClipboardEvent<HTMLTextAreaElement>
@@ -463,29 +318,19 @@ interface ItemEditorProps {
     value: string
   ) => void;
   onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
-  /** Display-group keys (EditorItem.key) currently selected. */
   selectedItemKeys?: ReadonlySet<number>;
-  /**
-   * #747: tree selection. Each row's state by its selectionTree key (lines,
-   * sub-items, sub-sub-items): "checked" or "mixed". With `onRowSelect` set,
-   * sub-items and sub-sub-items get their own checkboxes and row clicks too.
-   */
   rowSelection?: ReadonlyMap<string, RowSelectionState>;
   onRowSelect?: (
     rowKey: string,
     gesture: { shift: boolean; toggle: boolean }
   ) => void;
-  /** Pointer/keyboard selection gesture on a row's rail or background. */
   onItemSelect?: (
     itemKey: number,
     index: number,
     gesture: { shift: boolean; toggle: boolean }
   ) => void;
-  /** Row tone: red for blocking problems, amber for advisory, green when matched to the quotation. */
   itemTone?: (item: EditorItem) => ItemTone | undefined;
-  /** Per-field error text for a plain line or a sub-item row; null = valid. */
   fieldError?: ItemFieldError;
-  /** Aggregate keys whose children are collapsed. */
   collapsedAggregateKeys?: ReadonlySet<string>;
   onToggleAggregate?: (key: string) => void;
 }
@@ -541,7 +386,6 @@ export function ItemEditor({
   const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const purchaseOrder = mode === "purchase-order";
   const selectionActive = (selectedItemKeys?.size ?? 0) > 0;
-  // #740: quotation lines are selectable too, when the owner wires selection.
   const selectionEnabled =
     onItemSelect !== undefined ||
     selectedItemKeys !== undefined ||
@@ -549,8 +393,6 @@ export function ItemEditor({
   const subSelectionEnabled = onRowSelect !== undefined;
   const treeSelectionActive = rowSelection !== undefined && rowSelection.size > 0;
 
-  // #747: one stable select callback for every row, so a memoized row only
-  // re-renders when its own selection view changes.
   const selectHandlers = useRef({ onRowSelect, onItemSelect });
   selectHandlers.current = { onRowSelect, onItemSelect };
   const selectRow = useCallback(
@@ -630,11 +472,6 @@ export function ItemEditor({
     [items]
   );
 
-  // Excel-style grid navigation: arrows move between cells, Tab/Enter
-  // advance (Shift reverses), edges clamp. The six main cells take part --
-  // description, UoM, qty, unit price, margin, discount;
-  // description-bullet and sub-item inputs keep native keys. Bindings
-  // reload per keydown so Settings edits apply without a reload.
   const gridRef = useRef<HTMLDivElement>(null);
   const focusCell = (row: number, col: number): boolean => {
     const container = gridRef.current;
@@ -666,8 +503,6 @@ export function ItemEditor({
     const col = Number(cell.dataset.gridCol ?? 0);
     const native = event.nativeEvent;
     let action = matchShortcut(native, loadBindings(), "grid");
-    // Fixed Excel keys: Enter moves down, Shift+Enter up. Enter on a
-    // dropdown keeps its native open-the-list behavior.
     if (
       !action &&
       native.key === "Enter" &&
@@ -679,7 +514,6 @@ export function ItemEditor({
       action = native.shiftKey ? "gridUp" : "gridDown";
     }
     if (!action) {
-      // Esc always lands back on the row's description cell.
       if (native.key === "Escape") focusCell(row, 0);
       return;
     }
@@ -714,11 +548,6 @@ export function ItemEditor({
     }
   };
 
-  // #654: one row plus its optional ghost; the same node whether it is flat or
-  // inside an aggregate wrapper, so the quotation path cannot drift from the
-  // grouped one. A Fragment keeps the existing DOM shape (no extra element).
-  // #648: a bought quantity belongs to a numbered leaf; an unnumbered row (0)
-  // must never inherit a count from a "0" key.
   const boughtFor = useCallback(
     (no: number, subNo = 0): number | undefined =>
       no > 0 ? boughtQuantities?.get(boughtLeafKey(no, subNo)) : undefined,
@@ -835,13 +664,7 @@ export function ItemEditor({
     </Fragment>
   );
 
-  // #654: consecutive rows sharing a non-empty aggregate key render inside one
-  // wrapper with its header once. Both new props absent (the quotation editor,
-  // and every pre-#654 caller) is the original flat map, byte for byte; both
-  // present with no key set is the same flat map too, so a grouped-capable PO
-  // with no aggregates looks exactly like it always did.
   let lineRows: React.ReactNode;
-  // Aggregates are a PO presentation; the quotation editor never groups.
   if (
     !purchaseOrder ||
     aggregateKeyOf === undefined ||
@@ -863,9 +686,6 @@ export function ItemEditor({
       }
       runs.push({ key, start: index, items: [item] });
     });
-    // A flat array, not nested per-run arrays: the row's key must keep its
-    // reconciliation identity when a neighbour is removed, or focus is lost
-    // and React remounts every row after the removal.
     const rows: React.ReactNode[] = [];
     const runOccurrences = new Map<string, number>();
     for (const run of runs) {
@@ -875,8 +695,6 @@ export function ItemEditor({
         });
         continue;
       }
-      // Key by the aggregate, not its position: removing an unrelated row
-      // above must not remount the aggregate's children and drop focus.
       const occurrence = runOccurrences.get(run.key) ?? 0;
       runOccurrences.set(run.key, occurrence + 1);
       const collapsed = collapsedAggregateKeys?.has(run.key) ?? false;
@@ -891,8 +709,6 @@ export function ItemEditor({
           aria-labelledby={`po-aggregate-title-${run.key}`}
           className="relative bg-accent-50/40"
         >
-          {/* The header's own inputs must never feed the line grid's arrow /
-              Enter handler: typing a title or quantity is not moving a cell. */}
           <div
             data-aggregate-header
             onKeyDown={(event) => event.stopPropagation()}
@@ -911,8 +727,6 @@ export function ItemEditor({
             </button>
           ) : (
             <div data-aggregate-children="" className="relative">
-              {/* The tree guide drops from the header's chevron through the
-                  lead gutter, so the children keep every column edge. */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute bottom-4 left-[27px] top-0 z-10 hidden w-px bg-accent-300 @3xl:block"
@@ -1015,8 +829,7 @@ export function ItemEditor({
       data-quote-line-editor=""
       className="@container rounded-xl border border-rule bg-white shadow-card"
     >
-      {/* #735: one column header for every line and sub-item; tier 1 of each
-          row is its full-width description, so it needs no label here. */}
+      
       <div
         aria-hidden="true"
         data-quote-line-header=""
@@ -1078,13 +891,7 @@ export function ItemEditor({
   );
 }
 
-/**
- * A bullet input whose text wraps instead of scrolling away. It looks like a
- * textarea and grows with its content, but the stored value stays a single
- * line: pasted newlines become spaces and Enter blurs instead of inserting
- * one, so bullets keep the shape the paste parsers and the customer copy
- * expect.
- */
+
 function WrappingLine({
   value,
   onChange,
@@ -1124,17 +931,13 @@ function WrappingLine({
   );
 }
 
-/** Line-grid control (PO and quotation): one fixed height shared by every
- *  field, sub-item and menu. */
+
 const gridCellClass =
   "h-9 w-full rounded-md border border-rule bg-white px-2.5 text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart placeholder:text-ink-400 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 disabled:bg-paper-subtle disabled:text-ink-500";
 
-/** #739: the description cell. The same box, but a wrapping textarea: at
- *  least today's 36px (21px line + 6.5px padding top and bottom + border),
- *  growing a line at a time with the text. */
+
 const descriptionCellClass = gridCellClass.replace("h-9 ", "min-h-9 py-[6.5px] ");
 
-/** The same input shape with the invalid-state border and focus ring. */
 function invalidCellClass(base: string): string {
   return base
     .replace("border-rule", "border-danger-400")
@@ -1152,22 +955,11 @@ function invalidFieldAttrs(error: string | null, invalidField?: string) {
   };
 }
 
-// The xmlns attribute is load-bearing, not decoration: a data-URI SVG used as
-// a background image is parsed in image mode, which has no HTML parser to
-// imply the SVG namespace — without the attribute Chrome paints nothing at
-// all, silently (verified in the ui-snapshot container: the same SVG with
-// and without it). This was the one copy of the idiom that lacked it (#430).
 const uomChevronStyle = {
   backgroundImage:
     "url(\"data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23767469' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
 } as const;
 
-/**
- * A UoM select that cannot lie: a controlled select renders an unknown value
- * as its first option, so when the stored unit is not a known one it is added
- * as an option of its own — visibly not one of the offered choices, one click
- * from being put right.
- */
 function UoMSelect({
   value,
   options,
@@ -1189,17 +981,10 @@ function UoMSelect({
   onBlur?: () => void;
   disabled?: boolean;
   dataAttrs?: Record<string, string | number>;
-  /** Shown, disabled, while the served list is still empty so the control
-   *  never renders a stale or invented list. Empty options is never "no
-   *  units": a company always has at least one, so an empty list means the
-   *  read hasn't landed (or failed) yet. */
   pendingLabel?: string;
   error?: string | null;
   invalidField?: string;
 }) {
-  // An empty options list is the loading/unavailable window, not a real empty
-  // catalog. The control is disabled and shows the pending label rather than
-  // the "(not recognised)" fallback, which would look like a stored fault.
   const loading = options.length === 0;
   const known = options.some((option) => option.value === value);
   const baseClass = gridCellClass;
@@ -1233,11 +1018,6 @@ function UoMSelect({
   );
 }
 
-/**
- * #747/#746: a line's actions, one set for both editors so the labels, their
- * order and their position cannot drift apart. A split line adds sub-items; a
- * plain line adds description lines and splits (its "add a child" action).
- */
 function lineActionSet({
   number,
   isFirst,
@@ -1318,7 +1098,6 @@ function lineActionSet({
   };
 }
 
-/** A sub-item's actions: moves within its line, a sub-sub-item, Delete. */
 function subActionSet({
   label,
   canMoveUp,
@@ -1359,8 +1138,6 @@ function subActionSet({
   };
 }
 
-/** One captioned line-grid field; below @3xl the caption is visible, at grid
- *  widths it is visually hidden under the shared column header. */
 function GridField({
   label,
   className,
@@ -1370,7 +1147,6 @@ function GridField({
   label: string;
   className: string;
   children: React.ReactNode;
-  /** Stacked card: a right-aligned figure gets a right-aligned caption. */
   captionEnd?: boolean;
 }) {
   return (
@@ -1387,7 +1163,6 @@ function GridField({
   );
 }
 
-/** A money figure that sits on the same 36px line as the inputs beside it. */
 function GridAmount({
   value,
   emphasis,
@@ -1395,10 +1170,8 @@ function GridAmount({
   startWhenStacked = false,
 }: {
   value: string;
-  /** line/sub: a sell total; muted/loss: the quotation's signed profit. */
   emphasis: "line" | "sub" | "muted" | "loss";
   title?: string;
-  /** Stacked card: sit under its caption instead of at the cell's end. */
   startWhenStacked?: boolean;
 }) {
   const tone =
@@ -1421,12 +1194,6 @@ function GridAmount({
   );
 }
 
-/**
- * The row's validation messages, one strip under the inputs. Messages live
- * here instead of inside each narrow column so a long sentence never wraps a
- * Qty cell into four lines or pushes one input below its neighbours; the red
- * border marks the field, and aria-describedby ties each message to it.
- */
 function RowErrors({
   errors,
   className = "",
@@ -1434,7 +1201,6 @@ function RowErrors({
 }: {
   errors: Array<{ invalidField: string; message: string }>;
   className?: string;
-  /** The grid columns the strip spans (the PO or the quotation template). */
   span?: string;
 }) {
   if (errors.length === 0) return null;
@@ -1465,10 +1231,6 @@ function DetailLinesToggle({
   count: number;
   expanded: boolean;
   onToggle: () => void;
-  /**
-   * #747: what the lines are called, singular: a line's own "description
-   * line"s, a sub-item's "sub-sub-item"s -- the menu's words, in both editors.
-   */
   noun?: string;
 }) {
   return (
@@ -1503,12 +1265,6 @@ function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
-/**
- * Detail lines (PO detail lines, quotation description lines and
- * sub-sub-items): a quiet bulleted list in the description column. Each line
- * is a borderless wrapping field; its remove button appears on hover or focus
- * so a list of ten details is not a column of ten ×s.
- */
 function DetailLines({
   lines,
   placeholder,
@@ -1526,16 +1282,9 @@ function DetailLines({
   ariaLabel: (position: number) => string;
   onRemove: (index: number) => void;
   onChange: (index: number, value: string) => void;
-  /** Plain lines add from here; sub-items add through their row menu. */
   onAdd?: () => void;
   addLabel?: string;
-  /** Bumped by the sub-item menu to focus the newly added detail line. */
   focusTick?: number;
-  /**
-   * #747: sub-sub-items render as rows of their own on the line grid (the
-   * container spans the whole row, each line is a grid row whose text sits in
-   * the description span), so each can carry a lead-column checkbox.
-   */
   layout?: { container: string; grid: string; span: string };
   selectLine?: (index: number) => SubSubSelection | undefined;
 }) {
@@ -1667,24 +1416,10 @@ function checkboxGesture(event: SelectGestureEvent): {
   return { shift: false, toggle: true };
 }
 
-/**
- * #740: the pointer and keyboard handlers one selectable line row shares, for
- * the PO grid and the quotation grid alike.
- *
- * - click on the row body selects (Shift extends, Cmd/Ctrl toggles); a plain
- *   click is ignored while text is highlighted so dragging to copy still
- *   works, but a modifier click always selects.
- * - mousedown with a modifier on the row body is cancelled, so the browser
- *   does not extend a text highlight under the selection gesture. Typing
- *   fields, menus and buttons keep their own press behaviour.
- */
 function rowSelectionHandlers(
   enabled: boolean,
   select: ((gesture: { shift: boolean; toggle: boolean }) => void) | undefined
 ) {
-  // #747: rows nest (a PO sub-item sits inside its line's row, a sub-sub-item
-  // inside its sub-item's), so a row only answers gestures that landed on
-  // itself, never ones a nested selectable row owns.
   const ownsEvent = (event: React.MouseEvent<HTMLElement>): boolean => {
     const target = event.target as HTMLElement | null;
     return target?.closest?.("[data-row-select]") === event.currentTarget;
@@ -1734,12 +1469,6 @@ function rowSelectionHandlers(
   };
 }
 
-/**
- * The lead cell: the row number, with the selection checkbox in the same
- * place. The checkbox shows on row hover, on keyboard focus and when the row
- * is selected; otherwise the number reads alone, so 60 rows do not carry 60
- * empty boxes and the description column starts one column earlier.
- */
 type SubSelectionView = ReadonlyMap<
   number,
   { state?: RowSelectionState; bullets: Array<RowSelectionState | undefined> }
@@ -1752,20 +1481,17 @@ interface LeadSelection {
   onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
 }
 
-/** A sub-sub-item row's checkbox plus its row-body gestures. */
 interface SubSubSelection extends LeadSelection {
   onRowClick: (event: React.MouseEvent<HTMLElement>) => void;
   onRowMouseDown: (event: React.MouseEvent<HTMLElement>) => void;
 }
 
-/** What a sub-item row needs to be selectable: its states and the selector. */
 interface SubRowSelection {
   state?: RowSelectionState;
   bullets: Array<RowSelectionState | undefined>;
   select: (rowKey: string, gesture: { shift: boolean; toggle: boolean }) => void;
 }
 
-/** The checkbox and row gestures for one selectable row. */
 function rowSelection(
   rowKey: string,
   label: string,
@@ -1783,7 +1509,6 @@ function rowSelection(
   };
 }
 
-/** #747: the selection checkbox, with the mixed (indeterminate) state. */
 function SelectionCheckbox({
   selection,
   className,
@@ -1825,9 +1550,7 @@ function LeadCell({
 }: {
   number: string;
   selection?: LeadSelection;
-  /** A sub-sub-item row is one caption line tall. */
   height?: string;
-  /** #746: the row's grip, in the 16px gutter left of the number. */
   grip?: React.ReactNode;
 }) {
   const shown = selection?.state !== undefined;
@@ -1864,10 +1587,6 @@ function LeadCell({
   );
 }
 
-/**
- * #722: one purchase-order line row in the shared aligned grid. Quotation
- * mode keeps the original ItemRow untouched; this grid is PO-only.
- */
 const PoLineRow = memo(function PoLineRow({
   item,
   index,
@@ -1917,9 +1636,7 @@ const PoLineRow = memo(function PoLineRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
-  /** #746: the first line at its level cannot move up (default: index 0). */
   isFirst?: boolean;
-  /** #746: the last line at its level cannot move down. */
   isLast?: boolean;
   onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
@@ -1935,9 +1652,7 @@ const PoLineRow = memo(function PoLineRow({
   boughtQuantityScaled?: number;
   boughtFor?: (no: number, subNo?: number) => number | undefined;
   selectionEnabled?: boolean;
-  /** #747: this line's own selection state. */
   selectionState?: RowSelectionState;
-  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
   subSelection?: SubSelectionView;
   subSelectionEnabled?: boolean;
   onSelectRow?: (
@@ -1948,7 +1663,6 @@ const PoLineRow = memo(function PoLineRow({
   itemTone?: (item: EditorItem) => ItemTone | undefined;
   fieldError?: ItemFieldError;
   inAggregate?: boolean;
-  /** #746: the rows this line drags among: the top level, or its aggregate. */
   siblingGroup?: string;
   allowMergeSubItems: boolean;
   onLineFieldFocus?: (
@@ -1988,7 +1702,6 @@ const PoLineRow = memo(function PoLineRow({
     patch: Partial<EditorSubItem>
   ) => void;
   onMoveSubRow: (key: number, subId: number, direction: -1 | 1) => void;
-  /** Optional: purchase orders have no paste, so they omit it and no paste field renders. */
   onPasteSubRows?: (
     key: number,
     event: React.ClipboardEvent<HTMLTextAreaElement>
@@ -2085,8 +1798,6 @@ const PoLineRow = memo(function PoLineRow({
     title: removeLineTitleWithBought,
     disabled: !canRemove,
     run: () => {
-      // Removing a row unmounts the control that ran it; hand focus to the
-      // next line's description first, as the old inline button did.
       if (typeof document !== "undefined") {
         const rows = Array.from(
           document.querySelectorAll<HTMLElement>("[data-item-key]")
@@ -2176,9 +1887,6 @@ const PoLineRow = memo(function PoLineRow({
         />
       ) : null}
 
-      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
-          description takes the full card width under them (as the quotation
-          rows do). Visual order only; DOM and Tab order are unchanged. */}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell
           number={String(index + 1)}
@@ -2479,11 +2187,6 @@ const PoLineRow = memo(function PoLineRow({
   );
 });
 
-/**
- * #722: one sub-item row inside the split line's panel. It uses the same
- * column template as its parent so every field lines up; the description
- * carries the thin tree guide.
- */
 function PoSubRow({
   itemKey,
   item,
@@ -2538,7 +2241,6 @@ function PoSubRow({
     value: string,
     subId?: number
   ) => void;
-  /** #747: present when sub-items are selectable. */
   selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
@@ -2609,10 +2311,6 @@ function PoSubRow({
       rowErrors.push({ invalidField: subInvalidField(field), message });
     }
   }
-  // #747: the quotation's sub-item grammar. Below the grid a sub-item is a
-  // nested card (a left rule says "inside the line above"); at grid widths a
-  // dashed rule above it and its N.M number do, and every column keeps the
-  // line's edges, so the description is as wide as the quotation's.
 
   const subKey = subRowKey(itemKey, sub.id);
   const lead =
@@ -2637,9 +2335,6 @@ function PoSubRow({
           className="pointer-events-none absolute inset-y-0 left-0 w-[3px] bg-accent-600"
         />
       ) : null}
-      {/* #739: stacked, the number and ⋯ share the top line and the wrapping
-          description takes the full card width under them (as the quotation
-          rows do). Visual order only; DOM and Tab order are unchanged. */}
       <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
         <LeadCell
           number={`${index + 1}.${subIndex + 1}`}
@@ -2795,8 +2490,6 @@ function PoSubRow({
   );
 }
 
-/** The on/off switch the quotation grid uses for margin, discount and the
- *  split line's customer-copy choice. */
 function ToggleSwitch({
   checked,
   label,
@@ -2832,11 +2525,6 @@ function ToggleSwitch({
   );
 }
 
-/**
- * A switch and its percent as one 36px control (margin, discount). Percents
- * are counts, not money: digit-strip is correct here -- parseMoneyInput(USD,
- * "15") is 1500, which would clamp every percent to its ceiling.
- */
 function PercentToggle({
   enabled,
   percent,
@@ -2857,7 +2545,6 @@ function PercentToggle({
   inputLabel: string;
   onToggle: () => void;
   onPercent: (value: string) => void;
-  /** Main-line cells take part in grid navigation; sub-item cells do not. */
   gridCell?: { row: number; col: number };
   tutorialAnchor?: string;
   onFocus?: () => void;
@@ -2889,8 +2576,6 @@ function PercentToggle({
               })}
           inputMode="numeric"
           aria-label={inputLabel}
-          // Off and never set reads as a quiet dash, not a column of "0 %";
-          // a percent kept while switched off still shows, greyed.
           value={!enabled && parseIntOrZero(percent) === 0 ? "" : percent}
           placeholder="–"
           disabled={!enabled}
@@ -2912,15 +2597,11 @@ function PercentToggle({
   );
 }
 
-/** The signed profit of a line or sub-item: line total, red when a discount
- *  takes it below cost. Internal to the editor; never printed. */
 function signedProfit(currency: CurrencyInfo, profit: number): string {
   if (profit === 0) return "–";
   return `${profit < 0 ? "−" : "+"}${formatMoney(currency, Math.abs(profit))}`;
 }
 
-/** Sells for: the total on the inputs' 36px line, with the per-unit price in
- *  its tooltip and a quiet "was" caption when a discount applies. */
 function SellsFor({
   currency,
   total,
@@ -2958,13 +2639,6 @@ function SellsFor({
 
 const quoteRowGrid = `relative flex flex-col gap-2 px-4 py-2.5 @3xl:gap-y-2 ${QUOTE_LINE_GRID}`;
 
-/**
- * #735: one quotation line on the two-tier grid. Tier 1 is the row number,
- * the full-width description and the ⋯ menu; tier 2 is UoM, Qty, Unit cost,
- * Margin, Discount, Profit and Sells for, each under the shared column
- * header. A split line shows its rollup on tier 2 and its sub-items below on
- * the same columns. Below @3xl each row stacks as a card with captions.
- */
 const ItemRow = memo(function ItemRow({
   item,
   index,
@@ -3011,27 +2685,19 @@ const ItemRow = memo(function ItemRow({
   item: EditorItem;
   index: number;
   canRemove: boolean;
-  /** #746: the first line at its level cannot move up (default: index 0). */
   isFirst?: boolean;
-  /** #746: the last line at its level cannot move down. */
   isLast?: boolean;
   onMoveItem?: (key: number, direction: -1 | 1) => void;
   currency: CurrencyInfo;
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
-  /** #648: bought quantity for this line's stable number; undefined when the
-   *  availability answer has no entry for it. */
   boughtQuantityScaled?: number;
-  /** Stable bought-quantity lookup used by sub-rows. */
   boughtFor?: (no: number, subNo?: number) => number | undefined;
   fieldError?: ItemFieldError;
   allowMergeSubItems: boolean;
   tutorialAnchors?: boolean;
-  /** #740: the owner wired selection, so the row shows a checkbox and takes row clicks. */
   selectionEnabled?: boolean;
-  /** #747: this line's own selection state. */
   selectionState?: RowSelectionState;
-  /** #747: the sub-items' and sub-sub-items' states (cached per line). */
   subSelection?: SubSelectionView;
   subSelectionEnabled?: boolean;
   onSelectRow?: (
@@ -3083,12 +2749,9 @@ const ItemRow = memo(function ItemRow({
   const rowRef = useRef<HTMLDivElement | null>(null);
   const hasSubItems = item.subItems.length > 0;
   const number = index + 1;
-  // Issue #607: only the Quotation tour's practice editor marks the first
-  // line, and only the first line, so each guided step resolves to one control.
   const tourLine = tutorialAnchors && index === 0;
   const rollup = hasSubItems ? subItemsRollup(item.subItems) : null;
   const unitCost = parseIntOrZero(item.unitPrice);
-  // Margin first, then the row's own discount, matching backend/builder.go.
   const listUnit = applyMargin(
     unitCost,
     parseIntOrZero(item.marginPercent),
@@ -3100,8 +2763,6 @@ const ItemRow = memo(function ItemRow({
     item.discountEnabled
   );
   const sellTotal = quantityTimes(sellUnit, item.qty);
-  // Signed: a discount below cost is a loss, and hiding that is worse than
-  // showing an ugly number.
   const profit =
     rollup !== null
       ? rollup.sell - rollup.cost
@@ -3132,16 +2793,12 @@ const ItemRow = memo(function ItemRow({
     "data-grid-col": col,
   });
 
-  // #580: the parent control removes the whole split line, so its name says
-  // so; a sub-item has its own distinct control further down.
   const removeLineLabel = hasSubItems
     ? `Delete split line ${number}`
     : `Delete line ${number}`;
   const removeLineTitle = hasSubItems
     ? `Delete split line ${number} and all its sub-items`
     : `Delete line ${number}`;
-  // #648: removing a bought line is allowed, but the control says what is at
-  // stake first. The number is kept, so the bought history still points here.
   const hasBought =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0;
   const removeLineTitleWithBought = hasBought
@@ -3176,8 +2833,6 @@ const ItemRow = memo(function ItemRow({
     title: removeLineTitleWithBought,
     disabled: !canRemove,
     run: () => {
-      // The menu item unmounts with the row; hand focus to the neighbouring
-      // line's description first, as the old inline button's removal did.
       const row = rowRef.current;
       const neighbour =
         row?.nextElementSibling ?? row?.previousElementSibling ?? null;
@@ -3216,9 +2871,6 @@ const ItemRow = memo(function ItemRow({
   ) : null;
 
   const tier1 = (
-    // Stacked (below 48rem): number and ⋯ share the top line and the
-    // description takes the full card width under them. Visual order only;
-    // the DOM (and so Tab order) is unchanged, and the grid ignores it.
     <div className="flex flex-wrap items-start gap-x-2 gap-y-1 @3xl:contents">
       <LeadCell
         number={String(number)}
@@ -3297,8 +2949,6 @@ const ItemRow = memo(function ItemRow({
         data-quote-line={item.key}
         data-selected={selected ? "true" : undefined}
         data-tutorial={tourLine ? "quotation-line-row" : undefined}
-        // The entry animation keeps a transform, so every row is its own
-        // stacking context; lift the row whose menu is open over the next.
         className="animate-item-in "
       >
         <div
@@ -3491,8 +3141,6 @@ const ItemRow = memo(function ItemRow({
           />
         </GridField>
         <GridField label="Qty" className="@3xl:col-start-3 @3xl:row-start-2">
-          {/* Counts, not money: digit-strip is correct here. parseMoneyInput
-              has major-unit semantics and would 100x the figure ("2" -> 200). */}
           <input
             type="text"
             {...gridCell(2)}
@@ -3614,11 +3262,6 @@ const ItemRow = memo(function ItemRow({
   );
 });
 
-/**
- * #735: one priced sub-item on the quotation grid, numbered N.M under its
- * split line, every field in the line's own column. Its detail lines are the
- * sub-sub-items: scope text with no values of their own.
- */
 function SubRow({
   itemKey,
   item,
@@ -3655,7 +3298,6 @@ function SubRow({
   uomOptions: readonly { value: string; label: string }[];
   uomPendingLabel?: string;
   fieldError?: ItemFieldError;
-  /** #648: bought quantity for this sub-item's stable number. */
   boughtQuantityScaled?: number;
   onFieldFocus?: (
     itemKey: number,
@@ -3679,7 +3321,6 @@ function SubRow({
     value: string,
     subId?: number
   ) => void;
-  /** #747: present when sub-items are selectable. */
   selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
@@ -3700,8 +3341,6 @@ function SubRow({
   const profit = sellTotal - quantityTimes(unitCost, sub.qty);
   const loss = profit < 0;
   const label = `sub-item ${subIndex + 1} of line ${index + 1}`;
-  // #648: the same warning as the line's remove control -- the sub-item's
-  // number is kept, so the bought history stays with this part.
   const removeTitle =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
       ? `Delete ${label} — Bought ${formatQuantityScaled(
@@ -3813,7 +3452,6 @@ function SubRow({
           />
         </GridField>
         <GridField label="Qty" className="@3xl:col-start-3 @3xl:row-start-2">
-          {/* Counts, not money: digit-strip stays (see the main row). */}
           <input
             type="text"
             inputMode="numeric"

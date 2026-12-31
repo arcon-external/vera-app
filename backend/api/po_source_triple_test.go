@@ -11,9 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// B4: the review source carries the exact revision's normalized semantic
-// triple for the link-time tax evidence. Pure mapper checks pin the legacy
-// normalization; the HTTP check pins the wire field names end to end.
 func TestPOReviewSourceCarriesNormalizedTaxTriple(t *testing.T) {
 	legacy := store.PurchaseOrderSource{
 		TaxZone: "NonFTZ", TaxCategory: "SupplyOnly",
@@ -61,8 +58,6 @@ func TestPOReviewSourceTripleOverHTTP(t *testing.T) {
 		t.Errorf("source triple = %+v; want the FTZ/Goods basis", review.Source)
 	}
 
-	// A legacy revision row with empty type/service still projects the
-	// normalized triple through the TaxCategory resolver.
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, "vera_api_po_source_triple").DSN)
 	if err != nil {
 		t.Fatalf("connect: %v", err)

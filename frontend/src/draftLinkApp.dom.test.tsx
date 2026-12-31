@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,13 +6,6 @@ import { markFeaturesTutorialComplete } from "./featuresTutorial";
 import { ToastProvider } from "./toast";
 import type { PurchaseOrderDraftLinkInput } from "./poDraftLink";
 import type { PurchaseOrderDTO, PurchaseOrderUpdateInput } from "./purchaseOrder";
-
-// Issue #497: the real top-level App wiring, not a re-implementation of it.
-// App is rendered with only the desktop bindings replaced. Home -> Purchase
-// Orders -> Link a Quotation opens the shared entry selector; confirming the
-// exact pair hands it to the real editor, which saves the working copy, loads
-// the review, and commits the link. This is the selector -> review -> link path
-// in the production composition.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn(),
@@ -217,7 +209,6 @@ function blank(): PurchaseOrderDTO {
   };
 }
 
-/** The row the shared selector creates: linked to the chosen revision. */
 function linkedOrder(): PurchaseOrderDTO {
   return {
     ...blank(),
@@ -258,10 +249,6 @@ let root: Root;
 
 beforeEach(() => {
   window.localStorage.clear();
-  // These flows do not test the Features Tutorial. It auto-opens 450ms after
-  // a workspace is shown to an account that has not seen it; on a loaded
-  // machine that real timer can fire mid-flow and cover the controls, so the
-  // account starts with both tours seen.
   markFeaturesTutorialComplete(window.localStorage, 1, "quotation");
   markFeaturesTutorialComplete(window.localStorage, 1, "purchase-order");
   for (const mock of Object.values(mocks)) mock.mockReset();
@@ -545,7 +532,6 @@ describe("blank-first PO editor and two-step link through the real App (rc3 C1/C
     await flush();
     await flush();
 
-    // The Editor tab opens the blank editor immediately and creates nothing.
     expect(input("Customer PO number")).not.toBeNull();
     expect(document.body.textContent).toContain("Quotation");
     expect(document.body.textContent).toContain("Not linked");
@@ -560,7 +546,6 @@ describe("blank-first PO editor and two-step link through the real App (rc3 C1/C
     await flush();
     await flush();
 
-    // Step 1: choose the quotation. Step 2: choose its revision and link.
     expect(document.body.textContent).toContain("Step 1 of 2");
     act(() => button("Quotation 1502260001, PT. Source").click());
     await flush();
@@ -583,8 +568,6 @@ describe("blank-first PO editor and two-step link through the real App (rc3 C1/C
     expect(mocks.previewLink).toHaveBeenCalledWith(41, 12, 0);
     expect(mocks.linkSource).toHaveBeenCalledTimes(1);
 
-    // The selector closed on success; the editor shows the linked header and
-    // keeps the value typed before the link.
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(input("Customer PO number").value).toBe("APP-LINK");
     expect(document.body.textContent).toContain("1502260001");

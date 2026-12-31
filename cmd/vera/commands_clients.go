@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// Client is one row of the client directory as the API sends it.
 type Client struct {
 	ID             int64  `json:"id"`
 	Code           int16  `json:"code"`
@@ -15,12 +14,6 @@ type Client struct {
 	QuotationCount int64  `json:"quotationCount,omitempty"`
 }
 
-// clientsCommands cover the client directory.
-//
-// Clients are database rows, never code: the editor's dropdown, Prepare's
-// resolution and the verification peek all read this directory, so adding one
-// here is what makes it usable everywhere. Codes are immutable once created,
-// which is why `edit` cannot change one.
 func clientsCommands() *command {
 	return commandGroup("clients", "The client directory.",
 		clientsListCommand(),
@@ -65,9 +58,6 @@ func clientsListCommand() *command {
 	}
 }
 
-// fetchClients is shared by the list command and by anything that has to turn a
-// code into a name -- the quotation commands use it to fill in the customer on
-// a locally-rendered document without a database.
 func (a *app) fetchClients() ([]Client, error) {
 	client, err := a.client()
 	if err != nil {
@@ -112,9 +102,6 @@ func clientsAddCommand() *command {
 				return err
 			}
 			var created Client
-			// The route reads "address" and answers with "primaryAddress":
-			// the request and response names differ, so only one of them can
-			// be guessed right.
 			if err := client.Post("/v1/admin/clients", map[string]any{
 				"code": code, "name": name, "address": address,
 			}, &created); err != nil {
@@ -150,8 +137,6 @@ func clientsEditCommand() *command {
 			if name == "" && address == "" {
 				return usagef(a.cmd, "nothing to change; pass --name and/or --address")
 			}
-			// The code is not editable on purpose: it is part of every quote
-			// number already issued to this client.
 			patch := map[string]any{}
 			if name != "" {
 				patch["name"] = name

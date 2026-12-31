@@ -1,17 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeletionPreviewDTO, DeletionScopeDTO } from "../deletion";
 import { DeletionDialog } from "./DeletionDialog";
-
-// Issue #480: the admin deletion flow in a real DOM.
-//
-// The SSR suite proves the markup; this suite drives the decisions the ticket is
-// about: whole-chain deletion cannot be confirmed without the issued letters,
-// the typed number and reason are sent exactly, a changed chain stops the
-// deletion and forces both confirmations to be repeated against the fresh
-// preview, and a dead challenge is cleared rather than silently retried.
 
 const { previewMock, challengeMock, confirmMock } = vi.hoisted(() => ({
   previewMock: vi.fn(),

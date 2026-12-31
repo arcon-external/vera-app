@@ -18,8 +18,6 @@ import (
 	"time"
 )
 
-// releasePayload is the release contract filled in enough to exercise every
-// branch of the platform lookup and the version comparison.
 func releasePayload() map[string]any {
 	return map[string]any{
 		"latest":       "v0.4.0",
@@ -81,9 +79,6 @@ func TestFetchUpdateInfo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := releaseServer(t, tc.payload, tc.status)
 			defer server.Close()
-			// No fallback URL: this table is the API path on its own, so a
-			// status of 500 stays an error rather than reaching for a second
-			// source. The fallback is covered below.
 			info, err := FetchUpdateInfo(server.Client(), server.URL, "", tc.current, tc.goos, tc.goarch, false)
 			if tc.wantErr {
 				if err == nil {
@@ -111,9 +106,6 @@ func TestFetchUpdateInfo(t *testing.T) {
 }
 
 func TestFetchUpdateInfoOffline(t *testing.T) {
-	// Unroutable documentation address: must fail fast as an error, never hang,
-	// and never touch authentication state (asserted structurally: this helper
-	// takes no session and the request carries no credentials by construction).
 	quick := &http.Client{Timeout: 3 * time.Second}
 	_, err := FetchUpdateInfo(quick, "http://192.0.2.1:9", "", "v0.3.0", "windows", "amd64", false)
 	if err == nil {
@@ -122,17 +114,11 @@ func TestFetchUpdateInfoOffline(t *testing.T) {
 }
 
 func TestUpdateHTTPClientTimesOutFast(t *testing.T) {
-	// The API check and the manifest fallback share this client, so a slow
-	// second source cannot hang a startup that the first source already
-	// finished. The binding's 15s discipline is pinned here rather than left
-	// to whichever value happened to be written next to it.
 	if updateHTTPClient.Timeout != 15*time.Second {
 		t.Errorf("updateHTTPClient.Timeout = %v; want 15s", updateHTTPClient.Timeout)
 	}
 }
 
-// manifestServer serves the static manifest and records the paths it is asked
-// for, so a test can prove whether the fallback was read at all.
 func manifestServer(t *testing.T, payload map[string]any, status int, hits chan<- string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +131,6 @@ func manifestServer(t *testing.T, payload map[string]any, status int, hits chan<
 	}))
 }
 
-// unparseableServer answers 200 with a body that is not the release contract.
 func unparseableServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -155,8 +140,6 @@ func unparseableServer() *httptest.Server {
 }
 
 func TestFetchUpdateInfoFallsBackToTheStaticManifest(t *testing.T) {
-	// The manifest the announce script writes to the bucket: the same keys
-	// /v1/app/latest serves, one version down the wire.
 	want := UpdateInfo{
 		Current:         "v0.3.0",
 		Latest:          "v0.4.0",
@@ -165,11 +148,6 @@ func TestFetchUpdateInfoFallsBackToTheStaticManifest(t *testing.T) {
 		UpdateAvailable: true,
 	}
 
-	// Every way the API check can fail, because the outage that motivated the
-	// manifest was all of them at once. The first is a server started and
-	// closed again: a port nothing listens on, which is the connection
-	// refused half of an outage, and it fails in microseconds rather than
-	// after a dial timeout.
 	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	refusedURL := refused.URL
 	refused.Close()
@@ -234,9 +212,6 @@ func TestFetchUpdateInfoSkipsTheManifestWhenTheAPIAnswers(t *testing.T) {
 }
 
 func TestFetchUpdateInfoErrorsWhenBothSourcesFail(t *testing.T) {
-	// The API stays the source of record: its failure is what the UI reports,
-	// and the manifest is only news when it worked. Both being down must still
-	// surface an error -- the login page swallows it, silently, on purpose.
 	api := releaseServer(t, releasePayload(), http.StatusServiceUnavailable)
 	defer api.Close()
 	missing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -258,14 +233,6 @@ func TestFetchUpdateInfoErrorsWhenBothSourcesFail(t *testing.T) {
 		t.Errorf("Current = %q; the binding always fills the running build", info.Current)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// scripts/announce-release.sh -- the manifest's writer
-//
-// The script is the only place latest.json comes from. Its dry run prints the
-// bytes it would publish without touching a bucket, so the tests below drive
-// the real script with stubbed gh/gcloud/curl on PATH and read that output.
-// ---------------------------------------------------------------------------
 
 const announceScriptRelative = "scripts/announce-release.sh"
 
@@ -376,9 +343,6 @@ case "$url" in
 esac
 `
 
-// announceDryRun runs the real announce script in dry-run mode against stubbed
-// gh/gcloud/curl and returns its stdout, stderr, exit status and the log of
-// every call the stubs saw.
 func announceDryRun(t *testing.T, manifestStatus string) (string, string, int, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -410,8 +374,6 @@ func announceDryRun(t *testing.T, manifestStatus string) (string, string, int, s
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
-	// The script retries its live read ten times at five seconds, so a stub
-	// that fails to answer would hang the test for a minute. Bound it.
 	wait := time.AfterFunc(60*time.Second, func() { _ = command.Process.Kill() })
 	err := command.Run()
 	wait.Stop()
@@ -436,11 +398,6 @@ func TestAnnounceScriptDryRunWritesTheManifest(t *testing.T) {
 		t.Fatalf("announce --dry-run exited %d; stderr:\n%s", code, stderr)
 	}
 
-	// Where it would write, and with what metadata: no-cache is what makes a
-	// release visible to the next update check rather than the one after a
-	// TTL, and a JSON content type is what makes the fallback readable. The
-	// dry run prints the very command the run executes, so this asserts the
-	// upload's flags rather than a hand-copied line about them.
 	wantURL := "https://storage.googleapis.com/stub-bucket/latest.json"
 	if !strings.Contains(stdout, "dry run: would write "+wantURL) {
 		t.Errorf("the dry run does not report writing the manifest; stdout:\n%s", stdout)
@@ -451,8 +408,6 @@ func TestAnnounceScriptDryRunWritesTheManifest(t *testing.T) {
 		}
 	}
 
-	// What it would write: the same release the API will serve once the
-	// variables are set.
 	want := serverRelease{
 		Downloads: map[string]string{
 			"windows":       "https://storage.googleapis.com/stub-bucket/Vera-v9.9.9-windows-amd64-installer.exe",
@@ -468,8 +423,6 @@ func TestAnnounceScriptDryRunWritesTheManifest(t *testing.T) {
 		t.Errorf("dry run would write %+v; want %+v", got, want)
 	}
 
-	// The manifest and the variables describe the same release, or an offline
-	// desktop is offered something the online one never sees.
 	for _, want := range []string{
 		"VERA_APP_LATEST=v9.9.9",
 		"VERA_APP_MIN_SUPPORTED=v0.2.0",
@@ -486,8 +439,6 @@ func TestAnnounceScriptDryRunWritesTheManifest(t *testing.T) {
 		t.Errorf("a dry run touched the service; calls:\n%s", calls)
 	}
 
-	// The manifest is inside the public-URL proof, and a manifest that does
-	// not serve is exactly as broken as an installer that does not.
 	if !strings.Contains(calls, "gcloud storage ls gs://stub-bucket/latest.json") {
 		t.Errorf("the manifest was not listed in the proof loop; calls:\n%s", calls)
 	}
@@ -506,8 +457,6 @@ func TestAnnounceScriptFailsWhenTheManifestDoesNotServe(t *testing.T) {
 	}
 }
 
-// printedManifest pulls the JSON the dry run said it would write out of the
-// script's stdout.
 func printedManifest(t *testing.T, stdout string) serverRelease {
 	t.Helper()
 	const marker = "dry run: would write"
@@ -526,10 +475,6 @@ func printedManifest(t *testing.T, stdout string) serverRelease {
 	return release
 }
 
-// TestStaticManifestIsOnTheBucketTheAnnounceScriptMirrorsTo keeps the URL the
-// client reads and the bucket the announcer writes the same place. They are
-// two files in two languages, which is exactly how they drift: a renamed
-// bucket leaves the client reading a 404 and calling it "no update".
 func TestStaticManifestIsOnTheBucketTheAnnounceScriptMirrorsTo(t *testing.T) {
 	script := readRepoFile(t, announceScriptRelative)
 	match := regexp.MustCompile(`(?m)^BUCKET="\$\{ANNOUNCE_BUCKET:-([^}]+)\}"$`).FindStringSubmatch(script)
@@ -542,10 +487,6 @@ func TestStaticManifestIsOnTheBucketTheAnnounceScriptMirrorsTo(t *testing.T) {
 	}
 }
 
-// TestAnnounceManifestMatchesServerRelease pins the keys the script publishes
-// to the keys the client parses. They are two files in two languages, which is
-// how they drift: a rename in one that nobody repeats in the other turns the
-// fallback into an empty UpdateInfo, silently, and only when the API is down.
 func TestAnnounceManifestMatchesServerRelease(t *testing.T) {
 	script := readRepoFile(t, announceScriptRelative)
 
@@ -555,8 +496,6 @@ func TestAnnounceManifestMatchesServerRelease(t *testing.T) {
 		t.Fatalf("manifest program %q declares no keys", program)
 	}
 
-	// The contract, taken from the struct that parses the response rather
-	// than from a list somebody has to remember to update.
 	var tags []string
 	releaseType := reflect.TypeOf(serverRelease{})
 	for i := 0; i < releaseType.NumField(); i++ {
@@ -572,10 +511,6 @@ func TestAnnounceManifestMatchesServerRelease(t *testing.T) {
 		t.Errorf("downloads keys = %v; want the keys downloadForPlatform reads", sortedKeys(nested["downloads"]))
 	}
 
-	// Running the script's own program is the stronger check: a rename, an
-	// extra key, or a value written into the wrong slot all change the bytes
-	// this decodes. jq is the script's own dependency (it refuses to start
-	// without it), so it is present wherever the script can run.
 	jq, err := exec.LookPath("jq")
 	if err != nil {
 		t.Skip("jq is not installed; the key comparison above is the guard")
@@ -609,8 +544,6 @@ func TestAnnounceManifestMatchesServerRelease(t *testing.T) {
 	}
 }
 
-// manifestProgram extracts the jq object literal the script builds the
-// manifest with.
 func manifestProgram(t *testing.T, script string) string {
 	t.Helper()
 	match := regexp.MustCompile(`(?m)^MANIFEST_PROGRAM='(.*)'$`).FindStringSubmatch(script)
@@ -625,9 +558,6 @@ type manifestBinding struct {
 	variable string
 }
 
-// manifestBindings maps each variable the manifest program reads to the script
-// value it is bound to, so a swap between them shows up as a wrong field
-// rather than as a plausible-looking URL.
 func manifestBindings(t *testing.T, script string) []manifestBinding {
 	t.Helper()
 	at := strings.Index(script, "MANIFEST_JSON=$(jq -n")
@@ -649,11 +579,6 @@ func manifestBindings(t *testing.T, script string) []manifestBinding {
 	return bindings
 }
 
-// jqObjectKeys walks a jq object literal, returning the keys declared at the
-// top level and the keys of each first-level nested object. Enough of the
-// grammar to compare a manifest's shape against a Go struct without running
-// jq -- which is the fallback on a machine that has the script's shape but not
-// its tooling.
 func jqObjectKeys(program string) ([]string, map[string][]string) {
 	var (
 		top     []string
@@ -705,9 +630,6 @@ func jqObjectKeys(program string) ([]string, map[string][]string) {
 	return top, nested
 }
 
-// isKeyRune reports whether a byte can be part of a bare jq identifier, which
-// is how the manifest program spells "downloads" and "latest". Quoted keys --
-// "windows-arm64" among them -- are read literally instead.
 func isKeyRune(c byte) bool {
 	switch {
 	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':

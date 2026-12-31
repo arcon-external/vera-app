@@ -13,11 +13,6 @@ import {
   type ReconciliationItem,
 } from "./poReconciliation";
 
-// Ticket 04: the header commit state machine (contract section 4, header
-// rows). Each case drives the pure transition with literals from the contract
-// table, never recomputed expectations. R-01 pins required=false for all three
-// header fields: an empty header value is a normal comparison, never a notice.
-
 const PAYMENT_TERMS = HEADER_FIELDS["header:paymentTerms"];
 const INCOTERMS = HEADER_FIELDS["header:incoterms"];
 
@@ -42,9 +37,6 @@ function item(overrides: Partial<ReconciliationItem> = {}): ReconciliationItem {
 
 describe("commitHeaderField", () => {
   it("an empty non-required field compares as a value, never an empty notice", () => {
-    // Both sides empty is a real match, so the matched notice applies; per
-    // R-01 there is never an empty notice for a field the existing validation
-    // does not require.
     const bothEmpty = commitHeaderField({
       field: PAYMENT_TERMS,
       poValue: "   ",
@@ -57,7 +49,6 @@ describe("commitHeaderField", () => {
     expect(bothEmpty.item).toBeNull();
     expect(bothEmpty.validationError).toBeNull();
 
-    // Empty against a source value is a normal difference item.
     const emptyVsSource = commitHeaderField({
       field: PAYMENT_TERMS,
       poValue: "",
@@ -73,8 +64,6 @@ describe("commitHeaderField", () => {
   });
 
   it("an empty required field shows an empty notice and creates no item", () => {
-    // The required branch exists for fields validation requires (R-01 keeps
-    // the header set non-required; lines own the required cases in ticket 05).
     const result = commitHeaderField({
       field: { ...PAYMENT_TERMS, required: true },
       poValue: "  ",
@@ -100,8 +89,6 @@ describe("commitHeaderField", () => {
     expect(fresh.notice).toBe("matched");
     expect(fresh.item).toBeNull();
 
-    // A resolved item never gains a matched notice, even when the values
-    // still match: the resolved row is the record.
     const retained = commitHeaderField({
       field: INCOTERMS,
       poValue: "CIF",
@@ -214,7 +201,6 @@ describe("commitHeaderField", () => {
     expect(reopened.item?.Resolution).toBeNull();
     expect(reopened.item?.POValue).toBe("60% advance");
     expect(reopened.itemChanged).toBe(true);
-    // The earlier kept decision stays in the item's history.
     expect(reopened.item?.History).toHaveLength(1);
     expect(reopened.item?.History[0]).toMatchObject({ Resolution: "kept_po" });
   });
@@ -459,7 +445,6 @@ describe("prefill used_quotation decisions", () => {
   });
 });
 
-
 describe("resolveKept", () => {
   it("records the entered value as a deliberate keep with history", () => {
     const kept = resolveKept(item(), 7, "2026-11-12T00:00:00Z");
@@ -471,7 +456,6 @@ describe("resolveKept", () => {
       Resolution: "kept_po",
       ActorID: 7,
     });
-    // Idempotent: a resolved item is never rewritten.
     expect(resolveKept(kept, 8, "later")).toBe(kept);
   });
 });

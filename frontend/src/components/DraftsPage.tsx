@@ -20,7 +20,6 @@ import { Button, Card } from "./ui";
 interface DraftsPageProps {
   onOpenDraft: (id: number) => void;
   onNewQuotation: () => void;
-  /** The signed-in account, so rows per page is remembered per user. */
   userId?: number | null;
 }
 
@@ -69,7 +68,6 @@ interface DraftsViewProps extends Omit<DraftsPageProps, "userId"> {
   list: PagedListState<DraftSummaryDTO>;
 }
 
-/** The rendered drafts list, a pure function of its list state. */
 export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProps) {
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [openingId, setOpeningId] = useState<number | null>(null);
@@ -112,8 +110,6 @@ export function DraftsView({ list, onOpenDraft, onNewQuotation }: DraftsViewProp
     }
   };
 
-  // A draft is disposable and this is the only copy, so opening is worth a
-  // beat of feedback -- the payload can be a sizeable item list.
   const handleOpen = async (id: number) => {
     setOpeningId(id);
     onOpenDraft(id);

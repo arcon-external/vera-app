@@ -9,13 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #642: the native individual comparison grid and the one-calendar-year
-// Aggregate table. A selected set prints at most two cards per row; a final odd
-// card spans the content width. Each card is measured and kept on one page, and
-// the section context is repeated when the grid continues. Aggregate keeps the
-// original wide six-metric comparison table and reads its one total from the
-// annual server snapshot, never from a row sum or an estimate.
-
 const (
 	cardGap         = 12.0
 	cardPad         = 8.0
@@ -30,17 +23,12 @@ const (
 	cardEvidencePad = 3.0
 )
 
-// Comparison-card sections. One grid engine draws both; the section decides
-// which layout-evidence slice records the box and is never printed.
 const (
 	cardSectionPeriod   = "period"
 	cardSectionCategory = "category"
 )
 
 type cardBox struct {
-	// Section and Key identify what the card is. Month is retained for the
-	// selected-month evidence tests; a category card leaves it empty and names
-	// its code in Key.
 	Section   string
 	Key       string
 	Month     string
@@ -134,8 +122,6 @@ func (r *reportRenderer) selectedMonthsScope() string {
 		strings.Join(snapshots, " / "))
 }
 
-// monthPrimary selects the six supplied figures for one card. It moves no
-// money: a dashed value is the absence of evidence, never a zero.
 func (r *reportRenderer) monthPrimary(month resolvedMonth) (*poreport.Metrics, string) {
 	switch {
 	case month.IsCurrent:
@@ -230,11 +216,6 @@ func (r *reportRenderer) drawIndividualMonths() {
 		})
 }
 
-// drawComparisonCardGrid is the one comparison layout engine: at most two cards
-// per row, a final odd card spanning the content width, the section title kept
-// with its first row, and each pair or full-width card kept on one page with the
-// section context repeated when the grid continues. planAt re-plans a card at a
-// new width, which is what makes the odd final card honest at full width.
 func (r *reportRenderer) drawComparisonCardGrid(
 	title, subtitle, section string,
 	plans []comparisonCardPlan,
@@ -248,8 +229,6 @@ func (r *reportRenderer) drawComparisonCardGrid(
 	if len(plans) > 1 {
 		firstHeight = math.Max(plans[0].Height, plans[1].Height)
 	}
-	// Keep the section title and its first card row together: a heading alone at
-	// the foot of a page is the orphan #641 F3 showed, not a grid.
 	r.canvas.ensure(r.titleBlockHeight(subtitle) + firstHeight)
 	r.sectionTitle(title, subtitle)
 
@@ -374,19 +353,12 @@ func (r *reportRenderer) drawAggregateMonths() {
 		}
 		rows = append(rows, tableRow{fill: fill, cells: cells})
 	}
-	// The one total is the annual server snapshot's totals, labelled for what it
-	// is. No row is summed, and no estimate enters it.
 	total := r.totalRowFor(aggregate.Source, "Recorded total")
-	// Keep the table title, note, header and several rows together rather than
-	// leaving a lone month row at the foot of the previous section.
 	r.canvas.ensure(170)
 	r.drawTable(title, r.aggregateNote(aggregate), columns, rows, &total)
 	r.drawAggregateForecasts(aggregate)
 }
 
-// aggregateTableColumns keeps the original six-metric comparison table. The
-// month column is wide enough for a recorded/no-record marker; the money
-// columns stay wide and wrap an exact maximum amount rather than shrinking it.
 func aggregateTableColumns() []tableColumn {
 	return []tableColumn{
 		{title: "MONTH", width: 104, align: alignLeft},
@@ -439,8 +411,6 @@ func (r *reportRenderer) aggregateNote(aggregate *resolvedAggregate) string {
 	return note
 }
 
-// drawAggregateForecasts prints estimates or stable unavailable reasons after
-// the recorded table. Nothing here is added to the table or its Recorded total.
 func (r *reportRenderer) drawAggregateForecasts(aggregate *resolvedAggregate) {
 	future := make([]resolvedAggregateMonth, 0, len(aggregate.Months))
 	for _, month := range aggregate.Months {

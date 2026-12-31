@@ -5,17 +5,9 @@ import (
 	"testing"
 )
 
-// TestExportRefusesAReusedItemNumberOverHTTP is the client-facing half of
-// #648's identity guard: the store refuses a revision that hands a new product
-// a number the previous revision used for something else, and the export
-// endpoint must answer with a typed 422 rather than the generic 409 that maps
-// every other store failure. The desktop shows the code, so it has to survive
-// the HTTP seam.
 func TestExportRefusesAReusedItemNumberOverHTTP(t *testing.T) {
 	server, _, token := closureTestServer(t, "vera_api_item_identity")
 
-	// Revision 0 keeps a gap at 2, as a quotation whose line 2 was removed
-	// before its first export would.
 	first := poSourceInput("Stable identity", "Line one")
 	first["Items"] = []map[string]any{
 		{"No": 1, "Description": "Line one", "Qty": 1, "UoM": "Lot", "UnitPrice": 100000},

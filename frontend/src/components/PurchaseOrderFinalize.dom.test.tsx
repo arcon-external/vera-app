@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,14 +7,6 @@ import type { PurchaseOrderDTO } from "../purchaseOrder";
 import type { PurchaseOrderDocumentStateDTO } from "../purchaseOrderDocument";
 import { PurchaseOrderEditorPage } from "./PurchaseOrderEditor";
 import { PurchaseOrderSavedView } from "./PurchaseOrderFinalize";
-
-// Issue #471: the final-save flow in a real DOM. These are the interactions the
-// SSR suite cannot reach: opening the review, choosing a side, watching the
-// gating change, returning to entry, and the no-PDF confirmation before the
-// one call that finalizes.
-//
-// The bindings are replaced at their module boundary, which is what the
-// desktop provides; everything inside the editor and the review is real.
 
 const { reviewMock, updateMock, finalizeMock, assignConfirmationMock, loadSessionMock, saveSessionMock, documentStateMock, attachDocumentMock, removeDocumentMock, correctPurchaseOrderMock } = vi.hoisted(() => ({
   reviewMock: vi.fn(),
@@ -214,9 +205,6 @@ beforeEach(() => {
   saveSessionMock.mockReset();
   loadSessionMock.mockRejectedValue(new Error("no reconciliation recorded"));
   saveSessionMock.mockImplementation(async (_poID: unknown, next: unknown) => next);
-  // Round-2 N1: startReview persists the working copy before loading the
-  // review. Echo the submitted values back with their aliases so the
-  // editor keeps its lines; the version echoes the expected row version.
   updateMock.mockImplementation(async (input: unknown) => {
     const fields = (input ?? {}) as Record<string, unknown>;
     const items = ((fields.Items ?? []) as Array<Record<string, unknown>>).map(
@@ -303,7 +291,6 @@ function checkbox(label: string): HTMLInputElement {
   return found;
 }
 
-/** Chooses a file on the panel's hidden input, the way the picker reports it. */
 function chooseFile(name = "Customer PO.pdf", content = "%PDF-1.7\n"): void {
   const input = document.querySelector<HTMLInputElement>(
     'input[aria-label="Customer PO PDF file"]'
@@ -319,11 +306,6 @@ function chooseFile(name = "Customer PO.pdf", content = "%PDF-1.7\n"): void {
   });
 }
 
-/**
- * Types into a controlled input the way a browser does: the value setter from
- * the prototype bypasses React's instance shadow, then the input event is what
- * React listens for.
- */
 function type(label: string, value: string) {
   const found = document.querySelector<HTMLInputElement>(
     `input[aria-label="${label}"]`
@@ -372,8 +354,6 @@ describe("final save from the inline editor", () => {
     );
     expect(document.body.textContent).toContain("$265.00");
     expect(document.body.textContent).toContain("PO-471");
-    // The difference is already represented by the field's own value; the
-    // confirmation never asks the user to restate it.
     expect(document.querySelector('button[aria-label^="Use Quotation"]')).toBeNull();
   });
 
@@ -420,8 +400,6 @@ describe("final save from the inline editor", () => {
     const payload = finalizeMock.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.PONumber).toBe("PO-471");
     expect(payload.PaymentTerms).toBe("30 days");
-    // #628: the stored category is declared on the finalize input and reaches
-    // the binding on a successful save, not only the confirmation markup.
     expect(payload.BusinessCategory).toBe("OTHERS");
     expect(payload.DocumentConfirmed).toBe(true);
     expect(payload.Decisions).toEqual([
@@ -429,8 +407,6 @@ describe("final save from the inline editor", () => {
       { Key: "line:1:unitPrice", Choice: "po" },
     ]);
     expect((payload.Items as Array<{ UnitPriceMinor: number }>)[0].UnitPriceMinor).toBe(11000);
-    // The progress handoff holds for 300 ms; the saved view must not arrive
-    // in the same tick as the response.
     expect(onSaved).not.toHaveBeenCalled();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 320));
@@ -451,9 +427,6 @@ describe("final save from the inline editor", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // The stored record still says PO-471; the editor says UNSAVED-NEW. The
-    // confirmation must show what the final save submits, never the stored
-    // identifier.
     expect(document.body.textContent).toContain("UNSAVED-NEW");
     expect(document.body.textContent).not.toContain("PO-471");
 
@@ -481,7 +454,6 @@ describe("final save from the inline editor", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    // Optional means unchecked: a save that never touches it must send false.
     expect(checkbox("Assign confirmation number").checked).toBe(false);
     expect(document.body.textContent).toContain("Not assigned");
 
@@ -505,8 +477,6 @@ describe("final save from the inline editor", () => {
     expect(payload).not.toHaveProperty("ConfirmationRequested");
   });
 
-  // Issue #581: a saved draft's request pre-fills the final checkbox, and the
-  // checkbox remains the final authority.
   it("prefills the confirmation checkbox from the draft request and still allows a change", async () => {
     render(vi.fn(), { ...ORDER, ConfirmationRequested: true });
     await act(async () => {
@@ -532,8 +502,6 @@ describe("final save from the inline editor", () => {
     expect(finalizeMock).toHaveBeenCalledTimes(1);
     const payload = finalizeMock.mock.calls[0][0] as Record<string, unknown>;
     expect(payload.AssignConfirmationNumber).toBe(false);
-    // #579: the draft's old request never travels; only the checkbox answer
-    // does, and the server derives the stored request from it.
     expect(payload).not.toHaveProperty("ConfirmationRequested");
   });
 
@@ -614,16 +582,10 @@ describe("confirmation number on a saved record (issue #474)", () => {
     expect(writeText).toHaveBeenCalledWith("2302260001");
     expect(document.body.textContent).toContain("Confirmation number copied.");
 
-    // The only write a saved record exposes is assignment; the number is not
-    // an editable control, and a second assignment is not offered.
     expect(document.querySelectorAll('input[aria-label*="confirmation" i]')).toHaveLength(0);
   });
 });
 
-// #610: the PDF arrives after the customer confirms, so the saved record must
-// attach it in place. The document write is independent of corrections: it
-// carries the saved ID, refreshes the derived status, and never enters the
-// correction editor or calls the correction binding.
 describe("customer PO PDF on the saved record (#610)", () => {
   const SAVED: PurchaseOrderDTO = {
     ...ORDER,
@@ -669,8 +631,6 @@ describe("customer PO PDF on the saved record (#610)", () => {
     expect(button("Attach customer PO PDF")).toBeTruthy();
     expect(correctPurchaseOrderMock).not.toHaveBeenCalled();
 
-    // The visible Attach control opens the panel's file picker; the chosen file
-    // is what reaches the document binding.
     await act(async () => {
       button("Attach customer PO PDF").click();
     });
@@ -686,17 +646,13 @@ describe("customer PO PDF on the saved record (#610)", () => {
     };
     expect(upload.PurchaseOrderID).toBe(7);
     expect(upload.Filename).toBe("Customer PO.pdf");
-    // The derived status follows the document state the panel reports.
     expect(document.body.textContent).toContain("PDF attached");
     expect(document.body.textContent).not.toContain("PDF pending");
-    // A document change is not a value correction.
     expect(onCorrect).not.toHaveBeenCalled();
     expect(correctPurchaseOrderMock).not.toHaveBeenCalled();
   });
 
   it("keeps PDF pending when an attached document is later removed", async () => {
-    // Saved with a PDF (so no recorded absence), then the document is removed.
-    // The badge must stay as pending evidence, not disappear.
     const attached = attachedState();
     const removed: PurchaseOrderDocumentStateDTO = {
       Document: null,
@@ -730,14 +686,11 @@ describe("customer PO PDF on the saved record (#610)", () => {
 
     expect(removeDocumentMock).toHaveBeenCalledWith(7, true);
     expect(document.body.textContent).toContain("PDF pending");
-    // The badge label, not the empty-state sentence that contains "PDF attached".
     expect(
       Array.from(document.querySelectorAll("span")).some(
         (span) => span.textContent === "PDF attached"
       )
     ).toBe(false);
-    // The saved view forwards the panel's own state object; it does not keep
-    // a second copy of the DTO.
     expect(onStateChange).toHaveBeenCalledTimes(1);
     expect(onStateChange.mock.calls[0][0]).toBe(removed);
   });

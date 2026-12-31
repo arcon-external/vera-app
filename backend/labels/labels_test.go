@@ -5,48 +5,6 @@ import (
 	"testing"
 )
 
-// The defaults are pinned against the strings the quotation printed before
-// this package existed. Each expectation carries the two places that string
-// lived -- the HTML template the browser renders and the native renderer's Go
-// source -- because those two are what the default must still equal. A default
-// that drifts changes what every quotation prints, including the ones already
-// archived, so this is the contract and not a convenience.
-//
-// Provenance, pre-#339:
-//
-//	docTitle        template-fixed.html:24   draw.go:455
-//	recipientHeading template-fixed.html:29  draw.go:492
-//	termsHeading    template-fixed.html:196  draw.go:1003
-//	metaQuotationNo template-fixed.html:38   layout.go:1005
-//	metaIssueDate   template-fixed.html:40   layout.go:1006
-//	metaValidUntil  template-fixed.html:42   layout.go:1007
-//	metaRevision    template-fixed.html:44   layout.go:1008
-//	subject         template-fixed.html:52   draw.go:605
-//	columnNo        template-fixed.html:69   layout.go:371
-//	columnDescription template-fixed.html:70 layout.go:371
-//	columnQty       template-fixed.html:71   layout.go:371
-//	columnUoM       template-fixed.html:72   layout.go:371
-//	columnUnitPrice template-fixed.html:73   layout.go:371
-//	columnAfterDisc template-fixed.html:74   layout.go:371
-//	columnTotal     template-fixed.html:75   layout.go:371
-//	totalSubTotal   template-fixed.html:206  draw.go:1112
-//	totalDiscount   template-fixed.html:214  draw.go:1117
-//	totalPpn        template-fixed.html:218  draw.go:1126
-//	totalGrandTotal template-fixed.html:222  draw.go:1128
-//	closing         template-fixed.html:230  gpdf.go:228 (closingText)
-//	verifyScan      template-fixed.html:245  draw.go:1204
-//	verifyCode      template-fixed.html:246  draw.go:1207
-//	terms*          template-fixed.html:197  gpdf.go:218 (termsLines)
-//
-// The note label (#534) is the one exception: the note itself is new with that
-// feature, so its heading was never a pre-#339 literal. Its default is still
-// pinned here, because it now prints on every note-bearing document.
-//
-// The three price column headers, the discount row and the code line print a
-// figure beside the label -- the currency code, the discount percent, the
-// short id -- exactly as they did before: the label is the lead-in text and
-// the renderer appends the figure. The pin below therefore holds the lead-in,
-// and TestTermsSubstituteToTheOldSentences holds the four sentences whole.
 var wantDefaults = map[LabelKey]string{
 	LabelDocTitle:          "QUOTATION",
 	LabelRecipientHeading:  "Quotation to",
@@ -79,9 +37,6 @@ var wantDefaults = map[LabelKey]string{
 	LabelTermsIncoterm: "4. Incoterms: {incoterm}",
 }
 
-// TestDefaultLabelsEqualWhatTheTemplatePrinted is the pin: every key's
-// built-in default is the string the document carried before labels were
-// editable, and the set is exactly the keys declared -- no more, no fewer.
 func TestDefaultLabelsEqualWhatTheTemplatePrinted(t *testing.T) {
 	d := DefaultLabels()
 
@@ -106,8 +61,6 @@ func TestDefaultLabelsEqualWhatTheTemplatePrinted(t *testing.T) {
 		}
 	}
 
-	// The other direction: a pinned key that no longer exists in the set is a
-	// pin that has stopped pinning anything.
 	for key := range wantDefaults {
 		if !Known(key) {
 			t.Errorf("the pin carries %q, which the label set no longer declares", key)
@@ -115,9 +68,6 @@ func TestDefaultLabelsEqualWhatTheTemplatePrinted(t *testing.T) {
 	}
 }
 
-// TestDefaultLabelsFillEveryField proves DefaultLabels is the whole document
-// and not most of it: a field the declaration forgot would print blank, which
-// is the bug the "cleared label prints the default" rule exists to prevent.
 func TestDefaultLabelsFillEveryField(t *testing.T) {
 	d := DefaultLabels()
 	for _, def := range LabelDefaults() {
@@ -130,9 +80,6 @@ func TestDefaultLabelsFillEveryField(t *testing.T) {
 	}
 }
 
-// TestNoteLabelDefault pins the one label #534 adds: the heading over the
-// optional quotation note. The note itself is data; only its label is wording,
-// so this is the whole of the note's presence in the editable set.
 func TestNoteLabelDefault(t *testing.T) {
 	def, ok := Declaration(LabelNote)
 	if !ok {
@@ -149,10 +96,6 @@ func TestNoteLabelDefault(t *testing.T) {
 	}
 }
 
-// TestTermsSubstituteToTheOldSentences pins the substituted defaults against
-// the sentences the template hard-coded at template-fixed.html:197-200 and the
-// native renderer composed at gpdf.go:218. The tokens are the contract: the
-// figure moves, the sentence does not.
 func TestTermsSubstituteToTheOldSentences(t *testing.T) {
 	got := DefaultLabels().Terms(TermsValues{
 		PaymentTerm: 90,
@@ -176,9 +119,6 @@ func TestTermsSubstituteToTheOldSentences(t *testing.T) {
 	}
 }
 
-// TestTermsSubstitutionIsSinglePass proves a substituted value cannot inject a
-// further placeholder: the replacement is one left-to-right pass, so a lead
-// time or incoterm carrying a token of its own prints it literally.
 func TestTermsSubstitutionIsSinglePass(t *testing.T) {
 	d := DefaultLabels()
 	d.TermsLeadTime = "3. Lead time is {leadtime} ({incoterm})."
@@ -188,10 +128,6 @@ func TestTermsSubstitutionIsSinglePass(t *testing.T) {
 	}
 }
 
-// TestResolveOverridesFallsBackToDefaults covers the three ways a label ends
-// up unstored: absent, cleared to "", and naming a key the set does not carry.
-// All three must resolve to the built-in default, because a stored override
-// that could blank a label would print an empty title on a customer document.
 func TestResolveOverridesFallsBackToDefaults(t *testing.T) {
 	base := DefaultLabels()
 
@@ -214,10 +150,6 @@ func TestResolveOverridesFallsBackToDefaults(t *testing.T) {
 	}
 }
 
-// TestWithDefaultsFillsEveryBlankField is the same rule applied to a value
-// that arrived half-filled -- a cache that missed some keys, or a server that
-// predates one of them. Whitespace-only counts as blank, which is what a
-// cleared override looks like on the wire.
 func TestWithDefaultsFillsEveryBlankField(t *testing.T) {
 	partial := DocumentLabels{DocTitle: "ESTIMATE", Subject: "   "}
 	got := partial.WithDefaults()
@@ -232,9 +164,6 @@ func TestWithDefaultsFillsEveryBlankField(t *testing.T) {
 	}
 }
 
-// TestGetSetRoundTripEveryKey proves the key set, the struct fields and the
-// two directions between them agree: a field the switch forgot would resolve
-// to "" on one side and silently never move on the other.
 func TestGetSetRoundTripEveryKey(t *testing.T) {
 	var d DocumentLabels
 	for _, def := range LabelDefaults() {
@@ -254,9 +183,6 @@ func TestGetSetRoundTripEveryKey(t *testing.T) {
 	}
 }
 
-// TestValidateOverrideAcceptsTheDefaults proves the rules admit the built-in
-// set: a default that its own validation refused would mean the store could
-// never store today's document.
 func TestValidateOverrideAcceptsTheDefaults(t *testing.T) {
 	for _, def := range LabelDefaults() {
 		if err := ValidateOverride(def, def.Default); err != nil {
@@ -265,9 +191,6 @@ func TestValidateOverrideAcceptsTheDefaults(t *testing.T) {
 	}
 }
 
-// TestValidateOverrideRefusesBadInput pins each rule and the field it names.
-// The plan (Q5/Q7): plain text only, length caps, no markup, no template
-// action, no control characters, no unknown placeholder.
 func TestValidateOverrideRefusesBadInput(t *testing.T) {
 	short, _ := Declaration(LabelSubject)
 	terms, _ := Declaration(LabelTermsPayment)
@@ -276,7 +199,7 @@ func TestValidateOverrideRefusesBadInput(t *testing.T) {
 		name string
 		def  LabelDefault
 		text string
-		want string // the field name the error must carry
+		want string
 	}{
 		{"a tag", short, "Sub<b>ject</b>", "subject"},
 		{"a lone angle bracket", short, "Subject >", "subject"},
@@ -304,8 +227,6 @@ func TestValidateOverrideRefusesBadInput(t *testing.T) {
 	}
 }
 
-// TestValidateOverrideAcceptsEveryToken proves the four fixed tokens are all
-// storable, together and alone: a sentence may carry none, one, or all four.
 func TestValidateOverrideAcceptsEveryToken(t *testing.T) {
 	terms, _ := Declaration(LabelTermsPayment)
 	for _, text := range []string{
@@ -320,8 +241,6 @@ func TestValidateOverrideAcceptsEveryToken(t *testing.T) {
 	}
 }
 
-// TestCheckOverrides covers the whole-set rules: unknown keys, duplicates, and
-// the per-value rules reached through it.
 func TestCheckOverrides(t *testing.T) {
 	if err := CheckOverrides(nil); err != nil {
 		t.Errorf("CheckOverrides(nil) = %v; an empty set is a full clear to defaults", err)

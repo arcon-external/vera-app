@@ -11,13 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Round-2 regressions for the two remaining #517 counterexamples (K-S5
-// adopted-alias retirement, K-S6 same-spelling duplicate members), plus the
-// durable lifecycle/upgrade/rollback controls the frozen design requires.
-// Seams: public Store methods and Postgres behavior against disposable
-// schemas; expectations come from the contract and decision.md.
-
-// round2Update saves lines as one ordinary draft save.
 func round2Update(t *testing.T, database *Store, ctx context.Context, draft PurchaseOrder, user AuthUser, lines []PurchaseOrderItem) PurchaseOrder {
 	t.Helper()
 	updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -29,10 +22,6 @@ func round2Update(t *testing.T, database *Store, ctx context.Context, draft Purc
 	return updated
 }
 
-// B2-A RED: an original id:<row> row adopts a client alias, is removed, then
-// an unrelated new row reuses that alias. The reuse must be refused
-// atomically; row IDs, first-seen keys, kept/line_removed history and the
-// link tax item must remain intact.
 func TestRound2AdoptedAliasRetirementRefusesReuse(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_adoptretire")
 	user := poTestUser(t, database)
@@ -90,9 +79,6 @@ func TestRound2AdoptedAliasRetirementRefusesReuse(t *testing.T) {
 	}
 }
 
-// B2-B RED: identically spelled duplicate JSON members must be refused by
-// the real writer, including same-value duplicates. Valid single members
-// keep working.
 func TestRound2SameSpellingDuplicateMembersRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_duplicates")
 	user := poTestUser(t, database)
@@ -124,11 +110,6 @@ func TestRound2SameSpellingDuplicateMembersRefused(t *testing.T) {
 	}
 }
 
-// B2-B matrix: typed-object member handling through the real writer, for
-// each member in both values. Duplicates (same/mixed/escaped spelling,
-// conflicting or identical values) fail; good singles (casing, escaped
-// names, order, whitespace) pass; malformed shapes fail. Disabled-zero
-// commercial comparison and numeric safety stay intact.
 func TestRound2TypedObjectMemberMatrix(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_typematrix")
 	user := poTestUser(t, database)
@@ -182,8 +163,6 @@ func TestRound2TypedObjectMemberMatrix(t *testing.T) {
 			if _, err := database.SavePOReconciliation(ctx, loaded, user.ID); !errors.Is(err, ErrPurchaseOrderInvalid) {
 				t.Errorf("tax %s saved; want ErrPurchaseOrderInvalid", tc.name)
 			}
-			// The protected triple must be unchanged: the refusal came from
-			// the member parser, not from a mutated-then-frozen value.
 			reloaded, err := database.GetPOReconciliation(ctx, draft.ID)
 			if err != nil {
 				t.Fatalf("reload: %v", err)
@@ -225,9 +204,6 @@ func TestRound2TypedObjectMemberMatrix(t *testing.T) {
 	}
 }
 
-// Adopt/replace A→B on the same positive ID: both aliases stay owned by that
-// row with exactly one session identity, and alias-only same-owner repeated
-// saves keep working. Removing the owner retires both aliases.
 func TestRound2AliasReplaceAndRepeat(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_replace")
 	user := poTestUser(t, database)
@@ -268,8 +244,6 @@ func TestRound2AliasReplaceAndRepeat(t *testing.T) {
 	if owned != 1 {
 		t.Fatalf("row %d has %d identities %+v; want exactly one first-seen key", rowID, owned, session.LineIdentities)
 	}
-	// Alias-only addressing by the older alias still resolves its original
-	// live owner and makes it current again.
 	again, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -280,7 +254,6 @@ func TestRound2AliasReplaceAndRepeat(t *testing.T) {
 	if byAlias.Items[0].ID != rowID {
 		t.Fatalf("alias-only save moved row %d to %d", rowID, byAlias.Items[0].ID)
 	}
-	// Removing the owner retires both aliases.
 	gone := round2Update(t, database, ctx, byAlias, user, byAlias.Items[1:])
 	if len(gone.Items) != 1 {
 		t.Fatalf("lines after removal = %d; want 1", len(gone.Items))
@@ -298,8 +271,6 @@ func TestRound2AliasReplaceAndRepeat(t *testing.T) {
 	}
 }
 
-// Alias-less legacy payloads keep current addressing and IDs: exact-value
-// matching preserves rows and their stored aliases without new identities.
 func TestRound2LegacyPayloadKeepsAddressing(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_legacy")
 	user := poTestUser(t, database)
@@ -326,8 +297,6 @@ func TestRound2LegacyPayloadKeepsAddressing(t *testing.T) {
 	}
 }
 
-// The same alias on another PO succeeds with an independent owner: alias
-// scope is per purchase order, never global.
 func TestRound2CrossPOCanReuseAlias(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_crosspo")
 	user := poTestUser(t, database)
@@ -364,8 +333,6 @@ func TestRound2CrossPOCanReuseAlias(t *testing.T) {
 	}
 }
 
-// A NULL-reserved alias (retained history with unrecoverable owner) can
-// never identify a new row.
 func TestRound2NullReservationRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_reserved")
 	user := poTestUser(t, database)
@@ -399,9 +366,6 @@ func TestRound2NullReservationRefused(t *testing.T) {
 	}
 }
 
-// Every line-writing route refuses a retired alias atomically: draft
-// update, finalize, correction and source repair. Refusals leave version,
-// state, lines, history and claims exactly as they were.
 func TestRound2AllWritersRefuseRetiredAlias(t *testing.T) {
 	setup := func(t *testing.T, schema string) (*Store, context.Context, AuthUser, PurchaseOrder) {
 		database := openTestSchema(t, schema)
@@ -595,10 +559,6 @@ func TestRound2AllWritersRefuseRetiredAlias(t *testing.T) {
 	})
 }
 
-// --- 042->043 upgrade proof, guards, and extended lifecycle ---
-
-// round2Claims reads durable alias ownership for one PO: alias to owner row
-// ID, where nil is a permanent NULL reservation.
 func round2Claims(t *testing.T, database *Store, ctx context.Context, poID int64) map[string]*int64 {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -630,12 +590,6 @@ func round2Claims(t *testing.T, database *Store, ctx context.Context, poID int64
 	return out
 }
 
-// round2ResetTo042 simulates the pre-043 state for upgrade tests: the live
-// rows and retained sessions stay exactly as the writers left them, while the
-// alias table and its ledger row are removed. The next Migrate must rebuild
-// ownership purely from those inputs. Seeding uses the real Store writers on
-// a full schema, so the backfill inputs are actual persisted rows/sessions;
-// wiping only removes the derived claims, never the source evidence.
 func round2ResetTo042(t *testing.T, database *Store, ctx context.Context) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -663,11 +617,6 @@ func round2LedgerHas43(t *testing.T, database *Store, ctx context.Context) bool 
 	return count == 1
 }
 
-// Meaningful 042->043 proof: live adopted + client-first aliases, a retired
-// alias, a readonly finalized generation, a never-linked live alias, and a
-// null-ID reservation candidate. Snapshots/versions are unchanged by the
-// upgrade; a second Migrate is idempotent; removing the live id-first owner
-// after upgrading refuses reuse through the public writer.
 func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_upgrade")
 	user := poTestUser(t, database)
@@ -678,8 +627,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 	}
 	schema := database.configSchema()
 
-	// Main PO: id-first row adopts A (live), client-first B (live), C added
-	// then removed (retired).
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "R2 upgrade main")
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	row1 := draft.Items[0].ID
@@ -709,9 +656,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 	if len(trimmed.Items) != 3 {
 		t.Fatalf("lines = %d; want 3 (2 source + B, C removed)", len(trimmed.Items))
 	}
-	// Null-ID reservation candidate: retained history proves alias D was
-	// used, but no row owner can be recovered. Crafted via SQL on the live
-	// session, exactly the shape a pre-043 null-ID identity persists.
 	sessionRow := func() int64 {
 		var id int64
 		if err := pool.QueryRow(ctx, `SELECT id FROM `+schema+`.purchase_order_reconciliation_sessions WHERE purchase_order_id = $1 AND active`, draft.ID).Scan(&id); err != nil {
@@ -725,8 +669,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Fatalf("seed null evidence: %v", err)
 	}
 
-	// Never-linked draft with a live alias: no session may exist, the row
-	// alias alone must backfill.
 	blank := createBlankDraft(t, database, ctx, user)
 	blankLines := []PurchaseOrderItem{{
 		ClientKey: "client:upgrade-blank", Description: "Blank freight",
@@ -748,8 +690,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Fatalf("blank alias row not acquired: %+v", blankUpdated.Items)
 	}
 
-	// Finalized PO: its session is readonly; backfill must include readonly
-	// generations without mutating them.
 	finQuotation := seedFinalizeQuotation(t, database, 4, "PT. Final", "R2 upgrade final")
 	finDraft := createFinalizeDraft(t, database, ctx, user, finQuotation)
 	finLines := append([]PurchaseOrderItem{}, finDraft.Items...)
@@ -776,7 +716,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		}
 	}
 
-	// Snapshots before the upgrade simulation.
 	verMain, _ := database.GetPurchaseOrder(ctx, draft.ID)
 	verBlank, _ := database.GetPurchaseOrder(ctx, blank.ID)
 	sessBefore, err := database.GetPOReconciliation(ctx, draft.ID)
@@ -789,7 +728,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Fatalf("history: %v", err)
 	}
 
-	// Simulate 042 (no claims) and re-apply 043 through the real runner.
 	round2ResetTo042(t, database, ctx)
 	if round2LedgerHas43(t, database, ctx) {
 		t.Fatal("ledger still has 43 after reset")
@@ -801,7 +739,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Fatal("ledger missing 43 after re-apply")
 	}
 
-	// Exact claims.
 	claims := round2Claims(t, database, ctx, draft.ID)
 	for alias, want := range map[string]int64{
 		"client:upgrade-a": row1,
@@ -825,7 +762,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Errorf("finalized claim = %v; want owner %d", got, finRow)
 	}
 
-	// Snapshots/versions unchanged.
 	verMainAfter, _ := database.GetPurchaseOrder(ctx, draft.ID)
 	verBlankAfter, _ := database.GetPurchaseOrder(ctx, blank.ID)
 	if verMainAfter.Version != verMain.Version || verBlankAfter.Version != verBlank.Version {
@@ -848,7 +784,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Errorf("history %d -> %d on upgrade", len(histBefore), len(histAfter))
 	}
 
-	// Idempotent second Migrate.
 	if err := database.Migrate(ctx); err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
@@ -857,7 +792,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 		t.Errorf("claims %d -> %d on idempotent Migrate", len(claims), len(claims2))
 	}
 
-	// Remove the live id-first owner after upgrading: reuse refused.
 	after, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -883,8 +817,6 @@ func TestRound2Upgrade043BackfillsLiveAndRetained(t *testing.T) {
 	}
 }
 
-// Competing positive owners abort the whole migration with no ledger row and
-// no partial claims.
 func TestRound2Upgrade043AbortsOnCompetingOwners(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_upg_conflict")
 	user := poTestUser(t, database)
@@ -902,8 +834,6 @@ func TestRound2Upgrade043AbortsOnCompetingOwners(t *testing.T) {
 	adopted := round2Update(t, database, ctx, draft, user, lines)
 	row1 := adopted.Items[0].ID
 	row2 := adopted.Items[1].ID
-	// A second retained identity binds the same alias to a different row.
-	// Crafted via SQL: two positive owners for one (PO, alias).
 	var sessID int64
 	if err := pool.QueryRow(ctx, `SELECT id FROM `+schema+`.purchase_order_reconciliation_sessions WHERE purchase_order_id = $1 AND active`, draft.ID).Scan(&sessID); err != nil {
 		t.Fatalf("find session: %v", err)
@@ -928,8 +858,6 @@ func TestRound2Upgrade043AbortsOnCompetingOwners(t *testing.T) {
 		t.Fatalf("check table: %v", err)
 	}
 	if tables != 0 {
-		// The migration runs in one transaction: DDL rolls back with data.
-		// If the table exists here it must be empty (defensive; normally 0).
 		var claims int
 		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM `+schema+`.purchase_order_line_aliases`).Scan(&claims); err != nil {
 			t.Fatalf("count claims: %v", err)
@@ -940,7 +868,6 @@ func TestRound2Upgrade043AbortsOnCompetingOwners(t *testing.T) {
 	}
 }
 
-// Malformed retained evidence aborts the migration.
 func TestRound2Upgrade043AbortsOnMalformedEvidence(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_upg_malformed")
 	user := poTestUser(t, database)
@@ -957,7 +884,6 @@ func TestRound2Upgrade043AbortsOnMalformedEvidence(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id FROM `+schema+`.purchase_order_reconciliation_sessions WHERE purchase_order_id = $1 AND active`, draft.ID).Scan(&sessID); err != nil {
 		t.Fatalf("find session: %v", err)
 	}
-	// ID as a non-numeric string: not recoverable as ownership.
 	if _, err := pool.Exec(ctx, `UPDATE `+schema+`.purchase_order_reconciliation_sessions SET line_identities = line_identities || $2::jsonb WHERE id = $1`,
 		sessID, `[{"Key":"client:malformed-a","ID":"oops","Removed":false}]`); err != nil {
 		t.Fatalf("seed malformed: %v", err)
@@ -973,7 +899,6 @@ func TestRound2Upgrade043AbortsOnMalformedEvidence(t *testing.T) {
 	}
 }
 
-// A positive owner belonging to another PO aborts the migration.
 func TestRound2Upgrade043AbortsOnForeignOwner(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_upg_foreign")
 	user := poTestUser(t, database)
@@ -1034,9 +959,6 @@ func containsFold(haystack, needle string) bool {
 	})()
 }
 
-// Claim ownership is append-only: direct UPDATE always fails; direct DELETE
-// fails while the PO exists. Physical PO deletion cascades claims; source
-// deletion preserves them.
 func TestRound2AliasGuardAndCascade(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_guard")
 	user := poTestUser(t, database)
@@ -1064,7 +986,6 @@ func TestRound2AliasGuardAndCascade(t *testing.T) {
 		t.Errorf("guard probe disturbed claims: %+v", got)
 	}
 
-	// Physical PO deletion cascades its claims.
 	cascadeQuotation := seedFinalizeQuotation(t, database, 5, "PT. Cascade", "R2 cascade")
 	cascadeDraft := createFinalizeDraft(t, database, ctx, user, cascadeQuotation)
 	cLines := append([]PurchaseOrderItem{}, cascadeDraft.Items...)
@@ -1082,8 +1003,6 @@ func TestRound2AliasGuardAndCascade(t *testing.T) {
 		t.Errorf("claims after PO delete = %d; want 0 via cascade", remaining)
 	}
 
-	// Source deletion preserves alias ownership (former-source drafts keep
-	// their removed-claim refusal without a session requirement).
 	formerQuotation := seedFinalizeQuotation(t, database, 6, "PT. Former", "R2 former")
 	formerDraft := createFinalizeDraft(t, database, ctx, user, formerQuotation)
 	fLines := append([]PurchaseOrderItem{}, formerDraft.Items...)
@@ -1127,9 +1046,6 @@ func TestRound2AliasGuardAndCascade(t *testing.T) {
 	}
 }
 
-// A lost adopted alias with no retained evidence cannot be backfilled and is
-// honestly indistinguishable from a never-used alias: reuse succeeds. This
-// documents the frozen historical limit; it must not invent a claim.
 func TestRound2LostAliasIsUnrecoverable(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_lost")
 	user := poTestUser(t, database)
@@ -1142,10 +1058,7 @@ func TestRound2LostAliasIsUnrecoverable(t *testing.T) {
 
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "R2 lost")
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
-	// Simulate a pre-fix loss: alias used and erased from both live rows and
-	// retained identities. No evidence row exists for it.
 	round2ResetTo042(t, database, ctx)
-	// Erase any session client evidence (keep only id: keys) to model total loss.
 	var sessID int64
 	if err := pool.QueryRow(ctx, `SELECT id FROM `+schema+`.purchase_order_reconciliation_sessions WHERE purchase_order_id = $1 AND active`, draft.ID).Scan(&sessID); err != nil {
 		t.Fatalf("find session: %v", err)
@@ -1162,7 +1075,6 @@ func TestRound2LostAliasIsUnrecoverable(t *testing.T) {
 	if _, ok := claims["client:never-existed"]; ok {
 		t.Error("unseen alias has a claim; backfill must not invent aliases")
 	}
-	// Reuse of an unseen spelling succeeds: the limit is honest, not a hidden refusal.
 	fresh, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -1181,8 +1093,6 @@ func TestRound2LostAliasIsUnrecoverable(t *testing.T) {
 	_ = updated
 }
 
-// Identical-valued lines keep distinct rows/owners/choices through edit and
-// reorder; a foreign PO row ID and a cross-PO alias are refused.
 func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_identical")
 	user := poTestUser(t, database)
@@ -1193,7 +1103,6 @@ func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 	a := PurchaseOrderItem{ClientKey: "client:identical-a", Description: "Same", QuantityScaled: 10000, UoM: "Pc", UnitPriceMinor: 100}
 	b := a
 	b.ClientKey = "client:identical-b"
-	// Replace both source lines with two identical-valued alias rows.
 	updated := round2Update(t, database, ctx, draft, user, []PurchaseOrderItem{a, b})
 	idA, idB := updated.Items[0].ID, updated.Items[1].ID
 	if idA == idB {
@@ -1206,7 +1115,6 @@ func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 	if claims["client:identical-b"] == nil || *claims["client:identical-b"] != idB {
 		t.Errorf("claim B = %v; want %d", claims["client:identical-b"], idB)
 	}
-	// Reorder with an edit: IDs must follow values, not positions.
 	reloaded, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -1214,12 +1122,10 @@ func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 	swap := []PurchaseOrderItem{reloaded.Items[1], reloaded.Items[0]}
 	swap[0].Description = "Edited B"
 	swapped := round2Update(t, database, ctx, reloaded, user, swap)
-	// swap[0] was idB (now edited), swap[1] was idA.
 	if swapped.Items[0].ID != idB || swapped.Items[1].ID != idA {
 		t.Fatalf("identical rows inherited IDs: %+v; want %d/%d", swapped.Items, idB, idA)
 	}
 
-	// A foreign PO row ID is refused.
 	otherQuotation := seedFinalizeQuotation(t, database, 9, "PT. Other", "R2 foreign")
 	other := createFinalizeDraft(t, database, ctx, user, otherQuotation)
 	lines := append([]PurchaseOrderItem{}, swapped.Items...)
@@ -1230,13 +1136,11 @@ func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 		t.Errorf("foreign row id accepted: %v; want ErrPurchaseOrderInvalid", err)
 	}
 
-	// Claiming A with another live row ID is refused.
 	fresh, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
 	conflict := append([]PurchaseOrderItem{}, fresh.Items...)
-	// conflict[0] owns B; pointing it at A's alias claims another row's key.
 	conflict[0].ClientKey = "client:identical-a"
 	if _, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: draft.ID, UpdatedBy: user.ID, Items: conflict,
@@ -1245,8 +1149,6 @@ func TestRound2IdenticalRowsAndForeignClaims(t *testing.T) {
 	}
 }
 
-// One save carrying a valid new alias plus a conflicting alias rolls back
-// entirely and leaves no poisoned claim for the valid alias.
 func TestRound2ConflictingBatchLeavesNoPoisonedClaim(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_poison")
 	user := poTestUser(t, database)
@@ -1293,7 +1195,6 @@ func TestRound2ConflictingBatchLeavesNoPoisonedClaim(t *testing.T) {
 	if len(claims) != len(before) {
 		t.Errorf("claims %d -> %d on refused batch", len(before), len(claims))
 	}
-	// The valid alias remains usable alone afterward.
 	retry := append([]PurchaseOrderItem{}, clean.Items...)
 	retry = append(retry, PurchaseOrderItem{
 		ClientKey: "client:poison-fresh", Description: "Valid new",
@@ -1306,8 +1207,6 @@ func TestRound2ConflictingBatchLeavesNoPoisonedClaim(t *testing.T) {
 	}
 }
 
-// Source-created and blank-created drafts acquire claims through the same
-// seam; a second PO reusing the alias stays independent.
 func TestRound2CreatePathsAcquireClaims(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_create")
 	user := poTestUser(t, database)
@@ -1345,8 +1244,6 @@ func TestRound2CreatePathsAcquireClaims(t *testing.T) {
 	}
 }
 
-// Typed duplicates in both values leave version/items/history unchanged;
-// range/type/trailing/malformed shapes stay refused; good boundaries pass.
 func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_typeboth")
 	user := poTestUser(t, database)
@@ -1398,7 +1295,6 @@ func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 		}
 	}
 
-	// Range/type/trailing negatives via the real writer.
 	negatives := []struct{ name, raw string }{
 		{"percent -1", `{"Enabled":true,"Percent":-1}`},
 		{"percent 101", `{"Enabled":true,"Percent":101}`},
@@ -1431,7 +1327,6 @@ func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 		})
 	}
 
-	// Boundary positives pass.
 	for _, tc := range []struct{ name, raw string }{
 		{"zero", `{"Enabled":true,"Percent":0}`},
 		{"hundred", `{"Enabled":true,"Percent":100}`},
@@ -1454,8 +1349,6 @@ func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 		})
 	}
 
-	// Tax duplicates in the source value end in the unchanged protected
-	// triple, so read-only rejection cannot hide the parser defect.
 	t.Run("tax-source-duplicate-keeps-triple", func(t *testing.T) {
 		loaded, err := database.GetPOReconciliation(ctx, draft.ID)
 		if err != nil {
@@ -1483,7 +1376,6 @@ func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 		}
 	})
 
-	// Valid full tax triples pass, including empty ServiceCategory.
 	t.Run("tax-good-triple", func(t *testing.T) {
 		loaded, err := database.GetPOReconciliation(ctx, draft.ID)
 		if err != nil {
@@ -1501,8 +1393,6 @@ func TestRound2TypedDuplicatesBothValuesAndSafety(t *testing.T) {
 	})
 }
 
-// Same-PO concurrent writers keep version-conflict semantics; distinct POs
-// sharing one alias do not contend on alias uniqueness.
 func TestRound2ConcurrentAliasWriters(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r2_concurrent")
 	user := poTestUser(t, database)
@@ -1514,7 +1404,6 @@ func TestRound2ConcurrentAliasWriters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	// Two writers race on the same base version with different aliases.
 	results := make([]error, 2)
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -1550,7 +1439,6 @@ func TestRound2ConcurrentAliasWriters(t *testing.T) {
 		t.Fatalf("same-PO race = %d success / %d conflict; want 1/1", successes, conflicts)
 	}
 
-	// Distinct POs sharing one alias both succeed.
 	firstQuotation := seedFinalizeQuotation(t, database, 7, "PT. A", "R2 conc A")
 	secondQuotation := seedFinalizeQuotation(t, database, 8, "PT. B", "R2 conc B")
 	first := createFinalizeDraft(t, database, ctx, user, firstQuotation)

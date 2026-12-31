@@ -6,13 +6,6 @@ import {
   type ReconciliationSession,
 } from "./poReconciliation";
 
-// Ticket 04: the Wails seam for the reconciliation session. Component tests
-// drive a fake transport through this adapter; production passes the Wails
-// bindings. The transport takes and returns the production session shape; the
-// one cast below is where the generated class meets plain JSON, which drops
-// class methods on the wire anyway.
-
-/** The backend the pane talks to: load returns the stored session or refuses. */
 export interface ReconciliationTransport {
   load(poID: string): Promise<ReconciliationSession>;
   save(
@@ -33,10 +26,6 @@ export const wailsReconciliationTransport: ReconciliationTransport = {
     ).then((updated) => normalizeSession(updated as ReconciliationSession)),
 };
 
-/**
- * The desktop binding surfaces a refusal as a message string, so absence is
- * matched by the server's sentence. Anything else stays an error.
- */
 export function isReconciliationNotFound(error: unknown): boolean {
   if (error === null || error === undefined) return false;
   return /no reconciliation recorded/i.test(errorMessage(error, "The reconciliation could not be loaded."));
@@ -47,7 +36,6 @@ export type LoadSessionResult =
   | { status: "absent" }
   | { status: "error"; message: string };
 
-/** A missing session is absent (fresh local shell), never a failure. */
 export async function loadSession(
   transport: ReconciliationTransport,
   poID: string

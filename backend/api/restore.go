@@ -17,25 +17,15 @@ import (
 	"vera-app/backend/store"
 )
 
-// maxRestoreBytes caps an uploaded dump at 512MB. Production dumps are a
-// few MB; anything larger is almost certainly a mistake.
 const maxRestoreBytes = 512 << 20
 
-// restoreDumpMagic is the custom-format header pg_dump -Fc always writes.
 var restoreDumpMagic = []byte("PGDMP")
 
-// execCommand runs external tools (pg_dump/pg_restore). It is a variable so
-// tests can substitute a stub; production runs the real binaries.
 var execCommand = exec.Command
 
-// pgDumpBin and pgRestoreBin name the backup tools. They are variables so
-// tests can point at a version-matched client without touching PATH.
 var pgDumpBin = "pg_dump"
 var pgRestoreBin = "pg_restore"
 
-// validateRestoreDump rejects non-dump uploads before the database is
-// touched. Only the custom-format magic is accepted: plain-SQL dumps would
-// need a different restore path and are refused explicitly.
 func validateRestoreDump(data []byte) error {
 	if len(data) == 0 {
 		return fmt.Errorf("backup file is empty")
@@ -82,8 +72,6 @@ func (s *Server) restoreBackup(context echo.Context) error {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "server database is not configured for restore"})
 	}
 
-	// Safety snapshot first: the current state is preserved even if the
-	// restore below fails halfway.
 	stamp := time.Now().UTC().Format("20060102-150405")
 	snapshotName := "vera-pre-restore-" + stamp + ".dump"
 	snapshotPath := filepath.Join(s.backupDirOrDefault(), snapshotName)
@@ -96,9 +84,6 @@ func (s *Server) restoreBackup(context echo.Context) error {
 		})
 	}
 
-	// The snapshot outlives the instance only if it leaves the disk: upload
-	// when a sink is configured, then drop the staging file. Without a sink
-	// the local file stays the snapshot (local dev, tests).
 	snapshotRef := snapshotName
 	if sink, bucket := s.snapshotSink(); sink != nil {
 		requestCtx := context.Request().Context()
@@ -125,18 +110,10 @@ func (s *Server) restoreBackup(context echo.Context) error {
 			"error": fmt.Sprintf("reset schema: %v (safety snapshot: %s)", err, snapshotRef),
 		})
 	}
-	// pg_restore exits non-zero on warnings too (e.g. privilege or comment
-	// statements the non-superuser production role cannot execute), while
-	// all table data still lands. Such warnings must not masquerade as a
-	// failed restore: verification below is authoritative, and the output
-	// is carried through as warnings instead. --no-privileges skips the
-	// known-benign GRANT/REVOKE statements up front; the schema owns no
-	// custom privileges, so nothing needed is lost.
 	var restoreWarnings string
 	if out, err := execCommand(pgRestoreBin, "--clean", "--if-exists", "--no-owner", "--no-privileges", "-d", dsn, uploadPath).CombinedOutput(); err != nil {
 		restoreWarnings = restoreOutputTail(out)
 	}
-	// An older dump heals forward to the current schema on restore.
 	if err := s.database.Migrate(requestCtx); err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{
 			"error": fmt.Sprintf("migrate after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
@@ -148,16 +125,8 @@ func (s *Server) restoreBackup(context echo.Context) error {
 			"error": fmt.Sprintf("verify after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
 		})
 	}
-	// A restored dump resurrects the sessions captured inside it: tokens
-	// that were live when the backup was taken validate against the
-	// restored rows, and nothing in pg_restore revokes them. The restore
-	// UI promises everyone is signed out, so every session of every
-	// restored user dies here, before the response claims success.
 	var sessionWarning string
 	if err := s.revokeRestoredSessions(requestCtx); err != nil {
-		// The data is already back; failing the request would misreport a
-		// successful restore. But sign-everyone-out is the promise, so a
-		// revocation that failed has to be visible rather than silent.
 		sessionWarning = fmt.Sprintf("restore succeeded but sessions could not all be revoked: %v", err)
 	}
 
@@ -171,8 +140,6 @@ func (s *Server) restoreBackup(context echo.Context) error {
 	}
 	auditWarning := ""
 	if err := s.database.Audit(requestCtx, &actorID, "backup.restore", nil, details); err != nil {
-		// The restore itself succeeded; a missing audit entry must not
-		// masquerade as a restore failure, but it must be visible.
 		auditWarning = "restore succeeded but the audit entry could not be written"
 	}
 	response := map[string]any{
@@ -189,11 +156,6 @@ func (s *Server) restoreBackup(context echo.Context) error {
 	return context.JSON(http.StatusOK, withRestoreWarnings(response, restoreWarnings))
 }
 
-// revokeRestoredSessions signs out every user the restored dump brought
-// back. It composes ListUsers + RevokeUserSessions rather than adding a
-// store method: every session row's user_id references a user, and the
-// users table is exactly what pg_restore recreated, so the pair covers
-// every session there is.
 func (s *Server) revokeRestoredSessions(ctx context.Context) error {
 	users, err := s.database.ListUsers(ctx)
 	if err != nil {
@@ -207,9 +169,6 @@ func (s *Server) revokeRestoredSessions(ctx context.Context) error {
 	return nil
 }
 
-// withRestoreWarnings attaches the capped pg_restore output to a success
-// response when the tool reported warnings. Extra fields are ignored by
-// older desktop clients, which keep reading the counts as before.
 func withRestoreWarnings(response map[string]any, restoreWarnings string) map[string]any {
 	if restoreWarnings != "" {
 		response["restoreWarnings"] = restoreWarnings
@@ -217,10 +176,6 @@ func withRestoreWarnings(response map[string]any, restoreWarnings string) map[st
 	return response
 }
 
-// restoreOutputTail keeps the tail of pg_restore output so the offending
-// statement (pg_restore prints "Command was: …" after the error) survives
-// in API responses and audit entries. Capped so a chatty tool cannot blow
-// up the response.
 func restoreOutputTail(out []byte) string {
 	const maxTailBytes = 2000
 	const maxTailLines = 10

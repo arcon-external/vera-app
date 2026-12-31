@@ -13,9 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// SessionError reports why a token did not resolve to a live session. The
-// Code is the stable vocabulary the API middleware returns to the desktop's
-// typed session check; the Message is what a person reads.
 type SessionError struct {
 	Code    string
 	Message string
@@ -30,7 +27,6 @@ const (
 	SessionCodeInactive = "session_inactive"
 )
 
-// AuthUser is the user record used by the authentication service.
 type AuthUser struct {
 	LastLoginAt        time.Time
 	Email              string
@@ -44,8 +40,6 @@ type AuthUser struct {
 	MustChangePassword bool
 }
 
-// CreateUser inserts a user. Email/password is the only login method, so a
-// password hash is mandatory; the database enforces this.
 func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash, role string) (AuthUser, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -74,7 +68,6 @@ func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash
 	return user, nil
 }
 
-// GetUserByEmail looks a user up case-insensitively.
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (AuthUser, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -99,7 +92,6 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (AuthUser, err
 	return user, nil
 }
 
-// GetUserByID returns a single user by ID.
 func (s *Store) GetUserByID(ctx context.Context, userID int64) (AuthUser, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -124,7 +116,6 @@ func (s *Store) GetUserByID(ctx context.Context, userID int64) (AuthUser, error)
 	return user, nil
 }
 
-// SetMustChangePassword flags a user to change their password on next use.
 func (s *Store) SetMustChangePassword(ctx context.Context, userID int64, mustChange bool) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -142,7 +133,6 @@ func (s *Store) SetMustChangePassword(ctx context.Context, userID int64, mustCha
 	return nil
 }
 
-// CountUsers returns the number of user rows, used by the one-time bootstrap.
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -156,9 +146,6 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// SessionInfo is the expiry state of a live session. ExpiresAt is the idle
-// deadline a renewal may push forward; AbsoluteExpiresAt is the hard cap no
-// renewal may cross.
 type SessionInfo struct {
 	ExpiresAt         time.Time
 	AbsoluteExpiresAt time.Time
@@ -166,16 +153,10 @@ type SessionInfo struct {
 	Remembered        bool
 }
 
-// CanRenew reports whether a renewal could still extend the idle deadline.
-// A session at its absolute cap has nothing left to give, and a legacy
-// session whose cap is its stamped expiry is not renewable either.
 func (i SessionInfo) CanRenew(now time.Time) bool {
 	return i.AbsoluteExpiresAt.After(now) && i.ExpiresAt.Before(i.AbsoluteExpiresAt)
 }
 
-// CreateSession stores a session token hash with its idle and absolute
-// deadlines. The idle deadline is the one renewal slides; the absolute one is
-// the cap it can never cross.
 func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash string, idleExpiresAt, absoluteExpiresAt time.Time, remembered bool) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -190,8 +171,6 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash strin
 	return nil
 }
 
-// DeleteStaleSessions retains ended sessions for 30 days for audit. Callers
-// supply the cutoff so the cleanup schedule does not depend on database time.
 func (s *Store) DeleteStaleSessions(ctx context.Context, before time.Time) (int64, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -205,21 +184,11 @@ func (s *Store) DeleteStaleSessions(ctx context.Context, before time.Time) (int6
 	return command.RowsAffected(), nil
 }
 
-// GetSessionUser returns the active user for a live session token hash.
-//
-// A token that resolves to no live session returns a *SessionError naming why:
-// unknown, revoked, expired or belonging to an inactive account. Those are
-// expected answers, not database failures, and the API middleware maps them to
-// stable 401 codes. A real database error stays an ordinary error so the
-// middleware can answer 503 instead of pretending the session ended.
 func (s *Store) GetSessionUser(ctx context.Context, tokenHash string, now time.Time) (AuthUser, error) {
 	user, _, err := s.GetSession(ctx, tokenHash, now)
 	return user, err
 }
 
-// GetSession returns the live user and the session's expiry state. A session
-// is over when either deadline has passed: the idle deadline is the one a
-// renewal may slide, and the absolute deadline is the cap it can never cross.
 func (s *Store) GetSession(ctx context.Context, tokenHash string, now time.Time) (AuthUser, SessionInfo, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -260,10 +229,6 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string, now time.Time)
 	return user, info, nil
 }
 
-// RenewSession slides a live session's idle deadline to now+idle, clamped to
-// the absolute cap. The update re-checks the session state in its WHERE
-// clause, so a session that ended between the read and the write is refused
-// with the same typed SessionError the read path uses.
 func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Time, idle time.Duration) (SessionInfo, error) {
 	_, info, err := s.GetSession(ctx, tokenHash, now)
 	if err != nil {
@@ -289,9 +254,6 @@ func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Tim
 		return SessionInfo{}, fmt.Errorf("renew session: %w", err)
 	}
 	if command.RowsAffected() == 0 {
-		// The session ended between the read and the write. Ask the read
-		// path which typed answer applies now; a live row here would mean a
-		// rule the UPDATE did not express, so treat that as expired.
 		if _, _, readErr := s.GetSession(ctx, tokenHash, now); readErr != nil {
 			return SessionInfo{}, readErr
 		}
@@ -302,7 +264,6 @@ func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Tim
 	return info, nil
 }
 
-// RevokeSession marks one session revoked.
 func (s *Store) RevokeSession(ctx context.Context, tokenHash string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -317,7 +278,6 @@ func (s *Store) RevokeSession(ctx context.Context, tokenHash string) error {
 	return nil
 }
 
-// RevokeUserSessions marks every live session of a user revoked.
 func (s *Store) RevokeUserSessions(ctx context.Context, userID int64) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -332,10 +292,6 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID int64) error {
 	return nil
 }
 
-// RevokeOtherUserSessions marks every live session of a user revoked except
-// the one identified by keepTokenHash. A password change uses it so the device
-// that performed the change stays signed in while every other device is
-// signed out.
 func (s *Store) RevokeOtherUserSessions(ctx context.Context, userID int64, keepTokenHash string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -350,8 +306,6 @@ func (s *Store) RevokeOtherUserSessions(ctx context.Context, userID int64, keepT
 	return nil
 }
 
-// ListUsers returns all users ordered by ID. Password hashes are included in
-// the struct but must never be serialized to clients; handlers map to DTOs.
 func (s *Store) ListUsers(ctx context.Context) ([]AuthUser, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -387,7 +341,6 @@ func (s *Store) ListUsers(ctx context.Context) ([]AuthUser, error) {
 	return users, nil
 }
 
-// SetUserRole changes a user's role.
 func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -408,7 +361,6 @@ func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) erro
 	return nil
 }
 
-// SetUserActive enables or disables a user account.
 func (s *Store) SetUserActive(ctx context.Context, userID int64, active bool) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -426,11 +378,6 @@ func (s *Store) SetUserActive(ctx context.Context, userID int64, active bool) er
 	return nil
 }
 
-// DeleteUser permanently removes a user row. Sessions, invite tokens, and
-// pending deletion requests die with it (CASCADE); audit entries survive
-// with nulled references (SET NULL). Only inactive users may be deleted —
-// callers enforce soft-delete-first. It returns the removed email so the
-// caller can record it in the audit trail before the row vanishes.
 func (s *Store) DeleteUser(ctx context.Context, userID int64) (string, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -454,7 +401,6 @@ func (s *Store) DeleteUser(ctx context.Context, userID int64) (string, error) {
 	return email, nil
 }
 
-// CountActiveAdmins returns the number of enabled admin accounts.
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -469,8 +415,6 @@ func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-// SetProfile updates a user's display name and/or avatar. Empty display
-// name leaves the name unchanged; clearAvatar removes the picture.
 func (s *Store) SetProfile(ctx context.Context, userID int64, displayName string, avatar []byte, mime string, clearAvatar bool) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -508,7 +452,6 @@ func (s *Store) SetProfile(ctx context.Context, userID int64, displayName string
 	return nil
 }
 
-// TouchLogin updates the user's last-login timestamp.
 func (s *Store) TouchLogin(ctx context.Context, userID int64, now time.Time) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -522,8 +465,6 @@ func (s *Store) TouchLogin(ctx context.Context, userID int64, now time.Time) err
 	return nil
 }
 
-// IssueInviteToken creates a fresh single-use invite/reset token, replacing
-// any outstanding tokens for the user so only the newest one works.
 func (s *Store) IssueInviteToken(ctx context.Context, userID int64, expiresAt time.Time) (string, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -570,11 +511,6 @@ func (s *Store) IssueInviteToken(ctx context.Context, userID int64, expiresAt ti
 	return token, nil
 }
 
-// RedeemInviteToken consumes a valid invite token: it marks the token used,
-// sets the new password hash, and clears the must-change flag. Reuse,
-// expiry, and unknown tokens all fail.
-// InviteTokenIsLive cheaply rejects dead tokens before the caller spends CPU
-// hashing a new password. RedeemInviteToken rechecks inside its transaction.
 func (s *Store) InviteTokenIsLive(ctx context.Context, token string, now time.Time) (bool, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -622,13 +558,6 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 		WHERE id = $1`, s.configSchema()), userID, passwordHash); err != nil {
 		return 0, fmt.Errorf("set redeemed password: %w", err)
 	}
-	// The old password authorized every session alive right now; after
-	// the reset it must authorize none of them. The revocation rides the
-	// same transaction, so a redeemed password can never coexist with a
-	// session the old one issued. (RevokeUserSessions is this statement on
-	// the pool; inside a transaction it has to run on the transaction.)
-	// A brand-new account's invite has no sessions to kill, so the one
-	// code path covers activation and reset alike.
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
 		WHERE user_id = $1 AND revoked_at IS NULL`, s.configSchema()), userID); err != nil {
@@ -640,8 +569,6 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 	return userID, nil
 }
 
-// SetPassword replaces a user's password hash directly (admin reset path;
-// the user is flagged to change it on next use).
 func (s *Store) SetPassword(ctx context.Context, userID int64, passwordHash string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -662,8 +589,6 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, passwordHash stri
 	return nil
 }
 
-// RehashPassword replaces only the verified hash, leaving the must-change flag
-// untouched. The old-hash condition prevents a concurrent reset being overwritten.
 func (s *Store) RehashPassword(ctx context.Context, userID int64, oldHash, newHash string) (bool, error) {
 	pool, err := s.poolOrError()
 	if err != nil {

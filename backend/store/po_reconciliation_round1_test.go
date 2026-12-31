@@ -8,14 +8,6 @@ import (
 	"testing"
 )
 
-// Round-1 regressions for the #517 independent review findings (B1-B4).
-// Each test first reproduced RED against f4304d7 and now pins the repaired
-// desired behavior. Seams: the public Store methods plus Postgres behavior;
-// literal expectations come from the frozen contract and the fix plan's
-// canonical wire table.
-
-// round1Update saves lines as one ordinary draft save, filling the version
-// the record currently carries when the test does not state one.
 func round1Update(t *testing.T, database *Store, ctx context.Context, draft PurchaseOrder, user AuthUser, lines []PurchaseOrderItem) PurchaseOrder {
 	t.Helper()
 	updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -27,10 +19,6 @@ func round1Update(t *testing.T, database *Store, ctx context.Context, draft Purc
 	return updated
 }
 
-// B1: adopting an editor alias onto a row that already has a first-seen
-// session key must not emit a second identity for that row. Save, session
-// save, reload, session save again must all succeed with one identity per
-// row and unchanged decisions/history.
 func TestPOReconciliationAliasAdoptionPreservesFirstSeenKey(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_aliasadopt")
 	user := poTestUser(t, database)
@@ -45,8 +33,6 @@ func TestPOReconciliationAliasAdoptionPreservesFirstSeenKey(t *testing.T) {
 	if len(original.LineIdentities) != len(draft.Items) {
 		t.Fatalf("seeded identities = %d; want one per row (%d)", len(original.LineIdentities), len(draft.Items))
 	}
-	// An ordinary draft update adopts a fresh editor alias onto each
-	// persisted row, the way the editor's DTO-shaped payload does.
 	lines := append([]PurchaseOrderItem{}, draft.Items...)
 	for i := range lines {
 		lines[i].ClientKey = "client:adopt-" + string(rune('0'+i))
@@ -71,9 +57,6 @@ func TestPOReconciliationAliasAdoptionPreservesFirstSeenKey(t *testing.T) {
 			t.Errorf("identity %d = %q; want first-seen %q", i, identity.Key, original.LineIdentities[i].Key)
 		}
 	}
-	// The reloaded server session must be writable again: this is the save
-	// that failed with "line id claimed twice" before the fix. Record a
-	// decision first so the round trip must preserve keys and history too.
 	decided, err := database.GetPOReconciliation(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reload for decision: %v", err)
@@ -113,9 +96,6 @@ func TestPOReconciliationAliasAdoptionPreservesFirstSeenKey(t *testing.T) {
 	}
 }
 
-// B2: a removed (retired) client alias cannot identify an unrelated new row.
-// The old mapping stays Removed with its history; reuse is refused against
-// the retained mappings for the PO, without rebinding or deleting history.
 func TestPOReconciliationRetiredAliasCannotClaimNewRow(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_aliasreuse")
 	user := poTestUser(t, database)
@@ -192,10 +172,6 @@ func TestPOReconciliationRetiredAliasCannotClaimNewRow(t *testing.T) {
 	}
 }
 
-// B3: Discount wire values require both non-null primitive members
-// {Enabled:boolean, Percent:integer 0..100}. Partial, null-member and
-// unknown-member shapes are refused; documented casing and numeric safety
-// stay intact.
 func TestPOReconciliationDiscountObjectsRequireExactMembers(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_discount")
 	user := poTestUser(t, database)
@@ -230,8 +206,6 @@ func TestPOReconciliationDiscountObjectsRequireExactMembers(t *testing.T) {
 			t.Errorf("discount %s = %v; want ErrPurchaseOrderInvalid", name, err)
 		}
 	}
-	// Compatible casing and the canonical disabled shape keep working, and a
-	// genuine enabled difference still records.
 	loaded, err := database.GetPOReconciliation(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -248,9 +222,6 @@ func TestPOReconciliationDiscountObjectsRequireExactMembers(t *testing.T) {
 	}
 }
 
-// B3: reference values are canonical references, not prose. Missing carries
-// its reference as SourceValue; extras carry a reference or null; duplicates
-// carry the contested reference on both sides.
 func TestPOReconciliationReferenceValuesAreCanonical(t *testing.T) {
 	newDraft := func(t *testing.T, schema string) (*Store, context.Context, AuthUser, PurchaseOrder) {
 		database := openTestSchema(t, schema)
@@ -371,10 +342,6 @@ func isInvalidError(err error) bool {
 	return err != nil && errors.Is(err, ErrPurchaseOrderInvalid)
 }
 
-// Identical-valued alias rows keep their own IDs across edit/reorder/reopen;
-// foreign row IDs, foreign session identities, cross-PO aliases and duplicate
-// alias claims are all refused. (Adapted from the independent review probe;
-// the alias double-claim half is also covered at the input layer.)
 func TestPOReconciliationIdenticalRowsAndForeignClaims(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_identical")
 	user := poTestUser(t, database)
@@ -458,9 +425,6 @@ func TestPOReconciliationIdenticalRowsAndForeignClaims(t *testing.T) {
 	}
 }
 
-// A corrected unknown keeps its line key and records the change: the extra
-// resolves match_corrected once the line matches, history retained, and the
-// order finalizes.
 func TestPOReconciliationCorrectedUnknownKeepsKeyAndFinalizes(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_unknownfix")
 	user := poTestUser(t, database)
@@ -480,8 +444,6 @@ func TestPOReconciliationCorrectedUnknownKeepsKeyAndFinalizes(t *testing.T) {
 	var key string
 	for _, line := range changed.Items {
 		if line.Description == "Freight" {
-			// First-seen wins for a brand-new row carrying an editor alias:
-			// the recorded session key is the alias itself.
 			key = line.ClientKey
 		}
 	}
@@ -501,8 +463,6 @@ func TestPOReconciliationCorrectedUnknownKeepsKeyAndFinalizes(t *testing.T) {
 	if _, err := database.SavePOReconciliation(ctx, loaded, user.ID); err != nil {
 		t.Fatalf("record plain extra: %v", err)
 	}
-	// Correct the reference to source line 3 and resolve the same item as
-	// match_corrected: same key, change recorded, history retained.
 	fixed := append([]PurchaseOrderItem{}, changed.Items...)
 	three := 3
 	for i := range fixed {
@@ -549,10 +509,6 @@ func TestPOReconciliationCorrectedUnknownKeepsKeyAndFinalizes(t *testing.T) {
 	}
 }
 
-// An alias adopted onto an already-bound row does not become a second
-// session key: items addressed by the adopted alias are refused, and the
-// pane must use the recorded first-seen key. The row keeps its alias for
-// persistence addressing.
 func TestPOReconciliationAdoptedAliasIsNotASecondKey(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_aliasfinal")
 	user := poTestUser(t, database)
@@ -582,8 +538,6 @@ func TestPOReconciliationAdoptedAliasIsNotASecondKey(t *testing.T) {
 	}
 }
 
-// A canonical acknowledged missing line finalizes: the recorded reference
-// matches the recomputed comparison.
 func TestPOReconciliationCanonicalMissingAcknowledgedFinalizes(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_missfinal")
 	user := poTestUser(t, database)
@@ -624,9 +578,6 @@ func itoa(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
 
-// A canonical acknowledged plain extra (null reference values) finalizes:
-// acknowledgement clears a true extra, and only unknown references demand
-// correction.
 func TestPOReconciliationCanonicalExtraAcknowledgedFinalizes(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_extrafinal")
 	user := poTestUser(t, database)
@@ -667,7 +618,6 @@ func TestPOReconciliationCanonicalExtraAcknowledgedFinalizes(t *testing.T) {
 		{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO},
 		{Key: "header:incoterms", Choice: PurchaseOrderChoicePO},
 	}
-	// The extra line is still extra, so both acknowledgements are needed.
 	input.AcknowledgedExtra = []int{2}
 	input.AcknowledgedMissing = []string{"3"}
 	if _, err := database.FinalizePurchaseOrder(ctx, input); err != nil {
@@ -675,9 +625,6 @@ func TestPOReconciliationCanonicalExtraAcknowledgedFinalizes(t *testing.T) {
 	}
 }
 
-// R-08 end to end: a duplicate cleared by removal finalizes once the
-// remaining missing line is acknowledged. The removed claimant stays
-// line_removed with history; the survivor stays matched.
 func TestPOReconciliationDuplicateRemovalFinalizes(t *testing.T) {
 	database := openTestSchema(t, "vera_po_r1_dupefinal")
 	user := poTestUser(t, database)

@@ -7,9 +7,6 @@ import {
 } from "../format";
 import { Badge, Card, SectionHeading } from "./ui";
 
-// The IDR entry, transcribed field-for-field from
-// backend/currency/currency.go. This is the prop default only -- the live
-// entry always arrives from the caller -- not a catalogue mirror.
 const IDR_ENTRY: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -24,9 +21,6 @@ interface ReviewPanelProps {
   customer: CustomerPreview;
   internal: InternalBreakdown;
   quotationHTML: string;
-  /** The live profile currency: this panel previews un-exported input, so
-   * there is no revision currency to render. Server Display* strings are
-   * bare numbers; they are decorated here, never re-rendered. */
   currency?: CurrencyInfo;
 }
 
@@ -175,9 +169,6 @@ export function ReviewPanel({ customer, internal, quotationHTML, currency = IDR_
           </TableFrame>
 
           <div className="mt-5 ml-auto max-w-md">
-            {/* A discount cuts the price only, so there is no cost-side
-                discount: the cost subtotal IS the original grand total. One
-                row, or the same figure would print twice. */}
             <SummaryRow
               label="Cost total (undiscounted)"
               value={internal.DisplayOriginalGrand}
@@ -220,9 +211,6 @@ export function ReviewPanel({ customer, internal, quotationHTML, currency = IDR_
               </thead>
               <tbody className="divide-y divide-rule">
                 {internal.Items.flatMap((item) => {
-                  // The API types these as arrays but a Go nil slice marshals
-                  // to null, so neither is trusted here: reading .length on
-                  // null threw and unmounted the whole app.
                   const subItems = item.SubItems ?? [];
                   const rows: React.ReactNode[] = [
                     <tr key={item.No} className="align-top">
@@ -256,9 +244,6 @@ export function ReviewPanel({ customer, internal, quotationHTML, currency = IDR_
                       </td>
                     </tr>,
                   ];
-                  // The composition prints beneath its main item: both sides
-                  // per sub-item, so a reviewer sees exactly where the money
-                  // sits without opening the document.
                   for (const sub of subItems) {
                       const details = sub.Details ?? [];
                     rows.push(

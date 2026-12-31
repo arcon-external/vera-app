@@ -6,10 +6,6 @@ import (
 	"time"
 )
 
-// Current-period projection guards. They are deliberately separate from the
-// complete-history guards in Project: a current-period forecast is allowed with
-// less history, but it needs enough elapsed days (or complete months) that one
-// unusual order cannot set the whole base.
 const (
 	MinCurrentDayElapsedDays = 5
 	MinCurrentDayPoCount     = 3
@@ -17,25 +13,6 @@ const (
 	MinCurrentMonthPoCount   = 5
 )
 
-// ProjectCurrent builds the current-period forecast for a report that is
-// exactly the current calendar month (day bucket) or exactly the current
-// calendar year (any non-day bucket). Any other range is mode none with
-// ReasonNotCurrentPeriod; no trend is inferred for a range that is not the
-// period still in progress.
-//
-// Day mode uses the elapsed days of the current month. The base is the
-// elapsed-day amount total divided by the elapsed days, and the remaining days
-// carry that base with the daily P25-P75 band (min-max under four elapsed
-// days). Month mode uses the complete months in trailing history for the
-// remaining months, and the current month's remainder uses the same daily rule.
-// The current month's month-to-date actuals are returned beside that remainder.
-//
-// Both samples must pass their own guard. In month mode a failing daily sample
-// makes the whole current projection unavailable: there is no truthful
-// remainder to report, and a partial object would invite the screen to draw
-// one. Incomplete cost suppresses any margin-bearing result with
-// ReasonIncompleteCostBasis; margin is never invented from uncosted revenue.
-// No bucket or remainder is ever added to Totals or Periods.
 func ProjectCurrent(
 	history []HistoryMonth,
 	daily []HistoryDay,
@@ -69,11 +46,6 @@ func ProjectCurrent(
 	return projectCurrentMonth(history, daily, normalized, asOfDate)
 }
 
-// currentProjectionMode names the only two ranges that earn a current-period
-// forecast. A day-bucketed report must be the whole current month; a non-day
-// report must be the whole current year. A current-month report bucketed by
-// month is deliberately not month mode: the day rule is the one the contract
-// asks for at that range.
 func currentProjectionMode(query Query, asOfDate time.Time) string {
 	from, err := parseReportDate(query.From)
 	if err != nil {
@@ -97,9 +69,6 @@ func currentProjectionMode(query Query, asOfDate time.Time) string {
 	return ProjectionModeNone
 }
 
-// projectCurrentDay forecasts the remaining days of the month from the elapsed
-// days. Every elapsed calendar day is an observation, including a day with no
-// order, because the base is an average over calendar days.
 func projectCurrentDay(daily []HistoryDay, asOfDate time.Time) CurrentProjection {
 	sample := buildDaySample(daily, asOfDate)
 	basis := CurrentProjectionBasis{
@@ -152,10 +121,6 @@ func projectCurrentDay(daily []HistoryDay, asOfDate time.Time) CurrentProjection
 	}
 }
 
-// projectCurrentMonth forecasts the remaining months from the complete months
-// in trailing history and the current month's remainder from the elapsed days.
-// The two guards both have to pass; a missing daily sample means the current
-// month object would be a lie, so the whole current projection is unavailable.
 func projectCurrentMonth(history []HistoryMonth, daily []HistoryDay, query Query, asOfDate time.Time) CurrentProjection {
 	sample := buildHistorySample(history, query, asOfDate)
 	day := buildDaySample(daily, asOfDate)
@@ -232,10 +197,6 @@ func projectCurrentMonth(history []HistoryMonth, daily []HistoryDay, query Query
 	}
 }
 
-// currentMonthRemainder projects the rest of the month at the elapsed-day
-// average. The band is the daily P25-P75 multiplied by the remaining days, and
-// capital is the same daily average. Margin is derived from the base and the
-// capital, never forecast on its own.
 func currentMonthRemainder(day daySample, asOfDate time.Time) (CurrentProjectionRemainder, error) {
 	remaining := daysInMonth(asOfDate) - day.elapsed
 	if remaining < 0 {
@@ -289,9 +250,6 @@ func currentMonthRemainder(day daySample, asOfDate time.Time) (CurrentProjection
 	}, nil
 }
 
-// daySample is the elapsed portion of the current month. amounts and capitals
-// are indexed by elapsed day and include zeros, so an average is over calendar
-// days and the P25-P75 band can see a slow day.
 type daySample struct {
 	elapsed    int
 	poCount    int64
@@ -345,8 +303,6 @@ func buildDaySample(daily []HistoryDay, asOfDate time.Time) daySample {
 		sample.costed += metrics.CostedMinor
 		sample.extra += metrics.ExtraExpenseMinor
 		sample.capital += metrics.CapitalMinor
-		// An extra expense is pass-through, not missing cost: only the
-		// non-extra amount may carry uncosted money.
 		if metrics.CostedMinor < metrics.AmountMinor-metrics.ExtraExpenseMinor ||
 			metrics.UncostedMinor > 0 {
 			sample.incomplete = true
@@ -360,9 +316,6 @@ func buildDaySample(daily []HistoryDay, asOfDate time.Time) daySample {
 	return sample
 }
 
-// dailyBand is the daily P25-P75 after at least four elapsed days, and the
-// min-max under four. The band is widened only when it would exclude the base;
-// a band that excludes its own base reads as a contradiction.
 func dailyBand(values []int64, base int64) (int64, int64, error) {
 	if len(values) == 0 {
 		return 0, 0, fmt.Errorf("%w: a daily band needs at least one day", ErrInvalid)
@@ -386,9 +339,6 @@ func dailyBand(values []int64, base int64) (int64, int64, error) {
 	return low, high, nil
 }
 
-// monthlyBand is always the monthly P25-P75, widened only to include the base.
-// Month mode has at least three complete months by its guard, so the
-// interpolation is defined.
 func monthlyBand(values []int64, base int64) (int64, int64, error) {
 	low, err := percentileInc(values, 1, 4)
 	if err != nil {

@@ -4,10 +4,6 @@ import type { CompanyTheme } from "../company";
 import { DEFAULT_THEME, EMPTY_THEME, THEME_FIELDS } from "../company";
 import { CompanyThemePanel } from "./CompanyThemePanel";
 
-// The suite runs in node with no DOM (see vitest.config.ts), so the component
-// is rendered to a string and asserted on as markup -- the same house pattern
-// as ReviewPanel.test.tsx and ThemeColorField.test.tsx.
-
 const QUOTATION_LABELS = THEME_FIELDS.filter((f) => f.section === "Quotation").map(
   (f) => f.label
 );
@@ -15,8 +11,6 @@ const PORTAL_LABELS = THEME_FIELDS.filter((f) => f.section === "Portal").map(
   (f) => f.label
 );
 
-// Distinct raw values per field, so a mis-wired value or a swapped field
-// would fail the assertions below rather than passing by coincidence.
 const DISTINCT_QUOTATION_THEME: CompanyTheme = {
   ...EMPTY_THEME,
   qDeep: "#111111",
@@ -46,7 +40,6 @@ function countInputs(html: string, type: string): number {
   return html.split(`type="${type}"`).length - 1;
 }
 
-/** Returns the raw "<input ...>" segment carrying the given aria-label. */
 function inputWithLabel(html: string, ariaLabel: string): string {
   const segments = html.split("<input").slice(1);
   const found = segments.find((segment) =>
@@ -133,7 +126,6 @@ describe("CompanyThemePanel", () => {
     expect(inputWithLabel(html, "Quotation Ink color picker")).toContain(
       `value="${DEFAULT_THEME.qInk}"`
     );
-    // The text inputs still carry the raw values, even when empty/invalid.
     expect(inputWithLabel(html, "Quotation Accent hex value")).toContain('value=""');
     expect(inputWithLabel(html, "Quotation Soft hex value")).toContain('value="zzz"');
   });

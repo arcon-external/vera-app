@@ -10,20 +10,11 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #648: the report's population counters. #659's post-backfill check
-// reads these instead of inferring the population's health from an uncosted
-// total, so each one is pinned at the store seam: the three production records
-// that carried no allocation are exactly three unallocated and three legacy
-// fallbacks until the audited correction, and zero after it. The counters are
-// population facts, not range figures: a saved record outside the selected
-// range must still be visible to the check.
-
 func TestPurchaseOrderReportPopulationCountsUnallocatedAndLegacyFallback(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_population_unallocated")
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
 
-	// The three production shapes: revenue, no line reference, no allocation.
 	legacyIDs := make([]int64, 0, 3)
 	for _, fixture := range productionAllocationFixtures() {
 		quotation := seedReportQuotation(t, database, fixture.customerCode,
@@ -50,9 +41,6 @@ func TestPurchaseOrderReportPopulationCountsUnallocatedAndLegacyFallback(t *test
 		legacyIDs = append(legacyIDs, saved.ID)
 	}
 
-	// A current save owns its allocation and is not a legacy fallback. A
-	// deliberate extra line has no quotation reference either, but it is not a
-	// legacy line: it must never be reported as one.
 	current := seedReportQuotation(t, database, 2, "PT. Population Current",
 		"Current source", "IDR", "FTZ",
 		[]reportQuotationLine{{
@@ -82,9 +70,6 @@ func TestPurchaseOrderReportPopulationCountsUnallocatedAndLegacyFallback(t *test
 			report.LegacyFallbackPoCount)
 	}
 
-	// The counters describe the population, not the selected range: a range
-	// that contains no purchase order still reports the same health figures,
-	// because an unallocated record outside it is still unallocated.
 	narrow := mustReport(t, database, ctx,
 		reportQuery("2026-01-01", "2026-01-02", poreport.BucketMonth, poreport.CategoryAll, "IDR"))
 	if narrow.Totals.PoCount != 0 {
@@ -95,7 +80,6 @@ func TestPurchaseOrderReportPopulationCountsUnallocatedAndLegacyFallback(t *test
 			narrow.UnallocatedPoCount, narrow.LegacyFallbackPoCount)
 	}
 
-	// Currency is the partition: a USD report never counts the IDR records.
 	usd := mustReport(t, database, ctx,
 		reportQuery("2026-01-01", "2027-01-01", poreport.BucketMonth, poreport.CategoryAll, "USD"))
 	if usd.UnallocatedPoCount != 0 || usd.LegacyFallbackPoCount != 0 {
@@ -103,9 +87,6 @@ func TestPurchaseOrderReportPopulationCountsUnallocatedAndLegacyFallback(t *test
 			usd.UnallocatedPoCount, usd.LegacyFallbackPoCount)
 	}
 
-	// #659's audited correction: each legacy line is linked back to its
-	// quotation leaf through the normal correction path, which rebuilds the
-	// allocation. Both counters must fall to zero.
 	for index, orderID := range legacyIDs {
 		order, err := database.GetPurchaseOrder(ctx, orderID)
 		if err != nil {
@@ -142,9 +123,6 @@ func TestPurchaseOrderReportPopulationCountsExpiredUnclosedQuotations(t *testing
 			}})
 	}
 
-	// The report's as-of day is 2026-11-19. A 30-day offer issued on the WIB
-	// day 2026-10-20 lapses on 2026-11-19; the last valid day itself is still
-	// valid, so the boundary quotation is not counted.
 	boundary := expiryQuotation(2, "PT. Expiry Boundary", "Expiry boundary", "IDR")
 	setQuotationIssueWindow(t, database, boundary.ID,
 		time.Date(2026, 10, 19, 20, 0, 0, 0, time.UTC), 30)
@@ -160,7 +138,6 @@ func TestPurchaseOrderReportPopulationCountsExpiredUnclosedQuotations(t *testing
 	if _, err := database.CloseQuotation(ctx, closed.ID, "customer cancelled the remainder", admin.ID); err != nil {
 		t.Fatalf("CloseQuotation: %v", err)
 	}
-	// Another currency's lapsed offer is its own partition.
 	usd := expiryQuotation(6, "PT. Expiry USD", "Expiry USD", "USD")
 	setQuotationIssueWindow(t, database, usd.ID,
 		time.Date(2026, 10, 18, 20, 0, 0, 0, time.UTC), 30)
@@ -178,8 +155,6 @@ func TestPurchaseOrderReportPopulationCountsExpiredUnclosedQuotations(t *testing
 			usdReport.ExpiredUnclosedQuotationCount)
 	}
 
-	// The next day the boundary quotation lapses too. The counter follows the
-	// same clock the rest of the report uses, so the boundary moves once.
 	nextDay, err := database.ReportPurchaseOrders(ctx,
 		reportQuery("2026-01-01", "2027-01-01", poreport.BucketYear, poreport.CategoryAll, "IDR"),
 		reportNow().AddDate(0, 0, 1))
@@ -192,10 +167,6 @@ func TestPurchaseOrderReportPopulationCountsExpiredUnclosedQuotations(t *testing
 	}
 }
 
-// TestPurchaseOrderReportPopulationWireNames pins the Go JSON contract the
-// report screen reads, because the population counters have no other consumer
-// yet. A renamed tag is a silent zero on the screen, so the exact names are
-// asserted here rather than left to review.
 func TestPurchaseOrderReportPopulationWireNames(t *testing.T) {
 	population, err := json.Marshal(poreport.Population{
 		UnallocatedPoCount:            3,
@@ -231,10 +202,6 @@ func TestPurchaseOrderReportPopulationWireNames(t *testing.T) {
 	}
 }
 
-// setQuotationIssueWindow pins a quotation's latest revision issue instant and
-// validity so a WIB expiry boundary can be exercised without waiting for it.
-// The instant is a real UTC time whose WIB calendar day is one day later, which
-// is how a document issued at 03:00 in Jakarta is dated.
 func setQuotationIssueWindow(
 	t *testing.T, database *Store, quotationID int64, issuedAt time.Time, validityDays int16,
 ) {

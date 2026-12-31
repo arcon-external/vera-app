@@ -10,11 +10,6 @@ import {
 } from "./companyUnits";
 import type { CompanyUnitOption } from "./companyUnits";
 
-// These edit-time rules mirror backend/store/units.go checkCompanyUnits. The
-// frontend list must be refused the same way the store would, before a round
-// trip that could only bounce. server: value required / ≤12 / shaped / label
-// required / ≤20 / case-insensitive-distinct / canonical stays.
-
 const LOT: CompanyUnitOption = { value: "Lot", label: "Lot" };
 
 describe("unitValueShaped", () => {
@@ -63,8 +58,6 @@ describe("validateCompanyUnits", () => {
   });
 
   it("leaves an empty canonical to the profile save path", () => {
-    // The canonical is saved separately; validateCompanyUnits only guards it
-    // when a non-empty value is given.
     expect(validateCompanyUnits([LOT], "")).toBeNull();
   });
 
@@ -84,24 +77,24 @@ describe("unit-list editing ops", () => {
     const next = addCompanyUnit(list);
     expect(next).toHaveLength(list.length + 1);
     expect(next[next.length - 1]).toEqual({ value: "", label: "" });
-    expect(list).toHaveLength(3); // unchanged
+    expect(list).toHaveLength(3);
   });
 
   it("removeCompanyUnit drops only the named row", () => {
     expect(removeCompanyUnit(list, 1)).toEqual([list[0], list[2]]);
-    expect(removeCompanyUnit(list, 99)).toHaveLength(3); // out of range is a no-op
+    expect(removeCompanyUnit(list, 99)).toHaveLength(3);
   });
 
   it("patchCompanyUnit changes one field and leaves the rest", () => {
     const next = patchCompanyUnit(list, 1, { label: "m2square" });
     expect(next[1]).toEqual({ value: "m2", label: "m2square" });
-    expect(next[0]).toBe(list[0]); // untouched rows keep identity
+    expect(next[0]).toBe(list[0]);
   });
 
   it("moveCompanyUnit swaps neighbours and clamps at the edges", () => {
     expect(moveCompanyUnit(list, 0, 1)).toEqual([list[1], list[0], list[2]]);
     expect(moveCompanyUnit(list, 2, -1)).toEqual([list[0], list[2], list[1]]);
-    expect(moveCompanyUnit(list, 0, -1)).toBe(list); // already first
-    expect(moveCompanyUnit(list, 2, 1)).toBe(list); // already last
+    expect(moveCompanyUnit(list, 0, -1)).toBe(list);
+    expect(moveCompanyUnit(list, 2, 1)).toBe(list);
   });
 });

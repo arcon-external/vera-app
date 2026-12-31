@@ -6,9 +6,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// mustBuildItems is the builder's test entry point. Every fixture below is
-// valid input, so a build failure means the fixture is attacking itself; the
-// tests that exercise refusal call buildItems directly.
 func mustBuildItems(tb testing.TB, inputItems []QuotationItemInput, currencyCode string) []QuotationItem {
 	tb.Helper()
 	items, err := buildItems(inputItems, currencyCode)
@@ -29,13 +26,8 @@ func TestApplyMarkup(t *testing.T) {
 		{"twenty percent", 100000, 20, 120000},
 		{"hundred percent doubles", 50000, 100, 100000},
 		{"zero cost stays zero", 0, 50, 0},
-		// Integer truncation: 999 * 15 / 100 = 149 (not 149.85)
 		{"truncates fractional rupiah", 999, 15, 1148},
-		// The ceiling: 1000% is eleven times cost, not ten.
 		{"thousand percent is eleven times cost", 150000, MaxMarginPercent, 1650000},
-		// At the ceiling the multiplier is exactly ten, so no rupiah is ever
-		// truncated -- unlike 15%, which drops a fraction. Worth pinning: the top
-		// of the range is exact where the middle is not.
 		{"thousand percent never truncates", 999, MaxMarginPercent, 10989},
 	}
 
@@ -69,7 +61,6 @@ func TestBuildItemsAppliesMargin(t *testing.T) {
 }
 
 func TestBuildPricesDiscountsSellSide(t *testing.T) {
-	// Items already carry sell prices (margin applied at build time).
 	items := []QuotationItem{
 		{Total: 240000},
 		{Total: 60000},
@@ -87,8 +78,6 @@ func TestBuildPricesDiscountsSellSide(t *testing.T) {
 	}
 }
 
-// The ceiling moved from 100 to MaxMarginPercent, so this checks the new limit
-// rather than the old one. 101% is ordinary now and must be accepted.
 func TestPrepareRejectsMarginOverCeiling(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())

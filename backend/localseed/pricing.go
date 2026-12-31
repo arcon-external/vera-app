@@ -6,21 +6,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// priceQuotationTotals applies the quotation pricing pipeline to fixture data.
-//
-// It exists because the seed builds immutable revisions directly through the
-// store rather than through the desktop's Prepare/Export path, which needs a
-// signed-in Wails session. The rules are the documented ones and are pinned by
-// a worked-example test:
-//
-//	margin first, then the row discount; a package is the sum of its parts;
-//	the cost side never moves; the whole-quotation discount applies to the
-//	summed post-row subtotal; PPN is added on top for Non-FTZ goods and PPH23
-//	is internal only.
-//
-// The seed is fixture data, not a second pricing implementation: no production
-// path imports it, and the test below asserts the same arithmetic the backend
-// builder uses.
 func priceQuotationTotals(
 	items []store.RevisionItem,
 	discountPercent int16,
@@ -102,9 +87,6 @@ func priceItem(spec ItemSpec, itemNo int) (store.RevisionItem, error) {
 	}, nil
 }
 
-// pricePackage rolls a modular line up from its priced parts. The parent is
-// always one lot: its cost, list and net totals are the sums of the parts, and
-// its discount percentage is the parts' summed discount over their summed list.
 func pricePackage(spec ItemSpec, itemNo int) (store.RevisionItem, error) {
 	subs := make([]store.RevisionSubItem, 0, len(spec.SubItems))
 	var costTotal, listTotal, netTotal int64
@@ -164,8 +146,6 @@ func pricePackage(spec ItemSpec, itemNo int) (store.RevisionItem, error) {
 	}, nil
 }
 
-// listAndNet applies the documented order: margin first, then discount. Both
-// truncate, exactly as backend/builder.go does.
 func listAndNet(cost int64, marginEnabled bool, marginPercent int16, discountEnabled bool, discountPercent int16) (listUnit, netUnit int64) {
 	listUnit = cost
 	if marginEnabled {

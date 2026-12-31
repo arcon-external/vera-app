@@ -29,7 +29,6 @@ func TestDeleteStaleSessions(t *testing.T) {
 		{"expired-1d", now.Add(-24 * time.Hour), nil},
 		{"expired-at-cutoff", cutoff, nil},
 		{"expired-31d", now.Add(-31 * 24 * time.Hour), nil},
-		// A revoked session may have an expiry far in the future.
 		{"revoked-31d", now.Add(24 * time.Hour), timePtr(now.Add(-31 * 24 * time.Hour))},
 		{"revoked-1d", now.Add(-31 * 24 * time.Hour), timePtr(now.Add(-24 * time.Hour))},
 	} {

@@ -8,16 +8,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// TestCurrencyDefaultsToIDRByteIdentical is the compatibility guarantee for
-// #336: the canonical line is unconditional and defaults to IDR, so a
-// revision that never set a currency produces byte-identical canonical bytes
-// to every revision signed before the field existed. The three pinned format
-// tests already assert this with their `currency: IDR` literals; this pins
-// the defaulting itself — empty, lowercase and unknown codes alike.
-//
-// If this ever fails, do NOT bump CanonicalPrefix to "fix" it — that stops
-// every code already printed from verifying. Find what started emitting a
-// different line instead.
 func TestCurrencyDefaultsToIDRByteIdentical(t *testing.T) {
 	pinned := string(CanonicalRevision(testSignable()))
 	if !strings.Contains(pinned, "\ncurrency: IDR\n") {
@@ -37,8 +27,6 @@ func TestCurrencyDefaultsToIDRByteIdentical(t *testing.T) {
 	}
 }
 
-// TestCanonicalCarriesNonDefaultCurrency is the other half: a revision in a
-// non-default currency carries it in its signed payload.
 func TestCanonicalCarriesNonDefaultCurrency(t *testing.T) {
 	revision := testSignable()
 	revision.Currency = "USD"
@@ -49,16 +37,12 @@ func TestCanonicalCarriesNonDefaultCurrency(t *testing.T) {
 	if strings.Contains(got, "\ncurrency: IDR\n") {
 		t.Errorf("a USD revision still carries the default line:\n%s", got)
 	}
-	// Only the currency line moves: every other line is the pinned golden.
 	pinned := string(CanonicalRevision(testSignable()))
 	if strings.Replace(got, "\ncurrency: USD\n", "\ncurrency: IDR\n", 1) != pinned {
 		t.Errorf("a USD revision differs beyond its currency line:\n got %q\nwant %q", got, pinned)
 	}
 }
 
-// TestSignableMappersAgreeOnCurrency extends TestSignableMappersAgree to a
-// non-default currency: both mappers must set it identically, or exported
-// signatures stop verifying.
 func TestSignableMappersAgreeOnCurrency(t *testing.T) {
 	data := QuotationData{
 		QuoteNumber: "15020005", RevisionID: 1,
@@ -92,7 +76,6 @@ func TestSignableMappersAgreeOnCurrency(t *testing.T) {
 		t.Errorf("neither mapper carried the currency:\n%s", fromData)
 	}
 
-	// And a tampered currency fails verification, end to end.
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
 		seed[i] = byte(i + 11)

@@ -7,19 +7,6 @@ import {
   fieldClass,
 } from "./ui";
 
-// Pin for issue #365: Button must emit type="button" by default, so no call
-// site can submit a form by accident.
-//
-// The suite runs in node with no DOM (see vitest.config.ts), so Button is
-// rendered to a string and asserted on as markup -- the same house pattern as
-// CompanyGeneralPanel.test.tsx. That is a behavioural pin, not a source scan:
-// renderToString prints the attributes React will actually set on the node,
-// so `type` in the output is the button's real type. The default used to be
-// HTML's own (submit), which is exactly the trap #338 and #342 fell into.
-
-/** The first `<button ...>` opening tag in the markup. Throws when the
- *  component rendered no button, so a component that stops rendering one
- *  fails loudly rather than matching nothing. */
 function buttonTag(html: string): string {
   const match = /<button\b[^>]*>/.exec(html);
   if (!match) throw new Error(`no <button> in rendered markup: ${html}`);
@@ -33,7 +20,6 @@ describe("Button's type default (issue #365)", () => {
   });
 
   it("keeps type=button inside a form, where the HTML default would submit it", () => {
-    // The two bites from #342/#338 were both a typeless Button inside a form.
     const html = renderToString(
       <form onSubmit={() => {}}>
         <Button variant="ghost">Cancel</Button>
@@ -69,14 +55,9 @@ describe("Button's type default (issue #365)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Shared Field / TextAreaField invalid state (rc3 C8).
-// ---------------------------------------------------------------------------
-
 const OLD_FIELD_CLASS =
   "w-full rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20";
 
-/** Verbatim copy of the pre-rc3 Field that lived inside PurchaseOrderEditor.tsx. */
 function OldField({
   label,
   value,
@@ -111,7 +92,6 @@ function OldField({
   );
 }
 
-/** Verbatim copy of the pre-rc3 TextAreaField that lived inside PurchaseOrderEditor.tsx. */
 function OldTextAreaField({
   label,
   value,

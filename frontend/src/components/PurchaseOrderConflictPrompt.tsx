@@ -6,28 +6,11 @@ import {
 import { Dialog } from "./Dialog";
 import { Button } from "./ui";
 
-// Issue #473: the one warning a stale save receives. It is modal, because the
-// decision is exactly two choices -- Cancel, which keeps every unsaved value in
-// the editor, or Overwrite, which rechecks the version and applies the working
-// copy while keeping the replaced version in the history.
-//
-// Wave 2: when the record is saved, Overwrite would be guaranteed to fail
-// (po_not_draft). The same dialog then offers the correction flow instead, which
-// carries the working copy into the form and requires the reason a saved-record
-// write needs. The text always comes from the server's current version, actor
-// and time, so a second intervening save refreshes these words instead of
-// silently applying the older warning.
-
 export interface PurchaseOrderConflictPromptProps {
   conflict: PurchaseOrderConflictDTO;
   overwriting: boolean;
-  /**
-   * True when the editor is a draft and the record is already saved: the only
-   * safe offer is the correction transition, never a promised overwrite.
-   */
   savedTransition?: boolean;
   onCancel: () => void;
-  /** Opens the correction form with the working copy and a required reason. */
   onCorrectSaved: () => void;
   onOverwrite: () => void;
 }

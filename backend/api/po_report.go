@@ -13,38 +13,11 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629: the purchase-order performance report. One authenticated read
-// returns the complete snapshot the Reports screen and the later PDF render:
-// the filter, the population facets, actual totals, continuous calendar
-// buckets, the category breakdown, aligned category series, the monthly and
-// yearly projections, the current-period projection, and any disclosure notes.
-//
-// The endpoint is organization-scoped through the same context the PO archive
-// uses. Issue #683 makes Reports an admin surface: the route is gated with a
-// 403 "reports_forbidden" before this handler runs, so staff who record the
-// orders can no longer read the performance snapshot. Currency is a partition,
-// so an omitted currency defaults to the company's own and an unknown code is
-// refused rather than silently treated as the default.
-
 const (
-	// reportErrorInvalid is the stable refusal code for a malformed date,
-	// bucket, category or currency. It is a 400: the caller can fix the query.
-	reportErrorInvalid = "report_invalid"
-	// reportErrorRangeTooLarge is the 422 for a well-formed range above the
-	// approved exact-period cap. The message names the cap; the server never
-	// silently shortens the range.
-	reportErrorRangeTooLarge = "report_range_too_large"
-	// reportErrorValueOutOfRange is the 422 for actual aggregates outside the
-	// exact JSON range. Failing closed is deliberate: a wrapped figure would be
-	// a wrong report that looks valid.
-	reportErrorValueOutOfRange = "report_value_out_of_range"
-	// reportErrorMonthSummary is the 500 for a current-month readout the server
-	// cannot derive from the snapshot it already read. The filter was validated
-	// before the read, so no request field can fix it; the stable code still
-	// separates it from an untyped internal failure.
-	reportErrorMonthSummary = "report_month_summary_failed"
-	// reportErrorLegacyAdjustment is the note code attached when a filtered PO
-	// still carries a retired nonzero whole-order discount or adjustment.
+	reportErrorInvalid          = "report_invalid"
+	reportErrorRangeTooLarge    = "report_range_too_large"
+	reportErrorValueOutOfRange  = "report_value_out_of_range"
+	reportErrorMonthSummary     = "report_month_summary_failed"
 	reportErrorLegacyAdjustment = "legacy_order_adjustment"
 )
 
@@ -58,8 +31,6 @@ func (s *Server) getPurchaseOrderReport(context echo.Context) error {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "read company profile"})
 	}
 
-	// Currency is the only filter with a company default, and it must be
-	// resolved before normalization because the domain refuses an empty code.
 	raw := poreport.Query{
 		From:     context.QueryParam("from"),
 		To:       context.QueryParam("to"),
@@ -84,8 +55,6 @@ func (s *Server) getPurchaseOrderReport(context echo.Context) error {
 			"code":  reportErrorInvalid,
 		})
 	}
-	// Store the catalogue's canonical spelling, so "usd" and "USD" name the
-	// same partition and the response echoes the code the selector shows.
 	query.Currency = info.Code
 
 	now := time.Now()
@@ -95,7 +64,6 @@ func (s *Server) getPurchaseOrderReport(context echo.Context) error {
 			return reportError(context, http.StatusUnprocessableEntity, reportErrorValueOutOfRange, err)
 		}
 		if errors.Is(err, poreport.ErrRangeTooLarge) {
-			// Defensive: the query above already passed normalization.
 			return reportError(context, http.StatusUnprocessableEntity, reportErrorRangeTooLarge, err)
 		}
 		if errors.Is(err, poreport.ErrInvalid) {
@@ -115,12 +83,6 @@ func (s *Server) getPurchaseOrderReport(context echo.Context) error {
 	}
 	var projection poreport.Projection
 	if snapshot.HistoryOutOfRange {
-		// The empty actual population is the reason staff see first: there is
-		// nothing to forecast from in the selected range. The history overflow
-		// still determines the basis and suppresses the series, but it must not
-		// replace the empty-range explanation. A nonempty range keeps
-		// value_out_of_range because the corrupt history is then the only thing
-		// preventing a forecast.
 		reason := poreport.ReasonValueOutOfRange
 		if snapshot.Totals.PoCount == 0 {
 			reason = poreport.ReasonNoDataInRange
@@ -179,9 +141,6 @@ func (s *Server) getPurchaseOrderReport(context echo.Context) error {
 	return context.JSON(http.StatusOK, apicontract.PurchaseOrderReport(report))
 }
 
-// reportError writes the shared typed refusal body. The code is the stable
-// machine identifier; error carries the human explanation and the offending
-// value.
 func reportError(context echo.Context, status int, code string, err error) error {
 	return context.JSON(status, map[string]string{
 		"error": err.Error(),
@@ -189,10 +148,6 @@ func reportError(context echo.Context, status int, code string, err error) error
 	})
 }
 
-// reportMonthSummaryError writes the typed refusal for a failed current-month
-// readout. A value outside the exact range is the same 422 every other
-// aggregate failure uses; any other failure is server-side, so it keeps the
-// 500 while still carrying a stable code instead of a bare error body.
 func reportMonthSummaryError(context echo.Context, err error) error {
 	if errors.Is(err, poreport.ErrValueOutOfRange) {
 		return reportError(context, http.StatusUnprocessableEntity, reportErrorValueOutOfRange, err)

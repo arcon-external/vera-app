@@ -70,7 +70,6 @@ describe("correction reason", () => {
   it("requires more than whitespace, using the shared trim set", () => {
     expect(correctionReasonError("")).toBe("A correction needs a reason.");
     expect(correctionReasonError("   \t\n")).toBe("A correction needs a reason.");
-    // U+0085 is whitespace to Go and Postgres; U+FEFF is content.
     expect(correctionReasonError("\u0085")).toBe("A correction needs a reason.");
     expect(correctionReasonError("\uFEFF")).toBeNull();
   });
@@ -83,8 +82,6 @@ describe("correction reason", () => {
   it("bounds the reason to 500 code points, not UTF-16 units", () => {
     expect(correctionReasonError("a".repeat(500))).toBeNull();
     expect(correctionReasonError("a".repeat(501))).toContain("500");
-    // An astral character is one code point for Go and Postgres, two for
-    // JavaScript's String.length; 300 of them are within the bound.
     expect(correctionReasonError("😀".repeat(300))).toBeNull();
     expect(correctionReasonError("😀".repeat(501))).toContain("500");
   });
@@ -209,8 +206,6 @@ describe("history line rows (issue #654)", () => {
       "line 1:First",
       "line 2:Second",
     ]);
-    // The binding sends an empty array, not undefined, for a snapshot with no
-    // aggregate groups.
     expect(rowLabels(historyLineRows({ Items: items, Groups: [] }))).toEqual([
       "line 3:Third",
       "line 1:First",
@@ -219,10 +214,6 @@ describe("history line rows (issue #654)", () => {
   });
 
   it("puts each group title immediately above its children, matched by display order", () => {
-    // The group array is deliberately out of order: the snapshot stores the
-    // order on the header and on each child, so the array's order is not
-    // meaningful. The leading ungrouped line must stay where the snapshot put
-    // it, not move below the groups.
     const rows = historyLineRows({
       Groups: [
         {
@@ -277,8 +268,6 @@ describe("history line rows (issue #654)", () => {
       ],
       Items: [historyItem(1, "Orphan", 7), historyItem(2, "Known child", 1)],
     });
-    // The orphan names a group the snapshot does not carry; the group with no
-    // child lines has no heading to sit above. Neither invents a title.
     expect(rowLabels(rows)).toEqual([
       "line 1:Orphan",
       "group 1:Known package",

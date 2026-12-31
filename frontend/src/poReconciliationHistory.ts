@@ -7,40 +7,19 @@ import {
 } from "./poReconciliation";
 import type { PurchaseOrderDTO } from "./purchaseOrder";
 
-// #518: the read side of a saved purchase order's reconciliation history.
-//
-// One call returns every generation for one PO in one snapshot: the outer
-// POVersion is the *current* parent version, while each nested Session.POVersion
-// is the version stored on that generation (an audit value that a later
-// correction does not rewrite). Current selection therefore uses the stored
-// Active flag, never the nested version.
-//
-// This module is pure: it owns the wire normalisation, the current/history
-// split, the saved-only filter counts and the exact labels the saved view
-// shows. The component mounts it; the transport lives in
-// poReconciliationAdapter.
-
-/** One stored generation, exactly as the B1 envelope names it. */
 export interface ReconciliationHistoryRecord {
   Generation: number;
   SourceAvailable: boolean;
-  /** Null for create/link sessions; set on a session installed by a repair. */
   RepairCorrectionID: number | null;
   Session: ReconciliationSession;
 }
 
 export interface ReconciliationHistoryRead {
   PurchaseOrderID: number;
-  /** Current parent version at the read snapshot. */
   POVersion: number;
   Sessions: ReconciliationHistoryRecord[];
 }
 
-/**
- * The loose shape the binding may hand back: generated classes type absent
- * values as undefined and a nullable collection as undefined, so everything
- * here is optional until normalised.
- */
 export interface ReconciliationHistoryInput {
   PurchaseOrderID?: number;
   POVersion?: number;
@@ -67,12 +46,6 @@ const EMPTY_SESSION: ReconciliationSession = {
   Items: [],
 };
 
-/**
- * Normalises one read: every record keeps its stored generation, source
- * availability and repair link; the nested session is normalised by the same
- * function the editor uses. Order is generation descending, then session id
- * descending, so the caller never depends on the server's array order.
- */
 export function normalizeReconciliationHistory(
   input: ReconciliationHistoryInput
 ): ReconciliationHistoryRead {
@@ -104,13 +77,6 @@ export type SavedReconciliationView =
       previous: ReconciliationHistoryRecord[];
     };
 
-/**
- * The saved-state decision, in one place so the rail, the sheet and the
- * trigger cannot disagree: no sessions is a legacy record (not an error); a
- * read whose outer version differs from the displayed record is stale and must
- * not be combined with the values on screen; otherwise the active generation
- * (or, defensively, the newest one) is current and the rest are history.
- */
 export function savedReconciliationView(
   read: ReconciliationHistoryRead,
   orderVersion: number
@@ -144,13 +110,11 @@ export function savedReconciliationCounts(
   };
 }
 
-/** The saved surface offers only All and Resolved: history is never reopened. */
 export const SAVED_PANE_FILTERS: { id: PaneFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "resolved", label: "Resolved" },
 ];
 
-/** The exact context line above the pane. */
 export function savedReconciliationContext(
   record: ReconciliationHistoryRecord,
   isCurrent: boolean
@@ -159,11 +123,6 @@ export function savedReconciliationContext(
   return `${prefix} · revision ${record.Session.SourceRevision} · generation ${record.Generation}`;
 }
 
-/**
- * The source line for one generation. The current quotation number is only
- * truthful for the generation that still points at the live link; an older
- * generation falls back to its stored numeric source, never the current label.
- */
 export function savedSourceLabel(
   record: ReconciliationHistoryRecord,
   order: Pick<PurchaseOrderDTO, "QuotationID" | "QuoteNumber" | "SourceRevision">
@@ -178,18 +137,12 @@ export function savedSourceLabel(
   return `Quotation ${record.Session.SourceQuotationID} · revision ${revision}`;
 }
 
-/** The "Source deleted" notice for a generation whose source row is gone. */
 export function savedSourceDeletedLabel(
   record: ReconciliationHistoryRecord
 ): string {
   return `Source deleted · Quotation ${record.Session.SourceQuotationID} · revision ${record.Session.SourceRevision}`;
 }
 
-/**
- * The repair-history row that matches this generation's link, when the parent
- * already loaded the correction history. Null when the link is absent, or when
- * the entry is not a source repair.
- */
 export function savedRepairEntry(
   record: ReconciliationHistoryRecord,
   entries: PurchaseOrderHistoryEntry[]
@@ -203,17 +156,10 @@ export function savedRepairEntry(
 }
 
 export interface SavedHistoryRow {
-  /** `Revision 2 · 3 resolved · 2026-10-30 10:04 UTC` */
   primary: string;
-  /** Source, generation and (when known) the repair transition. */
   secondary: string;
 }
 
-/**
- * One history row. The correction-history panel stays the authority for the
- * reason, actor and choices; this row only names the generation and, when the
- * link resolves, which repair produced it.
- */
 export function savedHistoryRow(
   record: ReconciliationHistoryRecord,
   entries: PurchaseOrderHistoryEntry[]
@@ -243,11 +189,8 @@ export function savedHistoryRow(
   return { primary, secondary };
 }
 
-/** The trigger's state words, per the saved state matrix. */
 export interface SavedTriggerWords {
-  /** Visible label; the Read-only pill carries the mode separately. */
   text: string;
-  /** Whether the trigger shows the Read-only pill. */
   pill: boolean;
   ariaLabel: string;
 }

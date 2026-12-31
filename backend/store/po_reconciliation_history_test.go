@@ -10,12 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// The archive read (#518 B1): every generation, in one snapshot, with the
-// recorded audit version kept separate from the record's current version.
-
-// po518CommitRepair runs one complete repair-shaped transaction against a saved
-// record and returns the reloaded, resulting record. It is the fixture the
-// history read is asserted against; the repair feature itself is B2.
 func po518CommitRepair(t *testing.T, database *Store, ctx context.Context,
 	saved PurchaseOrder, target QuotationRecord, orgID string) PurchaseOrder {
 	t.Helper()
@@ -114,7 +108,6 @@ func TestListPOReconciliationSessionsEveryGeneration(t *testing.T) {
 			t.Errorf("generation %d SourceAvailable = false; want true", record.Generation)
 		}
 	}
-	// Exactly one active generation, and it is the newest.
 	active := 0
 	for _, record := range history.Sessions {
 		if record.Session.Active {
@@ -130,7 +123,6 @@ func TestListPOReconciliationSessionsEveryGeneration(t *testing.T) {
 	if active != 1 {
 		t.Errorf("active generations = %d; want 1", active)
 	}
-	// The create generation never carries a repair link; both repairs do.
 	if history.Sessions[2].RepairCorrectionID != nil {
 		t.Errorf("the create generation carries a repair link")
 	}
@@ -139,12 +131,9 @@ func TestListPOReconciliationSessionsEveryGeneration(t *testing.T) {
 			t.Errorf("generation %d has no repair link", record.Generation)
 		}
 	}
-	// The nested version is the recorded audit version, so the oldest is
-	// expected to disagree with the current record.
 	if history.Sessions[2].Session.POVersion == history.POVersion {
 		t.Errorf("the create generation's stored version equals the current one; the read rewrote history")
 	}
-	// Old generations keep their own source pair, not the current one.
 	if history.Sessions[2].Session.SourceRevision != saved.SourceRevision {
 		t.Errorf("old generation revision = %d; want the recorded %d",
 			history.Sessions[2].Session.SourceRevision, saved.SourceRevision)
@@ -161,8 +150,6 @@ func TestListPOReconciliationSessionsSourceClearedStaysReadable(t *testing.T) {
 	repaired := po518CommitRepair(t, database, ctx, saved,
 		po518RevisionN(t, database, seed, 1), orgID)
 
-	// Source deletion is FK maintenance: the pointer clears, the immutable pair
-	// and every item stay.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_reconciliation_sessions
 		SET source_revision_id = NULL
@@ -199,9 +186,6 @@ func TestListPOReconciliationSessionsLegacyAndTenant(t *testing.T) {
 	}
 	schema := database.configSchema()
 
-	// A pre-041 record: saved, with no reconciliation session at all. The draft
-	// session is removed while the record is still a draft (the one state the
-	// guard allows), then the row is moved to saved directly.
 	draft := createFinalizeDraft(t, database, ctx, staff, seedFinalizeQuotation(
 		t, database, 2, "PT. Buyer", "B1 legacy"))
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
@@ -238,7 +222,6 @@ func TestListPOReconciliationSessionsLegacyAndTenant(t *testing.T) {
 		t.Errorf("invalid id error = %v; want ErrPurchaseOrderNotFound", err)
 	}
 
-	// The tenant boundary is the context identity, not a parameter.
 	var otherOrgID string
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
 		"INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text", schema)).
@@ -251,9 +234,6 @@ func TestListPOReconciliationSessionsLegacyAndTenant(t *testing.T) {
 	}
 }
 
-// po518ReadWithCommit runs one production history read while a repair commits
-// exactly between its version read and its generation read. The test-only hook
-// makes the interleaving deterministic; no timing is relied on.
 func po518ReadWithCommit(t *testing.T, database *Store, ctx context.Context,
 	saved PurchaseOrder, admin AuthUser, target QuotationRecord, orgID string,
 ) (POReconciliationSessions, error) {
@@ -285,8 +265,6 @@ func po518ReadWithCommit(t *testing.T, database *Store, ctx context.Context,
 	return history, err
 }
 
-// po518SnapshotViolations applies the single-snapshot invariant to one envelope.
-// The paused read must satisfy it; a weakened isolation must break it.
 func po518SnapshotViolations(history POReconciliationSessions, initialVersion int64) []string {
 	var violations []string
 	want := int(history.POVersion-initialVersion) + 1
@@ -304,9 +282,6 @@ func po518SnapshotViolations(history POReconciliationSessions, initialVersion in
 	return violations
 }
 
-// TestListPOReconciliationSessionsSnapshotIsDeterministic proves the production
-// reader's single snapshot with a controlled commit between its two statements,
-// and proves the assertion fails when that isolation is weakened.
 func TestListPOReconciliationSessionsSnapshotIsDeterministic(t *testing.T) {
 	t.Run("repeatable read keeps the pre-commit snapshot", func(t *testing.T) {
 		database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
@@ -329,7 +304,6 @@ func TestListPOReconciliationSessionsSnapshotIsDeterministic(t *testing.T) {
 			t.Errorf("the paused read violated the single-snapshot invariant: %v", violations)
 		}
 
-		// The commit did happen: a fresh read sees the installed generation.
 		after, err := database.ListPOReconciliationSessions(ctx, saved.ID)
 		if err != nil {
 			t.Fatalf("fresh read: %v", err)
@@ -358,8 +332,6 @@ func TestListPOReconciliationSessionsSnapshotIsDeterministic(t *testing.T) {
 		if history.POVersion != initialVersion {
 			t.Fatalf("weakened read version = %d; want the pre-commit %d", history.POVersion, initialVersion)
 		}
-		// The same assertion the production default must satisfy has to fail
-		// here. If it still holds, the test cannot detect a weakened reader.
 		violations := po518SnapshotViolations(history, initialVersion)
 		if len(violations) == 0 {
 			t.Fatalf("read committed produced a consistent snapshot; the assertion is not isolation-sensitive")

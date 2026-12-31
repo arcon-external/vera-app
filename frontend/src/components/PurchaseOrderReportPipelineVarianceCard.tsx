@@ -5,15 +5,6 @@ import { formatReportBps } from "../poReportPage";
 import { ratioBps, reportBps, reportMoney } from "../poReportSigned";
 import { Card, SectionHeading } from "./ui";
 
-/**
- * Issue #653: the two report cards that are deliberately not Actual.
- *
- * Pipeline is open Unsold, still orderable, never added to Actual and never a
- * loss. Realized Variance is the commercial comparison against the quotation;
- * open Unsold is shown beside it but excluded from the net. Closed loss is the
- * unbought remainder of an explicitly closed quotation (#656): it is
- * subtracted from the net, and reopening restores Unsold.
- */
 export interface PurchaseOrderReportPipelineVarianceCardsProps {
   report: PurchaseOrderReportData;
   currency: CurrencyInfo | null;
@@ -23,7 +14,6 @@ function money(entry: CurrencyInfo | null, minor: number): string {
   return reportMoney(entry, minor);
 }
 
-/** A loss is a negative contribution: it prints with the true minus. */
 function loss(entry: CurrencyInfo | null, magnitudeMinor: number): string {
   return reportMoney(entry, -Math.abs(magnitudeMinor));
 }
@@ -53,7 +43,6 @@ function AmountRow({
   );
 }
 
-/** The bottom block both cards share: a divider, then two lines at one height. */
 function CardSummary({ children }: { children: ReactNode }) {
   return (
     <div

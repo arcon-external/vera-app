@@ -6,9 +6,6 @@ import (
 	"fmt"
 )
 
-// Drafts are private to their owner -- admins included -- which is why they are
-// their own noun rather than part of the quotation archive. A draft is the state
-// of an unfinished editor, saved unvalidated so half-typed work survives.
 func draftsCommands() *command {
 	return commandGroup("drafts", "Unfinished quotations, private to you.",
 		draftsListCommand(),
@@ -18,7 +15,6 @@ func draftsCommands() *command {
 	)
 }
 
-// DraftSummary is one row of the drafts list.
 type DraftSummary struct {
 	ID           int64  `json:"id"`
 	Label        string `json:"label"`
@@ -81,10 +77,6 @@ func draftsListCommand() *command {
 	}
 }
 
-// draftsSaveCommand stores an input file as a draft.
-//
-// The payload carries the same JSON the export commands read, wrapped so the
-// editor could resume it: a draft is editor state, not a filed document.
 func draftsSaveCommand() *command {
 	var input, label string
 	var draftID int64

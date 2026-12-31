@@ -1,11 +1,3 @@
-// Issue #475: the source repair's pure decisions.
-//
-// The repair panel owns no arithmetic of its own: it starts from the saved
-// record's current values, repeats the #471 difference review against the
-// candidate revision, and submits the same editable payload a correction uses
-// plus the target pair and the required reason. These tests pin the parts that
-// decide whether the submit button may run and what exactly it sends.
-
 import { describe, expect, it } from "vitest";
 import type { CurrencyInfo } from "./format";
 import {
@@ -145,8 +137,6 @@ describe("source repair visibility", () => {
     expect(canRepairSource(order(), true)).toBe(true);
     expect(canRepairSource(order(), false)).toBe(false);
     expect(canRepairSource(order({ State: "draft" }), true)).toBe(false);
-    // A missing source does not loosen the role or the state rule (#481): it
-    // is the same saved-record admin operation with different wording.
     expect(canRepairSource(order({ SourceMissing: true }), true)).toBe(true);
     expect(canRepairSource(order({ SourceMissing: true }), false)).toBe(false);
     expect(

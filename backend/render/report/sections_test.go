@@ -16,9 +16,6 @@ func renderPageText(t *testing.T, snapshot poreport.Report) string {
 	return pageText(renderer.canvas.pages)
 }
 
-// pdfText collapses whitespace runs. pdftotext -layout collapses the double
-// spaces the renderer draws around a separator, while PyMuPDF preserves them;
-// the document's words are what the test owns, not an extractor's spacing.
 func pdfText(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
@@ -43,11 +40,6 @@ func requireNoText(t *testing.T, name, text string, unwanted ...string) {
 	}
 }
 
-// periodTableText isolates the printed period table from the chart and the
-// projection summary. The same date can legitimately name a ghost in the chart
-// or a remaining day in the summary, so a row assertion has to read the table
-// alone: the slice runs from the "By period" heading to the projection heading
-// that follows the total.
 func periodTableText(text string) string {
 	start := strings.Index(text, "By period")
 	if start < 0 {
@@ -73,9 +65,6 @@ func requireInOrder(t *testing.T, text string, wants ...string) {
 	}
 }
 
-// TestSampleReportPrintsTheFrozenSnapshot pins the words a reader uses to
-// judge the document: the filter, the KPI figures, the negative margin, the
-// unknown percentage and the internal nature of the report.
 func TestSampleReportPrintsTheFrozenSnapshot(t *testing.T) {
 	text := renderPageText(t, sampleReport())
 	requireText(t, text,
@@ -129,7 +118,6 @@ func TestSampleReportPrintsCategoryAndPeriodTables(t *testing.T) {
 		"Total",
 		"P = partial period; IP = period still in progress.",
 	)
-	// A historical range keeps every actual period: mode none withholds no row.
 	table := periodTableText(text)
 	requireText(t, table, "Jan 2025", "Dec 2025 IP", "Total")
 }
@@ -210,8 +198,6 @@ func TestDayReportPrintsDailyRowsAndGhostSummary(t *testing.T) {
 		"Projected low-high",
 		"updates as data arrives",
 	)
-	// The actual table stops at the as-of date. Every later day is ghost
-	// territory: named by the summary and drawn on the chart, never a zero row.
 	table := periodTableText(text)
 	requireText(t, table, "1 Nov 2026", "19 Nov 2026 IP")
 	requireNoText(t, "the day report's period table", table,
@@ -250,8 +236,6 @@ func TestCurrentYearReportPrintsTheStackedMonthRemainder(t *testing.T) {
 		"Future months are hatched ghosts; the current month stacks its actual columns with the ghost remainder.",
 		"Projected (ghost)",
 	)
-	// The table stops at the current month. December is a ghost on the chart and
-	// a line in the summary, never a zero actual row.
 	table := periodTableText(text)
 	requireText(t, table, "Jan 2026", "Nov 2026 IP")
 	requireNoText(t, "the current-year period table", table, "Dec 2026")
@@ -295,8 +279,6 @@ func TestUnavailableCurrentProjectionPrintsReasonInsteadOfNumbers(t *testing.T) 
 	if strings.Contains(text, "Per remaining day") {
 		t.Errorf("an unavailable projection printed per-day projected figures")
 	}
-	// No ghost is drawn, but the month-bucketed day range still stops its actual
-	// table at the as-of date: the trim follows the mode, not the status.
 	table := periodTableText(text)
 	requireText(t, table, "19 Nov 2026 IP")
 	requireNoText(t, "an unavailable day report's period table", table, "20 Nov 2026", "30 Nov 2026")

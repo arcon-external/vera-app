@@ -1,15 +1,8 @@
 #! /bin/bash
-# Windows installer build. Produces the version-stamped NSIS installer at
-# build/bin/Vera-<version>-windows-amd64-installer.exe.
-#
-# Requires: Go, Node 22, the Wails CLI, and NSIS (makensis) for the -nsis
-# step. VERSION defaults to the current git tag (or commit when untagged,
-# which stamps a dev build that never satisfies an update check).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export VERSION="${VERSION:-$(git describe --tags --always)}"
-# shellcheck disable=SC1091
 source ./scripts/stamp-version.sh
 
 echo -e "Building the Windows installer for $VERSION..."

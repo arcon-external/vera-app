@@ -5,26 +5,6 @@ import (
 	"testing"
 )
 
-// The engine allocates these per glyph and per drawing run -- a two-page
-// quotation runs to several thousand -- so their layout is the one place in this
-// codebase where field order is a real cost rather than a habit.
-//
-// Go does not reorder struct fields. A field placed after a wider one leaves
-// padding behind, and a pointer placed after a word leaves the garbage collector
-// scanning bytes it could have skipped. Both are silent: nothing fails, the
-// memory is simply wasted, and the next person to add a field in the "logical"
-// position undoes the work without any signal.
-//
-// These tests are that signal. They assert pointer-containing fields come before
-// pointer-free ones, and that the types stay within a byte budget, so a field
-// added in the wrong place fails here instead of costing memory silently.
-//
-// What this does not claim: the reorder did not shrink these types. box is 104
-// bytes before and after. The win is the collector's scan window, not the
-// allocation.
-
-// pointerFree reports whether t contains no pointer, so the collector has no
-// reason to look at it.
 func pointerFree(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Bool,
@@ -46,7 +26,6 @@ func pointerFree(t reflect.Type) bool {
 	}
 }
 
-// TestHotTypesArePointerFirst pins the collector-facing half of the layout.
 func TestHotTypesArePointerFirst(t *testing.T) {
 	for _, v := range []any{
 		box{}, run{}, picture{}, clippedFill{}, gradient{}, glyphRun{},
@@ -71,27 +50,6 @@ func TestHotTypesArePointerFirst(t *testing.T) {
 	}
 }
 
-// TestHotTypeSizes pins the total-size half, as a regression budget rather than
-// as a claim about what the reorder achieved. These are the current sizes; the
-// field reorder did not shrink them, because these types were already at their
-// size floor once the collector-facing prefix is fixed. box is 104 bytes before
-// and after.
-//
-// What the reorder did buy here is the pointer prefix, which
-// TestHotTypesArePointerFirst covers. The two are different axes and conflating
-// them would make this test look like it is guarding something it is not.
-//
-// Engine's budget is 424, not 144: since issue #335 it carries the resolved
-// theme.Palette (nineteen colour strings) by value instead of four base
-// strings. That is 240 bytes more on a value copied once per render, against
-// a ~55KB document. #540 adds the italic face, its shaper and its bytes (40
-// bytes). The palette is carried by value deliberately: concurrent renders
-// each work on their own Engine copy via WithTheme (see engine.go), so no
-// lock or atomic is needed. A pointer would also work — it would make
-// replacement atomic by swapping one word — but it would add an allocation,
-// an indirection on every paint, and a nil to guard, for a value that is
-// already copied cheaply once per render. The budget records the size; it
-// does not forbid growing it for a reason.
 func TestHotTypeSizes(t *testing.T) {
 	for _, tc := range []struct {
 		value any

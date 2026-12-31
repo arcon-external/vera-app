@@ -2,12 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { poreport } from "@backend/models";
 import { normalizePurchaseOrderReport } from "./poReport";
 
-// Issue #629's generated Wails model says CategorySeries.marginBps is number[],
-// but the runtime payload contains null entries for periods where a category
-// had no capital. These tests pin the honest normalized shape #630/#631 use:
-// null is a gap, zero is a measured zero, and an absent scalar ratio becomes
-// null rather than a fake 0%.
-
 function reportFixture(): poreport.Report {
   const wire = {
     generatedAt: "2026-11-19T05:00:00Z",
@@ -40,7 +34,6 @@ function reportFixture(): poreport.Report {
       capitalMinor: 600,
       marginMinor: 0,
       marginBps: 0,
-      // Costed / (amount - extra) = 600 / 900.
       coverageBps: 6667,
     },
     pipeline: {
@@ -63,8 +56,6 @@ function reportFixture(): poreport.Report {
     periods: [
       {
         periodStart: "2026-03-01",
-        // The fixture range starts in January and the as-of date is in
-        // November, so March is neither clipped nor the open bucket.
         partial: false,
         inProgress: false,
         poCount: 1,
@@ -96,7 +87,6 @@ function reportFixture(): poreport.Report {
     categorySeries: [
       {
         businessCategory: "FM",
-        // The generated declaration says number[]; the wire really carries null.
         marginBps: [0, null, 1250],
       },
     ],
@@ -180,8 +170,6 @@ describe("normalizePurchaseOrderReport (issue #629)", () => {
 
   it("represents nullable scalar ratios honestly, including absent values", () => {
     const input = reportFixture();
-    // A generated optional field can be absent at runtime; it is unknown, not
-    // 0%. Null and 0 must stay distinguishable from that absence.
     input.periods[0].marginBps = undefined;
     input.categories[0].coverageBps = undefined;
 
@@ -200,8 +188,6 @@ describe("normalizePurchaseOrderReport (issue #629)", () => {
     expect(report.totals.extraExpenseMinor).toBe(150);
     expect(report.periods[0].extraExpenseMinor).toBe(40);
     expect(report.categories[0].extraExpenseMinor).toBe(40);
-    // The extra is neither costed nor uncosted: it is its own bucket, so the
-    // amount identity only foots when it is named separately.
     expect(report.totals.amountMinor).toBe(
       report.totals.costedMinor +
         report.totals.uncostedMinor +
@@ -210,8 +196,6 @@ describe("normalizePurchaseOrderReport (issue #629)", () => {
   });
 
   it("reads an older server's absent extra expense as zero, never a nonzero stand-in (#655)", () => {
-    // The generated model declares the field; the desktop and the API deploy
-    // separately, so a server older than #655 omits it entirely.
     const input = reportFixture();
     const omitExtraExpense = (metrics: object): void => {
       delete (metrics as { extraExpenseMinor?: number }).extraExpenseMinor;
@@ -322,8 +306,6 @@ describe("normalizePurchaseOrderReport (issue #629)", () => {
         source: "elapsed_days",
       },
     } as unknown as poreport.CurrentMonthProjection;
-    // The generated type says these numbers are required; the wire is not
-    // trusted to have sent them, and a partial remainder must not print as 0.
     (input.currentProjection.currentMonth.remainder as unknown as Record<string, unknown>).base =
       undefined;
 

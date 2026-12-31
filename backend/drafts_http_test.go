@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestGetDraftCarriesCurrency pins the desktop side of the B4 contract: the
-// currency key the server stamps on the draft row reaches the DTO the editor
-// compares against the live profile, without going through the shared
-// archive contract.
 func TestGetDraftCarriesCurrency(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{
@@ -39,9 +35,6 @@ func TestGetDraftCarriesCurrency(t *testing.T) {
 	}
 }
 
-// TestGetDraftWithoutCurrencyReadsBlank covers a server that predates the
-// key: the DTO carries nothing and the editor's normaliser reads it as the
-// default, so old servers fail closed to IDR rather than crashing the open.
 func TestGetDraftWithoutCurrencyReadsBlank(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{

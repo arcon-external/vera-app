@@ -6,11 +6,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// TestMapDetailCarriesEntryTerms pins the copy/paste contract (#485): the
-// detail DTO carries the archived revision's own entry values — the customer
-// code the editor resolves, the client-directory addresses, and the validity /
-// payment terms the editor restores — so the desktop copy path reads them
-// rather than the zero values the DTO used to leave behind.
 func TestMapDetailCarriesEntryTerms(t *testing.T) {
 	record := store.QuotationRecord{
 		CustomerCode:     4,

@@ -11,12 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #657 phase B: the desktop binding for the PO Fulfillment drill-down.
-// The API integration suite proves the server's status derivation and figures;
-// this proves the wrapper sends the promised query to the shared path, returns
-// the server page unchanged, and surfaces the server's typed refusal code for
-// the screen to branch on.
-
 func TestGetPurchaseOrderFulfillmentSendsTheQueryAndReturnsThePage(t *testing.T) {
 	subNo := 2
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -121,8 +115,6 @@ func TestGetPurchaseOrderFulfillmentSendsTheQueryAndReturnsThePage(t *testing.T)
 		t.Errorf("extras = %+v; want the grouped surcharge", quotation.ExtraExpenses)
 	}
 
-	// Story 42: the page that crossed the binding carries no supplier unit cost.
-	// The aggregate realized margin is the report's own figure and is expected.
 	encoded, err := json.Marshal(page)
 	if err != nil {
 		t.Fatalf("marshal returned page: %v", err)

@@ -12,9 +12,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// draftTestServer boots a server with a second account, so the ownership
-// rules can be exercised through the real HTTP surface rather than by calling
-// the store directly.
 func draftTestServer(t *testing.T, schema string) (*Server, string, string, *store.Store) {
 	t.Helper()
 	resetTestSchema(t, schema)
@@ -29,7 +26,6 @@ func draftTestServer(t *testing.T, schema string) (*Server, string, string, *sto
 		"draft-intruder@example.com", "Intruder", hash, "admin"); err != nil {
 		t.Fatalf("create intruder: %v", err)
 	}
-	// An admin on purpose: the point is that the role buys no reach here.
 	intruderToken, _, err := auth.NewService(database).Login(context.Background(),
 		"draft-intruder@example.com", "draft-intruder-password", false)
 	if err != nil {
@@ -59,8 +55,6 @@ func saveDraft(t *testing.T, server *Server, token string, body map[string]any) 
 	return int64(id)
 }
 
-// TestDraftsEndpoints covers the drafts HTTP surface end to end, including the
-// isolation guarantee from the caller's side.
 func TestDraftsEndpoints(t *testing.T) {
 	server, ownerToken, intruderToken, _ := draftTestServer(t, "vera_api_drafts")
 	payload := `{"Items":[{"Description":"Half-written line","Qty":2}]}`
@@ -106,8 +100,6 @@ func TestDraftsEndpoints(t *testing.T) {
 	})
 
 	t.Run("an admin intruder gets 404, not 403, on someone else's draft", func(t *testing.T) {
-		// A 403 would confirm the id exists. Nobody but the owner may learn
-		// that, so every cross-account path answers identically.
 		for _, probe := range []struct {
 			method string
 			path   string
@@ -151,7 +143,6 @@ func TestDraftsEndpoints(t *testing.T) {
 	})
 }
 
-// TestDraftSaveOverwritesInsteadOfDuplicating: "save" twice must be one draft.
 func TestDraftSaveOverwritesInsteadOfDuplicating(t *testing.T) {
 	server, token, _, _ := draftTestServer(t, "vera_api_drafts_overwrite")
 
@@ -181,8 +172,6 @@ func TestDraftSaveOverwritesInsteadOfDuplicating(t *testing.T) {
 	}
 }
 
-// TestExportConsumesTheDraft: an exported draft has become a quotation and has
-// nothing left to be.
 func TestExportConsumesTheDraft(t *testing.T) {
 	server, token, _, _ := draftTestServer(t, "vera_api_drafts_export")
 	attachedTestSigner(t, server, "vera_api_drafts_export")
@@ -207,14 +196,11 @@ func TestExportConsumesTheDraft(t *testing.T) {
 	}
 }
 
-// TestFailedExportKeepsTheDraft is the other half of that: losing work to a
-// part-finished export would be the worst possible bug in this feature.
 func TestFailedExportKeepsTheDraft(t *testing.T) {
 	server, token, _, _ := draftTestServer(t, "vera_api_drafts_export_fail")
 
 	draftID := saveDraft(t, server, token, draftSaveBody(`{"v":1}`, 1))
 
-	// An empty item list fails Prepare, so nothing is stored.
 	code, body := doJSON(t, server, http.MethodPost, "/v1/quotations/export", token, map[string]any{
 		"input":   map[string]any{"Subject": "No items", "CustomerID": 2},
 		"draftId": draftID,
@@ -233,9 +219,6 @@ func TestFailedExportKeepsTheDraft(t *testing.T) {
 	}
 }
 
-// TestDraftsStoreUnvalidatedInput: saving is a scratchpad. Input that would
-// never survive Prepare still saves, because refusing is the one thing a
-// draft cannot do.
 func TestDraftsStoreUnvalidatedInput(t *testing.T) {
 	server, token, _, _ := draftTestServer(t, "vera_api_drafts_raw")
 
@@ -252,16 +235,10 @@ func TestDraftsStoreUnvalidatedInput(t *testing.T) {
 	}
 }
 
-// TestDraftRejectsUnknownClient guards a dangling reference: the editor holds
-// the client's CODE (not its row id -- see requireClient), so a draft must not
-// pin a code that no client answers to.
 func TestDraftRejectsUnknownClient(t *testing.T) {
 	server, token, _, _ := draftTestServer(t, "vera_api_drafts_client")
 
 	body := draftSaveBody(`{"v":1}`, 1)
-	// 99 has the shape of a client code and is not one. An out-of-range number
-	// like 987654 fails to encode before the check is reached, so the test would
-	// pass without exercising the lookup at all.
 	body["customerId"] = 99
 	code, response := doJSON(t, server, http.MethodPost, "/v1/drafts", token, body)
 	if code != http.StatusBadRequest {

@@ -11,14 +11,6 @@ import {
   PurchaseOrderEditorView,
 } from "./PurchaseOrderEditor";
 
-// Issue #468: the draft editor's markup, rendered without a DOM. The pure
-// suite owns parsing and the dirty guard; this suite proves the assembled page
-// shows the read-only customer snapshot, the editable commercial details and
-// the shared discard dialog without inventing totals or final actions.
-//
-// What it cannot prove: typing, Select keyboard behaviour, focus, and how the
-// page reads at 360/1280. Those stay hand-driven plus the snapshot harness.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -142,8 +134,6 @@ function buttonTagFor(html: string, label: string): string {
 describe("PurchaseOrderEditorView header (issue #468)", () => {
   it("shows the quotation identity, read-only customer snapshot and editable terms", () => {
     const html = render();
-    // #580: the hero is the customer's PO number; the quotation identity stays
-    // in the Source quotation block.
     expect(html).toContain(">PO-9001</h1>");
     expect(html).toContain("Source quotation");
     expect(html).toContain("rev 01");
@@ -154,7 +144,6 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain("Services / NonConstruction");
     expect(html).toContain("Draft");
 
-    // #580: the PO-owned details have their own card under the hero.
     expect(html).toContain("Purchase order details");
     expect(html).toContain('aria-label="Billing address"');
     expect(html).toContain('aria-label="Delivery address"');
@@ -169,11 +158,9 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain('value="45 days"');
     expect(html).toContain('aria-label="Incoterms"');
 
-    // One control per value: moving the fields must not duplicate them.
     expect(html.match(/aria-label="Customer PO number"/g)).toHaveLength(1);
     expect(html.match(/aria-label="PO date"/g)).toHaveLength(1);
 
-    // The snapshot is displayed, never offered as an editable customer field.
     expect(html).not.toContain('aria-label="Customer name"');
     expect(html).not.toContain('aria-label="Currency"');
     expect(html).toContain("cannot be edited here");
@@ -209,8 +196,6 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(buttonTagFor(html, "Save draft")).not.toContain(" disabled=");
     expect(buttonTagFor(html, "Cancel draft")).not.toContain(" disabled=");
     expect(buttonTagFor(html, "Add extra line")).not.toContain(" disabled=");
-    // #470 owns the explained calculation; later slices own the rest, and a
-    // draft must not pretend they exist.
     expect(html).toContain("Grand total");
     expect(html).toContain("Subtotal");
     expect(html).toContain("$3,233.63");
@@ -220,9 +205,6 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
 
   it("offers no discount, margin or adjustment input and shows the variance badges", () => {
     const html = render();
-    // #653: the PO carries only description, quantity, UoM and a negotiated
-    // unit price. Margin and discount are quotation concepts; adjustment was
-    // retired by #573.
     expect(html).not.toContain('aria-label="Enable a discount for line 1"');
     expect(html).not.toContain('aria-label="Discount percentage for line 1"');
     expect(html).not.toContain(
@@ -232,13 +214,9 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).not.toContain('aria-label="Adjustment"');
     expect(html).not.toContain('aria-label="Adjustment reason"');
     expect(html).not.toContain('aria-label="Enable profit margin for line 1"');
-    // The quotation baseline and remaining quantity become inline badges:
-    // 2.5 ordered of 5 leaves 2.5 Unsold, and the negotiated 1125.45 is below
-    // the 1250.50 baseline.
     expect(html).toContain('data-variance-badge="unsold"');
     expect(html).toContain("2.5 remaining (Unsold)");
     expect(html).toContain('data-variance-badge="priceLoss"');
-    // The line's own figures are visible in the aligned grid's Total column.
     expect(html).toContain(">Total<");
   });
 
@@ -252,8 +230,6 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     expect(html).toContain(
       "Line 1: quantity must be positive with up to 4 decimal places and within the supported range."
     );
-    // The old grand total must not survive beside the parse error, and the
-    // pending panel must never fabricate a zero for the calculation.
     expect(html).not.toContain("$3,233.63");
     const totalsPanel = html.slice(html.indexOf("Calculation pending"));
     expect(totalsPanel).not.toContain("$0.00");
@@ -271,7 +247,6 @@ describe("PurchaseOrderEditorView header (issue #468)", () => {
     const html = render(initialPurchaseOrderEditorState(goods, USD));
     expect(html).toContain("PPN (11%)");
     expect(html).toContain("Charged on top");
-    // The customer-facing grand total includes PPN on top of the price.
     expect(html).toContain("$3,589.32");
     expect(html).toContain("Printed on quotation revision 1");
   });
@@ -291,8 +266,6 @@ describe("PurchaseOrderEditorView dirty guard (issue #468)", () => {
     );
     const html = render(dirty);
     expect(html).toContain("Unsaved changes");
-    // The one confirmation is App's modal guard, not an inline panel inside
-    // the page: two paths must never be able to show two dialogs.
     expect(html).not.toContain("Discard unsaved changes?");
   });
 

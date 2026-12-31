@@ -7,11 +7,6 @@ import {
 } from "./poReconciliationAdapter";
 import type { ReconciliationSession } from "./poReconciliation";
 
-// Ticket 04: the Wails seam. Component tests drive a fake transport through
-// this adapter; production passes the Wails bindings. Every case pins the
-// mapping the editor relies on: found normalizes, missing means absent,
-// anything else is an error, and a save followed by a load rehydrates.
-
 function session(overrides: Partial<ReconciliationSession> = {}): ReconciliationSession {
   return {
     ID: 3,

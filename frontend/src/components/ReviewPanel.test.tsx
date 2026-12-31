@@ -3,12 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { CustomerPreview, InternalBreakdown } from "../preview";
 import { ReviewPanel } from "./ReviewPanel";
 
-// Regression: go marshals a nil slice to JSON null, and this panel read .length
-// on it. The throw unmounted the whole tree and left a blank white window right
-// after Prepare -- the most destructive failure the app has had. The API now
-// sends [], and these tests hold the client to surviving null anyway, because a
-// crash here costs the user their whole screen, not one field.
-
 function customer(): CustomerPreview {
   return {
     Items: [
@@ -68,7 +62,7 @@ describe("ReviewPanel", () => {
       {
         SubNo: "1.1",
         Description: "Panel beds",
-        Details: null, // the same nil-slice shape, one level down
+        Details: null,
         Qty: 2,
         UoM: "Pc",
         DisplayOriginalUnitPrice: "8.500.000",

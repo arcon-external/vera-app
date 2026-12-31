@@ -5,28 +5,6 @@ import (
 	"testing"
 )
 
-// Benchmarks for the pricing path quoted in the project README and on the
-// engineering resume. Run with:
-//
-//	go test ./backend -run '^$' -bench 'Pricing' -benchmem
-//
-// Two numbers matter and they are not the same:
-//
-//   - BenchmarkBuildPricing measures the arithmetic only. Every amount is a
-//     uint64 and every rate a basis point, so there is no float rounding and
-//     no I/O. This is the number that justifies the "integer basis points"
-//     claim: cost does not scale with document size in any meaningful way.
-//
-//   - BenchmarkBuildItemsAndPricing measures the realistic per-document path,
-//     which also formats each line for display (rupiahPrinter.Sprintf).
-//     Formatting dominates, so this is the honest figure for "time to price
-//     one quotation" and it is the number worth quoting externally.
-//
-// Fixtures are deterministic — no Math.random, no time dependence — so the
-// numbers are reproducible across runs and machines.
-
-// realisticItems builds n line items with varied quantities, prices and
-// margins, shaped like an electrical/mechanical contracting quotation.
 func realisticItems(n int) []QuotationItemInput {
 	units := []string{"Lot", "PC", "EA", "Set", "Meter"}
 	basePrices := []uint64{
@@ -43,32 +21,25 @@ func realisticItems(n int) []QuotationItemInput {
 			Qty:           quantities[i%len(quantities)],
 			UoM:           units[i%len(units)],
 			UnitPrice:     basePrices[i%len(basePrices)],
-			MarginEnabled: i%7 != 0, // a realistic mix, not every line margined
+			MarginEnabled: i%7 != 0,
 			MarginPercent: margins[i%len(margins)],
 		})
 	}
 	return items
 }
 
-// benchmarkSizes spans a typical quotation through a very large one.
 var benchmarkSizes = []int{4, 20, 100, 500}
 
-// BenchmarkBuildPricing measures the integer arithmetic alone: subtotals,
-// discount, PPN, services tax and profit. Items are prepared once outside the
-// loop so only buildPricing is timed.
 func BenchmarkBuildPricing(b *testing.B) {
 	for _, n := range benchmarkSizes {
 		b.Run(fmt.Sprintf("lines=%d", n), func(b *testing.B) {
 			items := mustBuildItems(b, realisticItems(n), "IDR")
-			// Non-FTZ goods: PPN 11% on the customer document. Matches the
-			// common production case in builder_test.go.
 			const ppnBps, servicesBps = 1100, 0
 
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				summary := buildPricing(items, 5, ppnBps, servicesBps)
-				// Keep the result observable so it cannot be optimised away.
 				if summary.CustomerGrandTotal == 0 {
 					b.Fatal("unexpected zero grand total")
 				}
@@ -77,11 +48,6 @@ func BenchmarkBuildPricing(b *testing.B) {
 	}
 }
 
-// BenchmarkBuildItemsAndPricing measures the full in-process path a user
-// triggers on Prepare: apply per-line markup, format every display string,
-// then run the arithmetic. This is the number to quote for per-document
-// latency because it includes the allocation-heavy formatting that
-// BenchmarkBuildPricing deliberately excludes.
 func BenchmarkBuildItemsAndPricing(b *testing.B) {
 	for _, n := range benchmarkSizes {
 		b.Run(fmt.Sprintf("lines=%d", n), func(b *testing.B) {
@@ -101,8 +67,6 @@ func BenchmarkBuildItemsAndPricing(b *testing.B) {
 	}
 }
 
-// BenchmarkApplyMarkup isolates the single per-line operation that the money
-// path exists to get right: cost + trunc(cost * margin / 100), in integers.
 func BenchmarkApplyMarkup(b *testing.B) {
 	costs := []uint64{1_250_000, 12_750_000, 48_500_000, 96_000_000}
 	margins := []uint16{10, 15, 20, 25, 30}
@@ -116,13 +80,3 @@ func BenchmarkApplyMarkup(b *testing.B) {
 		}
 	}
 }
-
-// BenchmarkBuildPDF measures the full document render, which shells out to
-// headless Chrome via chromedp's PrintToPDF. Every call opens a fresh browser
-// context, so this is dominated by process and IPC cost — not by the pricing
-// arithmetic measured above.
-//
-// It is opt-in, mirroring the existing chromedp test, because it needs a
-// working Chrome runtime and is far too slow for `go test ./...`:
-//
-//	VERA_RUN_CHROME_TESTS=1 go test ./backend -run '^$' -bench 'BuildPDF' -benchmem

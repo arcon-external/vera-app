@@ -5,17 +5,6 @@ import (
 	"strings"
 )
 
-// requestsCommands are the two queues that need an admin's decision.
-//
-// They exist because the two things a person can ask for about their own account
-// -- delete it, or move it to a new email -- cannot take effect on the person's
-// own word. A lost laptop should not be able to delete a year of quotations, and
-// a stolen session should not be able to walk an account onto an address the
-// real owner does not control.
-//
-// The two queues are separate sub-groups rather than one command with a --type
-// flag: they are decided by different people for different reasons, and typing
-// the noun twice is cheaper than remembering which flag you are in.
 func requestsCommands() *command {
 	return commandGroup("requests", "Account requests waiting for an admin's decision (admin).",
 		requestsQueue("deletions",
@@ -33,10 +22,6 @@ func requestsCommands() *command {
 	)
 }
 
-// requestsQueue builds the list/approve/reject trio the two queues share.
-//
-// They differ only in their paths and in how a row reads, so writing them once
-// means a fix to the decision path cannot land in one queue and miss the other.
 func requestsQueue(noun, summary, listPath, approvePath, rejectPath, question string) *command {
 	return commandGroup(noun, summary,
 		&command{
@@ -51,9 +36,6 @@ func requestsQueue(noun, summary, listPath, approvePath, rejectPath, question st
 				if err != nil {
 					return err
 				}
-				// Both queues answer with the same envelope and the same row
-				// fields; when they do not, the extra field simply comes back
-				// empty rather than failing the decode.
 				var response struct {
 					Requests []struct {
 						ID            int64  `json:"id"`
@@ -115,11 +97,6 @@ func requestsQueue(noun, summary, listPath, approvePath, rejectPath, question st
 	)
 }
 
-// decideRequest runs one decision.
-//
-// The confirmation names the account rather than the request id, because the
-// caller is about to delete a person's history and \"request 7\" does not carry
-// enough meaning to be worth confirming.
 func (a *app) decideRequest(noun, decision, path string, question string) error {
 	if err := a.requireArgs(1, "a request id"); err != nil {
 		return err
@@ -163,9 +140,6 @@ func (a *app) decideRequest(noun, decision, path string, question string) error 
 	return nil
 }
 
-// requestSubject looks up who a request is about, for the confirmation prompt.
-// A failure here is not fatal: the decision still has to be possible when the
-// listing is unavailable.
 func (a *app) requestSubject(client interface {
 	Get(string, any) error
 }, noun string, id int64) (string, error) {

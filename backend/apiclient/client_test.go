@@ -37,10 +37,6 @@ func TestClientSendsBearerToken(t *testing.T) {
 	}
 }
 
-// TestClientSurfacesThe401CodeWithoutClearingAnything replaces the old
-// "any 401 clears the token" hook (issue #531). The client now reports the
-// status and the stable code; only the session-check binding and a manual
-// sign-out may clear the token.
 func TestClientSurfacesThe401CodeWithoutClearingAnything(t *testing.T) {
 	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusUnauthorized)
@@ -58,9 +54,6 @@ func TestClientSurfacesThe401CodeWithoutClearingAnything(t *testing.T) {
 	}
 }
 
-// TestIsTransportDistinguishesAnUnansweredRequest pins the difference the
-// typed session check needs: an offline laptop never reached the server, while
-// a 5xx or a malformed body did.
 func TestIsTransportDistinguishesAnUnansweredRequest(t *testing.T) {
 	unreachable := New("http://127.0.0.1:1", func() string { return "" })
 	if err := unreachable.Health(); err == nil {
@@ -109,12 +102,6 @@ func TestClientDecodesTypedResponses(t *testing.T) {
 	}
 }
 
-// The tests below cover what the CLI added to this package. StatusError exists
-// so a caller can tell a 404 from a 500 without matching English, and its
-// MarshalJSON exists so the desktop keeps working -- the frontend reads an
-// error's `message` off whatever Wails hands it (getErrorMessage in App.tsx), so
-// a typed error must not arrive as an object it cannot read.
-
 func TestStatusOfReadsTheCodeBack(t *testing.T) {
 	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusNotFound)
@@ -133,10 +120,6 @@ func TestStatusOfReadsTheCodeBack(t *testing.T) {
 	}
 }
 
-// TestStatusOfIsZeroWithoutAResponse pins the distinction the CLI's exit codes
-// depend on: a status means the server answered, and zero means it never did.
-// Mapping a network failure to 404 would report "no such quotation" for a
-// machine that simply could not reach the server.
 func TestStatusOfIsZeroWithoutAResponse(t *testing.T) {
 	client := New("http://127.0.0.1:1", func() string { return "" })
 	err := client.Get("/v1/quotations/9", nil)
@@ -148,8 +131,6 @@ func TestStatusOfIsZeroWithoutAResponse(t *testing.T) {
 	}
 }
 
-// TestStatusOfSurvivesWrapping checks errors.As reaches the type through a
-// wrapped error, which is how callers add context without losing the code.
 func TestStatusOfSurvivesWrapping(t *testing.T) {
 	wrapped := fmt.Errorf("export quotation: %w", &StatusError{
 		StatusCode: http.StatusUnprocessableEntity,
@@ -160,13 +141,6 @@ func TestStatusOfSurvivesWrapping(t *testing.T) {
 	}
 }
 
-// TestStatusErrorMarshalsAsTheDesktopReadsIt is the one that matters most.
-//
-// The desktop's getErrorMessage accepts a string, an Error, or an object with a
-// `message` property. If this type marshalled to its exported fields instead --
-// {StatusCode, Message} -- the frontend would find no `message`, fall back to a
-// generic string, and quietly lose the server's explanation. Nobody would notice
-// until a user reported an unhelpful error message.
 func TestStatusErrorMarshalsAsTheDesktopReadsIt(t *testing.T) {
 	raw, err := json.Marshal(&StatusError{StatusCode: 404, Message: "quotation not found"})
 	if err != nil {
@@ -181,19 +155,12 @@ func TestStatusErrorMarshalsAsTheDesktopReadsIt(t *testing.T) {
 		t.Errorf("marshalled as %s; the desktop reads `message` and would find %v",
 			raw, asObject["message"])
 	}
-	// The status code is for Go callers. Putting it on the wire would be a
-	// second vocabulary for something StatusOf already answers.
 	if _, present := asObject["StatusCode"]; present {
 		t.Errorf("marshalled as %s; the status code belongs to Go callers, not the wire", raw)
 	}
 }
 
-// TestPostFormPostsAForm covers the method the verification portal needs: the
-// one endpoint that is neither JSON in nor JSON out.
 func TestPostFormPostsAForm(t *testing.T) {
-	// The form is read inside the handler rather than from the recorded clone:
-	// a clone shares the request body, and by the time the test looks at it the
-	// server has consumed it.
 	var (
 		contentType string
 		auth        string
@@ -225,9 +192,6 @@ func TestPostFormPostsAForm(t *testing.T) {
 	}
 }
 
-// TestPostFormReadsTheNotFoundPage is the portal's real shape: "no document
-// matches that code" arrives as a 404 whose page still has to be read. Treating
-// it as a failure would throw away the answer.
 func TestPostFormReadsTheNotFoundPage(t *testing.T) {
 	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusNotFound)
@@ -243,10 +207,6 @@ func TestPostFormReadsTheNotFoundPage(t *testing.T) {
 	}
 }
 
-// TestConflictOfReadsTheStaleSaveBody is the desktop half of #473's conflict
-// contract: the 409 body's current version and last writer must survive as
-// typed data, not be flattened into an English sentence the UI would have to
-// parse. A non-conflict refusal must leave Conflict nil.
 func TestConflictOfReadsTheStaleSaveBody(t *testing.T) {
 	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -293,9 +253,6 @@ func TestConflictOfIgnoresOtherRefusals(t *testing.T) {
 	}
 }
 
-// TestCodeOfReadsTheRefusalCode is wave 2 of #473: the desktop must react to a
-// saved-record refusal (po_not_draft) as a named answer, not by matching the
-// English sentence. Every refusal's stable code survives on the error.
 func TestCodeOfReadsTheRefusalCode(t *testing.T) {
 	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusConflict)

@@ -262,9 +262,6 @@ describe("PO line transforms (#573)", () => {
   });
 });
 
-// Issue #654: an aggregate wraps display groups, so every line-creation path
-// must carry the membership of the group it joins, and grouping must never
-// split one split package.
 describe("aggregate membership in the display grouping (#654)", () => {
   it("keeps a split package whole and its children at depth 1/2/3", () => {
     const lines = [
@@ -290,11 +287,8 @@ describe("aggregate membership in the display grouping (#654)", () => {
     const groups = groupPurchaseOrderLines(lines);
     expect(groups.map((group) => group.lines.map((row) => row.key))).toEqual([[1, 3], [2]]);
     const items = editorItemsFromGroups(groups, USD);
-    // Depth 2: the package is one parent presentation of its priced parts.
     expect(items[0].subItems.map((sub) => sub.id)).toEqual([1, 3]);
-    // Depth 3: the first part keeps its sub-sub description lines.
     expect(items[0].subItems[0].bullets).toEqual(["Cable tray", "Busbar"]);
-    // Depth 1: the plain line stays its own item with its own bullets.
     expect(items[1].description).toBe("Plain");
     expect(items[1].subItems).toEqual([]);
   });

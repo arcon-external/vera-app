@@ -13,13 +13,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// Ticket #536: POST /v1/auth/renew slides the idle deadline of the session
-// the bearer token names, never past the absolute cap, and answers the same
-// coded 401 the middleware uses when the session has genuinely ended.
-
-// renewTestPool opens a pool on the API test schema so a test can move a
-// session's deadlines directly; the renewal rules are what is under test, not
-// the clock.
 func renewTestPool(t *testing.T, schema string) *pgxpool.Pool {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, schema).DSN)
@@ -82,9 +75,6 @@ func TestRenewBeforeTheAbsoluteCapExtendsTheIdleExpiry(t *testing.T) {
 	server, _, token := adminTestSetup(t, "vera_536_renew_before_cap")
 	pool := renewTestPool(t, "vera_536_renew_before_cap")
 
-	// Put the session an hour into its life, with its idle deadline an hour
-	// out and the cap a week away: renewal must move the idle deadline
-	// without touching the cap.
 	now := time.Now().UTC().Truncate(time.Second)
 	capAt := now.Add(7 * 24 * time.Hour)
 	setSessionDeadlines(t, pool, "vera_536_renew_before_cap", token, now.Add(time.Hour), capAt)
@@ -104,7 +94,6 @@ func TestRenewBeforeTheAbsoluteCapExtendsTheIdleExpiry(t *testing.T) {
 		t.Error("canRenew = false after a renewal below the cap")
 	}
 
-	// The renewed token is still the same live session.
 	if code, _ := doAdminRequest(t, server, token, http.MethodGet, "/v1/auth/me", ""); code != http.StatusOK {
 		t.Errorf("GET /v1/auth/me after renewal = %d; want 200", code)
 	}
@@ -142,7 +131,6 @@ func TestRenewAfterTheAbsoluteCapIsACoded401(t *testing.T) {
 	if code != http.StatusUnauthorized || body["code"] != "session_expired" {
 		t.Fatalf("renew past the cap = %d %v; want coded 401 session_expired", code, body)
 	}
-	// The middleware agrees, so no other route treats the session as live.
 	code, body = doAdminRequest(t, server, token, http.MethodGet, "/v1/auth/me", "")
 	if code != http.StatusUnauthorized || body["code"] != "session_expired" {
 		t.Fatalf("me past the cap = %d %v; want coded 401 session_expired", code, body)
@@ -171,7 +159,6 @@ func TestRenewEndedSessionsAreCoded401s(t *testing.T) {
 		t.Fatalf("renew an unknown token = %d %v; want coded 401 session_invalid", code, body)
 	}
 
-	// An idle-expired session is the same typed answer, not a 503.
 	seedStaff(t, database, "idle-expired@example.com", "staff-password")
 	expiredUser, err := database.GetUserByEmail(context.Background(), "idle-expired@example.com")
 	if err != nil {
@@ -188,8 +175,6 @@ func TestRenewEndedSessionsAreCoded401s(t *testing.T) {
 	}
 }
 
-// TestRenewOperationalFailureIs503 keeps a database outage out of the 401
-// bucket: the desktop must not treat it as a session end (#531).
 func TestRenewOperationalFailureIs503(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_536_renew_operational")
 	database.Close()
@@ -200,12 +185,6 @@ func TestRenewOperationalFailureIs503(t *testing.T) {
 	}
 }
 
-// TestRenewHandlerMapsFailuresDirectly covers the handler's own error mapping.
-// In production requireSession rejects an ended session before renew runs, so
-// these branches exist for the race between the middleware's read and the
-// renewal's write (and for a database that fails mid-request). Calling the
-// handler directly is the only way to exercise them without simulating that
-// race.
 func TestRenewHandlerMapsFailuresDirectly(t *testing.T) {
 	server, database, _ := adminTestSetup(t, "vera_536_renew_handler_map")
 

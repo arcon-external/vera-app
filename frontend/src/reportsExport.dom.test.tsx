@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,20 +20,6 @@ import {
 } from "./poReportPage";
 import { ToastProvider } from "./toast";
 import { todayWIB } from "./workspaceSettings";
-
-// Issue #632: the export callback is wired in the real App, not re-created by
-// a harness. Only the desktop bindings are replaced, so every assertion is the
-// production path: admin Home -> Open Reports -> GetPurchaseOrderReport -> the
-// normalized snapshot the screen shows -> Export PDF or Export Excel -> the
-// binding receives exactly that snapshot as JSON.
-//
-// #683 made Reports admin-only, so every session in this suite is an admin; the
-// staff side of the gate has its own describe below.
-//
-// The fixture is the shared normalized report fixture (#630), and the clock is
-// pinned to the date it describes, so the initial "this year" filter is the
-// report's own filter. The PDF and workbook renderers are not exercised here;
-// #632's and #683's own backend tests cover the native documents.
 
 const IDR = {
   code: "IDR",
@@ -124,9 +109,6 @@ const mocks = vi.hoisted(() => ({
   })),
 }));
 
-// Issue #741: Home now reads its own data. This file is about another
-// workspace, so the home's reads are quiet here and every binding count below
-// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
 vi.mock("./homeSource", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./homeSource")>();
   const { quietHomeSource } = await import("./components/home/homeFixtures");
@@ -215,11 +197,6 @@ vi.mock("@backend/backend/UpdateAPI", async (importOriginal) => {
   };
 });
 
-// Issue #645 B1: the App owns the mutation wiring, so these tests drive the
-// real App and replace only the child workspace shell. The editor tabs capture
-// the exact callbacks App passes and let a test invoke them with a DTO; the
-// archive/drafts tabs delegate to the real composition, so PO deletion still
-// runs through the real list page, dialog and App callback.
 const poProbe = vi.hoisted(() => ({
   props: null as PurchaseOrderWorkspacePageProps | null,
 }));
@@ -243,7 +220,6 @@ vi.mock("./components/PurchaseOrderWorkspace", async (importOriginal) => {
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
-/** The shared normalized fixture, read through the wire shape the binding returns. */
 function reportWire(): poreport.Report {
   const report = purchaseOrderReportFixture();
   const month = report.asOf.slice(0, 7);
@@ -251,9 +227,6 @@ function reportWire(): poreport.Report {
     (row) => row.periodStart === `${month}-01`
   );
   if (period !== undefined) {
-    // The base fixture predates the server-owned monthSummary. The page now
-    // requires current-month evidence before export, so attach the fixture's
-    // own month-to-date row with an explicitly unavailable forecast.
     report.monthSummary = {
       month,
       from: `${month}-01`,
@@ -309,8 +282,6 @@ beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   poProbe.props = null;
 
-  // The fixture is "this year to 19 November 2026"; pin the clock so the
-  // page's initial filter is that same range, on any day the suite runs.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-19T03:00:00.000Z"));
 
@@ -408,7 +379,6 @@ interface PollControl {
   restore: () => void;
 }
 
-/** Captures App's 60-second session poll without faking every timer. */
 function pollControl(): PollControl {
   const intervals = new Map<number, () => void>();
   let nextID = 1;
@@ -447,7 +417,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
 
     await openReports();
 
-    // A real fetch has not answered yet: the page keeps export disabled.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(1);
     const initialFilter: ReportFilterState = initialReportFilters(
       todayWIB(),
@@ -459,7 +428,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     pending.resolve(reportFor(reportCalls()[0]));
     await flush();
 
-    // The snapshot the server returned is now the visible one.
     expect(button("Export PDF").disabled).toBe(false);
 
     await act(async () => {
@@ -468,8 +436,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     await flush();
 
     expect(mocks.exportPurchaseOrderReport).toHaveBeenCalledTimes(1);
-    // Export is a pure pass-through of the visible snapshot: it never asks
-    // the API again, so it cannot use a filter newer than the document.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(1);
 
     const expected = normalizePurchaseOrderReport(
@@ -488,8 +454,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     expect(parsed.version).toBe(1);
     expect(parsed.sources).toHaveLength(1);
     expect(parsed.overview).toBe(0);
-    // rc3 D2: the default export uses the report's visible periods, not the
-    // one-month comparison card the screen shows by default.
     expect(parsed.periods).toEqual({
       scope: "overview",
       sources: [],
@@ -500,11 +464,8 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     expect(overview.filter).toEqual(expected.filter);
     expect(overview.generatedAt).toBe(expected.generatedAt);
     expect(overview.asOf).toBe(expected.asOf);
-    // The current-period forecast is part of the exported snapshot, not only
-    // of the screen state, so the PDF renderer can draw the same ghost.
     expect(overview.currentProjection).toEqual(expected.currentProjection);
     expect(overview.currentProjection.mode).toBe("none");
-    // The fixture carries the two values a lossy serializer would flatten.
     expect(
       overview.categories.find(
         (category) => category.businessCategory === "UNASSIGNED"
@@ -530,8 +491,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
 
     expect(mocks.exportPurchaseOrderReportXlsx).toHaveBeenCalledTimes(1);
     expect(mocks.exportPurchaseOrderReport).not.toHaveBeenCalled();
-    // The workbook is a pass-through of the visible snapshot too: no refetch,
-    // no filter newer than the figures on screen.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(1);
 
     const expected = normalizePurchaseOrderReport(
@@ -576,9 +535,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
   });
 
   it("exports the All/Aggregate shape chosen through the live month picker", async () => {
-    // The annual source is the coherent 12-row year fixture; the base export
-    // fixture is a partial-year payload and an Aggregate of it is correctly
-    // refused as incomplete.
     mocks.getPurchaseOrderReport.mockImplementation(async (query: unknown) => {
       const report = purchaseOrderReportYearFixture();
       report.filter = { ...(query as PurchaseOrderReportQuery) };
@@ -677,8 +633,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     await flush();
     await choose("Bucket", "Year");
 
-    // The previous monthly snapshot is still visible but stale while the
-    // yearly request is in flight; export must stay off.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(2);
     expect(reportCalls()[1].bucket).toBe("year");
     expect(button("Export PDF").disabled).toBe(true);
@@ -699,8 +653,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     await flush();
 
     expect(mocks.exportPurchaseOrderReport).toHaveBeenCalledTimes(1);
-    // The default overview scope exports only the year-bucketed overview; no
-    // monthly comparison source is carried into the document.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(2);
     const view = sentSnapshot();
     expect(view.sources).toHaveLength(1);
@@ -714,8 +666,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
   });
 
   it("keeps the overview export ready while an annual month source is still loading, and sends an explicit selection when months are chosen", async () => {
-    // The default export needs only the overview. An annual source that is
-    // still loading for the comparison cards must not disable it.
     await openReports();
     expect(button("Export PDF").disabled).toBe(false);
     await act(async () => {
@@ -726,7 +676,6 @@ describe("Reports export wiring through the real App (issue #632)", () => {
     expect(view.periods.scope).toBe("overview");
     expect(view.sources).toHaveLength(1);
 
-    // Choosing months explicitly overrides the overview scope.
     await act(async () => {
       button("Choose months").click();
     });
@@ -856,7 +805,6 @@ describe("category comparison export through the real App (issue #643)", () => {
     expect(view.sources).toHaveLength(2);
     expect(view.sources[0].filter.category).toBe("FM");
     expect(view.sources[1].filter.category).toBe("all");
-    // The whole local journey made no additional API read.
     expect(mocks.getPurchaseOrderReport).toHaveBeenCalledTimes(2);
   });
 
@@ -879,7 +827,6 @@ describe("category comparison export through the real App (issue #643)", () => {
       codes: [],
       layout: "individual",
     });
-    // No extra all-category snapshot is carried for an empty section.
     expect(view.sources).toHaveLength(1);
     expect(view.sources[0].filter.category).toBe("FM");
     expect(view.overview).toBe(0);
@@ -893,12 +840,6 @@ describe("category comparison export through the real App (issue #643)", () => {
   });
 });
 
-// Issue #645: the real App is the workspace lifecycle owner. Reports is
-// mounted once and hidden on other pages; a relevant successful mutation marks
-// every cached report source stale, and the next return revalidates exactly
-// the scopes the screen requires while every filter and local selection stays
-// where it was. A different account adopted by the session poll clears the
-// mounted workspace; the same account's renewal keeps it.
 describe("report freshness through the real App (issue #645)", () => {
   function navTab(label: string): HTMLButtonElement {
     const nav = document.querySelector('nav[aria-label="Primary"]');
@@ -1082,7 +1023,6 @@ describe("report freshness through the real App (issue #645)", () => {
     return found;
   }
 
-  /** True while the mounted Reports page sits inside its hidden wrapper. */
   function reportsHidden(): boolean {
     const heading = document.getElementById("reports-heading");
     if (heading === null) throw new Error("Reports is not mounted");
@@ -1141,7 +1081,6 @@ describe("report freshness through the real App (issue #645)", () => {
     return found;
   }
 
-  /** Makes every later report read carry a visibly new amount. */
   function armReportMutation(): () => void {
     let mutated = false;
     mocks.getPurchaseOrderReport.mockImplementation(async (query: unknown) => {
@@ -1270,7 +1209,6 @@ describe("report freshness through the real App (issue #645)", () => {
       )
     ).toBe("Fabrication");
 
-    // Leave Reports for the quotation archive and delete one saved quotation.
     await clickNode(button("Back to Home"));
     await clickNode(button("Open Quotation"));
     await clickNode(navTab("Archive"));
@@ -1282,9 +1220,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await clickNode(button("Delete permanently"));
     expect(document.body.textContent).toContain("Quotation deleted.");
     expect(reportCalls()).toHaveLength(2);
-    // The mutation is visible immediately, while Reports is still hidden:
-    // the cached evidence is stale and no background read has started. This
-    // is what separates App's invalidation from a bare return re-entry.
     expect(reportsHidden()).toBe(true);
     expect(monthBrowser().getAttribute("data-month-browser-stale")).toBe(
       "true"
@@ -1294,13 +1229,8 @@ describe("report freshness through the real App (issue #645)", () => {
     await clickNode(button("Open Reports"));
     await flush();
 
-    // One revalidation pass over the visible required scopes only: the annual
-    // Performance snapshot and the independent 2025 month source. The shared
-    // all-category scope rides on the overview, and no second pass happens
-    // even though the deletion also bumped the mutation epoch while hidden.
     expect(reportCalls().slice(2)).toEqual([initialQuery, annual2025]);
     expect(reportCalls()).toHaveLength(4);
-    // Updated figures are visible under the unchanged selections.
     expect(document.body.textContent).toContain("Rp777.000.000");
     expect(
       button("Choose months").getAttribute("data-month-selection-summary")
@@ -1336,9 +1266,6 @@ describe("report freshness through the real App (issue #645)", () => {
     mut();
     await invokeProbe("onSaved", poOrder({ State: "saved" }), false);
 
-    // The App wired the save into an immediate hidden invalidation: the
-    // retained figures are stale, export is refused, and nothing has been
-    // fetched while Reports is off-screen.
     expect(monthBrowser().getAttribute("data-month-browser-stale")).toBe(
       "true"
     );
@@ -1349,8 +1276,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await clickNode(button("Open Reports"));
     await flush();
 
-    // One deduplicated revalidation pass for the one required scope, with new
-    // figures under both unchanged local selections.
     expect(reportCalls()).toEqual([query, query]);
     expect(document.body.textContent).toContain("Rp777.000.000");
     expect(
@@ -1380,9 +1305,6 @@ describe("report freshness through the real App (issue #645)", () => {
     );
 
     mut();
-    // A correction can move money, the reporting category, the date and the
-    // currency together; App invalidates the whole cache without reading the
-    // DTO's new scopes.
     await invokeProbe(
       "onSaved",
       poOrder({
@@ -1404,8 +1326,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await clickNode(button("Open Reports"));
     await flush();
 
-    // The screen's own filters are unchanged: still IDR and All categories,
-    // one pass over that scope only, with the corrected figures.
     expect(reportCalls()).toEqual([query, query]);
     expect(reportCalls()[1].currency).toBe("IDR");
     expect(reportCalls()[1].category).toBe("all");
@@ -1429,7 +1349,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await openPurchaseOrderWorkspace();
     await invokeProbe("onSaved", poOrder({ State: "draft" }), false);
 
-    // Drafts are outside the server's saved-only report evidence.
     expect(monthBrowser().getAttribute("data-month-browser-stale")).toBe(
       "false"
     );
@@ -1499,8 +1418,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await openPoDeletionDialog();
     await confirmPoDeletion();
 
-    // Still on the archive page: the deletion has already marked the hidden
-    // report stale and started no background read.
     expect(monthBrowser().getAttribute("data-month-browser-stale")).toBe(
       "true"
     );
@@ -1529,7 +1446,6 @@ describe("report freshness through the real App (issue #645)", () => {
     await openPoDeletionDialog();
     await confirmPoDeletion();
 
-    // A draft is not report evidence, so the hidden page is not invalidated.
     expect(monthBrowser().getAttribute("data-month-browser-stale")).toBe(
       "false"
     );
@@ -1581,13 +1497,9 @@ describe("report freshness through the real App (issue #645)", () => {
       });
       await polls.run();
 
-      // The whole authenticated workspace was discarded: Reports unmounted and
-      // the shell returned Home.
       expect(document.getElementById("reports-heading")).toBeNull();
       expect(document.querySelector('button[aria-label="Open Reports"]')).not.toBeNull();
 
-      // Visiting again starts a fresh mount with the default selection; the
-      // previous account's cached evidence and selection are gone.
       await clickNode(button("Open Reports"));
       await flush();
       expect(reportCalls().length).toBe(requestsBefore + 1);
@@ -1634,7 +1546,6 @@ describe("report freshness through the real App (issue #645)", () => {
       expect(
         button("Choose months").getAttribute("data-month-selection-summary")
       ).toBe("2 months · 2026");
-      // Adopting the same account is not a freshness event.
       expect(reportCalls()).toHaveLength(requestsBefore);
     } finally {
       polls.restore();
@@ -1642,10 +1553,6 @@ describe("report freshness through the real App (issue #645)", () => {
   });
 });
 
-// #683: Reports is admin-only. Home never offers it to staff, an admin session
-// still opens it as its own workspace (and never the Admin Dashboard), and a
-// session demoted to staff while Reports is open falls back to Home without
-// leaving the report page mounted behind it.
 describe("admin-only Reports gate through the real App (issue #683)", () => {
   it("offers no Reports or Admin card on Home to staff", async () => {
     mocks.restoreSession.mockResolvedValue(STAFF);
@@ -1674,8 +1581,6 @@ describe("admin-only Reports gate through the real App (issue #683)", () => {
       await openReports();
       expect(document.getElementById("reports-heading")).not.toBeNull();
 
-      // Same account, new role: the workspace is kept, so the page state still
-      // says "reports" while the session is no longer an admin.
       mocks.checkSession.mockResolvedValue({
         State: "active",
         User: { ...USER, Role: "staff" },

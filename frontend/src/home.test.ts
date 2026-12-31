@@ -12,11 +12,6 @@ import {
   type HomePODraft,
 } from "./home";
 
-// Issue #741 phase 2: the home's Next up order is a rule staff can say out
-// loud -- fixes first, then offers about to lapse, then POs ready to save, then
-// your drafts. These tests pin that order and each row's verb against
-// hand-written expectations, so the component only renders what this returns.
-
 const TODAY = "2026-12-24";
 
 function po(overrides: Partial<HomePODraft> & { id: number }): HomePODraft {
@@ -207,7 +202,6 @@ describe("rankNextUp (issue #741)", () => {
 
 describe("home dates", () => {
   it("reads now as a Jakarta wall-clock instant", () => {
-    // 17:30 UTC on the 24th is 00:30 on the 25th in Jakarta.
     expect(jakartaNow(new Date("2026-12-24T17:30:00Z"))).toBe("2026-12-25T00:30:00+07:00");
   });
 
@@ -230,7 +224,6 @@ describe("home dates", () => {
     expect(relativeTime("2026-12-24T09:00:00+07:00", asOf)).toBe("5 h ago");
     expect(relativeTime("2026-12-23T22:00:00+07:00", asOf)).toBe("yesterday");
     expect(relativeTime("2026-12-21T10:00:00+07:00", asOf)).toBe("21 Dec");
-    // A UTC timestamp is compared on the Jakarta calendar, not its own.
     expect(relativeTime("2026-12-23T18:00:00Z", asOf)).toBe("13 h ago");
   });
 

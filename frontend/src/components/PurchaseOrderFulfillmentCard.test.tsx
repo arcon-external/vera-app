@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,13 +11,6 @@ import {
   PurchaseOrderFulfillmentCard,
   type PurchaseOrderFulfillmentCardProps,
 } from "./PurchaseOrderFulfillmentCard";
-
-// Issue #657 phase B: the Fulfillment drill-down card. These tests drive the
-// real component with an injected loader, so they pin what staff see — the
-// status badge, per-leaf quantities and variance figures, the aggregate title
-// above its children (never a third line), extras listed separately, the
-// status/search/page controls — and prove a PO mutation cannot leave stale
-// figures on screen.
 
 const IDR: CurrencyInfo = {
   code: "IDR",
@@ -350,7 +342,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
       expect(header?.textContent).toContain(label);
     }
     expect(header?.textContent).not.toContain("Subject");
-    // Money header captions are right-aligned in their own columns.
     const headerCells = Array.from(header?.children ?? []) as HTMLElement[];
     expect(headerCells.map((cell) => cell.textContent)).toEqual([
       "Quotation",
@@ -377,8 +368,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
       expect(toggle?.className).toContain(
         "@min-[70rem]:grid-cols-[minmax(20rem,2fr)_minmax(10rem,1fr)_7rem_7rem_7rem_1.5rem]"
       );
-      // The full seven-column template lives on the row header, so the last
-      // 9.5rem action column exists even when a row has no action button.
       const rowHeader = row.querySelector<HTMLElement>(
         "[data-fulfillment-row-header]"
       );
@@ -523,10 +512,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
     ).toBe(2);
     expect(text()).toContain("Delivered package");
 
-    // #657 layout fix: the same page has a stacked narrow representation. It
-    // carries every figure without a table, and its group title sits above both
-    // children. The table wrapper is hidden below md; the stacked block is
-    // hidden at md and up.
     const narrow = card().querySelector<HTMLElement>(
       "[data-fulfillment-narrow]"
     );
@@ -606,8 +591,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
       expect(columns.map((column) => column.style.width)).toEqual(widths);
     }
 
-    // The saved-PO date is the compact readable form, so it fits the fixed
-    // cell and never relies on a clipped raw ISO string.
     const tableText = tables[0].textContent ?? "";
     expect(tableText).toContain("10 Mar 2026");
     expect(tableText).not.toContain("2026-03-10");
@@ -736,7 +719,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
     const pagers = Array.from(card().querySelectorAll<HTMLElement>("[data-pager]"));
     expect(pagers).toHaveLength(1);
     expect(pagers[0].textContent).toContain("Showing 1–10 of 134 quotations");
-    // Rows per page lives in the pager, never in the toolbar.
     expect(
       card().querySelector("[data-fulfillment-toolbar]")?.textContent ?? ""
     ).not.toContain("Rows per page");
@@ -800,8 +782,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
       root.render(<PurchaseOrderFulfillmentCard {...value} mutationEpoch={1} />);
     });
     await flush();
-    // The old page is gone while the new read is in flight, so a closed or
-    // corrected quotation can never keep its old figures on screen.
     expect(text()).not.toContain("Rp60.000");
     expect(text()).toContain("Loading fulfillment");
 
@@ -896,7 +876,6 @@ describe("PurchaseOrderFulfillmentCard", () => {
       7,
       "Customer cancelled the remainder"
     );
-    // No optimistic close: the refusal and the typed sentence stay on screen.
     expect(document.body.textContent).toContain("quotation_close_forbidden");
     expect(
       document.querySelector<HTMLTextAreaElement>(

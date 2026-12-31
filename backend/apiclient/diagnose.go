@@ -11,26 +11,16 @@ import (
 	"time"
 )
 
-// DiagnoseOptions bounds one diagnosis run.
-//
-// The stage timeouts exist so a dead line fails at the stage that is dead
-// instead of at the whole-request timeout. The CLI leaves Resolver and
-// TLSConfig nil; the tests use them to make DNS and a self-signed local server
-// deterministic.
 type DiagnoseOptions struct {
 	Timeout       time.Duration
 	DialTimeout   time.Duration
 	TLSTimeout    time.Duration
 	HeaderTimeout time.Duration
-	// Requests is how many probes to run. The first measures the stages; a
-	// second (the default) checks whether the connection was reused. 1 skips
-	// the reuse probe.
-	Requests  int
-	Resolver  *net.Resolver
-	TLSConfig *tls.Config
+	Requests      int
+	Resolver      *net.Resolver
+	TLSConfig     *tls.Config
 }
 
-// DiagnoseStage is one measured step of the connection.
 type DiagnoseStage struct {
 	Name       string  `json:"name"`
 	DurationMS float64 `json:"durationMs"`
@@ -38,11 +28,6 @@ type DiagnoseStage struct {
 	Error      string  `json:"error,omitempty"`
 }
 
-// DiagnoseReport is the machine-readable result of one diagnosis.
-//
-// OK reports whether the request reached the server, not whether the server
-// liked the answer: Status and HTTPVersion carry the response. A failed
-// transport leaves OK false and names ErrorStage.
 type DiagnoseReport struct {
 	URL         string          `json:"url"`
 	OK          bool            `json:"ok"`
@@ -69,11 +54,6 @@ const (
 	diagnoseHeaderTimeout  = 10 * time.Second
 )
 
-// Diagnose measures the API connection against <baseURL>/health.
-//
-// It is deliberately unauthenticated and does not use the session: the
-// question is whether this machine can reach the server at all, and a token
-// would add a failure mode without answering it.
 func Diagnose(ctx context.Context, baseURL string, opts DiagnoseOptions) DiagnoseReport {
 	base := strings.TrimRight(baseURL, "/")
 	report := DiagnoseReport{URL: DiagnoseURL(base)}
@@ -146,8 +126,6 @@ func Diagnose(ctx context.Context, baseURL string, opts DiagnoseOptions) Diagnos
 	return report
 }
 
-// connectAttempt is one TCP connect the transport tried. Happy Eyeballs can
-// produce more than one, so the report keeps them all.
 type connectAttempt struct {
 	network string
 	addr    string
@@ -181,7 +159,6 @@ type probeResult struct {
 	stages     []DiagnoseStage
 }
 
-// probe runs one request with a trace and returns the measured stages.
 func probe(ctx context.Context, client *http.Client, url string) probeResult {
 	var r probeResult
 	var dnsStart, tlsStart time.Time
@@ -265,8 +242,6 @@ func probe(ctx context.Context, client *http.Client, url string) probeResult {
 	return r
 }
 
-// classify names the stage that stopped the request. A stage that started but
-// never finished is the stage that was waiting when the deadline hit.
 func classify(r *probeResult) string {
 	if r.dnsStart && !r.dnsDone {
 		return "dns"
@@ -360,7 +335,6 @@ func errorString(err error) string {
 	return err.Error()
 }
 
-// DiagnoseURL is the health endpoint a diagnosis uses.
 func DiagnoseURL(baseURL string) string {
 	return strings.TrimRight(baseURL, "/") + "/health"
 }

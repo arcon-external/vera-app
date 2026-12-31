@@ -5,17 +5,10 @@ import (
 	"fmt"
 )
 
-// DSN returns the connection string this store was opened with. It contains
-// the database password: callers must pass it to subprocesses only, and
-// never log or return it.
 func (s *Store) DSN() string {
 	return s.config.DSN
 }
 
-// ResetSchema drops the application schema. It is used only by the admin
-// restore flow, after a safety snapshot has been taken: pg_restore
-// recreates the schema from the dump. All sessions die with the schema by
-// design.
 func (s *Store) ResetSchema(ctx context.Context) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -28,7 +21,6 @@ func (s *Store) ResetSchema(ctx context.Context) error {
 	return nil
 }
 
-// RestoreRowCounts reports post-restore row counts for verification.
 func (s *Store) RestoreRowCounts(ctx context.Context) (quotations, revisions int64, err error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -45,8 +37,6 @@ func (s *Store) RestoreRowCounts(ctx context.Context) (quotations, revisions int
 	return quotations, revisions, nil
 }
 
-// AuditCount returns how many audit entries exist for an action. It exists
-// so tests and operators can verify guardrail events were recorded.
 func (s *Store) AuditCount(ctx context.Context, action string) (int, error) {
 	pool, err := s.poolOrError()
 	if err != nil {

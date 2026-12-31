@@ -8,19 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #469: desktop bindings for the Purchase Order archive. The desktop has
-// no HTTP layer of its own -- it calls the same authenticated API as every
-// other surface -- so this wrapper sends the typed query and maps the answer
-// without dropping a field the list renders.
-//
-// PO binding methods live on *Quotation because that is the one bound object
-// the PO slice extends (there is no separate PurchaseOrder binding): the same
-// class already owns CreatePurchaseOrderDraft/GetPurchaseOrder from #468.
-
-// PurchaseOrderListQuery is one archive page request. Empty strings mean "no
-// filter"; State is the stored entry state (draft or saved); SourceMissing is
-// "only", "exclude" or empty for any. CustomerIDs is a multi-select. PageSize 0
-// keeps the server default (15); the server accepts 1..100 and refuses the rest.
 type PurchaseOrderListQuery struct {
 	Search        string
 	State         string
@@ -28,40 +15,32 @@ type PurchaseOrderListQuery struct {
 	ReceivedFrom  string
 	ReceivedTo    string
 	SourceMissing string
-	// Category filters to one of the #628 codes (FM, FAB, SUPPLY_GEN,
-	// OTHERS). Empty means All categories, including Unassigned records saved
-	// before the category existed. An unknown value is refused by the server.
-	Category string
-	Page     int
-	PageSize int
+	Category      string
+	Page          int
+	PageSize      int
 }
 
-// PurchaseOrderListRowDTO is one archive row.
 type PurchaseOrderListRowDTO struct {
-	UUID           string
-	State          string
-	PONumber       string
-	QuoteNumber    string
-	CustomerName   string
-	ReceivedDate   string
-	Currency       string
-	ID             int64
-	CustomerID     int64
-	SourceRevision int16
-	SourceMissing  bool
-	// SourceState is "live", "never" or "former" (#496).
-	SourceState string
-	// BusinessCategory is the #628 reporting category; empty is Unassigned.
+	UUID             string
+	State            string
+	PONumber         string
+	QuoteNumber      string
+	CustomerName     string
+	ReceivedDate     string
+	Currency         string
+	ID               int64
+	CustomerID       int64
+	SourceRevision   int16
+	SourceMissing    bool
+	SourceState      string
 	BusinessCategory string
 }
 
-// PurchaseOrderListCustomerDTO is one option of the customer multi-select.
 type PurchaseOrderListCustomerDTO struct {
 	Name string
 	ID   int64
 }
 
-// PurchaseOrderListPageDTO is one page plus the org-wide customer facet.
 type PurchaseOrderListPageDTO struct {
 	PurchaseOrders []PurchaseOrderListRowDTO
 	Customers      []PurchaseOrderListCustomerDTO
@@ -71,9 +50,6 @@ type PurchaseOrderListPageDTO struct {
 	TotalPages     int
 }
 
-// ListPurchaseOrders fetches one page of the PO archive. The server defaults the
-// page size to 15, honours a caller's 1..100 (#492), and scopes every query to
-// the caller's organization.
 func (q *Quotation) ListPurchaseOrders(query PurchaseOrderListQuery) (PurchaseOrderListPageDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderListPageDTO{}, err
@@ -88,9 +64,6 @@ func (q *Quotation) ListPurchaseOrders(query PurchaseOrderListQuery) (PurchaseOr
 	}
 	params := url.Values{}
 	params.Set("page", strconv.Itoa(page))
-	// An absent page size means "use the server default", so only a caller who
-	// named one sends the field. Its range is the server's guard, not this
-	// wrapper's: an out-of-range value comes back as the API's 400.
 	if query.PageSize != 0 {
 		params.Set(apicontract.PurchaseOrderListPageSizeParam, strconv.Itoa(query.PageSize))
 	}

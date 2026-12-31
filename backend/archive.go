@@ -10,20 +10,16 @@ import (
 )
 
 type ArchivedQuotationSummary struct {
-	QuoteNumber  string
-	CustomerName string
-	Subject      string
-	// Currency is the code the latest revision was issued in. The archive
-	// page resolves per-row entries from it so rows render in their
-	// revision currency, not the live profile one (issue #336 Wave B).
+	QuoteNumber    string
+	CustomerName   string
+	Subject        string
 	Currency       string
 	CreatedAt      string
 	DisplayGrand   string
 	ID             int64
 	GrandTotal     int64
 	RevisionNumber int16
-	// Closed is the archive badge (#656). Closure is quotation-level.
-	Closed bool
+	Closed         bool
 }
 
 type ArchivedQuotationItem struct {
@@ -51,9 +47,6 @@ type ArchivedQuotationItem struct {
 	ShowSubPrices            bool
 }
 
-// ArchivedQuotationSubItem is one sub-item of an itemized line as the
-// archive returns it: both sides, so reopening a quotation restores the
-// composition exactly as it was issued.
 type ArchivedQuotationSubItem struct {
 	DisplayMarginAmount      string
 	Description              string
@@ -79,15 +72,13 @@ type ArchivedQuotationSubItem struct {
 }
 
 type ArchivedQuotation struct {
-	DisplayPpn              string
-	DisplayOriginalGrand    string
-	DisplayOriginalDiscount string
-	RecipientName           string
-	RecipientAddress        string
-	Incoterm                string
-	HTMLSnapshot            string
-	// Note is the quotation-level note this revision printed and signed.
-	// Empty for revisions issued before the note existed.
+	DisplayPpn                  string
+	DisplayOriginalGrand        string
+	DisplayOriginalDiscount     string
+	RecipientName               string
+	RecipientAddress            string
+	Incoterm                    string
+	HTMLSnapshot                string
 	Note                        string
 	DisplayNett                 string
 	DisplayProfit               string
@@ -96,9 +87,6 @@ type ArchivedQuotation struct {
 	TaxCategory                 string
 	TaxType                     string
 	ServiceCategory             string
-	// Currency lives on the embedded summary (one field, not two: the
-	// bindings generator flattens the embedding, so a second declaration
-	// here would emit a duplicate identifier in models.ts).
 	DisplayTax                  string
 	DisplayMarginalizedGrand    string
 	DisplayMarginalizedDiscount string
@@ -121,42 +109,28 @@ type ArchivedQuotation struct {
 	MarginalizedGrand    int64
 	CustomerGrandTotal   int64
 	CustomerCode         int16
-	// DisplayLeadTime is the composed sentence the revision printed
-	// ("2 Years, 10 Months, 4 Weeks, and 5 Days", "-" when none was stated).
-	// The four numerics beside it are the figures as entered, so reopening a
-	// revision in the editor restores the units and not a back-solved total.
-	DisplayLeadTime string
-	LeadTimeYears   uint8
-	LeadTimeMonths  uint8
-	LeadTimeWeeks   uint8
-	LeadTimeDays    uint8
-	// PaymentTermDays and the neighbour terms are the stored revision's own
-	// figures: history, not the live profile's defaults.
-	PaymentTermDays int16
-	DiscountPercent int16
-	ValidityDays    int16
-	TaxRateBps      int16
-	// Closure and expiry (#656): the detail page's status line and its
-	// close/reopen actions. Closed also arrives through the embedded summary;
-	// the rest belongs to the quotation, not to one revision.
-	ClosedAt        *string
-	ClosedByName    string
-	ClosedReason    string
-	ValidUntil      *string
-	ExpiredUnclosed bool
+	DisplayLeadTime      string
+	LeadTimeYears        uint8
+	LeadTimeMonths       uint8
+	LeadTimeWeeks        uint8
+	LeadTimeDays         uint8
+	PaymentTermDays      int16
+	DiscountPercent      int16
+	ValidityDays         int16
+	TaxRateBps           int16
+	ClosedAt             *string
+	ClosedByName         string
+	ClosedReason         string
+	ValidUntil           *string
+	ExpiredUnclosed      bool
 }
 
-// ListPageQuery is one paged list request shared by the quotation archive and
-// the drafts list (#725). The wrapper always sends page and page_size (a zero
-// page keeps 1 and a zero size keeps 25) and search only when non-empty.
 type ListPageQuery struct {
 	Page     int
 	PageSize int
 	Search   string
 }
 
-// QuotationListPage is one page of the archive plus the matching count. A
-// page past the end carries no rows and still reports the true Total.
 type QuotationListPage struct {
 	Quotations []ArchivedQuotationSummary
 	Page       int
@@ -165,7 +139,6 @@ type QuotationListPage struct {
 	TotalPages int
 }
 
-// pagedListParams builds the always-paged query string from a ListPageQuery.
 func pagedListParams(query ListPageQuery) url.Values {
 	page := query.Page
 	if page < 1 {
@@ -220,9 +193,6 @@ func (q *Quotation) ListQuotations() ([]ArchivedQuotationSummary, error) {
 	return result, nil
 }
 
-// ListQuotationsPage fetches one page of the quotation archive. The server
-// receives page and page_size every time and search when non-empty, and
-// answers the paged shape with the matching total.
 func (q *Quotation) ListQuotationsPage(query ListPageQuery) (QuotationListPage, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return QuotationListPage{}, err
@@ -272,9 +242,6 @@ func (q *Quotation) fetchQuotation(path string) (ArchivedQuotation, error) {
 	return archivedQuotation(detail), nil
 }
 
-// archivedQuotation maps the wire detail onto the desktop's archive shape. It
-// is shared by the read path and the close/reopen wrappers, so a mutation's
-// answer cannot drift from a fresh fetch.
 func archivedQuotation(detail apicontract.QuotationDetail) ArchivedQuotation {
 	items := make([]ArchivedQuotationItem, 0, len(detail.Items))
 	for _, item := range detail.Items {
@@ -336,15 +303,11 @@ func archivedQuotation(detail apicontract.QuotationDetail) ArchivedQuotation {
 			RevisionNumber: detail.Revision,
 			CustomerName:   detail.CustomerName,
 			Subject:        detail.Subject,
-			// Normalised, so a revision that predates the column reads as
-			// the default it was signed as rather than an empty string.
-			// The editor blocks loading this under a live profile with a
-			// different code, rather than reinterpreting the integers.
-			Currency:     currency.Normalize(detail.Currency),
-			CreatedAt:    "",
-			GrandTotal:   detail.GrandTotal,
-			DisplayGrand: detail.DisplayMarginalizedGrand,
-			Closed:       detail.Closed,
+			Currency:       currency.Normalize(detail.Currency),
+			CreatedAt:      "",
+			GrandTotal:     detail.GrandTotal,
+			DisplayGrand:   detail.DisplayMarginalizedGrand,
+			Closed:         detail.Closed,
 		},
 		RecipientName:               detail.RecipientName,
 		RecipientAddress:            detail.RecipientAddress,
@@ -389,8 +352,6 @@ func archivedQuotation(detail apicontract.QuotationDetail) ArchivedQuotation {
 		DisplayNett:                 detail.DisplayNett,
 		Items:                       items,
 		HTMLSnapshot:                detail.HTMLSnapshot,
-		// Normalized for the same reason as SubItems above: a nil slice
-		// marshals to null, and the detail page reads .length on it.
 		AvailableRevisions: append(make([]int16, 0, len(detail.AvailableRevisions)),
 			detail.AvailableRevisions...),
 		ClosedAt:        detail.ClosedAt,

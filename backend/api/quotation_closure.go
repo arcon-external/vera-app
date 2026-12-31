@@ -14,14 +14,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #656: explicit quotation closure. Closing moves the unbought remainder
-// from Unsold (pipeline) to Closed Loss (realized), so it is an admin action
-// with a mandatory reason. Both routes answer with the quotation detail the
-// desktop renders, after the change, so the dialog never guesses the new state.
-
-// closeQuotation closes one quotation. The route's admin middleware is the
-// first gate; the store re-reads the actor's stored role inside the write
-// transaction, so a direct caller cannot skip it.
 func (s *Server) closeQuotation(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -45,8 +37,6 @@ func (s *Server) closeQuotation(context echo.Context) error {
 	return s.quotationAfterClosure(context, id)
 }
 
-// reopenQuotation restores a closed quotation. Reopening an open one is a
-// conflict rather than a silent success: the caller's state was stale.
 func (s *Server) reopenQuotation(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -59,8 +49,6 @@ func (s *Server) reopenQuotation(context echo.Context) error {
 	return s.quotationAfterClosure(context, id)
 }
 
-// quotationAfterClosure answers with the quotation detail after the write: the
-// new closure state, the expiry signal and the document the page already binds.
 func (s *Server) quotationAfterClosure(context echo.Context, id int64) error {
 	record, err := s.database.GetQuotation(context.Request().Context(), id, nil)
 	if err != nil {
@@ -71,9 +59,6 @@ func (s *Server) quotationAfterClosure(context echo.Context, id int64) error {
 	return context.JSON(http.StatusOK, mapDetail(record, record.HasDocument))
 }
 
-// quotationClosureError maps the store's typed refusals onto the wire. The
-// codes are stable because the desktop and the CLI branch on them; the message
-// stays human.
 func quotationClosureError(context echo.Context, err error) error {
 	switch {
 	case errors.Is(err, store.ErrPOSourceNotFound):
@@ -118,9 +103,6 @@ func quotationClosureError(context echo.Context, err error) error {
 	}
 }
 
-// optionalRFC3339 formats a nullable instant for the wire. Nil stays nil, so
-// "open" is JSON null rather than an empty string a client could mistake for
-// an instant it failed to parse.
 func optionalRFC3339(value *time.Time) *string {
 	if value == nil {
 		return nil
@@ -129,7 +111,6 @@ func optionalRFC3339(value *time.Time) *string {
 	return &formatted
 }
 
-// optionalDate formats a nullable calendar day for the wire.
 func optionalDate(value *time.Time) *string {
 	if value == nil {
 		return nil

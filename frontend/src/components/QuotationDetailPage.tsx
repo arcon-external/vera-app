@@ -13,9 +13,6 @@ import {
   type CurrencyInfo,
 } from "../format";
 
-// The IDR entry, transcribed field-for-field from
-// backend/currency/currency.go. This is the prop default only -- the live
-// entry always arrives from the caller -- not a catalogue mirror.
 const IDR_ENTRY: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -26,10 +23,6 @@ const IDR_ENTRY: CurrencyInfo = {
   symbolSpaced: false,
 };
 
-// signedMoney renders a profit figure that can be negative. A discount below
-// cost is a loss, and printing it as a positive number would be a lie the
-// reader has to notice for themselves. The sign stays outside the decorated
-// figure (today's "−Rp" order), so IDR renders byte-identically.
 function signedMoney(currency: CurrencyInfo, value: number): string {
   const text = formatMoney(currency, Math.abs(value));
   return `${value < 0 ? "−" : "+"}${text}`;
@@ -55,12 +48,6 @@ function padRevision(revision: number): string {
   return String(revision).padStart(2, "0");
 }
 
-/**
- * The quotation-level closure and expiry state (#656). It is identical across
- * a quotation's revisions, so switching the displayed revision never changes
- * it; expiry follows the latest issued revision even when an older one is on
- * screen.
- */
 export interface QuotationClosureStatus {
   closed: boolean;
   closedAt: string | null;
@@ -77,11 +64,6 @@ const OPEN_CLOSURE: QuotationClosureStatus = {
   expiredUnclosed: false,
 };
 
-/**
- * Copies the viewed revision's entry values as versioned JSON text. Exported
- * for the SSR pin: the button renders with its label and disabled state, and
- * the write itself is unit-tested through copyQuotationToClipboard.
- */
 export function QuotationCopyButton({
   quotation,
   disabled,
@@ -98,11 +80,6 @@ export function QuotationCopyButton({
   );
 }
 
-/**
- * The one Purchase Order occupying the displayed Quotation (#499). A draft
- * opens its editor; a finalized record opens the saved view. It carries no
- * revision: the one-PO rule spans every revision of the Quotation.
- */
 export interface QuotationDetailPurchaseOrder {
   id: number;
   state: "draft" | "saved";
@@ -113,25 +90,11 @@ interface QuotationDetailPageProps {
   revision: number;
   onBack: () => void;
   onEdit: (quotation: ArchivedQuotation) => void;
-  /**
-   * Free Quotation: create its one PO from the displayed revision, through the
-   * same source-bound create path the selector uses. It resolves once the PO
-   * workspace has adopted the record, and rejects when the server refuses --
-   * a concurrent occupation included.
-   */
   onCreatePurchaseOrder: (quotationID: number, revision: number) => Promise<void>;
-  /** Occupied Quotation: open the existing record (draft editor or saved view). */
   onOpenPurchaseOrder: (purchaseOrderID: number) => void;
-  /** The live profile entry: the initial render's currency only. Once the
-   * revision loads, every figure renders in its REVISION currency
-   * (quotation.Currency) resolved below; the live entry is then just the
-   * fallback for an unresolvable code. */
   currency?: CurrencyInfo;
-  /** Admin-only close/reopen (#656). The server re-checks the stored role. */
   isAdmin?: boolean;
-  /** Closes the quotation and answers with its updated detail. */
   onCloseQuotation?: (quotationID: number, reason: string) => Promise<ArchivedQuotation>;
-  /** Reopens the quotation and answers with its updated detail. */
   onReopenQuotation?: (quotationID: number) => Promise<ArchivedQuotation>;
 }
 
@@ -142,37 +105,20 @@ export interface QuotationDetailHeaderProps {
   onRevisionChange: (revision: number) => void;
   onBack: () => void;
   onEdit: () => void;
-  /** The one PO occupying this Quotation, or null when it is free (#499). */
   purchaseOrder: QuotationDetailPurchaseOrder | null;
-  /** True until the occupancy read answers; creation waits for it. */
   purchaseOrderPending: boolean;
-  /** Every quoted leaf is bought; creation is refused until a revision. */
   purchaseOrderAllBought: boolean;
-  /** Free: create from the revision on screen. */
   onCreatePurchaseOrder: () => void;
-  /** Occupied: open the existing record by id. */
   onOpenPurchaseOrder: (purchaseOrderID: number) => void;
-  /**
-   * True while the displayed revision is being replaced. Both the copy and the
-   * create action are disabled: each must act on the revision on screen, and
-   * the previous revision's figures are still mounted during the fetch.
-   */
   revisionSwitching?: boolean;
-  /** Copy is optional so the header's PO-only pins keep rendering without it. */
   onCopy?: (quotation: ArchivedQuotation) => void;
-  /** Closure and expiry (#656); quotation-level, identical across revisions. */
   closure?: QuotationClosureStatus;
-  /** Admin-only close/reopen actions. */
   isAdmin?: boolean;
-  /** True while a close or reopen request is in flight. */
   closurePending?: boolean;
   onCloseQuotation?: () => void;
   onReopenQuotation?: () => void;
 }
 
-// The issued-Quotation header, exported so its two entry actions can be
-// rendered without a DOM: the page itself fetches in an effect and prints a
-// loading skeleton to SSR.
 export function QuotationDetailHeader({
   quotation,
   activeRevision,
@@ -236,12 +182,6 @@ export function QuotationDetailHeader({
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* #651: a quotation may produce many POs. Creation stays available
-              while any leaf has remaining quantity; an existing record is a
-              second, separate action. All bought disables creation with the
-              revision guidance instead of pretending the quotation is used.
-              #656: a closed quotation wins the precedence -- its remainder is
-              Closed Loss, and the remedy is a reopen, not a revision. */}
           {closure.closed ? (
             <Button
               variant="secondary"
@@ -342,13 +282,7 @@ export function QuotationDetailPage({
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState(false);
   const [activeRevision, setActiveRevision] = useState(revision);
-  // R4: the revision the mounted record actually belongs to. A failed fetch
-  // must not leave the selector naming a revision this page never displayed,
-  // so the catch puts the selector back on this one.
   const loadedRevision = useRef<number | null>(null);
-  // #499: the occupancy answer and the create attempt. The answer chooses the
-  // label; the attempt is in flight only long enough to hand the record to the
-  // PO workspace.
   const [purchaseOrder, setPurchaseOrder] =
     useState<QuotationDetailPurchaseOrder | null>(null);
   const [purchaseOrderAllBought, setPurchaseOrderAllBought] = useState(false);
@@ -358,9 +292,6 @@ export function QuotationDetailPage({
   const [closurePending, setClosurePending] = useState(false);
   const [closureError, setClosureError] = useState<string | null>(null);
   const { pushToast } = useToast();
-  // The catalogue, fetched like App.tsx fetches it: the revision code
-  // resolves to its entry once loaded. Null until then -- figures fall back
-  // to the live entry rather than rendering nothing.
   const [catalogue, setCatalogue] = useState<CurrencyInfo[] | null>(null);
   useEffect(() => {
     let active = true;
@@ -377,9 +308,6 @@ export function QuotationDetailPage({
     };
   }, []);
 
-  // The narrow occupancy read (#499). Keyed to the Quotation, not the
-  // displayed revision: the PO follows every revision, so switching the
-  // selector must not make an occupied Quotation look free.
   const readPurchaseOrder = useCallback(
     async (
       id: number
@@ -396,8 +324,6 @@ export function QuotationDetailPage({
             ? null
             : {
                 id: active.ID,
-                // Only "saved" is finalized; anything else is the editable
-                // draft the server labels. The state is read, never assumed.
                 state: active.State === "saved" ? "saved" : "draft",
               },
         allBought: occupancy.AllBought,
@@ -418,9 +344,6 @@ export function QuotationDetailPage({
         setPurchaseOrderAllBought(found.allBought);
       })
       .catch(() => {
-        // A failed read cannot decide the action. Creation stays offered
-        // because the server's create transaction is the real bought-state
-        // guard; a concurrent exhaustion answers 409 and is handled below.
         if (active) {
           setPurchaseOrder(null);
           setPurchaseOrderAllBought(false);
@@ -434,9 +357,6 @@ export function QuotationDetailPage({
     };
   }, [quotationID, readPurchaseOrder]);
 
-  // Reset to the revision requested by the archive when the target changes.
-  // Clearing the loaded record makes a different quotation show the skeleton
-  // rather than the previous quotation's data.
   useEffect(() => {
     setActiveRevision(revision);
     setQuotation(null);
@@ -462,10 +382,6 @@ export function QuotationDetailPage({
           "error",
           "We couldn't load this quotation. Return to the archive and try again."
         );
-        // R4: the failed revision never reached the page. Put the selector
-        // back on the record that is still mounted so the action, the content
-        // and the selector cannot disagree; a first-load failure has no
-        // record to return to and keeps the not-found card.
         const fallback = loadedRevision.current;
         if (active && fallback !== null && fallback !== activeRevision) {
           setActiveRevision(fallback);
@@ -480,10 +396,6 @@ export function QuotationDetailPage({
     return () => {
       active = false;
     };
-    // `quotation` is intentionally excluded: it only distinguishes the first
-    // load from a revision switch and would otherwise re-trigger the fetch.
-    // The loaded record's revision is read through loadedRevision instead.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotationID, activeRevision, pushToast]);
 
   const revisionOptions = useMemo(() => {
@@ -497,28 +409,14 @@ export function QuotationDetailPage({
     }));
   }, [quotation?.AvailableRevisions, activeRevision]);
 
-  // The REVISION currency once loaded; the live entry before that and for
-  // any code the catalogue cannot resolve.
   const entry = resolveCurrencyEntry(catalogue, quotation?.Currency, currency);
 
-  // R4: creation is only offered for the record on screen. The selector and
-  // the mounted record can differ while a switch is loading (and, without the
-  // rollback above, after it fails), so the action is gated on both naming the
-  // same revision -- never on activeRevision alone.
   const revisionAligned =
     quotation !== null && quotation.RevisionNumber === activeRevision;
 
-  // #499: create from the revision on screen. App owns the source-bound create
-  // call and the PO workspace; this page only supplies the exact displayed
-  // pair (the header is disabled while a switch is in flight, so the pair it
-  // reads is the revision the user sees). A refusal is resolved by re-reading
-  // occupancy: a concurrent create answers 409, and that must switch the action
-  // to Open PO draft / View PO rather than retry.
   const handleCreatePurchaseOrder = useCallback(async () => {
     if (quotation === null || quotation.RevisionNumber !== activeRevision) return;
     if (creatingPurchaseOrder) return;
-    // #656: closing is not undone by a stale page. The server refuses the
-    // create too; stopping here keeps the toast honest.
     if (quotation.Closed) return;
     setCreatingPurchaseOrder(true);
     try {
@@ -537,9 +435,6 @@ export function QuotationDetailPage({
       if (found !== null) {
         setPurchaseOrder(found.purchaseOrder);
         setPurchaseOrderAllBought(found.allBought);
-        // #651: an existing draft or saved record is a normal partial-order
-        // state, never an occupancy refusal. #656: a closed quotation has its
-        // own remedy. Every other failure is the server's real error.
         pushToast(
           "error",
           found.closed
@@ -566,9 +461,6 @@ export function QuotationDetailPage({
     pushToast,
   ]);
 
-  // #656: a close or reopen answer is quotation-level. Merge only those fields
-  // into the mounted revision, so the content on screen does not jump to the
-  // latest revision just because an admin changed the quotation's state.
   const applyClosure = useCallback((updated: ArchivedQuotation) => {
     setQuotation((current) =>
       current === null
@@ -599,8 +491,6 @@ export function QuotationDetailPage({
           "Quotation closed. Its unbought remainder is Closed Loss."
         );
       } catch (error) {
-        // No optimistic close: keep the dialog and the typed reason on screen
-        // with the server's own refusal.
         setClosureError(
           errorMessage(error, "The quotation could not be closed.")
         );
@@ -699,8 +589,6 @@ export function QuotationDetailPage({
         }
       />
 
-      {/* The note belongs to this revision: it travels with the fetched
-          record, so switching revisions switches the note. */}
       <NoteCard source={quotation.Note} />
 
       <Card className="border-internal-200 bg-internal-50/40 p-5">
@@ -783,8 +671,6 @@ export function QuotationDetailPage({
               Original baseline
             </p>
             <dl className="mt-2.5 divide-y divide-rule">
-              {/* No cost-side discount: the cost subtotal is the grand total,
-                  so showing both would print the same figure twice. */}
               <DetailRow
                 label="Cost total (undiscounted)"
                 value={quotation.DisplayOriginalGrand}

@@ -4,18 +4,6 @@ import type { CompanyLabelEntry } from "../companyLabels";
 import { patchCompanyLabel } from "../companyLabels";
 import { CompanyTemplatePanel } from "./CompanyTemplatePanel";
 
-// Same house pattern as CompanyUnitsPanel.test.tsx: node, no DOM, the panel
-// rendered to a string and asserted on as markup. The panel is a
-// presentational slice (the parent owns the set and the autosave), so a loaded
-// render needs only props.
-//
-// The fixture below is the served shape — the same entries GET
-// /v1/company/labels answers. The wording in it is server data mirrored for the
-// test, which is the point: nothing here asserts the document's words, only
-// that whatever the server serves is what the panel renders. What is NOT
-// proven here: the save round-trip and the debounce (need effects and the
-// backend), and any interaction (needs a DOM) — those stay hand-driven.
-
 const CLOSING =
   "We will be happy to supply information that you may need and trust " +
   "that you call on us to fill your order, which will receive our prompt " +
@@ -75,12 +63,10 @@ function render(
   );
 }
 
-/** Every <input> opening tag, in render order. */
 function inputs(html: string): string[] {
   return html.split("<input").slice(1).map((segment) => segment.split(">")[0]);
 }
 
-/** The input opening tag whose accessible name is the served default. */
 function inputFor(html: string, Default: string): string {
   const found = inputs(html).find((tag) =>
     tag.includes(`aria-label="Document wording: ${Default}"`)
@@ -94,8 +80,6 @@ describe("CompanyTemplatePanel", () => {
     const html = render();
     expect(html).toContain("Document wording");
     expect(html).toContain("What prints on every customer quotation");
-    // The wording saves manually now (#432): the copy names the button rather
-    // than promising an autosave that no longer exists.
     expect(html).toContain("saves with the button below");
     expect(html).not.toContain("save automatically");
   });
@@ -137,21 +121,17 @@ describe("CompanyTemplatePanel", () => {
       expect(html).toContain(`Placeholders: ${token}`);
     }
     expect(html).toContain("Each fills in from the quotation when it prints.");
-    // A non-terms label carries no placeholder hint at all.
     expect(html).not.toContain("Placeholders: {payment}, {validity}, {leadtime}, {incoterm}. Each");
   });
 
   it("marks a cleared field as built-in and offers Reset only on an override", () => {
     const cleared = render({ labels: patchCompanyLabel(SERVED, "columnQty", "") });
-    // columnQty now prints the built-in "Qty.", so the row says so.
     expect(cleared).toContain("Built-in");
     expect(cleared).not.toContain('aria-label="Reset Qty. to the built-in wording"');
-    // The two overridden rows are the only ones with a Reset.
     const resets = cleared.split('aria-label="Reset ').slice(1);
     expect(resets).toHaveLength(2);
     expect(cleared).toContain('aria-label="Reset QUOTATION to the built-in wording"');
     expect(cleared).toContain('aria-label="Reset Subject to the built-in wording"');
-    // An untouched row shows neither.
     expect(cleared).not.toContain('aria-label="Reset UoM to the built-in wording"');
   });
 
@@ -159,8 +139,6 @@ describe("CompanyTemplatePanel", () => {
     const html = render({ labels: patchCompanyLabel(SERVED, "docTitle", "<b>OFFER</b>") });
     const tag = inputFor(html, "QUOTATION");
     expect(tag).toContain('aria-invalid="true"');
-    // The escaped form is asserted on purpose: the message prints the value's
-    // offence, and React escaping it is what keeps the refusal text inert.
     expect(html).toContain(
       'label &quot;docTitle&quot; may not contain &quot;&lt;&quot; or &quot;&gt;&quot;: it is printed as plain text'
     );
@@ -171,7 +149,6 @@ describe("CompanyTemplatePanel", () => {
     expect(render({ saveState: "saved" })).toContain("Saved");
     expect(render({ saveState: "dirty" })).toContain("Unsaved changes");
     expect(render({ saveState: "saving" })).toContain("Saving…");
-    // The readout is a live region: a silent repaint would not announce it.
     expect(render({ saveState: "dirty" })).toContain('role="status"');
   });
 
@@ -193,17 +170,10 @@ describe("CompanyTemplatePanel", () => {
   });
 
   it("spans the two-column grid for the long fields only", () => {
-    // The closing sentence and the four terms sentences; every other row is
-    // half width.
     expect(render().split("sm:col-span-2").length - 1).toBe(5);
   });
 
   it("lets every field row shrink, so one long served label cannot widen the track", () => {
-    // A grid item will not shrink past its content's intrinsic width without
-    // min-w-0, and the closing label is one long served sentence shown on a
-    // single line: its min-content is the whole sentence, so a row missing it
-    // sizes the single-column track to that sentence and every field in the
-    // panel overflows the card at 360px (scripts/ui-snapshot.sh, the 360 PNG).
     const html = render();
     expect(html.split('<div class="min-w-0').length - 1).toBe(inputs(html).length);
   });

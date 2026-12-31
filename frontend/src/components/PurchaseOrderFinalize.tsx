@@ -62,37 +62,8 @@ import { PurchaseOrderTotals } from "./PurchaseOrderTotals";
 import { Select } from "./Select";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 
-// Issue #471: the final-save review. Three assembled views live here:
-//
-//   1. the difference review, where every differing value gets an explicit
-//      Use PO entry / Use Quotation choice (none preselected), missing and
-//      extra lines are acknowledged, matches can be corrected, and the totals
-//      are recalculated after every choice;
-//   2. the final confirmation, which asks for the deliberate no-PDF
-//      acknowledgement only when no attachment exists; an attached save needs
-//      no checkbox and never records an absence (#472);
-//   3. the saved record, shown read-only until the correction workflow (#473)
-//      ships.
-//
-// The copy distinguishes finalized data readiness from business approval: a
-// customer PO is already accepted commercially before it is entered, so saving
-// here never claims an approval.
-//
-// The saved totals are the purchase order's own. The quotation revision's
-// printed figures are shown as document evidence and never as a target: an
-// accepted price difference or an extra line is explained by the review's
-// explicit choices and acknowledgements. The whole-order discount and signed
-// adjustment are retired (#573); the PO never invents a figure to force the
-// printed total.
-
-// #579: only the unit-price row carries formatted money. Its values keep the
-// receipt row's old no-wrap guarantee, while free text (terms, addresses,
-// descriptions) is allowed to wrap.
 const isMoneyDifference = (key: string): boolean => key.endsWith(":unitPrice");
 
-// #582: acknowledgement is a row action, not a separate prose list. The
-// receipt branch shows recorded provenance (and the ACKNOWLEDGED chip), while
-// the workbench keeps the exact checkbox names the review always used.
 function ExtraAcknowledgement({
   lineNumber,
   acknowledged,
@@ -158,13 +129,7 @@ export interface PurchaseOrderDifferenceReviewViewProps {
   source: PurchaseOrderSourceDTO;
   currency: CurrencyInfo;
   quoteNumber: string;
-  /**
-   * "finalize" is the draft -> saved review; "repair" (#475) is the admin
-   * source-link review. Linking a draft has no review page: it links inline and
-   * shows the quotation values beside the fields (#590).
-   */
   mode?: "finalize" | "repair";
-  /** "none" or "attached"; the final confirmation follows this branch. */
   documentState: PurchaseOrderDocumentState;
   decisions: POReviewDecisions;
   acknowledgedMissing: string[];
@@ -175,34 +140,14 @@ export interface PurchaseOrderDifferenceReviewViewProps {
   onMatchChange: (lineKey: number, source: PurchaseOrderSourceLineDTO | null) => void;
   onBack: () => void;
   onContinue: () => void;
-  /**
-   * #497: the PPN rate the link's chosen tax basis would produce. The link's
-   * totals must show the number the server will recompute, not the draft's old
-   * rate. Finalize/repair leave it unset.
-   */
   ppnBpsOverride?: number;
-  /** #497: the explicit currency-mismatch remedy shown in link mode. */
   currencyRemedy?: string;
-  /** The link write is in flight: the continue action is disabled. */
   busy?: boolean;
-  /** A required choice (the tax basis) is still unmade. */
   blocked?: boolean;
-  /**
-   * U2/N4: receipt provenance from the recorded reconciliation session.
-   * hasSession is true only for an authoritative persisted session
-   * (positive stored ID, even when empty, tax-only or all-unresolved, and
-   * including the session just created by the first save). The review is
-   * then a read-only receipt: resolved choices keep their provenance,
-   * unreviewed differences show needs-review provenance with a Change
-   * route, and matches/acks render without editors. Identity-only local
-   * (ID 0) and no-session drafts pass false and keep the legacy choice
-   * workbench with no invented history.
-   */
   receiptResolvedKeys?: string[];
   receiptAckedMissing?: string[];
   receiptAckedExtra?: number[];
   hasSession?: boolean;
-  /** U2: Change links return focus to the relevant form or pane field. */
   onEditDifference?: (key: string, label: string) => void;
   onEditLine?: (lineNumber: number) => void;
 }
@@ -238,16 +183,6 @@ export function PurchaseOrderDifferenceReviewView({
   const resolvedSet = new Set(receiptResolvedKeys);
   const ackedMissingSet = new Set(receiptAckedMissing);
   const ackedExtraSet = new Set(receiptAckedExtra);
-  // N4/U2: receipt mode is keyed on authoritative persisted-session
-  // provenance, not on recorded comparison choices. The caller passes
-  // hasSession only for a stored session (positive persisted ID, including
-  // after the first save): an empty, tax-only or all-unresolved persisted
-  // session is still a recorded session, so every difference, match and ack
-  // renders read-only with a Change route back. Genuinely local
-  // identity-only (ID 0) and no-session drafts keep the legacy choice
-  // workbench: a never-reviewed draft has no recorded provenance, so the
-  // workbench is its first decision point, not a second one, and invents no
-  // audit history.
   const showReceipt = isReceipt;
   const repairing = mode === "repair";
   const currencyMismatch = source.Currency !== state.currency;
@@ -274,16 +209,11 @@ export function PurchaseOrderDifferenceReviewView({
   ];
   const reviewGroups = groupPurchaseOrderLines(state.lines);
 
-  // #582: every row carries a status, the two sides and its action. The
-  // accessible names and callbacks are the #471 ones; only the surface is new.
   const acknowledgedExtraRow = (lineNumber: number) =>
     showReceipt
       ? ackedExtraSet.has(lineNumber)
       : acknowledgedExtra.includes(lineNumber);
 
-  // #575: one split line renders one parent heading with its sub-item match
-  // rows beneath it. The visible number is `2.1`; every action still uses the
-  // flat line number the comparison and the payload already carry.
   const renderLineMatch = (line: PurchaseOrderLine, displayNumber: string) => {
     const lineNumber =
       state.lines.findIndex((candidate) => candidate.key === line.key) + 1;
@@ -294,8 +224,6 @@ export function PurchaseOrderDifferenceReviewView({
     const extra = current === undefined;
     const acked = extra ? acknowledgedExtraRow(lineNumber) : false;
     const action = showReceipt ? (
-      // U2: in receipt mode the match is recorded evidence, not an editor.
-      // Change returns to the entry line's match control.
       <Button
         size="sm"
         aria-label={`Change match for line ${lineNumber}`}
@@ -415,7 +343,6 @@ export function PurchaseOrderDifferenceReviewView({
     );
   };
 
-
   return (
     <div className="animate-step-in flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -469,7 +396,6 @@ export function PurchaseOrderDifferenceReviewView({
         extra={comparison.extraLineNumbers.length}
       />
 
-
       <Card className="p-4">
         <SectionHeading
           title="Differing values"
@@ -487,12 +413,6 @@ export function PurchaseOrderDifferenceReviewView({
               const choice = decisions[difference.key];
               const chosen =
                 choice === "po" || choice === "quotation" ? choice : undefined;
-              // U2/R2-U2: in receipt mode EVERY difference is read-only, not
-              // a second decision workbench. A recorded choice shows its
-              // provenance; an unreviewed one shows needs-review provenance
-              // with a Change route back to the live pane. Either way there
-              // are no Use buttons; readiness stays blocked for undecided
-              // rows through the evaluation blockers.
               if (showReceipt) {
                 const recorded = resolvedSet.has(difference.key) && chosen !== undefined;
                 return (
@@ -560,8 +480,6 @@ export function PurchaseOrderDifferenceReviewView({
             })}
           </div>
         )}
-        {/* R2-U2: the receipt sentence is written whole under showReceipt so
-            the legacy choice tail can never append to receipt copy. */}
         <p className="mt-3 text-caption text-ink-500">
           {showReceipt ? (
             <>
@@ -720,7 +638,6 @@ export function PurchaseOrderDifferenceReviewView({
         </StatusBanner>
       ) : null}
 
-
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
         <Button
           aria-label={repairing ? "Back without repairing" : "Back to entry"}
@@ -744,16 +661,10 @@ export function PurchaseOrderDifferenceReviewView({
 export interface PurchaseOrderFinalConfirmationViewProps {
   review: PurchaseOrderReviewDTO;
   evaluation: ReturnType<typeof evaluateReview>;
-  /**
-   * The applied editor payload: the exact values Final save submits. It is
-   * built from the applied review choices, never from the stored record, so
-   * the confirmation cannot show a stale identifier the save will not store.
-   */
   payload: PurchaseOrderUpdateInput;
   currency: CurrencyInfo;
   documentConfirmed: boolean;
   onToggleDocumentConfirmed: () => void;
-  /** #474: whether this save should allocate the optional reference. */
   assignConfirmation: boolean;
   onToggleAssignConfirmation: () => void;
   onBack: () => void;
@@ -888,9 +799,6 @@ export function PurchaseOrderFinalConfirmationView({
         )}
       </Card>
 
-      {/* #654: the pre-save check shows the customer's reading of the applied
-          values. The header comes from the payload — the values this save will
-          store — never from the stored record. */}
       <PurchaseOrderCustomerView
         header={customerPOHeaderOf({ ...order, ...payload })}
         lines={evaluation.applied.lines}
@@ -974,85 +882,29 @@ export interface PurchaseOrderSavedViewProps {
   order: PurchaseOrderDTO;
   currency: CurrencyInfo;
   onBack: () => void;
-  /**
-   * Opens the correction editor (#473). Omitted by a surface that only reads a
-   * record (the SSR snapshot), so the action never exists without a handler.
-   */
   onCorrect?: () => void;
-  /**
-   * #475: opens the source selector in repair mode. The action exists only for
-   * an admin on a saved record; both facts are stated here so a staff view can
-   * never render it by accident.
-   */
   canRepairSource?: boolean;
   onRepairSource?: () => void;
-  /**
-   * Reports a later confirmation-number assignment so the page that owns the
-   * record can keep showing it. The view also keeps its own copy, so it is
-   * correct even when a parent does not provide this.
-   */
   onAssigned?: (order: PurchaseOrderDTO) => void;
-  /**
-   * The server's document state when the parent already has it. Omitted in the
-   * app so the panel fetches; supplied by the SSR snapshot so the attached and
-   * empty branches are both visible without a browser effect.
-   */
   documentInitialState?: PurchaseOrderDocumentStateDTO | null;
   onDocumentStateChange?: (state: PurchaseOrderDocumentStateDTO) => void;
-  /** The history the parent already has; omitted in the app so it fetches. */
   historyInitial?: PurchaseOrderHistoryEntry[] | null;
   historyInitialError?: string | null;
-  /**
-   * #518: the saved reconciliation generations. Omitted in the app so the
-   * saved view performs the read; supplied by SSR and tests.
-   */
   reconciliationInitial?: ReconciliationHistoryInput | null;
   reconciliationInitialError?: string | null;
-  /**
-   * Solves the snapshot's one unrenderable state: the harness can capture the
-   * history-selected layout only if the generation is chosen up front. The app
-   * never sets it and always opens on the current session.
-   */
   reconciliationInitialSelection?: number | null;
-  /** The read seam; tests substitute a fake, the app uses Wails. */
   reconciliationTransport?: ReconciliationHistoryTransport;
-  /**
-   * #518: the signed-in actor, so an item's resolution can name the person
-   * only when this view knows that person. An unknown id renders "User #id".
-   */
   actorId?: number;
   actorName?: string;
-  /**
-   * #518: refetches the record after a stale reconciliation read. The saved
-   * view cannot reload the purchase order itself.
-   */
   onReload?: () => void;
-  /**
-   * #518: how the saved record was re-entered from the source-repair flow.
-   * A successful repair focuses the new generation and announces it; a cancel
-   * returns focus to the repair action. The parent clears it after one run.
-   */
   repairReturn?: RepairReturn | null;
   onRepairReturnHandled?: () => void;
 }
 
-/** What just happened in the repair flow, for the saved record's focus. */
 export type RepairReturn =
   | { kind: "repaired"; revision: number }
   | { kind: "cancelled" };
 
-/**
- * A saved record, read-only. This is the behaviour chosen for #471: #473 owns
- * corrections, so this view exposes no editable control and no save action. It
- * shows the stored values, the exact source link, the calculated totals and the
- * printed document figures side by side.
- *
- * #610: the customer PO PDF is the one document evidence task that usually
- * happens after Final Save. Its card sits beside the confirmation number, the
- * record names a derived `PDF pending` / `PDF attached` status, and the copy
- * states that document changes never need a correction.
- */
-/** Description bullets under a saved line or sub-item. */
 function SavedDescriptionLines({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null;
   return (
@@ -1089,40 +941,25 @@ export function PurchaseOrderSavedView({
   repairReturn = null,
   onRepairReturnHandled,
 }: PurchaseOrderSavedViewProps) {
-  // #474: a later assignment is the one write this read-only view performs.
-  // It keeps the server's answer locally and reports it upward, so the number
-  // appears whether or not the parent re-renders.
   const [assignedOrder, setAssignedOrder] = useState<PurchaseOrderDTO | null>(null);
   const [assigning, setAssigning] = useState(false);
   const [assignError, setAssignError] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  // #473: the retained correction snapshots. The parent may supply them (SSR),
-  // otherwise this is the one read the saved view performs.
   const [history, setHistory] = useState<PurchaseOrderHistoryEntry[]>(
     historyInitial ?? []
   );
   const [historyLoading, setHistoryLoading] = useState(historyInitial == null);
   const [historyError, setHistoryError] = useState<string | null>(historyInitialError);
-  // A later write (a confirmation assignment, or #475's source repair) makes
-  // the record prop newer than the local assignment answer. Prefer whichever
-  // carries the higher version so a repair cannot leave the old source on
-  // screen behind a stale assigned copy.
   const current =
     assignedOrder !== null && assignedOrder.Version >= order.Version
       ? assignedOrder
       : order;
   const confirmationNumber = confirmationNumberOf(current);
   const canAssign = canAssignConfirmationNumber(current);
-  // #610: the customer PO PDF is often unavailable at Final Save. This view
-  // tracks only whether an active document exists and whether that is known;
-  // the panel owns the document state, so nothing here mirrors the DTO.
   const [documentKnown, setDocumentKnown] = useState(documentInitialState != null);
   const [documentAttached, setDocumentAttached] = useState(
     documentInitialState?.Document != null
   );
-  // An attached file is the evidence. A known empty state is pending even when
-  // the record was saved with a PDF that was later removed; before the read
-  // lands, a recorded deliberate absence already says pending.
   const pdfStatus: "pending" | "attached" | null = documentAttached
     ? "attached"
     : documentKnown || current.PdfAbsentConfirmed === true
@@ -1134,7 +971,6 @@ export function PurchaseOrderSavedView({
     onDocumentStateChange?.(next);
   };
   const state = initialPurchaseOrderEditorState(order, currency);
-  // #575: the saved record keeps the split-line structure the editor entered.
   const savedGroups = groupPurchaseOrderLines(state.lines);
   const savedNetByKey = new Map<number, number>();
   state.lines.forEach((line, index) => {
@@ -1146,8 +982,6 @@ export function PurchaseOrderSavedView({
       : `Quotation ${line.quotationItemNo}${
           line.quotationSubNo === null ? "" : `.${line.quotationSubNo}`
         }`;
-  // #518: one read feeds the >=1024 rail, the <1024 trigger and the sheet, so
-  // the three cannot disagree about the current generation or the filter.
   const reconciliation = useSavedReconciliation({
     orderId: order.ID,
     orderVersion: current.Version,
@@ -1160,10 +994,6 @@ export function PurchaseOrderSavedView({
   const savedTriggerRef = useRef<HTMLButtonElement | null>(null);
   const savedHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const repairActionRef = useRef<HTMLButtonElement | null>(null);
-  // The saved record is the arrival of the Final Save handoff. Focus its
-  // heading so keyboard users land at the top of the new surface. A repair
-  // return has its own focus target; skip the heading there so the repair
-  // flow stays one focus move.
   const initialRepairReturn = useRef(repairReturn);
   useEffect(() => {
     if (initialRepairReturn.current == null) savedHeadingRef.current?.focus();
@@ -1180,16 +1010,10 @@ export function PurchaseOrderSavedView({
     setSheetOpen(false);
     savedTriggerRef.current?.focus();
   };
-  // A manual open lands on the sheet heading; Close/Escape returns to the
-  // trigger, never the body.
   useEffect(() => {
     if (!sheetOpen) return;
     document.getElementById("saved-sheet-pane-heading")?.focus();
   }, [sheetOpen]);
-  // #518: returning from the repair flow is one focus move. A successful
-  // repair lands on the new current generation and says so; a cancel returns
-  // to the action that opened the repair. The parent clears the signal after
-  // this run, and the ref guards a re-render before it does.
   useEffect(() => {
     if (repairReturn === null || handledRepairReturn.current === repairReturn) return;
     handledRepairReturn.current = repairReturn;
@@ -1198,8 +1022,6 @@ export function PurchaseOrderSavedView({
         typeof window !== "undefined" &&
         typeof window.matchMedia === "function" &&
         window.matchMedia("(max-width: 1023px)").matches;
-      // The rail heading only exists visually from 1024; below that the saved
-      // surface's own entry control is the honest focus target.
       const heading = small ? null : document.getElementById("saved-rail-pane-heading");
       (heading ?? savedTriggerRef.current)?.focus();
       reconciliation.announce(
@@ -1237,12 +1059,7 @@ export function PurchaseOrderSavedView({
     return () => {
       cancelled = true;
     };
-    // A correction changes the version, so reopening the same record refetches
-    // rather than showing the history from before the write.
   }, [order.ID, order.Version]);
-  // A saved record displays its stored figures. Recalculating would let a
-  // later calculator change rewrite what an already-saved record says, which
-  // is exactly what the stored calculation columns exist to prevent.
   let gross = 0n;
   let rowDiscount = 0n;
   for (const item of order.Items) {
@@ -1306,8 +1123,6 @@ export function PurchaseOrderSavedView({
         open={sheetOpen}
         onOpen={() => setSheetOpen(true)}
       />
-      {/* #518: the record keeps its single column below 1024; from 1024 the
-          reconciliation history takes the rail column. */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="@container flex min-w-0 flex-col gap-5" inert={sheetOpen ? true : undefined}>
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1328,10 +1143,6 @@ export function PurchaseOrderSavedView({
             <div className="flex flex-col gap-1.5 sm:items-end">
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <Badge tone="success">Saved</Badge>
-                {/* #610: evidence status derived from the document state. An
-                    active file is attached; a known empty state is pending,
-                    even when a PDF was attached and later removed. Before the
-                    state arrives, only a recorded absence can say pending. */}
                 {pdfStatus !== null ? (
                   <Badge tone={pdfStatus === "attached" ? "success" : "accent"}>
                     {pdfStatus === "attached" ? "PDF attached" : "PDF pending"}
@@ -1340,15 +1151,6 @@ export function PurchaseOrderSavedView({
                 {current.SourceMissing ? (
                   <Badge tone="danger">Source missing</Badge>
                 ) : null}
-                {/*
-                  #481: a correction needs the frozen source revision to compare
-                  against, and the server refuses one while the source is missing
-                  (po_source_missing). Offering the action would be a dead end; the
-                  admin's Link Quotation is the one repair path in this state.
-
-                  #610: the label says what the action edits. A document change is
-                  not a correction, and the caption beside it says so.
-                */}
                 {onCorrect !== undefined && !current.SourceMissing ? (
                   <Button size="sm" aria-label="Correct values" onClick={onCorrect}>
                     Correct values
@@ -1406,13 +1208,6 @@ export function PurchaseOrderSavedView({
             recorded with the old and new source.
           </StatusBanner>
 
-          {/*
-            #610: the customer PO PDF usually arrives after the customer
-            confirms the order, so it sits beside the confirmation number as the
-            next evidence step instead of under the lines and totals. Below a
-            720px column the two cards stack and the PDF card follows the
-            number. The compact variant fits the narrower column.
-          */}
           <div
             data-testid="saved-top-row"
             className="grid gap-3 @min-[720px]:grid-cols-2 @min-[720px]:items-start"
@@ -1542,16 +1337,7 @@ export function PurchaseOrderSavedView({
             </dl>
           </Card>
 
-          {/*
-            #518 layout B: below a 720px container the saved lines read as a
-            stacked list; at 720 or wider the table returns. The query is on
-            the record's main column (container), not the viewport, so the 1024
-            rail never forces a sideways scroll.
-
-            #575: a split line is one parent heading with its sub-items
-            beneath it, in both layouts. The numbers are visual (`2`, `2.1`);
-            the stored line identities and totals are untouched.
-          */}
+          
           <Card className="overflow-hidden">
             <ul className="divide-y divide-rule @min-[720px]:hidden">
               {savedGroups.map((group, groupIndex) => {
@@ -1768,9 +1554,6 @@ export function PurchaseOrderSavedView({
             </div>
           </Card>
 
-          {/* #654: the saved record's customer view reads the same projection
-              and the same stored figures as the pre-save card, so reopening a
-              record cannot disagree with the confirmation that created it. */}
           <PurchaseOrderCustomerView
             header={customerPOHeaderOf(order)}
             lines={state.lines}

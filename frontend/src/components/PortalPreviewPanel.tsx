@@ -3,24 +3,6 @@ import { GetPortalPreviewHTML } from "@backend/backend/AdminAPI";
 import type { CompanyTheme } from "../company";
 import { Badge, Card, SectionHeading } from "./ui";
 
-// The portal preview (issue #340): the verification page as it renders now,
-// with the colours typed but not yet saved, one state at a time.
-//
-// It is deliberately the only panel in Settings that owns its own fetch. The
-// colours belong to the parent (the profile save writes them, and the Quotation
-// panel edits the other four), but what is being judged here is a *document*,
-// and that document has to come from the server that renders it: the endpoint
-// executes the real verify_template.html through the same builder the live
-// portal uses, so the preview cannot drift from the page a customer sees. A
-// client-side re-implementation would be a second copy of the one surface that
-// must never be ambiguous.
-//
-// The five states are shown one at a time on purpose. Stacked, five verdicts
-// read as a gallery; one at a time, each is judged on its own — and the test
-// that matters (a brand colour must never make `mismatch` look like `valid`) is
-// a judgement a person makes against one page, not five.
-
-/** The five states, in the order the toggle shows them. */
 const VERDICTS: { id: string; label: string }[] = [
   { id: "valid", label: "Valid" },
   { id: "superseded", label: "Superseded" },
@@ -29,23 +11,12 @@ const VERDICTS: { id: string; label: string }[] = [
   { id: "unavailable", label: "Unavailable" },
 ];
 
-/** How long after the last colour keystroke the preview re-renders. A colour
- *  picker drag fires continuously, and one round trip per frame would both
- *  hammer the endpoint and rebuild the iframe dozens of times for a single
- *  choice. The same pause the wording autosave uses. */
 const PREVIEW_DEBOUNCE_MS = 700;
 
-/** The four portal colours, in the order the endpoint takes them.
- *
- *  Reading the wrong four here — the quotation's keys instead of the portal's —
- *  would preview a brand the verification page never shows, which is the exact
- *  failure this feature exists to prevent. So the mapping is exported and
- *  pinned rather than written inline. */
 export function portalColors(theme: CompanyTheme): [string, string, string, string] {
   return [theme.pDeep, theme.pAccent, theme.pSoft, theme.pInk];
 }
 
-/** The argument list for the preview binding. */
 export function portalPreviewArgs(
   verdict: string,
   portal: [string, string, string, string]
@@ -54,7 +25,6 @@ export function portalPreviewArgs(
 }
 
 export function PortalPreviewPanel(props: {
-  /** The full theme; this panel reads the four portal colours from it. */
   theme: CompanyTheme;
 }): JSX.Element {
   const { theme } = props;
@@ -62,8 +32,6 @@ export function PortalPreviewPanel(props: {
   const [previewHtml, setPreviewHtml] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  // The colours actually rendered. Kept apart from the live theme so a
-  // keystroke does not re-render the document mid-word.
   const [rendered, setRendered] = useState<[string, string, string, string]>(() =>
     portalColors(theme)
   );
@@ -146,8 +114,6 @@ export function PortalPreviewPanel(props: {
           <iframe
             title={`Verification page preview: ${verdict}`}
             srcDoc={previewHtml}
-            // No scripts, no forms, no same-origin access: the preview is a
-            // picture of a page, not the page.
             sandbox=""
             className="h-[min(760px,72vh)] min-h-[420px] w-full border-0 bg-white shadow-card"
           />

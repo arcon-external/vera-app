@@ -1,9 +1,4 @@
-// Issue #748: Next up pages instead of expanding. The card has a fixed height,
-// so the number of rows per page follows the room, and the page index follows
-// the first visible row so a resize never loses the row the reader was on.
-
 export const MIN_ROWS_PER_PAGE = 3;
-/** Stacked (the columns do not sit side by side) the card takes its natural height. */
 export const STACKED_ROWS_PER_PAGE = 5;
 
 export function pageCount(total: number, perPage: number): number {
@@ -16,7 +11,6 @@ export function rowsPerPage({ sideBySide, listHeight, rowHeight }: { sideBySide:
   return Math.max(MIN_ROWS_PER_PAGE, Math.floor(listHeight / rowHeight));
 }
 
-/** The zero-based page that holds row index `start`, clamped to the pages that exist. */
 export function pageOf(start: number, perPage: number, total: number): number {
   return Math.min(pageCount(total, perPage) - 1, Math.floor(Math.max(0, start) / Math.max(1, perPage)));
 }

@@ -1,22 +1,8 @@
-// Issue #582: the two-sided difference primitives.
-//
-// The difference review is a diff, not two values inline: the PO entry is a
-// neutral surface, the quotation revision is an accent-tinted one, and a
-// divider (`≠` wide, `↓` narrow) separates them. A value can be selected, in
-// which case it says "Will be used" while the other side stays readable but
-// muted; an empty value is a dashed `(empty)` placeholder so a blank never
-// looks like missing layout.
-//
-// Everything here is presentation. The comparison, the decisions and the
-// finalize payload belong to ../poFinalize.ts and are untouched by the
-// redesign.
-
 import type { ReactNode } from "react";
 import { Badge } from "./ui";
 
 export type DiffSide = "po" | "quotation";
 
-/** The four states a review row can carry, as the spec names them. */
 export type DiffStatus = "changed" | "missing" | "extra" | "matched";
 
 const SIDE_LABEL: Record<DiffSide, string> = {
@@ -46,12 +32,10 @@ const STATUS_TONE: Record<
   matched: "success",
 };
 
-/** A status chip. Colour is never the only signal: the word is always shown. */
 export function DiffStatusChip({ status }: { status: DiffStatus }) {
   return <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>;
 }
 
-/** The `≠` divider; narrow layouts stack the sides under a `↓`. */
 export function DiffDivider() {
   return (
     <span
@@ -67,34 +51,17 @@ export function DiffDivider() {
 export interface DiffValueProps {
   side: DiffSide;
   value: ReactNode;
-  /** A secondary descriptor under the side label, e.g. "Quotation revision". */
   caption?: ReactNode;
   selected?: boolean;
   muted?: boolean;
-  /** Renders the dashed `(empty)` placeholder instead of the value. */
   empty?: boolean;
-  /**
-   * Money and other atomic values never wrap. Free text is left alone so a
-   * long address or payment term can still wrap inside its side.
-   */
   nowrap?: boolean;
-  /** Actions rendered under the value. */
   children?: ReactNode;
-  /**
-   * When set, the whole side is the selection target (the tax-basis card).
-   * The visible content stays inside the same surface; the accessible name is
-   * supplied by `ariaLabel`.
-   */
   onSelect?: () => void;
   ariaLabel?: string;
   ariaPressed?: boolean;
 }
 
-/**
- * One side of a diff. It is a `div` for a value comparison and a `button` for
- * a whole-card choice; both surface labels are the spec's labels, so a reader
- * never has to infer which side is which from colour alone.
- */
 export function DiffValue({
   side,
   value,
@@ -145,8 +112,6 @@ export function DiffValue({
           data-value="true"
           className={[
             "tnum text-small",
-            // #582/#579: the changed value carries the emphasis, not only the
-            // chip; money stays on one line while free text may wrap.
             nowrap ? "whitespace-nowrap" : "",
             muted
               ? "font-medium text-ink-500"
@@ -196,26 +161,12 @@ export interface DiffChoiceProps {
   label: string;
   poValue: string;
   quotationValue: string;
-  /** The chosen side, if any: none is preselected when the review opens. */
   choice?: DiffSide;
-  /** Both values are formatted money and must never wrap. */
   money?: boolean;
-  /**
-   * #587: both sides are whole-card selection targets, exactly like the
-   * tax-basis card. The accessible names stay the review's names; the selected
-   * side shows "Will be used" and no action hint.
-   */
   onChoose: (side: DiffSide) => void;
-  /** Extra content under the two sides, such as provenance copy. */
   children?: ReactNode;
 }
 
-/**
- * One differing value as two labelled sides. The whole card is the selection
- * target: a selected side keeps its ring and "Will be used" and offers no
- * action, while the other side says "Use this value". Both remain clickable so
- * a choice can be switched.
- */
 export function DiffChoice({
   label,
   poValue,
@@ -282,11 +233,6 @@ function summaryCount(value: number, singular: string, plural: string): string {
   return `${value} ${value === 1 ? singular : plural}`;
 }
 
-/**
- * The review's size before scrolling: how many values differ, how many source
- * lines are missing and how many PO lines are extra, plus the two-side legend
- * the rows use. Rendered above the rows.
- */
 export function DiffSummary({ differences, missing, extra }: DiffSummaryProps) {
   return (
     <section
@@ -339,23 +285,13 @@ export function DiffSummary({ differences, missing, extra }: DiffSummaryProps) {
 export interface LineMatchRowProps {
   status: DiffStatus;
   title: ReactNode;
-  /** The existing "Currently ..." sentence, kept verbatim. */
   detail?: ReactNode;
-  /** The PO side's identity or value. */
   po: ReactNode;
-  /** The quotation side's identity or value. */
   quotation: ReactNode;
-  /** The row's action: the match picker or the acknowledgement control. */
   actions?: ReactNode;
-  /** A recorded-state chip such as ACKNOWLEDGED. */
   note?: ReactNode;
 }
 
-/**
- * One ledger row: status, line identity, the two sides and the row action.
- * Split groups render their parent heading above these rows; the row itself
- * never knows whether its line is a parent or a sub-item.
- */
 export function LineMatchRow({
   status,
   title,
@@ -398,7 +334,6 @@ export function LineMatchRow({
   );
 }
 
-/** The dashed `(empty)` placeholder, shared by diff values and ledger rows. */
 export function EmptyValue() {
   return (
     <span
@@ -410,7 +345,6 @@ export function EmptyValue() {
   );
 }
 
-/** "ACKNOWLEDGED" once a missing/extra row has been acknowledged. */
 export function AcknowledgedChip() {
   return <Badge tone="success">ACKNOWLEDGED</Badge>;
 }

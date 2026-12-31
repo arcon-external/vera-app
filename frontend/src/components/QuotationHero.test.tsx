@@ -7,15 +7,6 @@ import {
   type QuotationHeroProps,
 } from "./QuotationHero";
 
-// Issue #623: the Quotation editor's dark hero is a read-only mirror of the
-// editor state. These cases render it to a string, so what is asserted is the
-// markup a staff member sees in each state -- the draft badge, the issued
-// revision pair, the meta values, the customer total and the status line.
-//
-// What this cannot prove: live updates from the real editor (the App-level DOM
-// suite drives those), pixel placement, and interactions -- the hero has none
-// by design, and the no-controls case pins that.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -102,15 +93,12 @@ describe("QuotationHero", () => {
   });
 
   it("replaces the derived status line when a surface supplies its own", () => {
-    // The practice tutorial's draft is never saved, so it must not promise
-    // that Save draft stores the work (issue #624).
     const html = markup({
       statusOverride: "Practice: nothing is saved to your workspace.",
     });
 
     expect(html).toContain("Practice: nothing is saved to your workspace.");
     expect(html).not.toContain("Not saved yet");
-    // The override changes the sentence, never the state it describes.
     expect(html).toContain("DRAFT");
     expect(html).toContain("New quotation");
   });
@@ -139,9 +127,6 @@ describe("QuotationHero", () => {
   });
 
   it("stays issued when the stored number is empty", () => {
-    // Issue #622: issuedness is the presence of the next revision, not the
-    // number. A record whose number is missing must not tell staff it is a
-    // new draft -- that would invite a second quotation on a live one.
     const html = markup({ quoteNumber: "", nextRevision: 3 });
 
     expect(titleOf(html)).toBe("Quotation");
@@ -216,9 +201,6 @@ describe("QuotationHero", () => {
   });
 
   it("sets its type from the scale, leaving no arbitrary size but the watermark", () => {
-    // Issue #622: the hero speaks the type scale. The QT watermark keeps its
-    // one-off size -- it is decoration, not type. The PPN note is rendered
-    // here so its token is covered too.
     const html = markup({ customerGrand: 1_110_000, ppnAmount: 110_000 });
     for (const token of [
       "text-display-lg",

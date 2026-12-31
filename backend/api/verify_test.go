@@ -16,8 +16,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// testSigningSeed is a fixed, non-secret seed so tests are deterministic.
-// Production keys come from VERA_SIGNING_KEY and never appear in source.
 var testSigningSeed = func() []byte {
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
@@ -26,15 +24,10 @@ var testSigningSeed = func() []byte {
 	return seed
 }()
 
-// quoteIdentForTest quotes an identifier for test SQL. Test names are literals
-// from source, never user input.
 func quoteIdentForTest(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-// attachedTestSigner installs a deterministic signer on a test server and
-// registers its public key, exactly as boot does — otherwise verification
-// cannot resolve the key and honestly reports "unavailable".
 func attachedTestSigner(t *testing.T, server *Server, identity string) *backend.Signer {
 	t.Helper()
 	database := openTestStore(t, identity)
@@ -46,8 +39,6 @@ func attachedTestSigner(t *testing.T, server *Server, identity string) *backend.
 	return signer
 }
 
-// exportForVerification exports one quotation and returns its short id and
-// quotation id, with the signer attached so the revision carries a signature.
 func exportForVerification(t *testing.T, server *Server, token, schema string) (shortID, quoteNumber string, quotationID int64) {
 	t.Helper()
 	code, body := doJSON(t, server, http.MethodPost, "/v1/quotations/export", token, quotationInput())
@@ -63,7 +54,6 @@ func exportForVerification(t *testing.T, server *Server, token, schema string) (
 	return shortID, quoteNumber, int64(id)
 }
 
-// fetchVerifyPage renders one verification page and returns status plus body.
 func fetchVerifyPage(t *testing.T, server *Server, shortID string) (int, string) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, "/v/"+shortID, nil)
@@ -92,8 +82,6 @@ func TestVerifyPageShowsVerifiedDocument(t *testing.T) {
 	}
 }
 
-// TestVerifyPageNeverLeaksInternalValues is the body audit: the page may
-// show the six public fields and nothing from internal economics.
 func TestVerifyPageNeverLeaksInternalValues(t *testing.T) {
 	resetTestSchema(t, "vera_api_verify_leak")
 	server, token := testQuotationServer(t, "vera_api_verify_leak")
@@ -101,8 +89,6 @@ func TestVerifyPageNeverLeaksInternalValues(t *testing.T) {
 	shortID, _, _ := exportForVerification(t, server, token, "vera_api_verify_leak")
 
 	_, body := fetchVerifyPage(t, server, shortID)
-	// Audit only what is rendered, never the stylesheet: CSS legitimately
-	// contains words like "margin".
 	content := body
 	if start := strings.Index(content, "<body"); start >= 0 {
 		content = content[start:]
@@ -124,11 +110,7 @@ func TestVerifyPageRejectsUnknownAndMalformed(t *testing.T) {
 	attachedTestSigner(t, server, "vera_api_verify_missing")
 	exportForVerification(t, server, token, "vera_api_verify_missing")
 
-	// Unknown, malformed, wrong-length, and traversal-shaped inputs must all
-	// return the same page: an attacker learns nothing from the difference.
 	responses := map[string]string{}
-	// Single-segment inputs only: anything containing a slash is a
-	// different route entirely and never reaches the verification handler.
 	for _, input := range []string{
 		"0000000000000000",
 		"zzzz",
@@ -145,7 +127,6 @@ func TestVerifyPageRejectsUnknownAndMalformed(t *testing.T) {
 		}
 		responses[input] = body
 	}
-	// Every rejection must be byte-identical: no oracle for enumerators.
 	var reference string
 	for input, body := range responses {
 		if reference == "" {
@@ -166,7 +147,6 @@ func TestVerifyPageDetectsStoredTampering(t *testing.T) {
 
 	shortID, _, quotationID := exportForVerification(t, server, token, "vera_api_verify_tamper")
 
-	// Alter the stored record after signing: verification must fail loudly.
 	pool, err := pgxpool.New(context.Background(), database.DSN())
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -226,7 +206,6 @@ func TestVerifySubmitComparesPaperClaims(t *testing.T) {
 	attachedTestSigner(t, server, "vera_api_verify_claims")
 	shortID, quoteNumber, quotationID := exportForVerification(t, server, token, "vera_api_verify_claims")
 
-	// Matching claims keep the page valid.
 	form := url.Values{"id": {shortID}}
 	request := httptest.NewRequest(http.MethodPost, "/verify", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -236,7 +215,6 @@ func TestVerifySubmitComparesPaperClaims(t *testing.T) {
 		t.Fatalf("matching lookup = %d; want a verified page", recorder.Code)
 	}
 
-	// An altered amount must be named, with both values shown.
 	form = url.Values{"id": {shortID}, "amount": {"Rp200.000"}}
 	request = httptest.NewRequest(http.MethodPost, "/verify", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -253,8 +231,6 @@ func TestVerifySubmitComparesPaperClaims(t *testing.T) {
 		t.Error("claim comparison did not explain what the difference means")
 	}
 
-	// Fully matching claims must not render a differs section: there is
-	// nothing to list, and the heading would contradict the verdict.
 	code, detail := doJSON(t, server, http.MethodGet, "/v1/quotations/"+strconv.Itoa(int(quotationID)), token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("detail = %d; want 200", code)
@@ -274,11 +250,6 @@ func TestVerifySubmitComparesPaperClaims(t *testing.T) {
 	}
 }
 
-// TestCompareClaimsParsesAmountInRevisionCurrency is the B2 contract: a USD
-// revision holding 1500000 minor units ($15,000.00) must match every truthful
-// typing of that figure, echo the catalogue format, and still fail a wrong
-// one. Each claim runs through sanitizeClaim first, exactly as verifySubmit
-// feeds it, so the table below is the production path, not the helper alone.
 func TestCompareClaimsParsesAmountInRevisionCurrency(t *testing.T) {
 	evidence := store.RevisionEvidence{Currency: "USD", GrandTotal: 1500000, QuoteNumber: "15010001"}
 	cases := []struct {
@@ -310,10 +281,6 @@ func TestCompareClaimsParsesAmountInRevisionCurrency(t *testing.T) {
 	}
 }
 
-// TestCompareClaimsKeepsIDRDigitsPath pins the pre-currency behaviour at the
-// pure-function level: the portal test posts "Rp200.000" (with symbol) and
-// expects that exact echo on a mismatch, and bare digits still match their
-// record. If this test fails, the IDR path changed.
 func TestCompareClaimsKeepsIDRDigitsPath(t *testing.T) {
 	evidence := store.RevisionEvidence{Currency: "IDR", GrandTotal: 62100000, QuoteNumber: "15010001"}
 
@@ -380,8 +347,6 @@ func TestVerifyPageRateLimits(t *testing.T) {
 	attachedTestSigner(t, server, "vera_api_verify_rate")
 	shortID, _, _ := exportForVerification(t, server, token, "vera_api_verify_rate")
 
-	// The limiter allows a burst then refuses; verification is a human-pace
-	// action, so a tight window is correct here.
 	limited := false
 	for i := 0; i < 40; i++ {
 		request := httptest.NewRequest(http.MethodGet, "/v/"+shortID, nil)
@@ -403,8 +368,6 @@ func TestVerifyUnavailableWithoutSigner(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_verify_nosigner")
 	attachedTestSigner(t, server, "vera_api_verify_nosigner")
 
-	// Export with no signer attached: the revision stores no signature, and
-	// a server that cannot sign must say so rather than claim validity.
 	server.SetSigner(nil)
 	shortID, _, _ := exportForVerification(t, server, token, "vera_api_verify_nosigner")
 	_, body := fetchVerifyPage(t, server, shortID)
@@ -423,10 +386,6 @@ func firstLineOf(body string) string {
 	return strings.TrimSpace(body)
 }
 
-// TestVerifyPageShowsPpnWhenCharged covers the tax the customer actually pays.
-// PPN is printed on the quotation, so the verification page must show the same
-// figure -- and must omit the row entirely when no PPN was charged, exactly as
-// the quotation omits its own PPN line.
 func TestVerifyPageShowsPpnWhenCharged(t *testing.T) {
 	nonFTZ := func() map[string]any {
 		input := quotationInput()

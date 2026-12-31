@@ -8,7 +8,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// clientDTO renders one client row with its archive size.
 func clientDTO(id int64, code int16, name, address string, quotationCount int64) map[string]any {
 	return map[string]any{
 		"id":             id,
@@ -28,8 +27,6 @@ func parseClientID(context echo.Context) (int64, bool) {
 	return id, true
 }
 
-// listClients serves the client directory to every signed-in role: the
-// editor dropdown reads here.
 func (s *Server) listClients(context echo.Context) error {
 	clients, err := s.database.ListClients(context.Request().Context())
 	if err != nil {

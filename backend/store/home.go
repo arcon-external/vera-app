@@ -9,20 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Issue #741 phase 2: the staff home month summary. It is a small
-// requireSession-only read: no supplier cost, margin or report figure enters
-// its shape, so staff can load their month card without touching an admin
-// endpoint.
-
-// ErrHomeMonthInvalid reports a requested month that is not a strict YYYY-MM
-// calendar month. The HTTP handler maps it to 400 invalid_month.
 var ErrHomeMonthInvalid = errors.New("home month is invalid")
 
-// HomeSummary is one month of quotation and purchase-order activity at the
-// company's Asia/Jakarta calendar. QuotedAmountMinor sums the IDR revisions'
-// sell grand after discount (excluding PPN); the other counts span currencies.
-// QuotationsPerDay holds elapsed days only: all days for a past month, today's
-// day number for the current month, and none for a future month.
 type HomeSummary struct {
 	Month                  string
 	AsOf                   time.Time
@@ -34,10 +22,6 @@ type HomeSummary struct {
 	PurchaseOrdersReceived int
 }
 
-// ParseHomeMonth normalizes an explicit YYYY-MM month or, when raw is empty,
-// takes the current month in the company's Asia/Jakarta calendar at now. The
-// format is strict: single-digit months, extra separators and surrounding
-// whitespace are invalid rather than guessed.
 func ParseHomeMonth(raw string, now time.Time) (int, time.Month, error) {
 	if raw == "" {
 		local := now.In(companyLocation)
@@ -60,9 +44,6 @@ func ParseHomeMonth(raw string, now time.Time) (int, time.Month, error) {
 	return year, time.Month(monthNumber), nil
 }
 
-// GetHomeSummary reads one month's home summary. month is YYYY-MM, or empty
-// for the current Asia/Jakarta month at now. now is the caller's clock so the
-// asOf timestamp and the elapsed-day slice share one instant.
 func (s *Store) GetHomeSummary(ctx context.Context, month string, now time.Time) (HomeSummary, error) {
 	year, monthNumber, err := ParseHomeMonth(month, now)
 	if err != nil {

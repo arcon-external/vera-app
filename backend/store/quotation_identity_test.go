@@ -7,13 +7,6 @@ import (
 	"testing"
 )
 
-// Item and sub numbers are the stable identity a bought quantity, an Unsold
-// remainder and a ghost row point at (#648). SaveRevision is the last seam a
-// revision passes before it is stored, so it refuses a line or part that
-// claims a number the previous revision used for something else. Removals
-// leave gaps; new numbers go above every number the previous revision
-// carried; edits to a still-present number are ordinary work.
-
 func identityItem(no int, description string) RevisionItem {
 	return RevisionItem{
 		ItemNo:                no,
@@ -96,8 +89,6 @@ func TestSaveRevisionRefusesAReusedItemNumber(t *testing.T) {
 		t.Fatalf("first revision: %v", err)
 	}
 
-	// Line 2 was never used by revision 0; a new line claiming it would make
-	// any purchase history keyed on 1.2 point at this product instead.
 	_, err = database.SaveRevision(ctx, identityDraft(first.QuoteNumber, 1, []RevisionItem{
 		identityItem(1, "Line one"),
 		identityItem(2, "A different product"),
@@ -109,8 +100,6 @@ func TestSaveRevisionRefusesAReusedItemNumber(t *testing.T) {
 		t.Errorf("error = %q; want it to name the reused number", err)
 	}
 
-	// The refusal must write nothing: the quotation stays on revision 0 with
-	// its original lines.
 	if got := identityNumbers(t, database, first.ID); len(got) != 2 || got[0] != 1 || got[1] != 3 {
 		t.Errorf("stored numbers after the refusal = %v; want [1 3] at revision 0", got)
 	}
@@ -228,8 +217,6 @@ func TestSaveRevisionAllowsEditsToExistingNumbersAndRemovals(t *testing.T) {
 		t.Fatalf("first revision: %v", err)
 	}
 
-	// Removing line 2 and editing the lines that remain is ordinary work:
-	// every submitted number still exists in the previous revision.
 	edited := identityItem(1, "Line one, reworded")
 	edited.UnitPrice = 1500
 	edited.OriginalTotal = 1500

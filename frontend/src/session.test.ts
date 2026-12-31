@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RENEW_WINDOW_MS, isSessionEnd, minutesUntil, renewalDue, sameUser } from "./session";
 
-// Issue #531: only a real session end may sign the desktop out. Transport,
-// server and rate-limit failures are connection states, not session states.
 describe("isSessionEnd", () => {
   it("ends the session for expired, revoked, inactive and invalid", () => {
     for (const state of ["expired", "revoked", "inactive", "invalid"]) {
@@ -41,9 +39,6 @@ describe("sameUser", () => {
   });
 });
 
-// Ticket #536: the "Stay signed in" window. The banner is offered only while
-// the session is live and the server says renewal is possible, and only in
-// the last ten minutes before the idle deadline.
 describe("renewalDue", () => {
   const now = Date.parse("2026-11-09T12:00:00Z");
   const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();

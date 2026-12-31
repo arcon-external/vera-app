@@ -1,29 +1,9 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ToastProvider } from "./toast";
 import type { PurchaseOrderDTO } from "./purchaseOrder";
-
-// Issue #499: the real top-level App, not a re-implementation of it. From Home
-// the test opens Quotation -> Archive -> one issued Quotation, then acts on the
-// archived detail page. Only the desktop bindings are mocked, so the labels,
-// the exact displayed revision passed to the source-bound create call, the
-// workspace transition, and the occupied-source alternatives are the production
-// composition.
-//
-// Covered here:
-//   - free Quotation at its latest revision: Create PO from this Quotation
-//     creates from that exact revision and opens the editor;
-//   - viewing an older revision: the action follows the displayed revision;
-//   - an occupied draft: Open PO draft, no creation attempt;
-//   - a finalized PO: View PO, no creation attempt;
-//   - a concurrent create answering 409: the page re-reads occupancy and
-//     switches to Open PO draft instead of retrying.
-//
-// Not covered here (hand-driven): keyboard focus after the workspace switch,
-// and the real HTTP 409 arriving from a live server.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn(),
@@ -485,7 +465,6 @@ async function renderApp(): Promise<void> {
   await flush();
 }
 
-/** Home -> Quotation -> Archive -> the one issued Quotation. */
 async function openArchivedQuotation(): Promise<void> {
   await renderApp();
   act(() => button("Open Quotation").click());
@@ -501,7 +480,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
   it("creates from the displayed latest revision and opens the PO editor", async () => {
     await openArchivedQuotation();
 
-    // The occupancy read is per Quotation, before any revision is chosen.
     expect(mocks.getOccupancy).toHaveBeenCalledWith(QUOTATION_ID);
     expect(document.body.textContent).toContain("Create PO from this Quotation");
     expect(document.body.textContent).not.toContain("Open PO draft");
@@ -513,9 +491,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     await flush();
     await flush();
 
-    // rc3 C2: the detail action opens the blank editor with the displayed
-    // quotation as the pending link target, so it creates the blank row once
-    // and links that exact revision immediately.
     expect(mocks.createBlank).toHaveBeenCalledTimes(1);
     expect(mocks.createDraft).not.toHaveBeenCalled();
     expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
@@ -537,7 +512,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
   it("uses the older revision on screen, not the latest one", async () => {
     await openArchivedQuotation();
 
-    // Switch the revision selector to revision 00 and wait for its load.
     act(() => button("Quotation revision").click());
     await flush();
     act(() =>
@@ -630,8 +604,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     await flush();
     await flush();
 
-    // One create, one update, one preview and one refused link attempt: the
-    // blank editor stays editable with the plain refusal message.
     expect(mocks.createBlank).toHaveBeenCalledTimes(1);
     expect(mocks.createDraft).not.toHaveBeenCalled();
     expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
@@ -666,10 +638,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
   });
 
   it("returns to the loaded revision after a failed older-revision switch, and creates only what is shown", async () => {
-    // R4: a failed switch used to leave the selector on Revision 00 while the
-    // mounted record, its Edit label and the create payload stayed revision 02.
-    // The failure must put the selector back on the record that is displayed,
-    // and Create must never fire while the two disagree.
     let rejectOlder!: (error: unknown) => void;
     mocks.getRevision.mockImplementation((_id: number, revision: number) => {
       if (revision === 0) {
@@ -691,13 +659,9 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     );
     await flush();
 
-    // The older revision is still loading: the action cannot fire against the
-    // record that is still mounted.
     expect(button("Quotation revision").textContent).toContain("Revision 00");
     expect(button("Create PO from this Quotation").disabled).toBe(true);
 
-    // The fetch fails. The selector returns to the revision the page is
-    // actually showing instead of claiming the older one.
     act(() => rejectOlder(new Error("revision unavailable")));
     await flush();
     await flush();
@@ -707,7 +671,6 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     );
     expect(button("Quotation revision").textContent).not.toContain("Revision 00");
     expect(document.body.textContent).toContain("Edit revision 02");
-    // The rollback re-reads the record the selector now names.
     expect(mocks.getRevision).toHaveBeenCalledTimes(3);
     expect(mocks.getRevision).toHaveBeenLastCalledWith(QUOTATION_ID, 2);
     expect(button("Create PO from this Quotation").disabled).toBe(false);

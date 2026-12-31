@@ -1,31 +1,5 @@
 package main
 
-// The Gates workflow decides most of its own work from one merge-base diff.
-// Nothing else in CI reads the shape of that decision or of the #495 tag
-// matrix, so a gate dropped from one job, a `packages: read` lost, a login
-// removed, an apt line reintroduced or the matrix copied inline would all
-// still parse and still run -- silently restoring the serial cost, breaking
-// the private pull, or skipping the work a PR needs.
-//
-// This test pins the #698 contract:
-//
-//   - exactly one `scope` job computes `needs_go` and `needs_tags` from the
-//     merge base, with the fail-open rule (a crashed filter runs the work);
-//   - `go-api-shard`, `go-store` and `go-api-union` consume it through
-//     `needs: scope` plus a job-level `if`, with no per-job diff step and no
-//     step-level scope condition left behind;
-//   - `go-api-union` is gated on `needs_go`;
-//   - `go-tags` runs the authenticated pull and the matrix in parallel with
-//     the test jobs, with `contents: read` + `packages: read`, no services,
-//     no Postgres/PDF/frontend tests, and `scripts/ci-tag-matrix.sh` -- not
-//     an inline copy and never apt;
-//   - `frontend` stays independent of the Go decisions.
-//
-// `TestPRWorkflowContractMutations` proves every guard above can fail: each
-// mutation breaks one rule in the real file and must be rejected. It reads
-// the workflow and script as text and YAML; it needs no Docker, no network
-// and no token, so it runs in the ordinary `go test ./...` gate.
-
 import (
 	"errors"
 	"fmt"
@@ -46,8 +20,6 @@ const (
 	prNeedsTagsGate = "needs.scope.outputs.needs_tags != 'false'"
 )
 
-// prCheck collects every violation instead of stopping at the first, so one
-// run reports the whole contract a mutation broke.
 type prCheck struct {
 	problems []string
 }
@@ -123,8 +95,6 @@ func prStepWithInt(step ciWorkflowStep, key string) (int, bool) {
 	return number, ok
 }
 
-// prNeeds normalises `needs` to a list. YAML accepts one string or a list, and
-// the shape is not the contract; the set of jobs is.
 func prNeeds(job ciWorkflowJob) []string {
 	switch needs := job.Needs.(type) {
 	case string:
@@ -152,9 +122,6 @@ func prContinueOnError(step ciWorkflowStep) bool {
 	return ok && flag
 }
 
-// prCheckNoStepGates is the "a job-level gate cannot be bypassed by a
-// step-level condition left behind" rule. Every consumer is admitted or
-// skipped as a whole; a surviving step `if` can only narrow it again.
 func prCheckNoStepGates(c *prCheck, id string, job ciWorkflowJob) {
 	for _, step := range job.Steps {
 		label := fmt.Sprintf("%s step %q", id, step.Name)
@@ -175,7 +142,6 @@ func validatePRWorkflow(raw []byte) error {
 
 	c := &prCheck{}
 
-	// ---- The shared Scope job -------------------------------------------
 	scope, ok := wf.Jobs["scope"]
 	if !ok {
 		return errors.New("pr.yml has no scope job")
@@ -220,8 +186,6 @@ func validatePRWorkflow(raw []byte) error {
 			"scope filter runs before checkout (checkout=%d filter=%d)", checkoutIdx, scopeIdx)
 	}
 
-	// One diff, one place. A second copy is how the store and shard scope
-	// steps drifted before #698.
 	diffSites := 0
 	for id, job := range wf.Jobs {
 		for _, step := range job.Steps {
@@ -234,9 +198,6 @@ func validatePRWorkflow(raw []byte) error {
 	c.require(diffSites == 1,
 		"the merge-base diff must appear exactly once (shared Scope job), found %d", diffSites)
 
-	// No job may reintroduce a per-step scope condition; the job gate is the
-	// only path. The scope job's own job-level outputs are not steps, so they
-	// legitimately read steps.scope and are not matched here.
 	for id, job := range wf.Jobs {
 		for _, step := range job.Steps {
 			c.require(!strings.Contains(step.Run, "steps.scope") &&
@@ -245,7 +206,6 @@ func validatePRWorkflow(raw []byte) error {
 		}
 	}
 
-	// ---- Consumers of needs_go ------------------------------------------
 	checkConsumer := func(id string) (ciWorkflowJob, bool) {
 		job, found := wf.Jobs[id]
 		if !found {
@@ -290,7 +250,6 @@ func validatePRWorkflow(raw []byte) error {
 			"go-api-union declares services %v; the union guard needs no database", union.Services)
 	}
 
-	// ---- The tag matrix, now its own job --------------------------------
 	tags, ok := wf.Jobs["go-tags"]
 	if !ok {
 		c.require(false, "go-tags job is missing")
@@ -431,7 +390,6 @@ func validatePRWorkflow(raw []byte) error {
 		}
 	}
 
-	// ---- The frontend job stays independent ------------------------------
 	frontend, ok := wf.Jobs["frontend"]
 	if !ok {
 		c.require(false, "frontend job is missing")
@@ -456,9 +414,6 @@ func TestPR495TagMatrixWorkflowShape(t *testing.T) {
 	}
 }
 
-// prJobHeader matches a top-level job key inside `jobs:`. Nested keys are
-// indented four spaces or more, and the env block's program is indented, so
-// only job headers are at exactly two.
 var prJobHeader = regexp.MustCompile(`(?m)^  ([A-Za-z0-9_-]+):\s*$`)
 
 func prJobSpan(raw, id string) (start, end int, ok bool) {
@@ -682,8 +637,6 @@ func TestCITagMatrixScript(t *testing.T) {
 	)
 }
 
-// ciRequireContains asserts every needle appears in text and reports all the
-// missing ones at once, so a mutation shows the whole contract it broke.
 func ciRequireContains(t *testing.T, label, text string, needles ...string) {
 	t.Helper()
 	var missing []string

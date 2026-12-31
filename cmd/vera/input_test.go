@@ -9,8 +9,6 @@ import (
 	"vera-app/backend"
 )
 
-// writeInput puts an input file on disk and returns its path, so tests read the
-// file the way the CLI does rather than calling the loader with a string.
 func writeInput(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "quotation.json")
@@ -73,8 +71,6 @@ func TestLoadInputDocRejectsBadInput(t *testing.T) {
 			"subItems[0]",
 		},
 		"a misspelled field": {
-			// A silently ignored field on a pricing document is a quotation
-			// for a number nobody chose.
 			`{"customerCode":2,"items":[{"description":"a","uom":"Lot","qty":1,"unitPrice":5}]}`,
 			"unitPrice",
 		},
@@ -132,8 +128,6 @@ func TestConversionUsesTheServersFieldNames(t *testing.T) {
 		t.Errorf("CustomerID = %d; want 6", input.CustomerID)
 	}
 	item := input.Items[0]
-	// unitCost in the file is UnitPrice on the wire: one word for the caller,
-	// the server's own name underneath.
 	if item.UnitPrice != 250000 {
 		t.Errorf("UnitPrice = %d; want 250000", item.UnitPrice)
 	}
@@ -148,10 +142,6 @@ func TestConversionUsesTheServersFieldNames(t *testing.T) {
 	}
 }
 
-// TestConversionCarriesTheQuotationNote proves the CLI input document accepts
-// `note` and passes it through under the server's field name. Without this a
-// scripted export would silently file a document without the note the caller
-// wrote.
 func TestConversionCarriesTheQuotationNote(t *testing.T) {
 	doc, err := LoadInputDoc(writeInput(t, `{
 	  "customerCode": 2,
@@ -174,9 +164,6 @@ func TestConversionCarriesTheQuotationNote(t *testing.T) {
 	}
 }
 
-// TestSchemaDocumentsTheQuotationNote keeps the CLI's own reference honest: a
-// field the loader accepts but `vera schema` never mentions is a field nobody
-// can discover.
 func TestSchemaDocumentsTheQuotationNote(t *testing.T) {
 	var out, errOut strings.Builder
 	if code := Run([]string{"schema"}, &out, &errOut); code != exitOK {
@@ -203,9 +190,6 @@ func TestConversionAppliesTheEditorsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A minimal file has to produce the document a new quotation in the editor
-	// would, not a zeroed one. The lead time is the one term with no default:
-	// a quotation need not carry one, and zero in every unit says exactly that.
 	if input.Incoterm != "EXW" {
 		t.Errorf("Incoterm = %q; want EXW", input.Incoterm)
 	}
@@ -238,9 +222,6 @@ func TestServiceCategoryIsDroppedForGoods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Sending a service category on a goods quotation is a validation error,
-	// not a harmless extra, so the conversion drops it rather than letting the
-	// server refuse a file that says Goods.
 	if input.ServiceCategory != "" {
 		t.Errorf("ServiceCategory = %q; want it dropped for goods", input.ServiceCategory)
 	}
@@ -271,8 +252,6 @@ func TestASplitLineDoesNotPriceItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := input.Items[0]
-	// The parts answer the pricing question; the line's own figures would be a
-	// second, contradictory answer.
 	if item.UnitPrice != 0 || item.MarginEnabled || item.MarginPercent != 0 {
 		t.Errorf("the line kept its own pricing: price=%d margin=%v/%d",
 			item.UnitPrice, item.MarginEnabled, item.MarginPercent)
@@ -311,7 +290,6 @@ func TestSubItemDetailsBecomeSubSubItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	details := input.Items[0].SubItems[0].SubSubItems
-	// Blank lines are dropped rather than printed as empty numbered rows.
 	if len(details) != 2 {
 		t.Fatalf("details = %d; want 2 (%v)", len(details), details)
 	}
@@ -328,8 +306,6 @@ func TestLineDetailsWithoutSubItemsAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Scope lines print under a priced part, so a plain line has nowhere to put
-	// them. Dropping them would print a document missing text the caller wrote.
 	_, err = doc.toQuotationInput()
 	if err == nil {
 		t.Fatal("accepted line details that cannot be printed")
@@ -340,8 +316,6 @@ func TestLineDetailsWithoutSubItemsAreRefused(t *testing.T) {
 }
 
 func TestExampleInputIsValid(t *testing.T) {
-	// `vera schema` hands people this file and tells them it runs. If it stops
-	// running, the CLI's own documentation is wrong.
 	doc, err := LoadInputDoc(writeInput(t, exampleInput))
 	if err != nil {
 		t.Fatalf("the worked example does not load: %v", err)
@@ -355,9 +329,6 @@ func TestExampleInputIsValid(t *testing.T) {
 }
 
 func TestBlankInputIsDeliberatelyIncomplete(t *testing.T) {
-	// The skeleton is a shape to fill in, not something to run: loading it must
-	// fail, and the message must name the first thing to fill in. A skeleton
-	// that quietly produced a zero-rupee quotation would be far worse.
 	_, err := LoadInputDoc(writeInput(t, blankInput))
 	if err == nil {
 		t.Fatal("the blank skeleton was accepted as a complete quotation")

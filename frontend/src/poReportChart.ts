@@ -1,17 +1,3 @@
-// Issue #631: the pure decisions behind the Reports performance chart.
-//
-// Nothing here fetches, formats a table, or recomputes a report figure. The
-// module maps the normalized server snapshot into chart buckets, rounds one
-// zero-inclusive domain per axis with the SAME nice-scale algorithm the Go PDF
-// renderer uses (backend/render/report/scale.go, pinned by the shared
-// testdata/chart_scales.json fixture), and lays out marks for a measured
-// container width.
-//
-// Issue #638 replaces the old monthly/yearly forecast tables with one
-// current-period ghost: remaining days in Month mode, or the current month's
-// remainder plus the remaining months in Year mode. Projected buckets never
-// enter an actual period, total or margin line.
-
 import type { CurrencyInfo } from "./format";
 import { formatReportCount, projectionReasonLabel } from "./poReportPage";
 import type {
@@ -21,7 +7,6 @@ import type {
   PurchaseOrderReportProjectedBucket,
 } from "./poReport";
 
-/** One axis: zero-inclusive domain rounded to a 1/2/5 step. */
 export interface ChartScale {
   min: number;
   max: number;
@@ -32,10 +17,6 @@ export interface ChartScale {
 export const CHART_TARGET_MONEY_TICKS = 5;
 export const CHART_TARGET_PERCENT_TICKS = 4;
 
-// Two stacked panels share one period axis: the money columns above and a
-// dedicated margin percentage panel below, in the same SVG. Each panel has its
-// own title row above its plot (CHART_PLOT_TOP for money, inside
-// CHART_PANEL_GAP for margin), so a title never sits on an axis line or tick.
 export const CHART_PLOT_TOP = 32;
 export const CHART_PLOT_BOTTOM = 40;
 export const CHART_MONEY_HEIGHT = 250;
@@ -48,20 +29,11 @@ export const CHART_HEIGHT =
   CHART_MARGIN_HEIGHT +
   CHART_PLOT_BOTTOM;
 export const CHART_GUTTER_LEFT = 62;
-/** The right pad when no end-of-line label gutter is drawn. */
 export const CHART_PAD_RIGHT = 16;
 export const CHART_MIN_GROUP_WIDTH = 12;
-/** Minimum vertical distance between two end-of-line labels. */
 export const CHART_LABEL_MIN_GAP = 14;
-/** Space between the plot's right edge and the end-of-line labels. */
 export const CHART_LABEL_GUTTER_GAP = 12;
-/** Approximate advance of one 11px semibold label character. */
 const LABEL_CHAR_WIDTH = 6.4;
-/**
- * The label gutter is drawn only while the plot keeps at least this share of
- * the chart width; a narrower card keeps the plot and drops the end labels
- * (the chips, tooltip and table still name every value).
- */
 const LABEL_GUTTER_MIN_PLOT_SHARE = 0.6;
 
 const MONTHS = [
@@ -87,10 +59,6 @@ export const CHART_CATEGORY_ORDER = [
   "UNASSIGNED",
 ] as const;
 
-// Issue #724: the margin palette is distinct from the money bar colours
-// (amount #2e6866, capital #9c7337, margin #387d59 / #ad453d). Colour is never
-// the only distinction: every line also carries its own dash pattern and its
-// legend label/code.
 const CATEGORY_STYLE: Record<
   string,
   { color: string; dash: string }
@@ -102,8 +70,6 @@ const CATEGORY_STYLE: Record<
   UNASSIGNED: { color: "#868E96", dash: "1 4" },
 };
 
-// The short name an end-of-line label and a chip lead with. Codes that are
-// already short stay codes; SUPPLY_GEN and the words read as words.
 const CATEGORY_SHORT: Record<string, string> = {
   FM: "FM",
   FAB: "FAB",
@@ -112,7 +78,6 @@ const CATEGORY_SHORT: Record<string, string> = {
   UNASSIGNED: "Unassigned",
 };
 
-/** A category's short chart name: "FM", "Supply", "Others". */
 export function categoryShortName(code: string): string {
   return CATEGORY_SHORT[code] ?? code;
 }
@@ -133,34 +98,24 @@ export interface ReportChartBucket {
   projected: boolean;
   partial: boolean;
   inProgress: boolean;
-  /** Present for an actual bucket; null for a projected bucket. */
   poCount: number | null;
   amountMinor: number;
-  /** Present for an actual bucket; null for a projected bucket. */
   costedMinor: number | null;
-  /** Present for an actual bucket; null for a projected bucket. */
   uncostedMinor: number | null;
   capitalMinor: number;
   marginMinor: number;
   marginBps: number | null;
-  /** Present for an actual bucket; null for a projected bucket. */
   coverageBps: number | null;
   projectedDetail: PurchaseOrderReportProjectedBucket | null;
-  /**
-   * Year view only: the current month's projected remainder, stacked on the
-   * actual bar. Null for every other bucket.
-   */
   remainder: PurchaseOrderReportCurrentProjectionRemainder | null;
 }
 
 export interface ReportChartCategory {
   code: string;
-  /** The short name end labels and chips lead with. */
   shortLabel: string;
   label: string;
   color: string;
   dash: string;
-  /** Aligned to the actual periods; null is a gap, never 0%. */
   values: Array<number | null>;
   visible: boolean;
 }
@@ -171,21 +126,15 @@ export interface ReportChartModel {
   buckets: ReportChartBucket[];
   actualCount: number;
   projectedCount: number;
-  /** Index of the first projected bucket, or null when no divider is needed. */
   dividerIndex: number | null;
   moneyScale: ChartScale;
   percentScale: ChartScale | null;
-  /** False when staff hid the overall PO margin % line. */
   overallVisible: boolean;
-  /** True when the overall line and every category line are hidden. */
   marginLinesHidden: boolean;
   categories: ReportChartCategory[];
   categoryFootnote: string | null;
-  /** The current-period explanation; null when a ghost is drawn. */
   projectionNote: string | null;
-  /** "day" for the current month, "month" for the current year. */
   projectionKind: "day" | "month" | "none";
-  /** True when the current month carries a projected remainder stack. */
   hasRemainder: boolean;
   hasNegativeMargin: boolean;
   hasUncosted: boolean;
@@ -209,7 +158,6 @@ export interface ReportChartBucketGeometry {
   amount: ChartColumn;
   capital: ChartColumn;
   margin: ChartColumn;
-  /** The translucent projected remainder stacked on an actual month. */
   remainder: {
     amount: ChartColumn;
     capital: ChartColumn;
@@ -227,28 +175,21 @@ export interface ReportChartXLabel {
   projected: boolean;
 }
 
-/** One point on a margin percentage line, in the lower panel. */
 export interface ReportChartMarginPoint {
   index: number;
   x: number;
   y: number;
-  /** The true percentage (basis points / 100), never the clamped edge value. */
   value: number;
-  /** Which edge the point was clamped to, or null when it sits in the domain. */
   clamped: "high" | "low" | null;
-  /** True for a partial or in-progress actual period. */
   partial: boolean;
 }
 
-/** The overall or one category margin line, with solid and dashed segments. */
 export interface ReportChartMarginSeries {
   code: string;
   color: string;
   dash: string;
   points: ReportChartMarginPoint[];
-  /** Segments between complete actual periods. */
   path: string | null;
-  /** Segments touching a partial or in-progress period. */
   dashedPath: string | null;
 }
 
@@ -259,7 +200,6 @@ export interface ReportChartLeader {
   y2: number;
 }
 
-/** An end-of-line label: the overall latest value or a category's end value. */
 export interface ReportChartEndLabel {
   kind: "overall" | "category";
   code: string | null;
@@ -271,7 +211,6 @@ export interface ReportChartEndLabel {
   leader: ReportChartLeader | null;
 }
 
-/** The small true-value label beside a clamped point at the panel edge. */
 export interface ReportChartClampedLabel {
   key: string;
   kind: "overall" | "category";
@@ -287,9 +226,7 @@ export interface ReportChartClampedLabel {
 export interface ReportChartLayout {
   width: number;
   height: number;
-  /** The upper money panel. */
   plot: { x: number; y: number; width: number; height: number };
-  /** The lower margin-% panel, aligned to the same x range. */
   marginPlot: { x: number; y: number; width: number; height: number };
   groupWidth: number;
   barWidth: number;
@@ -300,37 +237,20 @@ export interface ReportChartLayout {
   percentTicks: Array<{ value: number; y: number }>;
   xLabels: ReportChartXLabel[];
   dividerX: number | null;
-  /** The projected periods' span, shaded in both panels; null without one. */
   projectedRegion: { x: number; width: number } | null;
-  /** One low-high amount window per projected bucket, at the amount column. */
   bandWhiskers: Array<{ x: number; lowY: number; highY: number }>;
-  /**
-   * Year view: the low-high range of the current month's remainder, drawn on
-   * top of its actual amount column.
-   */
   remainderWhisker: { x: number; lowY: number; highY: number } | null;
   columns: ReportChartBucketGeometry[];
   marginPath: string | null;
   marginDashedPath: string | null;
   marginPoints: ReportChartMarginPoint[];
   categoryLines: ReportChartMarginSeries[];
-  /** End-of-line labels in the right gutter, one per visible line. */
   labels: ReportChartEndLabel[];
-  /** Compact true-value labels for clamped points. */
   clampedLabels: ReportChartClampedLabel[];
-  /**
-   * The connected projected base line: the last actual period (with the
-   * current month's remainder base stacked in Year view) followed by every
-   * projected bucket's base amount, all at group-centre x.
-   */
   projectionPoints: Array<{ index: number; x: number; y: number }>;
   projectionPath: string | null;
 }
 
-/**
- * The Go scale algorithm, line for line: zero-inclusive, 1/2/5 steps,
- * outward-rounded bounds, both bounds ticks, exact zero never -0.
- */
 export function niceScale(
   min: number,
   max: number,
@@ -395,7 +315,6 @@ function roundTick(value: number, step: number): number {
   return Math.round(value * factor) / factor;
 }
 
-/** Maps a value in a nice scale to the plot's y coordinate. */
 export function scaleY(
   scale: ChartScale,
   value: number,
@@ -407,9 +326,6 @@ export function scaleY(
   return top + height - ((value - scale.min) / (scale.max - scale.min)) * height;
 }
 
-// Two significant digits keep 1.234K at "1.2K" while still naming a small
-// major-unit tick as "0.01" instead of collapsing it to "0". The exact figure
-// stays in the tooltip and the table.
 function trimDecimal(value: number): string {
   if (!Number.isFinite(value)) return "0";
   return String(Number(value.toPrecision(2)));
@@ -425,7 +341,6 @@ function compactMagnitude(value: number): string {
   return trimDecimal(magnitude);
 }
 
-/** One compact axis number: K/M/B/T with one decimal, trimmed. */
 export function compactChartNumber(value: number): string {
   if (!Number.isFinite(value)) return "-";
   return (value < 0 ? "-" : "") + compactMagnitude(value);
@@ -437,11 +352,6 @@ function currencyExponent(entry: CurrencyInfo): number {
     : 0;
 }
 
-/**
- * A compact money tick in the currency's own convention. The minor-unit value
- * is converted to major units first, so USD 123456 reads "$1.2K", not "$123.5K".
- * A null catalogue entry renders "-": no symbol is invented.
- */
 export function compactChartMoney(
   entry: CurrencyInfo | null,
   value: number
@@ -459,7 +369,6 @@ export function compactChartMoney(
   return (negative ? "−" : "") + prefix + bare + suffix;
 }
 
-/** A percentage-axis tick, matching the PDF's compact extreme-value rule. */
 export function formatPercentTick(value: number): string {
   if (!Number.isFinite(value)) return "-";
   const negative = value < 0;
@@ -473,7 +382,6 @@ export function formatPercentTick(value: number): string {
   return (negative ? "−" : "") + body + "%";
 }
 
-/** A compact margin label such as "24%" or "200%" for end/clamped labels. */
 export function formatMarginPct(value: number): string {
   if (!Number.isFinite(value)) return "-";
   const rounded = Math.round(value * 10) / 10;
@@ -481,7 +389,6 @@ export function formatMarginPct(value: number): string {
   return `${rounded === 0 ? 0 : rounded}%`;
 }
 
-/** A period's short chart label: "19", "Nov 26", "Q2 26" or "2026". */
 export function chartPeriodLabel(periodStart: string, bucket: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(periodStart.trim());
   if (match === null) return periodStart;
@@ -505,13 +412,6 @@ export function chartPeriodLabel(periodStart: string, bucket: string): string {
   return `${MONTHS[month - 1]} ${shortYear}`;
 }
 
-/**
- * A stable identity for the chart's data. A parent re-render with the same
- * snapshot keeps it; a filter change, a retry that produced different figures,
- * or a changed projection starts a new one. Legend visibility is deliberately
- * not part of it: toggling a line rescales the percentage axis but is not a
- * data change.
- */
 export function reportChartDataKey(report: PurchaseOrderReportData): string {
   const periods = report.periods.map((period) => [
     period.periodStart,
@@ -533,10 +433,6 @@ export function reportChartDataKey(report: PurchaseOrderReportData): string {
           ...entry.marginBps,
         ])
       : [];
-  // The current-period projection is the only forecast this view draws. Its
-  // mode, status, buckets and remainder are part of the motion identity so a
-  // recomputed ghost replays once, while the old monthly/yearly series (never
-  // drawn now) cannot replay the marks.
   const current = report.currentProjection;
   const currentSeries = [
     current.mode,
@@ -732,13 +628,11 @@ function categoryModel(
   return { categories, categoryFootnote: footnote };
 }
 
-/** The first day of the calendar month an ISO date belongs to. */
 function monthStartOf(value: string): string {
   const match = /^(\d{4})-(\d{2})-\d{2}$/.exec(value.trim());
   return match === null ? "" : `${match[1]}-${match[2]}-01`;
 }
 
-/** Maps the normalized report to chart buckets and both axis domains. */
 export function buildReportChart(
   report: PurchaseOrderReportData,
   visibleCategories: readonly string[] = [],
@@ -751,10 +645,6 @@ export function buildReportChart(
   const currentMonthView = current.mode === "month" && bucket === "month";
   const asOfMonth = monthStartOf(report.asOf);
 
-  // A day or month report materializes the whole calendar period, including
-  // days and months that have not happened yet. Those are not actual evidence:
-  // the current-period view stops at the as-of day and the server's ghost
-  // buckets continue the axis.
   let periods = report.periods;
   if (currentDayView) {
     periods = periods.filter((period) => period.periodStart <= report.asOf);
@@ -772,10 +662,6 @@ export function buildReportChart(
       (entry) => entry.periodStart === asOfMonth
     );
     if (index >= 0) {
-      // The server returns the current month twice: as a period row and as
-      // currentMonth.actual. The latter is the one the current-period
-      // contract names for this bar, so the stacked remainder sits on exactly
-      // the month-to-date figures the forecast was derived from.
       const monthToDate = current.currentMonth.actual;
       actual[index] = {
         ...actual[index],
@@ -865,11 +751,6 @@ export function buildReportChart(
     visible,
     actual.length
   );
-  // Issue #724: the percentage domain is built from complete actual periods
-  // only (neither partial nor in-progress) for the overall line and every
-  // visible category line. A partial period is still drawn, clamped to the
-  // edge when it falls outside the domain. When no complete period exists at
-  // all, fall back to every available actual value.
   const completeActual = actual.map(
     (entry) => !entry.partial && !entry.inProgress
   );
@@ -938,8 +819,6 @@ export function buildReportChart(
     moneyScale,
     percentScale,
     overallVisible,
-    // Every margin line is switched off while there is something to show: the
-    // panel keeps its frame and says so instead of drawing an empty grid.
     marginLinesHidden:
       !overallVisible &&
       !categories.some((category) => category.visible) &&
@@ -976,11 +855,6 @@ function moneyColumn(
   };
 }
 
-/**
- * A segment stacked on an actual value: it starts at the actual bar's top and
- * ends at actual + projected. The segment's own value is the projected part,
- * so its tooltip and data attributes can never be mistaken for the actual.
- */
 function stackedColumn(
   baseValue: number,
   delta: number,
@@ -1135,13 +1009,6 @@ function labelTextWidth(text: string): number {
   return text.length * LABEL_CHAR_WIDTH;
 }
 
-/**
- * End-of-line labels live in a dedicated gutter right of the plot, never over
- * data. Each label starts at its line's last point height; labels are then
- * pushed apart to CHART_LABEL_MIN_GAP and kept inside the margin panel's
- * vertical range. Every label carries a leader from its point to the gutter so
- * a moved label still reads as belonging to its line.
- */
 function layoutGutterLabels(
   drafts: LabelDraft[],
   marginPlot: ReportChartLayout["marginPlot"],
@@ -1155,7 +1022,6 @@ function layoutGutterLabels(
     .sort((left, right) => {
       const delta = drafts[left].pointY - drafts[right].pointY;
       if (delta !== 0) return delta;
-      // The overall line leads a tie so it keeps its real height.
       if (drafts[left].kind !== drafts[right].kind) {
         return drafts[left].kind === "overall" ? -1 : 1;
       }
@@ -1184,7 +1050,6 @@ function layoutGutterLabels(
       index: draft.index,
       text: draft.text,
       x: labelX,
-      // The text baseline sits 3.5px under the label's centre line.
       y: y + 3.5,
       anchor: "start" as const,
       leader:
@@ -1216,8 +1081,6 @@ function layoutClampedLabels(
     const slotKey = `${draft.index}:${draft.direction}`;
     const slot = stack.get(slotKey) ?? 0;
     stack.set(slotKey, slot + 1);
-    // Beside the arrow, on whichever side keeps the label off the projected
-    // divider and inside the plot.
     const right = draft.pointX + 8 + labelTextWidth(draft.text) <= limitRight - 4;
     const x = draft.pointX + (right ? 8 : -8);
     const baseY =
@@ -1242,7 +1105,6 @@ function layoutClampedLabels(
   });
 }
 
-/** Lays the model out for a measured container width. Pure and finite. */
 export function layoutReportChart(
   model: ReportChartModel,
   width: number
@@ -1256,8 +1118,6 @@ export function layoutReportChart(
     CHART_GUTTER_LEFT + CHART_PAD_RIGHT + minPlotWidth
   );
 
-  // The end-of-line texts depend on values only, so the gutter is sized before
-  // any geometry: each visible line is named once at its latest point.
   const overallValues = model.buckets
     .slice(0, model.actualCount)
     .map((entry) =>
@@ -1290,8 +1150,6 @@ export function layoutReportChart(
       });
     }
   }
-  // The gutter is sized for every line that could be labelled, shown or not,
-  // so toggling a line never changes the plot width.
   const gutterTexts: string[] = [];
   {
     const overallIndex = lastValueIndex(overallValues);
@@ -1398,9 +1256,6 @@ export function layoutReportChart(
     index,
     label: model.buckets[index].label,
     x: centers[index],
-    // Centred under its bucket like every other label; only a label that
-    // would run off the drawing is pinned to its edge instead. A start-anchored
-    // first label ran into the second one on a narrow card.
     anchor: xLabelAnchor(
       centers[index],
       model.buckets[index].label.length * 6.2,
@@ -1518,10 +1373,6 @@ export function layoutReportChart(
     }
   );
 
-  // A projected amount is a range, not a single number. One vertical whisker
-  // per projected bucket states that range at the period it belongs to; a
-  // filled polygon across buckets read as a floating object and hid which
-  // month a low/high belonged to.
   const bandWhiskers =
     model.projectedCount === 0
       ? []
@@ -1656,11 +1507,6 @@ export function layoutReportChart(
     dividerX ?? plot.x + plot.width
   );
 
-  // A4: the projected base is connected to the last actual period. Day view
-  // anchors on the last elapsed day; Year view anchors on the current month's
-  // actual plus its projected remainder, which is where its stacked bar ends.
-  // Every point sits at its group centre and the line runs through each
-  // projected bucket's base amount, starting at the next bucket.
   const projectionPoints: Array<{ index: number; x: number; y: number }> = [];
   if (model.actualCount > 0) {
     const anchorIndex = model.actualCount - 1;

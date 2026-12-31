@@ -1,15 +1,3 @@
-// Issue #657 phase B: the Fulfillment drill-down's honest desktop shape.
-//
-// The server owns the status derivation and every figure; this module is a pure
-// mapping plus the small decisions the screen makes: the four status labels in
-// one order, contiguous aggregate children grouped under their title, the page
-// bounds, and money/quantity formatting. It has no supplier unit cost field: an
-// unknown wire field is dropped rather than rendered, and the aggregate
-// realized margin is the only cost-side figure the report already publishes.
-//
-// Every amount is integer minor units in the page's one currency. Null currency
-// is a missing catalogue entry, never a reason to substitute IDR.
-
 import type { poreport } from "@backend/models";
 import type { CurrencyInfo } from "./format";
 import { formatMoney } from "./format";
@@ -17,11 +5,6 @@ import { formatQuantityScaled } from "./purchaseOrder";
 
 export const FULFILLMENT_DEFAULT_PAGE_SIZE = 10;
 
-/**
- * The UI's explicit page-size choices. The server keeps its own 25/100
- * contract; the screen always sends one of these sizes so the page echo and
- * the rows can never disagree about how many rows a page holds.
- */
 export interface FulfillmentPageSizeOption {
   value: number;
   label: string;
@@ -34,7 +17,6 @@ export const FULFILLMENT_PAGE_SIZE_OPTIONS: readonly FulfillmentPageSizeOption[]
     { value: 50, label: "50 per page" },
   ];
 
-/** The four derived states, in the order the filter and the badge vocabulary use. */
 export const FULFILLMENT_STATUS_ORDER = [
   "open",
   "expired_unclosed",
@@ -49,10 +31,6 @@ export interface FulfillmentStatusOption {
   label: string;
 }
 
-/**
- * The filter's options. "all" is not a quotation state and never appears on a
- * row; it is the query's every-status value.
- */
 export const FULFILLMENT_STATUS_OPTIONS: readonly FulfillmentStatusOption[] = [
   { value: "all", label: "All statuses" },
   { value: "open", label: "Open" },
@@ -65,7 +43,6 @@ const STATUS_LABELS = new Map(
   FULFILLMENT_STATUS_OPTIONS.map((option) => [option.value, option.label])
 );
 
-/** A known status by name; an unknown one is echoed, never renamed. */
 export function fulfillmentStatusLabel(status: string): string {
   return STATUS_LABELS.get(status) ?? status;
 }
@@ -76,10 +53,6 @@ export type FulfillmentStatusTone =
   | "accent"
   | "danger";
 
-/**
- * Closed is a loss state; expired is attention, not a loss; open is healthy;
- * all-bought is a settled, neutral row.
- */
 export function fulfillmentStatusTone(status: string): FulfillmentStatusTone {
   switch (status) {
     case "open":
@@ -114,9 +87,7 @@ export interface PurchaseOrderFulfillmentItem {
   quotationSubNo: number | null;
   label: string;
   description: string;
-  /** The aggregate title above this child; "" when ungrouped. */
   groupTitle: string;
-  /** Bought on an earlier revision and absent from the latest one. */
   removed: boolean;
 
   quotedQuantityScaled: number;
@@ -154,7 +125,6 @@ export interface PurchaseOrderFulfillmentQuotation {
   quotationId: number;
   quoteNumber: string;
   customerName: string;
-  /** The latest issued revision's subject; "" when an older server omits it. */
   subject?: string;
   currency: string;
   latestRevision: number;
@@ -254,11 +224,6 @@ function normalizeQuotation(
   };
 }
 
-/**
- * Maps one server page to the screen's shape. The mapping is a whitelist: a
- * field the server must not send (a supplier unit cost, say) cannot reach the
- * component because only the fields named here are copied.
- */
 export function normalizePurchaseOrderFulfillmentPage(
   page: poreport.FulfillmentPage
 ): PurchaseOrderFulfillmentPage {
@@ -281,19 +246,11 @@ export function normalizePurchaseOrderFulfillmentPage(
   };
 }
 
-/** One contiguous run of items under the same aggregate title. */
 export interface FulfillmentItemGroup {
-  /** "" for an ungrouped run. */
   title: string;
   items: PurchaseOrderFulfillmentItem[];
 }
 
-/**
- * Splits items into contiguous title runs. A group header is presentation only:
- * two children that share a title are two item rows under one heading, and a
- * title that reappears after another run gets its own heading rather than
- * merging two separated sets of lines.
- */
 export function groupFulfillmentItems(
   items: readonly PurchaseOrderFulfillmentItem[]
 ): FulfillmentItemGroup[] {
@@ -311,14 +268,12 @@ export function groupFulfillmentItems(
 }
 
 export interface FulfillmentPageBounds {
-  /** The page to display: clamped to the real range. */
   page: number;
   totalPages: number;
   hasPrevious: boolean;
   hasNext: boolean;
 }
 
-/** One empty result is one empty page, never "page 1 of 0". */
 export function fulfillmentPageBounds(
   total: number,
   pageSize: number,
@@ -341,7 +296,6 @@ export function fulfillmentPageBounds(
   };
 }
 
-/** A stable key for one server read. Every field that changes it is included. */
 export function fulfillmentQueryKey(
   query: PurchaseOrderFulfillmentQuery
 ): string {
@@ -354,7 +308,6 @@ export function fulfillmentQueryKey(
   ]);
 }
 
-/** Money in the page's currency; a missing catalogue entry is "-", never IDR. */
 export function formatFulfillmentMoney(
   entry: CurrencyInfo | null,
   minor: number
@@ -362,7 +315,6 @@ export function formatFulfillmentMoney(
   return entry === null ? "-" : formatMoney(entry, minor);
 }
 
-/** A loss magnitude with a true minus sign; zero has none. */
 export function formatFulfillmentLoss(
   entry: CurrencyInfo | null,
   minor: number
@@ -374,24 +326,15 @@ export function formatFulfillmentLoss(
   return `−${formatFulfillmentMoney(entry, Math.abs(minor))}`;
 }
 
-/** The store's 1/10000 scale as the shortest decimal. */
 export function formatFulfillmentQuantity(scaled: number): string {
   return formatQuantityScaled(scaled);
 }
 
 export interface FulfillmentLeafSummary {
-  /** Latest-revision leaves; removed historical leaves are excluded. */
   leaves: number;
-  /** Leaves whose bought quantity covers the quoted quantity. */
   fullyBought: number;
 }
 
-/**
- * The collapsed row's leaf count. A leaf is fully bought only when its bought
- * quantity covers its quoted quantity — a closed quotation's remainder is
- * Closed loss, not a completed leaf, and a removed leaf is history rather than
- * a latest-revision leaf.
- */
 export function fulfillmentLeafSummary(
   items: readonly PurchaseOrderFulfillmentItem[]
 ): FulfillmentLeafSummary {
@@ -416,10 +359,6 @@ export interface FulfillmentMoneySummary {
   closedLossMinor: number;
 }
 
-/**
- * The collapsed row's page-currency money totals. Only money is summed:
- * quantities are never added across leaves because a quotation can mix UoM.
- */
 export function fulfillmentMoneySummary(
   items: readonly PurchaseOrderFulfillmentItem[]
 ): FulfillmentMoneySummary {
@@ -434,11 +373,6 @@ export function fulfillmentMoneySummary(
   return { realizedMinor, unsoldMinor, closedLossMinor };
 }
 
-/**
- * A filtered result can be non-empty while the requested page is past its
- * last page. That is a distinct state from "no matches": the server echoes the
- * requested page and the real total so the screen can offer the last page.
- */
 export function fulfillmentPageOutOfRange(
   total: number,
   totalPages: number,
@@ -454,7 +388,6 @@ export function fulfillmentPageOutOfRange(
   return page > last;
 }
 
-/** "Showing 11–20 of 134"; an out-of-range page shows no rows. */
 export function fulfillmentRangeLabel(
   total: number,
   pageSize: number,
@@ -478,10 +411,6 @@ export function fulfillmentRangeLabel(
 
 export type FulfillmentPageToken = number | "ellipsis";
 
-/**
- * Every page while the range is short; otherwise the first, last and current
- * page with one neighbour each side, joined by a single ellipsis per gap.
- */
 export function fulfillmentPageNumbers(
   current: number,
   totalPages: number
@@ -521,7 +450,6 @@ export function fulfillmentPageNumbers(
   return tokens;
 }
 
-/** Lower-case, deduplicated, whitespace-delimited search tokens. */
 export function fulfillmentSearchTokens(search: string): string[] {
   const tokens = search
     .trim()
@@ -540,10 +468,6 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/**
- * Splits visible text around every matched search token, case-insensitively,
- * preserving the original casing and characters for <mark> rendering.
- */
 export function highlightFulfillmentText(
   text: string,
   search: string

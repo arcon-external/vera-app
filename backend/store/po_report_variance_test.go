@@ -7,10 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #653: Unsold is pipeline, not loss; price decrease is realized loss;
-// quantity and price increases are extra income. These tests drive the exact
-// store read with one quotation of five units at 10.000 each, cost 6.000.
-
 func seedVarianceQuotation(
 	t *testing.T, database *Store, customerCode int, customerName, subject string,
 ) QuotationRecord {
@@ -79,9 +75,6 @@ func assertVarianceTotals(
 	}
 }
 
-// TestPurchaseOrderReportUnsoldIsNotALoss pins the 5 -> 3 same-price case:
-// Actual is the three sold units, Unsold is the two still orderable units, and
-// no quantity loss exists.
 func TestPurchaseOrderReportUnsoldIsNotALoss(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_unsold")
 	ctx := poContext(t, database)
@@ -105,17 +98,12 @@ func TestPurchaseOrderReportUnsoldIsNotALoss(t *testing.T) {
 		t.Errorf("actual capital/margin = %d/%d; want 18.000/12.000",
 			report.Totals.CapitalMinor, report.Totals.MarginMinor)
 	}
-	// Actual (at the PO's price) plus Unsold (at the quotation baseline) is
-	// the full quoted population when the price did not move.
 	if report.Totals.AmountMinor+report.Pipeline.UnsoldAmountMinor != 50_000 {
 		t.Errorf("actual + unsold = %d; want the 5 x 10.000 quoted population",
 			report.Totals.AmountMinor+report.Pipeline.UnsoldAmountMinor)
 	}
 }
 
-// TestPurchaseOrderReportPriceLossPersistsAfterALaterBuy pins the 5 -> 3 at
-// 9.000 case and then the remaining two bought at 10.000: Unsold clears, but
-// the realized price loss stays on the sold units.
 func TestPurchaseOrderReportPriceLossPersistsAfterALaterBuy(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_price_loss")
 	ctx := poContext(t, database)
@@ -138,8 +126,6 @@ func TestPurchaseOrderReportPriceLossPersistsAfterALaterBuy(t *testing.T) {
 		t.Errorf("actual capital/margin = %d/%d; want 18.000/9.000",
 			report.Totals.CapitalMinor, report.Totals.MarginMinor)
 	}
-	// The price loss explains the gap between the PO's actual revenue, the
-	// Unsold baseline and the full quoted population.
 	if report.Totals.AmountMinor+report.Pipeline.UnsoldAmountMinor+
 		report.Variance.PriceLossMinor != 50_000 {
 		t.Errorf("actual + unsold + price loss = %d; want the 50.000 quoted population",
@@ -147,9 +133,6 @@ func TestPurchaseOrderReportPriceLossPersistsAfterALaterBuy(t *testing.T) {
 				report.Variance.PriceLossMinor)
 	}
 
-	// A later PO buys the remaining two at the quotation price. The draft is
-	// seeded with exactly the remaining two, but the source still says five,
-	// so the final save records the explicit quantity choice.
 	finalizeReportPO(t, database, ctx, user, quotation, "PO-PRICE-2", "2026-03-11",
 		PurchaseOrderBusinessCategoryFm, func(input *PurchaseOrderFinalize) {
 			input.Decisions = []PurchaseOrderDecision{
@@ -168,9 +151,6 @@ func TestPurchaseOrderReportPriceLossPersistsAfterALaterBuy(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportQuantityExtraIncome pins the 5 -> 7 case: the two
-// over-quoted units are realized extra income at the quotation price, with the
-// frozen cost leaving an 8.000 margin contribution.
 func TestPurchaseOrderReportQuantityExtraIncome(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_quantity_extra")
 	ctx := poContext(t, database)
@@ -184,9 +164,6 @@ func TestPurchaseOrderReportQuantityExtraIncome(t *testing.T) {
 				varianceDecision("line:1:quantity"),
 			}
 		})
-	// Reopening the over-bought saved record must compare its seven units with
-	// the five-unit quotation, so the badge still says +2 extra rather than
-	// treating the record as if it had not consumed the room itself.
 	if len(saved.Items) != 1 {
 		t.Fatalf("saved lines = %d; want 1", len(saved.Items))
 	}
@@ -202,18 +179,12 @@ func TestPurchaseOrderReportQuantityExtraIncome(t *testing.T) {
 		t.Errorf("actual capital/margin = %d/%d; want 42.000/28.000",
 			report.Totals.CapitalMinor, report.Totals.MarginMinor)
 	}
-	// The actual amount is the whole seven units, while the quoted population
-	// is five: the two extra units are the 20.000 quantity extra income.
 	if report.Totals.AmountMinor-report.Variance.QuantityExtraIncomeAmountMinor != 50_000 {
 		t.Errorf("actual - quantity extra = %d; want the 50.000 quoted population",
 			report.Totals.AmountMinor-report.Variance.QuantityExtraIncomeAmountMinor)
 	}
 }
 
-// TestPurchaseOrderReportPriceExtraIncome pins the positive side of realized
-// price variance: 5 -> 3 at 11.000 against a 10.000 baseline leaves the two
-// unsold units at the quotation price and realizes 3.000 of price extra
-// income on the three sold units.
 func TestPurchaseOrderReportPriceExtraIncome(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_price_extra")
 	ctx := poContext(t, database)
@@ -244,8 +215,6 @@ func TestPurchaseOrderReportPriceExtraIncome(t *testing.T) {
 	}
 }
 
-// addFreeLeafRevision replaces a quotation's latest revision with one free
-// placeholder leaf, so the bought item from revision 0 has no current leaf.
 func addFreeLeafRevision(t *testing.T, database *Store, quotation QuotationRecord) {
 	t.Helper()
 	_, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -284,10 +253,6 @@ func addFreeLeafRevision(t *testing.T, database *Store, quotation QuotationRecor
 	}
 }
 
-// TestPurchaseOrderReportKeepsRealizedVarianceWhenALeafIsRemoved pins the
-// FULL OUTER JOIN half of the variance read: a later revision may remove a
-// bought item, but its realized price loss is history and must stay. The
-// removed leaf contributes no Unsold and no quantity extra.
 func TestPurchaseOrderReportKeepsRealizedVarianceWhenALeafIsRemoved(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_variance_removed")
 	ctx := poContext(t, database)
@@ -332,10 +297,6 @@ func TestPurchaseOrderReportKeepsRealizedVarianceWhenALeafIsRemoved(t *testing.T
 	}
 }
 
-// TestPurchaseOrderReportKeepsRealizedVarianceAfterQuotationDeletion pins the
-// other FULL OUTER JOIN arm: deletion removes the latest leaves but preserves
-// the surviving saved PO's frozen allocation, so its realized price loss must
-// still reach the report.
 func TestPurchaseOrderReportKeepsRealizedVarianceAfterQuotationDeletion(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_variance_deleted")
 	ctx := poContext(t, database)
@@ -377,13 +338,6 @@ func TestPurchaseOrderReportKeepsRealizedVarianceAfterQuotationDeletion(t *testi
 	}
 }
 
-// TestPurchaseOrderReportFulfillmentCoverageIsBoughtOverQuoted pins the second
-// coverage ratio the report contract separates from cost coverage: the bought
-// quantity over the quoted quantity of the latest revision, in basis points,
-// rounded half away from zero. It is measured on the latest revision's leaves,
-// so a bought leaf a later revision removed is realized history, not current
-// fulfillment. An over-buy is a real over-buy and reads above 10000; a
-// partition with no quoted quantity reads 0 instead of dividing.
 func TestPurchaseOrderReportFulfillmentCoverageIsBoughtOverQuoted(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_fulfillment_bps")
 	ctx := poContext(t, database)
@@ -408,14 +362,11 @@ func TestPurchaseOrderReportFulfillmentCoverageIsBoughtOverQuoted(t *testing.T) 
 	if three.Pipeline.FulfillmentBps != 6000 {
 		t.Errorf("3 of 5 bought = %d bps; want 6000", three.Pipeline.FulfillmentBps)
 	}
-	// The ratio is a separate figure: Unsold keeps its exact two-unit value.
 	if three.Pipeline.UnsoldAmountMinor != 20_000 || three.Pipeline.UnsoldMarginMinor != 8_000 {
 		t.Errorf("unsold moved with the ratio: %d/%d; want 20000/8000",
 			three.Pipeline.UnsoldAmountMinor, three.Pipeline.UnsoldMarginMinor)
 	}
 
-	// The two remaining units plus two extra: seven bought of five quoted is an
-	// over-buy and must read 14000, never a silent cap at 10000.
 	finalizeReportPO(t, database, ctx, user, quotation, "PO-FULFILL-7", "2026-03-11",
 		PurchaseOrderBusinessCategoryFm, func(input *PurchaseOrderFinalize) {
 			input.Items[0].QuantityScaled = 4 * QuantityScale
@@ -433,7 +384,6 @@ func TestPurchaseOrderReportFulfillmentCoverageIsBoughtOverQuoted(t *testing.T) 
 			seven.Pipeline.UnsoldAmountMinor, seven.Pipeline.UnsoldMarginMinor)
 	}
 
-	// Half away from zero: 1 of 32 is exactly 312.5 bps and must read 313.
 	tie := seedReportQuotation(t, database, 3, "PT. Fulfillment Tie", "Tie source", "USD", "FTZ",
 		[]reportQuotationLine{{
 			Description: "Tie line", UoM: "Pc", Qty: 32, Cost: 6_000, Sell: 10_000,
@@ -453,27 +403,19 @@ func TestPurchaseOrderReportFulfillmentCoverageIsBoughtOverQuoted(t *testing.T) 
 	}
 }
 
-// TestPurchaseOrderReportPipelineIsCurrencyIsolated proves the currency
-// partition: an IDR report must never add a USD quotation's cents to Unsold,
-// and a fully bought USD quotation must not appear as IDR Unsold merely
-// because it has no IDR bought row. The USD report keeps its own pipeline and
-// realized price loss.
 func TestPurchaseOrderReportPipelineIsCurrencyIsolated(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_variance_currency")
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
 
-	// IDR open, no PO: 5 x 10.000 at cost 6.000.
 	seedReportQuotation(t, database, 2, "PT. IDR Open", "IDR open source", "IDR", "FTZ",
 		[]reportQuotationLine{{
 			Description: "IDR rack", UoM: "Pc", Qty: 5, Cost: 6_000, Sell: 10_000,
 		}})
-	// USD open, no PO: 5 x 100 at cost 60.
 	seedReportQuotation(t, database, 3, "PT. USD Open", "USD open source", "USD", "FTZ",
 		[]reportQuotationLine{{
 			Description: "USD rack", UoM: "Pc", Qty: 5, Cost: 60, Sell: 100,
 		}})
-	// USD fully bought at 150 against a 200 baseline: price loss 250.
 	usdBought := seedReportQuotation(t, database, 4, "PT. USD Bought", "USD bought source", "USD", "FTZ",
 		[]reportQuotationLine{{
 			Description: "USD sold rack", UoM: "Pc", Qty: 5, Cost: 100, Sell: 200,

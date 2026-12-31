@@ -9,8 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// overviewScopeView is the default desktop export: the report's visible
-// periods and the overview's own category rows, with no month selection.
 func overviewScopeView(source poreport.Report) ViewEnvelope {
 	return ViewEnvelope{
 		Version:  ViewVersion,
@@ -65,7 +63,6 @@ func TestDecodeViewOverviewScopeAndRefusals(t *testing.T) {
 		t.Errorf("overview resolved months=%v aggregate=%v; want nil", resolved.Months, resolved.Aggregate)
 	}
 
-	// An absent scope is an old payload and keeps selection behaviour.
 	if err := ValidateView(validPastMonthView(t)); err != nil {
 		t.Fatalf("old payload refused: %v", err)
 	}
@@ -117,7 +114,7 @@ func TestDecodeViewOverviewScopeAndRefusals(t *testing.T) {
 }
 
 func TestRenderOverviewScopeUsesVisiblePeriodsInPdfAndWorkbook(t *testing.T) {
-	source := currentYearReport() // as of 2026-11-19; December is a zero ghost
+	source := currentYearReport()
 	view := overviewScopeView(source)
 	if err := ValidateView(view); err != nil {
 		t.Fatalf("overview view refused: %v", err)
@@ -134,8 +131,6 @@ func TestRenderOverviewScopeUsesVisiblePeriodsInPdfAndWorkbook(t *testing.T) {
 	}
 	requireText(t, section, "Jan 2026", "Nov 2026", "Total")
 	requireNoText(t, "overview period section", section, "Dec 2026")
-	// The overview scope prints the legacy bucket-following table, so the
-	// legacy definition applies rather than the selected-month one.
 	requireText(t, text, "Partial and in-progress periods are marked in the period table.")
 	requireNoText(t, "overview PDF", text, "Selected-month rows are not marked partial or in progress.")
 

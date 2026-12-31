@@ -10,15 +10,6 @@ import (
 	"vera-app/backend"
 )
 
-// quotationsCommands are the commands the CLI exists for.
-//
-// They come in three kinds and the difference matters:
-//
-//   - validate and render work on the local machine, using the application's own
-//     code, and touch the server only to read the client directory and the
-//     company profile. They are how you check a document without filing it.
-//   - preview asks the server what it would produce, which is authoritative.
-//   - export does the whole thing: number, signed revision, PDF, attach.
 func quotationsCommands() *command {
 	return commandGroup("quotations", "Quotations: check, preview, render, export, and the archive.",
 		quotationsValidateCommand(),
@@ -34,7 +25,6 @@ func quotationsCommands() *command {
 	)
 }
 
-// loadInputDoc reads the --input file every quotation command shares.
 func (a *app) loadInputDoc(input string) (*InputDoc, error) {
 	if input == "" {
 		return nil, usagef(a.cmd, "--input is required (a JSON file, or - for stdin); see 'vera schema'")
@@ -46,7 +36,6 @@ func (a *app) loadInputDoc(input string) (*InputDoc, error) {
 	return doc, nil
 }
 
-// prepare renders the input into a quotation the local renderer can use.
 func (a *app) prepare(input string) (*backend.Quotation, *InputDoc, error) {
 	doc, err := a.loadInputDoc(input)
 	if err != nil {
@@ -61,8 +50,6 @@ func (a *app) prepare(input string) (*backend.Quotation, *InputDoc, error) {
 		return nil, nil, err
 	}
 	if err := quotation.Prepare(payload); err != nil {
-		// The server's validation messages are the good ones -- they name the
-		// line and the field -- so they are passed through unchanged.
 		return nil, nil, err
 	}
 	return quotation, doc, nil
@@ -108,11 +95,6 @@ func quotationsValidateCommand() *command {
 	}
 }
 
-// printInternalTotals is the internal arithmetic, in the order it happens.
-//
-// It is the one place a CLI user sees the difference between what the customer
-// pays and what the company keeps, so the labels say which is which -- PPN is
-// collected for the state and is never profit.
 func (a *app) printInternalTotals(internal backend.InternalBreakdown) {
 	rows := [][]string{
 		{"Cost subtotal", internal.DisplayOriginalSubtotal},
@@ -155,8 +137,6 @@ func quotationsPreviewCommand() *command {
 			if err != nil {
 				return err
 			}
-			// The server's own Prepare: this is what its renderer would see,
-			// which is the point of previewing rather than validating.
 			var response struct {
 				Customer backend.CustomerPreview   `json:"customer"`
 				Internal backend.InternalBreakdown `json:"internal"`
@@ -222,7 +202,6 @@ func quotationsRenderCommand() *command {
 	}
 }
 
-// quotationsExportCommand is the whole flow in one command.
 func quotationsExportCommand() *command {
 	var input, out string
 	var draftID int64
@@ -251,9 +230,6 @@ func quotationsExportCommand() *command {
 					return err
 				}
 			}
-			// ExportTo is the desktop's own export, minus the save dialog: the
-			// same request, the same local render, the same attach. Sharing it
-			// is what keeps a scripted document identical to a clicked one.
 			if err := quotation.ExportTo(out); err != nil {
 				return err
 			}
@@ -283,8 +259,6 @@ func quotationsExportCommand() *command {
 	}
 }
 
-// shortIDFromVerifyURL pulls the code out of the printed verification address,
-// which is the same value a customer reads off the document.
 func shortIDFromVerifyURL(verifyURL string) string {
 	for i := len(verifyURL) - 1; i >= 0; i-- {
 		if verifyURL[i] == '/' {
@@ -330,7 +304,6 @@ func quotationsNextNumberCommand() *command {
 	}
 }
 
-// QuotationSummary is one archive row.
 type QuotationSummary struct {
 	ID             int64  `json:"id"`
 	QuoteNumber    string `json:"quoteNumber"`
@@ -440,8 +413,6 @@ func quotationsShowCommand() *command {
 				return err
 			}
 			if asHTML {
-				// The stored snapshot is the document as issued: printing it
-				// verbatim is how you see exactly what the customer saw.
 				html, _ := detail["htmlSnapshot"].(string)
 				if html == "" {
 					return fmt.Errorf("this revision has no stored document")
@@ -587,8 +558,6 @@ func quotationsRemoveCommand() *command {
 	}
 }
 
-// --- small helpers the commands above share ---------------------------------
-
 func (a *app) blank() {
 	if a.asJSON || a.quiet {
 		return
@@ -596,8 +565,6 @@ func (a *app) blank() {
 	fmt.Fprintln(a.stdout)
 }
 
-// containsFold is a case-insensitive substring test for --customer filtering,
-// which people type in whatever case the client name happens to be written.
 func containsFold(haystack, needle string) bool {
 	if needle == "" {
 		return true
@@ -605,7 +572,6 @@ func containsFold(haystack, needle string) bool {
 	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
 }
 
-// base64Std encodes the PDF for the attach request, which carries it in JSON.
 func base64Std(data []byte) string {
 	return base64.StdEncoding.EncodeToString(data)
 }

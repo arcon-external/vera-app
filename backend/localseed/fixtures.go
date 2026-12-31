@@ -9,9 +9,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// createdQuotation is one seeded quotation as the manifest knows it: the
-// latest revision plus every revision number, so a rerun can tell whether the
-// revision set changed.
 type createdQuotation struct {
 	Spec        QuotationSpec
 	QuoteNumber string
@@ -172,7 +169,6 @@ func createPurchaseOrder(
 			input.ShipToCode = "MOCK-SHIP-01"
 			input.ContactEmail = "fiksi.rawat@example.invalid"
 			input.ContactPhone = "+62 000 0000 0001"
-			// PONumber deliberately stays empty: this is the incomplete draft.
 		})
 	case "po-linked-draft-differences":
 		return updateDraft(ctx, database, actor, order, func(input *store.PurchaseOrderUpdate) {
@@ -367,8 +363,6 @@ func updateDraft(
 	return database.UpdatePurchaseOrderDraft(ctx, input)
 }
 
-// baseUpdate starts from the values the record already carries. A draft save
-// replaces every editable field, so leaving one out would clear it.
 func baseUpdate(order store.PurchaseOrder, actorID int64) store.PurchaseOrderUpdate {
 	received := order.ReceivedDate
 	items := make([]store.PurchaseOrderItem, len(order.Items))
@@ -430,15 +424,9 @@ func attachTextPDF(
 	})
 }
 
-// acceptDifferences records the deliberate "use the PO value" choice for every
-// difference and acknowledges each missing or extra line. The seed is creating
-// a known-good example, so it must pass the same review a staff member would;
-// it may not skip it.
 func acceptDifferences(source store.PurchaseOrderSource, input store.PurchaseOrderUpdate) (
 	[]store.PurchaseOrderDecision, []string, []int,
 ) {
-	// The final save numbers the lines before comparing; the review keys carry
-	// those numbers, so this pass must use the same numbering.
 	for index := range input.Items {
 		input.Items[index].LineNumber = index + 1
 	}

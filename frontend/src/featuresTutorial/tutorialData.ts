@@ -16,13 +16,6 @@ import type {
 } from "../purchaseOrder";
 import type { ReconciliationTransport } from "../poReconciliationAdapter";
 
-// Issue #595: the Purchase Order Features Tutorial runs on a client-only
-// practice quotation. Nothing here reaches the API: the selector is handed
-// these rows instead of ListPOSourceQuotations, the editor is handed the
-// review instead of GetPurchaseOrderReview, and Save/Final Save are practice
-// actions. The fixture exists so a first-time user can see the blue/green
-// fields and the plain, split and unmatched ghosts without a real quotation.
-
 export const TUTORIAL_QUOTE_NUMBER = "TUT-2026-001";
 export const TUTORIAL_CUSTOMER = "Vera Features Tutorial (MOCK)";
 export const TUTORIAL_SUBJECT =
@@ -30,18 +23,6 @@ export const TUTORIAL_SUBJECT =
 export const TUTORIAL_PAYMENT_TERMS = "30 days";
 export const TUTORIAL_INCOTERMS = "DAP";
 
-// Issue #604 and #606: the tutorial anchors and events shared by the product
-// components and the tutorial scripts live in `tutorialAnchors.ts`, outside
-// this module, so a component never imports from the tutorial feature that
-// imports it.
-
-/**
- * Issue #605: the one sentence every guarded shell action says while either
- * tutorial is live. It is used as the guard toast, the action-bar caption and
- * a guarded button's title, so it is named for the copy rather than the
- * surface. It names the sandbox rather than the control, because the point of
- * the guard is that the data is practice -- not that the button is broken.
- */
 export const TUTORIAL_PRACTICE_COPY =
   "Features Tutorial practice: nothing is saved to your workspace.";
 
@@ -107,7 +88,6 @@ const SOURCE_LINES: PurchaseOrderSourceLineDTO[] = [
   },
 ];
 
-/** The source revision as the PO review would return it. */
 export function tutorialSourceLines(): PurchaseOrderSourceLineDTO[] {
   return SOURCE_LINES.map((line) => ({
     ...line,
@@ -142,12 +122,6 @@ function item(
   };
 }
 
-/**
- * The practice PO the tutorial shows after the practice link. It deliberately
- * carries one exact line, one split group with a changed part, one plain line
- * with a changed quantity, one manual extra line, and leaves quotation item 4
- * unmatched.
- */
 export function tutorialOrder(currency: CurrencyInfo): PurchaseOrderDTO {
   const items: PurchaseOrderDTOItem[] = [
     item({
@@ -341,12 +315,6 @@ export const TUTORIAL_SELECTOR_VALIDATION: POSourceValidation = {
   valid: true,
 };
 
-
-/**
- * The practice order has no stored reconciliation row. Absence is the normal
- * hook state, and a save is a no-op because the editor is read-only in the
- * tutorial.
- */
 export const TUTORIAL_RECONCILIATION_TRANSPORT: ReconciliationTransport = {
   load: async () => {
     throw new Error("no reconciliation recorded");

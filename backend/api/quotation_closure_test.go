@@ -18,15 +18,9 @@ import (
 	"vera-app/backend/store"
 )
 
-// closureTestServer is testQuotationServer plus the store handle: closure needs
-// a staff actor to prove the admin gate, and the shared helper does not expose
-// the database.
 func closureTestServer(t *testing.T, schema string) (*Server, *store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	// The clone seam shared with every API test since #673. The store opens on
-	// the clone's own database and app schema, so a run can never inherit rows
-	// from a schema that survived an earlier one.
 	database := openTestDatabaseStore(t, schema)
 	templates := &backend.Quotation{}
 	if err := backend.Startup(templates, ctx); err != nil {
@@ -41,11 +35,6 @@ func closureTestServer(t *testing.T, schema string) (*Server, *store.Store, stri
 	token := doLogin(t, server, "api-admin@example.com", "test-password")
 	return server, database, token
 }
-
-// Issue #656 phase B: closure over the authenticated HTTP surface. The store
-// suite proves the decision; these tests prove what a client sees — the admin
-// gate, the stored who/when/why, the typed refusals, and the closure/expiry
-// fields on every read the selector, the workspace and the detail page use.
 
 func closeQuotationOverHTTP(t *testing.T, server *Server, token string, id int64, reason string) (int, map[string]any) {
 	t.Helper()
@@ -67,7 +56,6 @@ func decodeQuotationDetail(t *testing.T, body map[string]any) apicontract.Quotat
 	return detail
 }
 
-// findPOSourceRow locates one selector row by id.
 func findPOSourceRow(t *testing.T, list poSourceList, id int64) poSourceRow {
 	t.Helper()
 	for _, row := range list.Quotations {
@@ -79,9 +67,6 @@ func findPOSourceRow(t *testing.T, list poSourceList, id int64) poSourceRow {
 	return poSourceRow{}
 }
 
-// assertNoCustomerFacingEconomics keeps Story 42: the selector, occupancy and
-// availability shapes are customer-facing and must never carry a supplier
-// cost, margin or profit figure.
 func assertNoCustomerFacingEconomics(t *testing.T, label string, body map[string]any) {
 	t.Helper()
 	encoded, err := json.Marshal(body)
@@ -141,7 +126,6 @@ func TestCloseQuotationRequiresAnAdminAndStoresWhoWhenWhy(t *testing.T) {
 		t.Error("a freshly closed quotation reports expiredUnclosed; closure wins")
 	}
 
-	// The archive detail read and the close answer must agree.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/quotations/"+strconv.FormatInt(id, 10), adminToken, nil)
 	if code != http.StatusOK {
@@ -154,7 +138,6 @@ func TestCloseQuotationRequiresAnAdminAndStoresWhoWhenWhy(t *testing.T) {
 			reread.Closed, reread.ClosedReason, reread.ClosedByName)
 	}
 
-	// The selector row, its availability and the occupancy read all carry it.
 	selectorBody := func() map[string]any {
 		code, body := doJSON(t, server, http.MethodGet, "/v1/po-sources", adminToken, nil)
 		if code != http.StatusOK {
@@ -205,7 +188,6 @@ func TestCloseQuotationRequiresAnAdminAndStoresWhoWhenWhy(t *testing.T) {
 	}
 	assertNoCustomerFacingEconomics(t, "availability", body)
 
-	// Reopen restores the open state and clears the live columns.
 	code, body = reopenQuotationOverHTTP(t, server, adminToken, id)
 	if code != http.StatusOK {
 		t.Fatalf("reopen = %d; want 200 (%v)", code, body)
@@ -293,9 +275,6 @@ func TestClosedQuotationRefusesANewPurchaseOrderDraftOverHTTP(t *testing.T) {
 	}
 }
 
-// TestQuotationClosureRefusalIsATypedConflict pins the mapper itself: the
-// finalize path shares it, and a stale draft must be refused with the same
-// stable code a client can branch on.
 func TestQuotationClosureRefusalIsATypedConflict(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	context := echo.New().NewContext(
@@ -316,8 +295,6 @@ func TestQuotationClosureRefusalIsATypedConflict(t *testing.T) {
 	}
 }
 
-// TestQuotationClosureResponseCarriesNoSupplierCost is the explicit Story 42
-// round-trip for the close answer: admin-editable data, never a cost sheet.
 func TestQuotationClosureResponseCarriesNoSupplierCost(t *testing.T) {
 	server, _, token := closureTestServer(t, "vera_api_quotation_closure_leak")
 	id, _ := exportForSelector(t, server, token,
@@ -336,10 +313,6 @@ func TestQuotationClosureResponseCarriesNoSupplierCost(t *testing.T) {
 	}
 }
 
-// TestClosedQuotationRefusesANewIssuedRevisionOverHTTP proves the export path
-// carries the same typed refusal as the store: a closed quotation cannot be
-// reissued until it is reopened, so the closed population cannot change under a
-// report that already counted it.
 func TestClosedQuotationRefusesANewIssuedRevisionOverHTTP(t *testing.T) {
 	server, _, token := closureTestServer(t, "vera_api_quotation_closure_revision")
 	id, quoteNumber := exportForSelector(t, server, token,

@@ -1,14 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ToastProvider } from "./toast";
-
-// Issue #531: the 60-second session check is typed data, not an error string.
-// These tests render the real App with only the desktop bindings replaced, so
-// the assertions are the production poll, the production reset paths and the
-// production re-login surface rather than a re-implementation of them.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -231,9 +225,6 @@ async function openQuotationWithWork(): Promise<void> {
   typeInto(subject, "Unsaved quotation work");
 }
 
-/** Fires every live 60-second interval: the session poll and the notification
- *  bell. The bell's read is mocked, so only the poll's state transition is
- *  under test. */
 async function runPolls(): Promise<void> {
   const handlers = [...intervals.values()];
   await act(async () => {
@@ -364,10 +355,6 @@ describe("Typed session poll (issue #531)", () => {
   });
 });
 
-// Ticket #536: the "Stay signed in" window. The banner appears only inside
-// the last ten minutes of a live, renewable session; renewal extends it, and
-// a renewal that reports a real end uses #531's preservation path rather than
-// the destructive reset.
 describe("Stay signed in (#536)", () => {
   function expiryIn(ms: number): string {
     return new Date(Date.now() + ms).toISOString();

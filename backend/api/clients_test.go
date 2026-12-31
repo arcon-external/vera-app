@@ -51,7 +51,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_clients_crud")
 	staffToken := staffLogin(t, server, "vera_api_clients_crud")
 
-	// Staff mutations are forbidden.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodPost, "/v1/admin/clients",
 		`{"code":80,"name":"Staff Client","address":"Addr"}`); code != http.StatusForbidden {
 		t.Fatalf("staff create = %d; want 403", code)
@@ -71,7 +70,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 	id := int64(created["id"].(float64))
 	path := "/v1/admin/clients/" + strconv.FormatInt(id, 10)
 
-	// Auto-code allocates max+1.
 	code, auto := doAdminRequest(t, server, token, http.MethodPost, "/v1/admin/clients",
 		`{"code":0,"name":"API Client B","address":"Street 2"}`)
 	if code != http.StatusCreated {
@@ -82,7 +80,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 	}
 	autoID := int64(auto["id"].(float64))
 
-	// Duplicates and validation.
 	if code, _ := doAdminRequest(t, server, token, http.MethodPost, "/v1/admin/clients",
 		`{"code":80,"name":"Clash","address":"Addr"}`); code != http.StatusConflict {
 		t.Errorf("duplicate code = %d; want 409", code)
@@ -96,7 +93,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 		t.Errorf("blank name = %d; want 422", code)
 	}
 
-	// Update renames; code change is refused.
 	code, updated := doAdminRequest(t, server, token, http.MethodPatch, path,
 		`{"name":"API Client Renamed","address":"Street 9"}`)
 	if code != http.StatusOK {
@@ -114,7 +110,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 		t.Errorf("unknown update = %d; want 404", code)
 	}
 
-	// Unreferenced delete succeeds.
 	if code, deleted := doAdminRequest(t, server, token, http.MethodDelete,
 		"/v1/admin/clients/"+strconv.FormatInt(autoID, 10), ""); code != http.StatusOK {
 		t.Fatalf("delete = %d; want 200 (%v)", code, deleted)
@@ -122,7 +117,6 @@ func TestClientsAdminCRUD(t *testing.T) {
 		t.Errorf("deleted = %v; want client B", deleted)
 	}
 
-	// Reference the remaining client, then delete: 409 naming the count.
 	customerID := int64(clientRowByCode(t, listClientsHelper(t, server, token), 80.0)["id"].(float64))
 	pool, err := pgxpool.New(context.Background(), database.DSN())
 	if err != nil {
@@ -155,8 +149,6 @@ func listClientsHelper(t *testing.T, server *Server, token string) []any {
 	return rows
 }
 
-// seedQuotationClient creates a client for quotation tests, tolerating
-// reruns on a warm database where the row already exists.
 func seedQuotationClient(t *testing.T, database *store.Store, code int, name string) {
 	t.Helper()
 	if _, err := database.CreateClient(context.Background(), code, name, "Test Address"); err != nil {

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, createRef, StrictMode, useRef, useState, type RefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,14 +8,6 @@ import {
   type PurchaseOrderReportPickerProps,
   type ReportPickerItem,
 } from "./PurchaseOrderReportPicker";
-
-// Issue #642: the live month picker.
-//
-// The contract is deliberately unusual: item and All clicks commit immediately
-// and never close, backdrop and Escape do not dismiss, and only the explicit X
-// closes. This suite drives those decisions in a real DOM, through the public
-// controlled props, and proves that a parent re-render while open keeps the
-// same dialog, focus and scroll -- the failure mode a naive remount would hide.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -256,8 +247,6 @@ describe("PurchaseOrderReportPicker", () => {
     expect(options.className).toContain("sm:grid-cols-2");
     expect(options.className).toContain("md:grid-cols-3");
     expect(options.className).not.toContain("grid-cols-4");
-    // The only scrolling region is the options grid, so the X stays visible
-    // when a long month or category list is scrolled.
     expect(options.className).toContain("overflow-y-auto");
     expect(dialog().className).toContain("overflow-hidden");
     expect(dialog().className).not.toContain("overflow-y-auto");
@@ -447,7 +436,6 @@ describe("PurchaseOrderReportPicker", () => {
     click(find("[data-picker-key='2026-04']"));
     expect(onToggle).toHaveBeenCalledWith("2026-04");
 
-    // The trigger's text may change while open; the DOM node is what returns.
     click(find("[data-change-trigger]"));
     expect(find("[data-trigger]")).toBe(trigger);
     expect(trigger.textContent).toBe("Selected months");
@@ -473,8 +461,6 @@ describe("PurchaseOrderReportPicker", () => {
     const surface = dialog();
     expect(document.activeElement).toBe(surface);
     expect(find("[data-background]").closest("[data-report-picker-layer]")).toBeNull();
-    // The test container holds the trigger and the background; it is the body
-    // child the portal must leave inert for the modal to be real.
     expect(container.hasAttribute("inert")).toBe(true);
     expect(find("[data-report-picker-layer]").hasAttribute("inert")).toBe(false);
 
@@ -482,8 +468,6 @@ describe("PurchaseOrderReportPicker", () => {
     backgroundAction.focus();
     expect(document.activeElement).toBe(surface);
 
-    // Tab from the dialog goes to the first control, wraps at the end, and
-    // Shift+Tab wraps back from the first.
     press(surface, "Tab");
     expect(document.activeElement).toBe(find("[data-picker-close]"));
 

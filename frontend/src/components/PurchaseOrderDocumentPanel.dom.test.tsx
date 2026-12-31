@@ -1,14 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PurchaseOrderDocumentStateDTO } from "../purchaseOrderDocument";
 import { PurchaseOrderDocumentPanel } from "./PurchaseOrderDocumentPanel";
-
-// Issue #472: the attachment panel in a real DOM. The bindings are replaced at
-// their module boundary; everything inside the panel is real. These cover the
-// interactions SSR cannot: choosing a file, attach/replace, the separate
-// removal confirmation, the inline validation message, and the PDF preview.
 
 const { stateMock, attachMock, contentMock, removeMock } = vi.hoisted(() => ({
   stateMock: vi.fn(),
@@ -142,8 +136,6 @@ describe("customer PO PDF panel interactions (issue #472)", () => {
     await flush();
 
     expect(attachMock).toHaveBeenCalledTimes(1);
-    // The real wire shape: a base64 string, not a numeric array. The constant
-    // is the exact value the Go binding test pins for "%PDF-1.7\n".
     const payload = attachMock.mock.calls[0][0] as {
       PurchaseOrderID: number;
       Filename: string;
@@ -188,15 +180,11 @@ describe("customer PO PDF panel interactions (issue #472)", () => {
     await flush();
     expect(container.textContent).toContain("Loading the customer PO PDF…");
 
-    // A replacement is read while the panel's first read is still in flight.
     chooseFile("Replacement.pdf");
     await flush();
     expect(container.textContent).toContain("Customer PO 2.pdf");
     expect(container.textContent).toContain("Version 2 of 2");
 
-    // The first read now answers with the document it replaced. It must not
-    // overwrite the newer state, or the editor would be told the old document
-    // is active again.
     await act(async () => {
       delayedInitialRead.resolve(stateWith(1));
       await Promise.resolve();
@@ -228,7 +216,6 @@ describe("customer PO PDF panel interactions (issue #472)", () => {
     expect(removeMock).not.toHaveBeenCalled();
     expect(container.textContent).toContain("Customer PO 2.pdf");
 
-    // Escape is the same decision as Keep PDF.
     act(() => button("Remove customer PO PDF").click());
     const again = container.querySelector<HTMLElement>('[role="alertdialog"]')!;
     act(() => {
@@ -322,7 +309,6 @@ describe("customer PO PDF panel interactions (issue #472)", () => {
     });
 
     expect(contentMock).toHaveBeenCalledWith(7);
-    // The preview must hold the exact decoded bytes, not an empty array.
     expect(previewBlob).not.toBeNull();
     const previewBytes = new Uint8Array(await previewBlob!.arrayBuffer());
     expect(Array.from(previewBytes)).toEqual(

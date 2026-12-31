@@ -33,8 +33,6 @@ func testSignable() SignableRevision {
 	}
 }
 
-// testSignableWithSubs is testSignable with the first item itemized: two
-// sub-items under a parent whose own fields carry the rollup.
 func testSignableWithSubs() SignableRevision {
 	r := testSignable()
 	r.Items[0].Qty = 1
@@ -47,11 +45,6 @@ func testSignableWithSubs() SignableRevision {
 	return r
 }
 
-// TestCanonicalFormatWithSubsIsPinned freezes the format for an itemized
-// revision. The sub block is appended only when an item has sub-items, which
-// TestCanonicalFormatIsPinned proves keeps every pre-sub-items payload
-// byte-identical: a forger could edit a printed sub description or price, so
-// every printed sub value must be covered by the signature.
 func TestCanonicalFormatWithSubsIsPinned(t *testing.T) {
 	want := `VERA1:QUOTE
 number: 15020005
@@ -83,9 +76,6 @@ grand_total: 305805`
 	}
 }
 
-// testSignableWithSubDetails is testSignableWithSubs with the subs spelling
-// out their scope lines: plain text that prints beneath a sub in both display
-// states.
 func testSignableWithSubDetails() SignableRevision {
 	r := testSignableWithSubs()
 	r.Items[0].Subs[0].Details = []string{"Panel with HMI and PLC", "Concrete pad and rails"}
@@ -93,10 +83,6 @@ func testSignableWithSubDetails() SignableRevision {
 	return r
 }
 
-// TestCanonicalFormatWithSubDetailsIsPinned freezes the detail-line block. A
-// detail line prints under its sub, so editing one in storage must break
-// verification exactly as editing a price does; the lines carry no values,
-// which is why they need their own coverage at all.
 func TestCanonicalFormatWithSubDetailsIsPinned(t *testing.T) {
 	want := `VERA1:QUOTE
 number: 15020005
@@ -131,10 +117,6 @@ grand_total: 305805`
 	}
 }
 
-// TestCanonicalFormatIsPinned freezes the byte format for a revision without
-// sub-items. Changing it silently would invalidate every signature ever
-// printed, so the expected literal is deliberately verbose — editing it is a
-// conscious migration, not a tweak.
 func TestCanonicalFormatIsPinned(t *testing.T) {
 	want := `VERA1:QUOTE
 number: 15020005
@@ -194,8 +176,6 @@ func TestSignAndVerifyRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEverySignedFieldIsTamperProof walks the signed set and proves each
-// field is covered: one mutation per field, all must fail.
 func TestEverySignedFieldIsTamperProof(t *testing.T) {
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
@@ -247,9 +227,6 @@ func TestEverySignedFieldIsTamperProof(t *testing.T) {
 	}
 }
 
-// TestEverySignedSubFieldIsTamperProof extends the tamper matrix to the sub
-// block: every printed sub value is covered, so editing one in the store must
-// break verification even though the parent rollup itself is untouched.
 func TestEverySignedSubFieldIsTamperProof(t *testing.T) {
 	seed := make([]byte, ed25519.SeedSize)
 	for i := range seed {
@@ -364,8 +341,6 @@ func TestCanonicalDigestChangesWithAnyField(t *testing.T) {
 	if CanonicalDigest(CanonicalRevision(subMutated)) == withSubs {
 		t.Error("digest unchanged after a sub mutation")
 	}
-	// Adding subs to a revision changes its digest: the block is not optional
-	// decoration, it is signed content.
 	subsDropped := testSignableWithSubs()
 	subsDropped.Items[0].Subs = nil
 	if CanonicalDigest(CanonicalRevision(subsDropped)) == withSubs {
@@ -380,15 +355,6 @@ func TestCanonicalDigestChangesWithAnyField(t *testing.T) {
 	}
 }
 
-// TestCanonicalOmitsAnAbsentRowDiscount is the compatibility guarantee for
-// #274, and it is the same promise Subs already makes: a revision whose rows
-// carry no per-row discount must produce byte-identical canonical bytes to
-// every revision signed before the field existed, because every printed
-// verification code out there depends on it.
-//
-// If this ever fails, do NOT bump CanonicalPrefix to "fix" it -- that stops
-// every code already printed from verifying. Find what started emitting the
-// field instead.
 func TestCanonicalOmitsAnAbsentRowDiscount(t *testing.T) {
 	withoutDiscount := CanonicalRevision(SignableRevision{
 		QuoteNumber: "1502260001",
@@ -397,9 +363,6 @@ func TestCanonicalOmitsAnAbsentRowDiscount(t *testing.T) {
 			UnitPrice: 18000000, Total: 36000000,
 		}},
 	})
-	// Checked by the item-level field name, not "discount_percent": the
-	// whole-quotation discount has always been signed under that label, and
-	// this test is about the per-row addition only.
 	if strings.Contains(string(withoutDiscount), "item_1_discount_percent") {
 		t.Fatalf("a revision with no row discount emitted a per-row discount field:\n%s", withoutDiscount)
 	}
@@ -407,16 +370,11 @@ func TestCanonicalOmitsAnAbsentRowDiscount(t *testing.T) {
 		t.Errorf("the whole-quotation discount field went missing -- this is about the per-row addition:\n%s",
 			withoutDiscount)
 	}
-	// And the shape is exactly what it was before the field existed: the five
-	// item values, nothing appended.
 	if !strings.Contains(string(withoutDiscount), "item_1: Control panel|2|Lot|18000000|36000000") {
 		t.Errorf("the item line changed shape:\n%s", withoutDiscount)
 	}
 }
 
-// TestCanonicalCoversAnAppliedRowDiscount is the other half: when a row does
-// carry a discount, its printed percentage is signed, because a customer
-// reading "15%" is reading content the signature has to cover.
 func TestCanonicalCoversAnAppliedRowDiscount(t *testing.T) {
 	canonical := CanonicalRevision(SignableRevision{
 		QuoteNumber: "1502260001",
@@ -432,11 +390,9 @@ func TestCanonicalCoversAnAppliedRowDiscount(t *testing.T) {
 	if !strings.Contains(got, "item_1_discount_percent: 15") {
 		t.Errorf("the discounted row's percentage is not signed:\n%s", got)
 	}
-	// The row with no discount emits nothing, so its bytes are unchanged.
 	if strings.Contains(got, "item_2_discount_percent") {
 		t.Errorf("an undiscounted row emitted a discount field:\n%s", got)
 	}
-	// Changing the printed percentage changes the signed bytes.
 	altered := CanonicalRevision(SignableRevision{
 		QuoteNumber: "1502260001",
 		Items: []SignableItem{{

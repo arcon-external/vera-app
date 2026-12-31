@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-// cursor-audit.mjs — the cursor-map guard (#743, docs/ui/cursor-map.md).
-//
-// Loads every page the UI-snapshot harness writes (plus the rendered verify
-// portal) into headless Chrome through the DevTools protocol, reads
-// getComputedStyle(el).cursor for every visible element, and compares it with
-// the role map. Exit 0 = every element matches; exit 1 = a mismatch (printed
-// with a selector path) or an audit that could not look at anything.
-//
-// No dependency: Node's global WebSocket + fetch, and a Chrome binary.
-//
-//   node scripts/cursor-audit.mjs [--dir <harness html dir>] [--no-portal]
-//        [--chrome <binary>] [--page <file.html>]...
-//
-// Defaults: --dir $UI_SNAPSHOT_DIR or /tmp/opencode/snap-cursor-audit (the
-// script runs the harness there itself when the directory has no pages);
-// --chrome $CHROME_BIN or the agent shim at ~/dev/vera-agent/bin/google-chrome.
-// Prerequisite for fresh CSS: `npx vite build` in frontend/ (the harness
-// inlines frontend/dist).
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -24,12 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Pages are discovered, not listed: every page the UI-snapshot harness writes is
-// audited, so a new harness case is checked by default. To exclude one, add its
-// file name here WITH a comment saying why (and which issue lifts it). Empty on
-// purpose: a page on this list is a screen whose cursors nobody is checking.
 const EXCLUDED_PAGES = new Set([
-  // "ExamplePage.html", // why it cannot be audited, #issue
 ]);
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,8 +31,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-// Runs inside the page. Returns {checked: {role: n}, violations: [...]}.
-// The role map lives here and in docs/ui/cursor-map.md; change both together.
 function auditInPage() {
   const INTERACTIVE_ROLES = ["button", "link", "tab", "menuitem", "menuitemradio", "menuitemcheckbox", "option", "switch", "checkbox", "radio", "combobox", "treeitem"];
   const TEXT_INPUT = 'input:not([type]), input[type="text"], input[type="number"], input[type="search"], input[type="email"], input[type="password"], input[type="tel"], input[type="url"], input[type="date"], input[type="month"], input[type="datetime-local"], textarea, [contenteditable=""], [contenteditable="true"]';
@@ -92,16 +67,12 @@ function auditInPage() {
     const tag = el.tagName.toLowerCase();
     if (["script", "style", "template", "noscript", "head", "option", "optgroup"].includes(tag)) continue;
     if (el instanceof SVGElement && !(el.matches("svg") || el.closest("[data-chart-surface]"))) continue;
-    if (el.getClientRects().length === 0) continue; // not rendered
+    if (el.getClientRects().length === 0) continue;
 
-    // Role resolution, most specific first.
     if (el.closest("[data-chart-surface]") && !el.closest(ACTION + ", " + TEXT_INPUT)) {
-      // The scroll surface and its svg carry the cursor; marks inherit it.
       if (el.matches("[data-chart-surface], svg")) verify(el, "chart plot", ["crosshair"]);
       continue;
     }
-    // #746: the row grip is a drag handle (grab); during a drag the dragged
-    // row and everything inside it show grabbing.
     if (el.closest("[data-dragging]")) {
       verify(el, "dragging", ["grabbing"]);
       continue;
@@ -143,10 +114,7 @@ function auditInPage() {
       verify(el, "busy region", ["progress"]);
       continue;
     }
-    // Descendants inherit their container's cursor: check them only when they
-    // are static (not inside a control, a selectable row, a chart or a busy region).
     if (el.closest(`${ACTION}, ${TEXT_INPUT}, label, [data-row-select], [data-row-open], [data-chart-surface], [aria-busy="true"], [aria-disabled="true"], abbr[title], [data-cursor-help]`)) continue;
-    // Static chrome and read-only text: default or the browser's auto (I-beam over text).
     verify(el, "static", ["auto", "default"]);
   }
   return { checked, violations };
@@ -206,7 +174,6 @@ async function main() {
   process.on("exit", cleanup);
 
   try {
-    // Chrome writes the chosen debugging port to DevToolsActivePort.
     let port = 0;
     for (let i = 0; i < 100 && !port; i++) {
       await new Promise((r) => setTimeout(r, 100));
@@ -263,13 +230,11 @@ async function main() {
     console.log(`cursor-audit: ${pages} pages, elements checked by role:`);
     for (const [k, v] of Object.entries(totals).sort()) console.log(`  ${k.padEnd(16)} ${v}`);
 
-    // A classifier that sees nothing proves nothing.
     for (const role of ["action", "text entry", "disabled", "static"]) {
       if (!totals[role]) failures.push({ file: "(audit)", role, expected: "at least one element", got: "none", path: "", text: "" });
     }
 
     if (failures.length > 0) {
-      // Collapse repeats: same page-independent path/role/got.
       const grouped = new Map();
       for (const f of failures) {
         const key = `${f.role}|${f.expected}|${f.got}|${f.path}`;

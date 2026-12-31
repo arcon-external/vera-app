@@ -13,12 +13,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #480: the authenticated deletion surface. These tests drive the real
-// server against disposable Postgres: the admin gate, the preview's exact
-// connected records, the typed number and reason, the ten-letter chain
-// challenge, the changed-chain 409 that forces renewal, and the surviving
-// source-missing record.
-
 type deletionPreviewBody struct {
 	TargetType          string `json:"targetType"`
 	TargetUUID          string `json:"targetUuid"`
@@ -126,8 +120,6 @@ func TestDeletionEndpointsRefuseStaff(t *testing.T) {
 	if code != http.StatusForbidden {
 		t.Fatalf("staff confirm = %d; want 403", code)
 	}
-	// The record is still there: a refused caller saw nothing and deleted
-	// nothing.
 	code, _ = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(saved.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -246,8 +238,6 @@ func TestDeleteSourceMissingPOStopsWhenADocumentArrivesAfterThePreview(t *testin
 	quotationID, quoteNumber := exportForSelector(t, server, token, quotationInput())
 	saved := savedPOOverAPI(t, server, token, quotationID)
 
-	// The Judge's reproduction: remove the source alone, preview the surviving
-	// record, then upload a customer PDF before the confirmation.
 	quotationPreview := previewDeletionOverAPI(t, server, token, "quotation", quotationID)
 	code, body := doJSON(t, server, http.MethodPost, "/v1/deletions", token, map[string]any{
 		"targetType": "quotation", "targetId": quotationID, "scope": "record",
@@ -293,7 +283,6 @@ func TestDeleteSourceMissingPOStopsWhenADocumentArrivesAfterThePreview(t *testin
 		t.Fatalf("stale confirmation carries no fresh preview: %v", body["preview"])
 	}
 
-	// Nothing was deleted: the record and the unconfirmed document remain.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(saved.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -305,7 +294,6 @@ func TestDeleteSourceMissingPOStopsWhenADocumentArrivesAfterThePreview(t *testin
 		t.Fatalf("document after a refused confirmation = %d (%v); want 200", code, body)
 	}
 
-	// The fresh preview is the confirmation the modal can renew with.
 	freshFingerprint, _ := fresh["fingerprint"].(string)
 	code, body = doJSON(t, server, http.MethodPost, "/v1/deletions", token, map[string]any{
 		"targetType": "purchase_order", "targetId": saved.ID, "scope": "record",
@@ -317,10 +305,6 @@ func TestDeleteSourceMissingPOStopsWhenADocumentArrivesAfterThePreview(t *testin
 	}
 }
 
-// TestDeletionErrorMapsACrossOrganizationLinkTo409 pins the HTTP shape of the
-// store's cross-organization refusal. A full HTTP fixture cannot carry a second
-// organization (the single-tenant resolver refuses two rows), so the store test
-// owns the end-to-end proof and this owns the response code.
 func TestDeletionErrorMapsACrossOrganizationLinkTo409(t *testing.T) {
 	server := &Server{}
 	recorder := httptest.NewRecorder()
@@ -395,7 +379,6 @@ func TestDeleteChainOverAPIStopsOnAChangedChainAndRenews(t *testing.T) {
 	preview := previewDeletionOverAPI(t, server, token, "quotation", quotationID)
 	challengeID, letters := challengeDeletionOverAPI(t, server, token, "quotation", quotationID, "chain", preview.Fingerprint)
 
-	// Move the connected PO between the challenge and the confirmation.
 	code, body := doJSON(t, server, http.MethodPost,
 		"/v1/purchase-orders/"+strconv.FormatInt(saved.ID, 10)+"/correction", token,
 		correctionBody(saved, "changed payment terms after the challenge"))
@@ -403,8 +386,6 @@ func TestDeleteChainOverAPIStopsOnAChangedChainAndRenews(t *testing.T) {
 		t.Fatalf("correction = %d (%v)", code, body)
 	}
 
-	// A challenge request bound to the old chain is refused too: no letters are
-	// issued against a chain the admin has not seen.
 	code, body = doJSON(t, server, http.MethodPost, "/v1/deletions/challenge", token, map[string]any{
 		"targetType": "quotation", "targetId": quotationID, "scope": "chain",
 		"expectedFingerprint": preview.Fingerprint,
@@ -431,8 +412,6 @@ func TestDeleteChainOverAPIStopsOnAChangedChainAndRenews(t *testing.T) {
 	if fresh == nil || fresh["fingerprint"] == preview.Fingerprint {
 		t.Fatalf("changed chain response has no fresh preview: %v", body["preview"])
 	}
-	// Nothing was deleted and the old challenge was not consumed: the admin
-	// renews with a fresh preview and a fresh challenge.
 	code, _ = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(saved.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -541,9 +520,6 @@ func TestSourceMissingDraftIsReadableButCannotBeSaved(t *testing.T) {
 		t.Fatalf("surviving draft = %+v; want a source-missing draft", surviving)
 	}
 
-	// #496 moved this expectation deliberately: the formerly-linked draft keeps
-	// saving its own values. Review and finalize still require a live source,
-	// and that server-boundary refusal is pinned below.
 	code, body = doJSON(t, server, http.MethodPut,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, map[string]any{
 			"billingAddress": "Jl. New", "deliveryAddress": "Jl. New",

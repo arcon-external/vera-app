@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// ManagedClient is the admin-facing client shape with its primary address
-// and archive size. Codes are immutable identity (numbering cycles are
-// keyed by code); names and addresses are editable.
 type ManagedClient struct {
 	Name           string
 	PrimaryAddress string
@@ -17,14 +14,11 @@ type ManagedClient struct {
 	Code           int16
 }
 
-// CustomerRef is the minimal identity Prepare needs: display name plus
-// the default recipient address.
 type CustomerRef struct {
 	Name    string
 	Address string
 }
 
-// ListClients returns all clients ordered by code with quotation counts.
 func (s *Store) ListClients(ctx context.Context) ([]ManagedClient, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -58,7 +52,6 @@ func (s *Store) ListClients(ctx context.Context) ([]ManagedClient, error) {
 	return clients, nil
 }
 
-// GetClientByID returns one client row with its quotation count.
 func (s *Store) GetClientByID(ctx context.Context, id int64) (ManagedClient, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -81,9 +74,6 @@ func (s *Store) GetClientByID(ctx context.Context, id int64) (ManagedClient, err
 	return client, nil
 }
 
-// GetCustomerByCode resolves a client code to its display name and primary
-// address. Unknown codes fail: numbering and Prepare must never invent a
-// client.
 func (s *Store) GetCustomerByCode(ctx context.Context, code int) (CustomerRef, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -116,8 +106,6 @@ func checkClientFields(code int, name, address string) error {
 	return nil
 }
 
-// CreateClient inserts a client with its primary address. Code 0 allocates
-// the next free code (max+1); explicit codes must be unique.
 func (s *Store) CreateClient(ctx context.Context, code int, name, address string) (ManagedClient, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -184,9 +172,6 @@ func (s *Store) CreateClient(ctx context.Context, code int, name, address string
 	return client, nil
 }
 
-// UpdateClient renames a client and replaces its primary address. The code
-// is immutable: numbering cycles are keyed by code, so a code change would
-// fork the client's sequence.
 func (s *Store) UpdateClient(ctx context.Context, id int64, name, address string) (ManagedClient, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -251,8 +236,6 @@ func (s *Store) UpdateClient(ctx context.Context, id int64, name, address string
 	return client, nil
 }
 
-// DeleteClient removes a client and its addresses. Referenced clients are
-// refused: archive history must keep pointing at a real client row.
 func (s *Store) DeleteClient(ctx context.Context, id int64) (string, error) {
 	pool, err := s.poolOrError()
 	if err != nil {

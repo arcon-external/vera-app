@@ -7,21 +7,10 @@ import (
 	"time"
 )
 
-// ShortIDLength is the public verification handle width. The handle must
-// identify one *revision* — two revisions of the same quotation are
-// different documents and must never share a code — so it composes the
-// first 14 hex characters of the quotation UUID (56 bits: not enumerable)
-// with the revision number in 2 hex digits.
 const ShortIDLength = 16
 
-// maxEncodableRevision bounds the 2-hex-digit revision field. Exceeding it
-// would silently shorten the handle, so the store refuses instead.
 const maxEncodableRevision = 255
 
-// ShortIDForRevision derives the public verification handle for one
-// revision. Empty when the UUID is malformed or the revision number cannot
-// be encoded; callers treat that as "no verification handle" rather than
-// guessing.
 func ShortIDForRevision(uuid string, revision int16) string {
 	compact := strings.ReplaceAll(strings.TrimSpace(uuid), "-", "")
 	if len(compact) < 14 {
@@ -33,8 +22,6 @@ func ShortIDForRevision(uuid string, revision int16) string {
 	return strings.ToLower(compact[:14]) + fmt.Sprintf("%02x", revision)
 }
 
-// SigningKeyRecord is a public key in the verification registry. Private
-// keys never live here.
 type SigningKeyRecord struct {
 	CreatedAt time.Time
 	RetiredAt *time.Time
@@ -43,8 +30,6 @@ type SigningKeyRecord struct {
 	Active    bool
 }
 
-// RegisterSigningKey adds a public key to the registry. Re-registering the
-// same key id is a no-op, so boot is idempotent across restarts.
 func (s *Store) RegisterSigningKey(ctx context.Context, keyID, publicKey string) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -63,7 +48,6 @@ func (s *Store) RegisterSigningKey(ctx context.Context, keyID, publicKey string)
 	return nil
 }
 
-// GetSigningKey returns one registered public key.
 func (s *Store) GetSigningKey(ctx context.Context, keyID string) (SigningKeyRecord, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -82,73 +66,48 @@ func (s *Store) GetSigningKey(ctx context.Context, keyID string) (SigningKeyReco
 	return record, nil
 }
 
-// RevisionEvidence is the minimal verification surface for one revision.
-// It carries exactly what the portal needs to render a verdict — no line
-// items, no internal economics, no customer identifiers beyond the
-// recipient already printed on the document.
 type RevisionEvidence struct {
 	CreatedAt        time.Time
 	RecipientAddress string
 	QuoteNumber      string
 	ShortID          string
 	RecipientName    string
-	// RecipientCompany is the company name the revision printed and signed.
-	// It comes from the revision's snapshot; a revision written before that
-	// column existed falls back to the live customer legal name.
 	RecipientCompany string
 	IssuerName       string
-	// Currency is the code the revision was issued in, so SignableFromEvidence
-	// reproduces the signed bytes. Revisions written before the column read
-	// back as IDR, which is what they were signed as.
-	Currency string
-	Subject  string
-	// Note is the quotation-level note the revision printed and signed. It is
-	// empty for every revision issued before the note existed.
-	Note            string
-	Incoterm        string
-	CanonicalSHA256 string
-	SigKeyID        string
-	Signature       string
-	Items           []EvidenceItem
-	Subtotal        int64
-	DiscountAmount  int64
-	PpnAmount       int64
-	GrandTotal      int64
-	ItemCount       int
-	QuotationID     int64
-	DiscountPercent int16
-	LeadTimeDays    int16
-	LeadTimeYears   int16
-	LeadTimeMonths  int16
-	LeadTimeWeeks   int16
-	PaymentTermDays int16
-	ValidityDays    int16
-	RevisionNumber  int16
+	Currency         string
+	Subject          string
+	Note             string
+	Incoterm         string
+	CanonicalSHA256  string
+	SigKeyID         string
+	Signature        string
+	Items            []EvidenceItem
+	Subtotal         int64
+	DiscountAmount   int64
+	PpnAmount        int64
+	GrandTotal       int64
+	ItemCount        int
+	QuotationID      int64
+	DiscountPercent  int16
+	LeadTimeDays     int16
+	LeadTimeYears    int16
+	LeadTimeMonths   int16
+	LeadTimeWeeks    int16
+	PaymentTermDays  int16
+	ValidityDays     int16
+	RevisionNumber   int16
 }
 
-// EvidenceItem is the customer-visible slice of a line: description, qty,
-// unit, and the marginalized prices that print on the document. Cost and
-// margin never enter the verification surface.
 type EvidenceItem struct {
-	Description string
-	UoM         string
-	Qty         int64
-	UnitPrice   int64
-	Total       int64
-	// DiscountPercent is the row's own discount, which prints on the
-	// customer document when it is non-zero. Zero for every revision written
-	// before row discounts existed, which is what keeps their canonical bytes
-	// -- and their signatures -- byte-identical.
+	Description     string
+	UoM             string
+	Qty             int64
+	UnitPrice       int64
+	Total           int64
 	DiscountPercent int16
-	// Subs is the item's printed composition when it is a main item with
-	// sub-items. Empty for every revision written before sub-items existed,
-	// which is what keeps their canonical bytes -- and their signatures --
-	// identical.
-	Subs []EvidenceSub
+	Subs            []EvidenceSub
 }
 
-// EvidenceSub is one printed sub-item row: the customer-visible side only.
-// Details are its scope lines, description-only and printed beneath it.
 type EvidenceSub struct {
 	Description     string
 	UoM             string
@@ -159,9 +118,6 @@ type EvidenceSub struct {
 	Details         []string
 }
 
-// GetRevisionEvidenceByShortID resolves a verification handle to its
-// revision evidence. Unknown or malformed handles return the same error, so
-// callers cannot distinguish "never existed" from "revoked".
 func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string) (RevisionEvidence, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -233,9 +189,6 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		return RevisionEvidence{}, fmt.Errorf("iterate revision items: %w", err)
 	}
 
-	// Sub-item rows attach to their parent item by number, the same key the
-	// quotations read uses. A revision written before sub-items existed simply
-	// returns none, and its canonical payload is unchanged.
 	subRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT s.id, ri.item_no, s.description, s.qty, s.uom, s.unit_price, s.total,
 		       s.discount_percent
@@ -278,8 +231,6 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		return RevisionEvidence{}, fmt.Errorf("iterate revision sub-items: %w", err)
 	}
 
-	// Detail lines print beneath their sub in both display states, so they
-	// are signed content and round-trip through evidence the same way.
 	detailRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT ss.revision_sub_item_id, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
@@ -316,8 +267,6 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 	return evidence, nil
 }
 
-// LatestRevisionNumber reports the newest revision number for a quotation,
-// so the portal can flag a superseded document.
 func (s *Store) LatestRevisionNumber(ctx context.Context, quotationID int64) (int16, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -332,9 +281,6 @@ func (s *Store) LatestRevisionNumber(ctx context.Context, quotationID int64) (in
 	return latest, nil
 }
 
-// SaveRevisionSignature backfills the signature columns on a revision that
-// predates signing (short_id already exists from migration). It refuses to
-// overwrite an existing signature: stored evidence is immutable.
 func (s *Store) SaveRevisionSignature(ctx context.Context, shortID, signature, keyID, canonicalSHA256 string) error {
 	pool, err := s.poolOrError()
 	if err != nil {

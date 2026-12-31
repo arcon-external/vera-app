@@ -14,8 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// encodeDecode round-trips a decoded JSON body into a typed struct, so each
-// assertion names its fields instead of digging through map[string]any.
 func encodeDecode(t *testing.T, from any, to any) {
 	t.Helper()
 	encoded, err := json.Marshal(from)
@@ -27,17 +25,6 @@ func encodeDecode(t *testing.T, from any, to any) {
 	}
 }
 
-// Issue #467: the PO source selector reads issued Quotations and their
-// revisions. These tests drive the authenticated HTTP surface against a real
-// disposable schema: pagination, search across every promised field, the
-// exclusion of unsaved drafts, the eligibility passthrough, revision listing
-// and the confirm-time revalidation.
-//
-// They deliberately observe public behaviour only: a row's JSON, a status
-// code, and a persisted outcome. The SQL behind them may change entirely.
-
-// poSourceInput builds a minimal valid quotation input. The item text is a
-// parameter because search is the behaviour under test.
 func poSourceInput(subject, item string) map[string]any {
 	return map[string]any{
 		"Items": []map[string]any{
@@ -54,9 +41,6 @@ func poSourceInput(subject, item string) map[string]any {
 	}
 }
 
-// poSourcePackageInput is one line whose priced sub-item carries the text the
-// search must find. Sub-items are the composition of a package line, and the
-// selector promises to search them too.
 func poSourcePackageInput(subject, subItem string) map[string]any {
 	return map[string]any{
 		"Items": []map[string]any{
@@ -185,8 +169,6 @@ func TestPOSourceListPaginatesIssuedQuotationsFifteenPerPage(t *testing.T) {
 	if len(second.Quotations) != 1 {
 		t.Fatalf("page 2 rows = %d; want 1", len(second.Quotations))
 	}
-	// Newest first: the page-2 row is the oldest of the sixteen, and the
-	// page-1 rows descend by id.
 	if second.Quotations[0].Subject != "Bulk quotation 01" {
 		t.Errorf("page 2 subject = %q; want the oldest quotation", second.Quotations[0].Subject)
 	}
@@ -206,11 +188,6 @@ func TestPOSourceListPaginatesIssuedQuotationsFifteenPerPage(t *testing.T) {
 	}
 }
 
-// TestPOSourceListRejectsAnUnrepresentablePage is the regression for a page
-// whose (page-1)*15 offset overflows a signed 64-bit integer. The handler used
-// to accept it and Postgres answered the negative OFFSET with an error,
-// turning malformed input into a 500. 614891469123651722 is
-// floor(MaxInt64/15)+2: one past the largest page with a representable offset.
 func TestPOSourceListRejectsAnUnrepresentablePage(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_sources_page_overflow")
 
@@ -221,16 +198,9 @@ func TestPOSourceListRejectsAnUnrepresentablePage(t *testing.T) {
 	}
 }
 
-// TestPOSourceListAcceptsTheLargestRepresentablePage pins the other side of
-// that boundary, including the exact page echo. The guard must reject only the
-// pages whose offset cannot be represented; a page past the end stays an empty
-// page, not a 404 or a clamp.
 func TestPOSourceListAcceptsTheLargestRepresentablePage(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_sources_page_boundary")
 
-	// floor(MaxInt64/15)+1. Decode the typed body directly rather than through
-	// doJSON: that helper's intermediate map[string]any turns the page into a
-	// float64, so a 19-digit value would be rounded before the echo comparison.
 	const page = int64(614891469123651721)
 	request := httptest.NewRequest(http.MethodGet, "/v1/po-sources?page="+strconv.FormatInt(page, 10), nil)
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -326,9 +296,6 @@ func TestPOSourceSearchCoversEveryIssuedRevision(t *testing.T) {
 	id, number := exportForSelector(t, server, token, poSourceInput("Gearbox supply", "Obsolete gearbox"))
 	exportNextRevision(t, server, token, number, 1, poSourceInput("Gearbox supply", "Replacement pump housing"))
 
-	// The item text exists only in revision 0. Revision 0 is selectable in
-	// step two, so searching every issued revision is what makes it findable;
-	// latest-only search would answer zero rows here.
 	got := listPOSources(t, server, token, "?search=obsolete")
 	if len(got.Quotations) != 1 {
 		t.Fatalf("search in an earlier revision rows = %d; want 1 (%v)", len(got.Quotations), got.Quotations)
@@ -340,20 +307,15 @@ func TestPOSourceSearchCoversEveryIssuedRevision(t *testing.T) {
 	if row.ID != id {
 		t.Errorf("row id = %d; want %d", row.ID, id)
 	}
-	// One row per Quotation: the match came from revision 0, but the row
-	// still describes the latest issued revision.
 	if row.LatestRevision != 1 || row.Subject != "Gearbox supply" {
 		t.Errorf("row = %+v; want the latest revision (1) with its subject", row)
 	}
 
-	// Searching the latest revision still works, and still yields one row.
 	latest := listPOSources(t, server, token, "?search=replacement%20pump")
 	if len(latest.Quotations) != 1 || latest.Quotations[0].LatestRevision != 1 {
 		t.Fatalf("latest-revision search = %+v; want one row at revision 1", latest.Quotations)
 	}
 
-	// The revision list still offers 0: searchable and selectable describe the
-	// same set of revisions.
 	code, body := doJSON(t, server, http.MethodGet, "/v1/po-sources/"+strconv.FormatInt(id, 10)+"/revisions", token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("revisions = %d; want 200 (%v)", code, body)
@@ -424,13 +386,10 @@ func TestPOSourceListReportsTheActivePOAndHonoursTheHideFilter(t *testing.T) {
 		occupied.Quotations[0].ActivePO.State != "draft" {
 		t.Errorf("activePO = %+v; want draft %d", occupied.Quotations[0].ActivePO, draft.ID)
 	}
-	// #651: a draft is advisory and reserves nothing, so the filter keeps it.
 	if hidden := listPOSources(t, server, token, "?hideUsed=true"); len(hidden.Quotations) != 1 {
 		t.Errorf("hideUsed rows = %d; want the advisory draft still selectable", len(hidden.Quotations))
 	}
 
-	// Saving the record makes its allocation count: the quotation is fully
-	// bought and the filter hides it.
 	setPurchaseOrderStateForTest(t, "vera_api_po_sources_eligibility", draft.ID, "saved")
 	saved := listPOSources(t, server, token, "")
 	if !saved.Quotations[0].AllBought || saved.Quotations[0].SavedPOCount != 1 {
@@ -515,8 +474,6 @@ func TestPOSourceSelectionRevalidatesAtConfirmTime(t *testing.T) {
 		t.Errorf("validated revision = %v; want 1", body["revisionNumber"])
 	}
 
-	// Revision 0 is a real revision, not a missing value: supplied as zero it
-	// must revalidate like any other issued revision.
 	code, body = doJSON(t, server, http.MethodPost, "/v1/po-sources/validate", token, map[string]any{
 		"quotationId":    id,
 		"revisionNumber": 0,
@@ -597,8 +554,6 @@ func TestPOSourceRevalidationRequiresAnExplicitRevision(t *testing.T) {
 		})
 	}
 
-	// Missing rows are answers, not malformed requests: they keep the 200
-	// contract the confirm screen renders.
 	code, body := doJSON(t, server, http.MethodPost, "/v1/po-sources/validate", token, map[string]any{
 		"quotationId":    99999999,
 		"revisionNumber": 0,
@@ -643,11 +598,6 @@ func TestPOSourceEndpointsRequireASession(t *testing.T) {
 	}
 }
 
-// Issue #499: the archived Quotation detail no longer opens the general source
-// selector. It asks this narrow read whether the Quotation already has its one
-// PO, and offers Open PO draft / View PO instead of a second creation attempt.
-// The route is per Quotation, not per revision: the PO follows every revision,
-// so a displayed revision the PO did not start from keeps the same answer.
 func TestPOSourceOccupancyReportsTheOneActiveRecordOverHTTP(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_occupancy")
 	quotationID, number := exportForSelector(t, server, token, poSourceInput("Occupancy", "Occupancy item"))
@@ -679,9 +629,6 @@ func TestPOSourceOccupancyReportsTheOneActiveRecordOverHTTP(t *testing.T) {
 		t.Fatalf("created draft id = %v", created["id"])
 	}
 
-	// The displayed revision is irrelevant to occupancy: revision 1 is on
-	// screen here and the draft started from revision 0, yet the Quotation is
-	// the same occupied one.
 	code, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("occupied GET %s = %d; want 200 (%v)", path, code, body)
@@ -698,7 +645,6 @@ func TestPOSourceOccupancyReportsTheOneActiveRecordOverHTTP(t *testing.T) {
 		t.Errorf("active PO = %+v; want draft %d", occupied.ActivePO, int64(createdID))
 	}
 
-	// A missing Quotation is not a free one, and a malformed id is not a 404.
 	if code, _ := doJSON(t, server, http.MethodGet,
 		"/v1/po-sources/999999/occupancy", token, nil); code != http.StatusNotFound {
 		t.Errorf("unknown quotation occupancy = %d; want 404", code)
@@ -709,9 +655,6 @@ func TestPOSourceOccupancyReportsTheOneActiveRecordOverHTTP(t *testing.T) {
 	}
 }
 
-// setPOSourceRevisionIssue pins a quotation's revision 0 issue instant and
-// validity days, so the awaiting-queue ordering and expiry edges are exact
-// without waiting for a real calendar day.
 func setPOSourceRevisionIssue(
 	t *testing.T, identity string, quotationID int64, createdAt time.Time, validityDays int16,
 ) {
@@ -737,7 +680,6 @@ func TestPOSourceAwaitingQueueFiltersAndOrders(t *testing.T) {
 	now := time.Now().In(wib)
 	noon := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, wib)
 
-	// Closed: remaining leaves, no draft, but closure removes it from awaiting.
 	closedID, _ := exportForSelector(t, server, token, poSourceInput("Queue closed offer", "Item"))
 	code, body := doJSON(t, server, http.MethodPost,
 		"/v1/quotations/"+strconv.FormatInt(closedID, 10)+"/close", token,
@@ -746,7 +688,6 @@ func TestPOSourceAwaitingQueueFiltersAndOrders(t *testing.T) {
 		t.Fatalf("close quotation = %d (%v); want 200", code, body)
 	}
 
-	// All bought: a saved PO consumes the only leaf.
 	allBoughtID, _ := exportForSelector(t, server, token, poSourceInput("Queue bought offer", "Item"))
 	code, body = createPODraft(t, server, token, allBoughtID, 0, nil)
 	if code != http.StatusCreated {
@@ -760,22 +701,17 @@ func TestPOSourceAwaitingQueueFiltersAndOrders(t *testing.T) {
 		t.Fatalf("finalize all-bought draft = %d (%v); want 200", code, body)
 	}
 
-	// A draft PO reserves nothing but does mean someone is already preparing
-	// the order, so the queue excludes it.
 	draftID, _ := exportForSelector(t, server, token, poSourceInput("Queue draft hand", "Item"))
 	code, body = createPODraft(t, server, token, draftID, 0, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create draft hand = %d (%v); want 201", code, body)
 	}
 
-	// Two lapsed offers: both stay in the queue, oldest validUntil first.
 	expiredOldID, _ := exportForSelector(t, server, token, poSourceInput("Queue expired oldest", "Item"))
 	setPOSourceRevisionIssue(t, identity, expiredOldID, noon.AddDate(0, 0, -60), 30)
 	expiredRecentID, _ := exportForSelector(t, server, token, poSourceInput("Queue expired recent", "Item"))
 	setPOSourceRevisionIssue(t, identity, expiredRecentID, noon.AddDate(0, 0, -40), 30)
 
-	// Live offers order by validUntil ascending; a tie orders newest issue
-	// first even when the newer issue has the smaller quotation id.
 	soonID, _ := exportForSelector(t, server, token, poSourceInput("Queue soon lapsing", "Item"))
 	setPOSourceRevisionIssue(t, identity, soonID, noon, 5)
 	laterID, _ := exportForSelector(t, server, token, poSourceInput("Queue later lapsing", "Item"))
@@ -806,7 +742,6 @@ func TestPOSourceAwaitingQueueFiltersAndOrders(t *testing.T) {
 		}
 	}
 
-	// Search narrows the same waiting population and keeps its total.
 	searched := listPOSources(t, server, token, "?queue=awaiting&search=later%20lapsing")
 	if searched.Total != 1 || len(searched.Quotations) != 1 || searched.Quotations[0].ID != laterID {
 		t.Errorf("search awaiting = total %d rows %+v; want only quotation %d",
@@ -825,8 +760,6 @@ func TestPOSourceAwaitingQueuePagesAndCountsTheWholePopulation(t *testing.T) {
 		exportForSelector(t, server, token,
 			poSourceInput(fmt.Sprintf("Awaiting bulk %02d", i), "Awaiting item"))
 	}
-	// A closed quotation is the newest row in the ordinary list; the awaiting
-	// queue must still report only the sixteen waiting ones.
 	closedID, _ := exportForSelector(t, server, token,
 		poSourceInput("Awaiting closed extra", "Awaiting item"))
 	code, body := doJSON(t, server, http.MethodPost,

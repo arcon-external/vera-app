@@ -3,17 +3,6 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_THEME, EMPTY_THEME, type CompanyTheme } from "../company";
 import { PortalPreviewPanel, portalColors, portalPreviewArgs } from "./PortalPreviewPanel";
 
-// Same house pattern as the other settings panels: node, no DOM, the panel
-// rendered to a string and asserted on as markup.
-//
-// What this test does NOT prove, stated plainly: the fetch itself, the debounce
-// and the iframe all need effects, which renderToString never runs — so the
-// rendered markup is the panel's loading state. What is pinned instead is
-// everything that can be pinned without them: the five states exist as buttons,
-// exactly one is pressed at a time, the wording that must never become editable
-// is on the page, and the colour mapping reads the portal's four keys rather
-// than the quotation's.
-
 function render(theme: CompanyTheme = DEFAULT_THEME): string {
   return renderToString(<PortalPreviewPanel theme={theme} />);
 }
@@ -40,9 +29,6 @@ describe("portal preview states", () => {
   });
 
   it("shows a pending document, not an empty frame, until the first render lands", () => {
-    // Effects never run under renderToString, so the panel is exactly where a
-    // slow endpoint would leave it. An empty iframe here would be a blank
-    // rectangle in the settings page.
     const html = render();
     expect(html).toContain('aria-label="Loading portal preview"');
     expect(html).not.toContain("<iframe");
@@ -52,7 +38,6 @@ describe("portal preview states", () => {
     const html = render();
     expect(html).toContain("wording of the portal is fixed on purpose");
     expect(html).toContain("Only the four colours are editable.");
-    // The sentence that must never become an input.
     expect(html).toContain("does not match our records");
   });
 });

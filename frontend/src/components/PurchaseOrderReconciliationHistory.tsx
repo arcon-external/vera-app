@@ -23,15 +23,6 @@ import {
   type ReconciliationPaneHandle,
 } from "./ReconciliationPane";
 
-// #518: the saved record's reconciliation surface.
-//
-// One read (`ListPOReconciliationSessions`) feeds three render sites: the
-// >=1024 rail, the <1024 trigger, and the sheet the trigger opens. The hook
-// owns that read, the current/preview selection and the saved-only filter so
-// the three sites cannot disagree. Everything is read-only: the pane receives
-// `readOnly` and `savedHistory`, and every action callback is a no-op.
-
-/** The transport seam, mirroring poReconciliationAdapter's pattern. */
 export interface ReconciliationHistoryTransport {
   list(poID: string): Promise<ReconciliationHistoryInput>;
 }
@@ -40,7 +31,6 @@ export const wailsReconciliationHistoryTransport: ReconciliationHistoryTransport
   list: (poID: string) => ListPOReconciliationSessions(poID),
 };
 
-/** The state word the trigger and the panel both read. */
 export type SavedReconciliationStatus =
   | "loading"
   | "error"
@@ -52,7 +42,6 @@ export interface SavedReconciliationState {
   status: SavedReconciliationStatus;
   error: string | null;
   view: ReturnType<typeof savedReconciliationView> | null;
-  /** The generation on screen: current, or a selected earlier one. */
   selected: ReconciliationHistoryRecord | null;
   isCurrent: boolean;
   previous: ReconciliationHistoryRecord[];
@@ -60,37 +49,20 @@ export interface SavedReconciliationState {
   filter: PaneFilter;
   counts: ReturnType<typeof savedReconciliationCounts>;
   announcement: string;
-  /** Increments whenever the pane heading should take focus. */
   focusToken: number;
   setFilter: (filter: PaneFilter) => void;
   select: (record: ReconciliationHistoryRecord) => void;
   backToCurrent: () => void;
   retry: () => void;
-  /**
-   * Re-reads the generations after a stale read. Unlike `retry`, a successful
-   * reload moves focus to the pane heading (the content the person asked for
-   * has arrived).
-   */
   reload: () => void;
-  /** Sets the polished live-region sentence (a repair arrival, for example). */
   announce: (message: string) => void;
 }
 
 export interface UseSavedReconciliationOptions {
   orderId: number;
   orderVersion: number;
-  /**
-   * The SSR snapshot / test fixture. Omitted in the app so the saved view
-   * performs the one read; supplied it replaces the fetch and its state is
-   * authoritative.
-   */
   initial?: ReconciliationHistoryInput | null;
   initialError?: string | null;
-  /**
-   * The generation to show first. Only the snapshot harness sets it, so the
-   * history-selected layout can be captured without interaction; the app
-   * always opens on the current session.
-   */
   initialSelection?: number | null;
   transport?: ReconciliationHistoryTransport;
 }
@@ -127,8 +99,6 @@ export function useSavedReconciliation(
   const focusAfterLoad = useRef(false);
 
   useEffect(() => {
-    // A supplied snapshot (SSR, tests) is the state; never shadow it with a
-    // fetch. The app omits it and takes this path.
     if (supplied) return;
     let cancelled = false;
     setStatus("loading");
@@ -139,8 +109,6 @@ export function useSavedReconciliation(
         if (cancelled) return;
         setRead(normalizeReconciliationHistory(raw));
         setStatus("ready");
-        // A deliberate reload (the stale card) lands on the pane heading; an
-        // initial load and a retry do not move focus.
         if (focusAfterLoad.current) {
           focusAfterLoad.current = false;
           setFocusToken((value) => value + 1);
@@ -200,7 +168,6 @@ export function useSavedReconciliation(
               : "ready";
 
   const setFilter = useCallback((next: PaneFilter) => {
-    // A saved session offers All and Resolved; anything else stays All.
     setFilterState(next === "resolved" ? "resolved" : "all");
   }, []);
 
@@ -253,7 +220,6 @@ export function useSavedReconciliation(
 const PANE_ACTION_NOOP = () => undefined;
 
 export interface SavedReconciliationPanelProps {
-  /** "saved-rail" or "saved-sheet": names the pane heading and the lists. */
   idPrefix: string;
   state: SavedReconciliationState;
   order: PurchaseOrderDTO;
@@ -261,18 +227,12 @@ export interface SavedReconciliationPanelProps {
   currency: CurrencyInfo;
   actorNameFor: (actorId: number) => string | null;
   headerActions?: ReactNode;
-  /** Reloads the record itself; the stale read names a newer PO version. */
   onReload?: () => void;
   fillHeight?: boolean;
-  /**
-   * Whether this shell owns focus after a session swap. The rail yields to
-   * the sheet while the sheet is open; otherwise both would focus at once.
-   */
   takesFocus?: boolean;
   ref?: Ref<ReconciliationPaneHandle>;
 }
 
-/** The saved-state sentences, in one place so both shells read identically. */
 function SavedPanelState({ state, onReload }: {
   state: SavedReconciliationState;
   onReload?: () => void;
@@ -285,9 +245,6 @@ function SavedPanelState({ state, onReload }: {
         </p>
         <button
           type="button"
-          // Reload refetches both halves: the record (the parent's read) and
-          // the generations (this read). A successful reload focuses the pane
-          // heading; a read failure keeps Try again and never touches the PO.
           onClick={() => {
             onReload?.();
             state.reload();
@@ -325,9 +282,6 @@ export function SavedReconciliationPanel({
   const headingId = `${idPrefix}-pane-heading`;
   const listId = `${idPrefix}-history`;
 
-  // Selection and "back to current" move focus to the pane heading once the
-  // new generation is on screen; a row must never keep focus after its
-  // content swaps beneath it. Only the visible shell takes focus.
   useEffect(() => {
     if (state.focusToken === 0 || !takesFocus) return;
     document.getElementById(headingId)?.focus();
@@ -472,7 +426,6 @@ export function SavedReconciliationPanel({
   );
 }
 
-/** The <1024 trigger. Exact labels come from the saved state matrix. */
 export function SavedReconciliationTrigger({
   status,
   resolvedCount,

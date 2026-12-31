@@ -8,14 +8,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// TestPrepareFormatsInCompanyCurrency pins the Wave A formatting contract end
-// to end: every Display money string respects the company currency's exponent
-// and symbol, the item cells stay bare, and the totals carry the symbol —
-// the template's existing shape, now per currency.
-//
-// The fixture is 1000000 minor units at qty 1: Rp1.000.000 in IDR, $10,000.00
-// in USD. The same integer reads differently because the exponent is applied
-// at display; the arithmetic never sees it.
 func TestPrepareFormatsInCompanyCurrency(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	templates := &Quotation{}
@@ -68,8 +60,6 @@ func TestPrepareFormatsInCompanyCurrency(t *testing.T) {
 		t.Errorf("USD totals = %q/%q; want bare 10,000.00 in both",
 			usd.Data.DisplaySubTotal, usd.Data.DisplayGrandTotal)
 	}
-	// The stored integers are untouched: the exponent never reaches the
-	// arithmetic, only the display.
 	if usd.Data.SubTotal != 1000000 || usd.Data.GrandTotal != 1000000 {
 		t.Errorf("USD integers = %d/%d; want 1000000/1000000",
 			usd.Data.SubTotal, usd.Data.GrandTotal)
@@ -86,14 +76,10 @@ func TestPrepareFormatsInCompanyCurrency(t *testing.T) {
 	if !strings.Contains(page, "<span>$10,000.00</span>") {
 		t.Error("the USD totals carry no $ prefix in the customer document")
 	}
-	// Matched on the cell opening, not the bare letters: the embedded
-	// logo and font blobs contain "Rp" as base64 noise.
 	if strings.Contains(page, "<span>Rp") || strings.Contains(page, "<td>Rp") {
 		t.Error("an Rp survived into a USD document")
 	}
 
-	// An unknown stored code renders as the default rather than breaking a
-	// document: the second fallback, after the store's write-time validation.
 	mystery := prepare("XX")
 	if mystery.Data.Currency != "IDR" {
 		t.Errorf("unknown currency normalized to %q; want IDR", mystery.Data.Currency)
@@ -103,9 +89,6 @@ func TestPrepareFormatsInCompanyCurrency(t *testing.T) {
 	}
 }
 
-// TestInternalBreakdownFormatsInCompanyCurrency pins that the internal-only
-// economics view uses the same exponent: staff checking a USD quotation see
-// USD figures, not rupiah grouping.
 func TestInternalBreakdownFormatsInCompanyCurrency(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	q := newTestQuotation()

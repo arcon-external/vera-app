@@ -7,24 +7,6 @@ import (
 	"time"
 )
 
-// BuildMonthSummary derives the current calendar month's readout from the same
-// report snapshot the API already holds. It is the one place the actual-to-date,
-// recorded future-dated and projected-remainder quantities are separated; the
-// screen and the PDF select these values and never recompute them.
-//
-// The summary exists only for a query that is exactly the current month bucketed
-// by day, or exactly the current year bucketed by month. Any other valid shape,
-// and a corrupt daily sample, yields nil: a readout invented from a different
-// scope would be a second report, not this one. A query that cannot be
-// normalized is refused with an error instead, so a corrupt filter never reads
-// as "no summary".
-//
-// Actual comes from the elapsed-day sample, so it excludes a future-dated saved
-// order even though the report's Totals include it. RecordedFuture carries that
-// order separately. Projection is copied from the current-period forecast; a
-// failed guard leaves Actual intact. In day mode the remainder must foot to the
-// supplied rounded daily ghost buckets exactly, so the table and the chart can
-// never disagree; in month mode the existing CurrentMonth remainder is reused.
 func BuildMonthSummary(
 	periods []Period,
 	daily []HistoryDay,
@@ -77,9 +59,6 @@ func BuildMonthSummary(
 			remainder, err := sumDailyBuckets(current)
 			switch {
 			case errors.Is(err, ErrValueOutOfRange):
-				// The buckets are individually exact but their rounded total is
-				// not. The actual figures remain printable; only the forecast
-				// total is refused rather than emitted rounded.
 				projection = MonthSummaryProjection{
 					Status: ProjectionStatusUnavailable,
 					Reason: ReasonValueOutOfRange,
@@ -98,7 +77,6 @@ func BuildMonthSummary(
 			projection.Remainder = &remainder
 		}
 	case ProjectionStatusUnavailable:
-		// The reason is copied verbatim; the UI owns the human sentence.
 	default:
 		return nil, fmt.Errorf("%w: current projection status %q", ErrInvalid, current.Status)
 	}
@@ -115,11 +93,6 @@ func BuildMonthSummary(
 	}, nil
 }
 
-// summaryScopeMatches names the only two report shapes that earn a month
-// summary. The projection mode is the domain's own statement that the query is
-// exactly current; the bucket check keeps a current-year quarter/year report
-// from pretending it has a monthly row, and a current-month month-bucket report
-// (deliberately mode none) from doing the same.
 func summaryScopeMatches(query Query, mode string, asOfDate, monthStart time.Time) bool {
 	if mode == ProjectionModeDay {
 		return query.Bucket == BucketDay &&
@@ -135,10 +108,6 @@ func summaryScopeMatches(query Query, mode string, asOfDate, monthStart time.Tim
 	return false
 }
 
-// futureDayMetrics sums the supplied day rows after the as-of day and inside
-// the current month. A day-bucketed report materializes the whole month, so
-// these rows are the recorded future-dated evidence. Only the core figures are
-// summed; the ratios are derived once from the sums, never averaged.
 func futureDayMetrics(periods []Period, asOfDate, monthStart, monthEnd time.Time) (*Metrics, error) {
 	var count, amount, costed, extra, capital int64
 	has := false
@@ -182,11 +151,6 @@ func futureDayMetrics(periods []Period, asOfDate, monthStart, monthEnd time.Time
 	return &metrics, nil
 }
 
-// recordedDifference is the month-mode future-dated evidence: the supplied
-// current-month row is the whole month, while Actual is only the elapsed part.
-// The difference is computed field by field with checked subtraction, then the
-// ratios are derived from those differences. It is omitted when every
-// difference is zero.
 func recordedDifference(periods []Period, monthStart time.Time, actual Metrics) (*Metrics, error) {
 	start := monthStart.Format(reportDateLayout)
 	var raw *Metrics
@@ -230,9 +194,6 @@ func recordedDifference(periods []Period, monthStart time.Time, actual Metrics) 
 	return &metrics, nil
 }
 
-// sumDailyBuckets foots the supplied rounded daily ghost buckets into the one
-// remainder total the table prints. All arithmetic is checked; a total outside
-// the exact JSON range is refused rather than rounded.
 func sumDailyBuckets(current CurrentProjection) (*CurrentProjectionRemainder, error) {
 	var low, base, high, capital, margin int64
 	for _, bucket := range current.Buckets {
@@ -269,9 +230,6 @@ func sumDailyBuckets(current CurrentProjection) (*CurrentProjectionRemainder, er
 	}, nil
 }
 
-// addExact adds two exact-report integers without wrapping. The caller's values
-// are each inside the JavaScript-exact range; the sum may not be, and that is
-// exactly what this refuses.
 func addExact(left, right int64) (int64, error) {
 	return exactInt64(new(big.Int).Add(big.NewInt(left), big.NewInt(right)))
 }

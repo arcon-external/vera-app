@@ -1,13 +1,5 @@
 package gpdf
 
-// Guards for the native quotation note card (#534/#540).
-//
-// The HTML template prints the note; this engine must print the same note in
-// the same place. The tests below pin the card's measured height, its wrapping
-// and paragraph breaks, bold and italic runs, bullet and numbered rows, the
-// editable label, its position between the items and the terms, its atomicity
-// across a page break, and that it carries no clip from the items table.
-
 import (
 	"bytes"
 	"math"
@@ -15,15 +7,12 @@ import (
 	"testing"
 )
 
-// noteInput is the sample document carrying one note.
 func noteInput(note string) Input {
 	in := sampleInput()
 	in.Note = note
 	return in
 }
 
-// noteTexts joins each laid-out note line's spans, so a test can assert the
-// printed text and the line structure without depending on span splitting.
 func noteTexts(lines []noteLine) []string {
 	out := make([]string, len(lines))
 	for i, line := range lines {
@@ -36,8 +25,6 @@ func noteTexts(lines []noteLine) []string {
 	return out
 }
 
-// findRun returns the page index and baseline of the first run whose text is
-// exactly want.
 func findRun(pages []*page, want string) (int, float64, bool) {
 	for i, pg := range pages {
 		for _, prim := range pg.prims {
@@ -49,7 +36,6 @@ func findRun(pages []*page, want string) (int, float64, bool) {
 	return -1, 0, false
 }
 
-// findStyledRun locates the first run with the given text and style.
 func findStyledRun(pages []*page, want string, bold, italic bool) (run, bool) {
 	for _, pg := range pages {
 		for _, prim := range pg.prims {
@@ -61,13 +47,6 @@ func findStyledRun(pages []*page, want string, bold, italic bool) (run, bool) {
 	return run{}, false
 }
 
-// TestNoteCardHeightIsTheStylesheetBox pins the card's height for a two-line
-// note against the stylesheet's own box model: 1px borders, 12px vertical
-// padding, one 12px label line at 1.45, a 4px gap, and two 11px body lines at
-// 1.45. The browser value is the same arithmetic at 0.75pt per CSS pixel; no
-// browser was available where this was written, so the literal is the box
-// model rather than a fresh reading (the equivalence test re-measures it when
-// Chrome is present).
 func TestNoteCardHeightIsTheStylesheetBox(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("Delivery is ex-works.\nInstallation by the customer.")
@@ -76,15 +55,9 @@ func TestNoteCardHeightIsTheStylesheetBox(t *testing.T) {
 	if got := len(e.noteLines(in, m)); got != 2 {
 		t.Fatalf("note wraps into %d lines; want 2", got)
 	}
-	// 2 + 24 + 17.4 + 4 + 2*15.95 = 79.3 CSS px = 59.475pt.
 	assertNear(t, "two-line note card height", m.noteH, 59.475, 0.01)
 }
 
-// TestFormattedNoteCardHeightCountsBlocksAndListRows proves the measured
-// height follows the parsed structure: one paragraph line, a measured gap, two
-// bullet rows, another measured gap, and two numbered rows. The gaps are
-// 0.4em from the paragraph into the list and 0.55em between the lists; they
-// are not full line boxes.
 func TestFormattedNoteCardHeightCountsBlocksAndListRows(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("Intro **bold** *italic*.\n- First\n- Second\n1. One\n2. Two")
@@ -105,9 +78,6 @@ func TestFormattedNoteCardHeightCountsBlocksAndListRows(t *testing.T) {
 	assertNear(t, "formatted note card height", m.noteH, wantH, 0.001)
 }
 
-// TestNotePreservesParagraphBreaks proves an explicit blank line survives:
-// the line is empty, but it still occupies a line box, exactly as the
-// stylesheet's block gap prints it.
 func TestNotePreservesParagraphBreaks(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("First paragraph.\n\nSecond paragraph.")
@@ -128,10 +98,6 @@ func TestNotePreservesParagraphBreaks(t *testing.T) {
 	assertNear(t, "paragraph-break note card height", m.noteH, wantH, 0.001)
 }
 
-// TestNoteWrapsToTheCardWidth checks the wrapping property rather than a
-// particular break: every line fits the card's content width and no word is
-// lost between them. The content width is the card less its 3px left accent,
-// its 1px right border and 14px of padding on each side.
 func TestNoteWrapsToTheCardWidth(t *testing.T) {
 	e := testEngine(t)
 	text := strings.TrimSpace(strings.Repeat("Please confirm site access before dispatch. ", 6))
@@ -154,8 +120,6 @@ func TestNoteWrapsToTheCardWidth(t *testing.T) {
 	}
 }
 
-// TestNoteRendersBoldAndItalicRuns proves each inline style reaches the draw
-// layer as its own run with the right face selected.
 func TestNoteRendersBoldAndItalicRuns(t *testing.T) {
 	in := noteInput("Please **confirm** access *before* 09:00.")
 	pages := testEngine(t).layout(in)
@@ -174,8 +138,6 @@ func TestNoteRendersBoldAndItalicRuns(t *testing.T) {
 	}
 }
 
-// TestNoteRendersBulletRows proves a bullet list prints one disc marker per
-// item inside the note card, indented from the card's text edge.
 func TestNoteRendersBulletRows(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("- First item\n- Second item")
@@ -209,8 +171,6 @@ func TestNoteRendersBulletRows(t *testing.T) {
 	}
 }
 
-// TestNoteRendersNumberedRows proves a numbered list prints its numbers in the
-// marker gutter and the item text to the right of them.
 func TestNoteRendersNumberedRows(t *testing.T) {
 	in := noteInput("1. Notify security\n2. Log the visit")
 	pages := testEngine(t).layout(in)
@@ -238,8 +198,6 @@ func TestNoteRendersNumberedRows(t *testing.T) {
 	}
 }
 
-// TestNoteListMarkersShareOneColumn proves a bullet disc and a numbered marker
-// start at the same x, so the two list types do not look differently indented.
 func TestNoteListMarkersShareOneColumn(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("- Bullet item\n1. Number item")
@@ -276,10 +234,6 @@ func TestNoteListMarkersShareOneColumn(t *testing.T) {
 	assertNear(t, "bullet marker x", bulletX, number.x, 0.01)
 }
 
-// TestItalicFaceIsLoadedAndUsed proves the new asset is a face the engine can
-// parse, measure with and embed, not just a flag on a run. A regular and an
-// italic measurement of the same word must differ, and a document that uses
-// the italic face must render through the subsetter without error.
 func TestItalicFaceIsLoadedAndUsed(t *testing.T) {
 	e := testEngine(t)
 	if e.italic == nil || e.italicShape == nil || len(e.italicData) == 0 {
@@ -295,8 +249,6 @@ func TestItalicFaceIsLoadedAndUsed(t *testing.T) {
 	}
 }
 
-// TestNoteLabelComesFromTheSeam proves the card's heading is the editable
-// label the application handed over, not a literal in this package.
 func TestNoteLabelComesFromTheSeam(t *testing.T) {
 	in := noteInput("Delivery is ex-works.")
 	in.Labels.Note = "Catatan"
@@ -311,8 +263,6 @@ func TestNoteLabelComesFromTheSeam(t *testing.T) {
 	}
 }
 
-// TestNotePrintsBetweenTheItemsAndTheTerms pins the position both renderers
-// share: below the last line row and above the terms.
 func TestNotePrintsBetweenTheItemsAndTheTerms(t *testing.T) {
 	in := noteInput("Delivery is ex-works.\nInstallation by the customer.")
 	pages := testEngine(t).layout(in)
@@ -339,10 +289,6 @@ func TestNotePrintsBetweenTheItemsAndTheTerms(t *testing.T) {
 	}
 }
 
-// TestNoteCardIsSquareAndUnclipped guards both the drawing seam and the
-// approved corner rule: the note's fill, border and accent must not inherit
-// the items table's clip, and all four corners are square. The accent is a
-// plain 3px rectangle, not a shape clipped to a rounded outline.
 func TestNoteCardIsSquareAndUnclipped(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("Delivery is ex-works.\nInstallation by the customer.")
@@ -391,9 +337,6 @@ func TestNoteCardIsSquareAndUnclipped(t *testing.T) {
 	}
 }
 
-// TestNoteMarkersSitTwelvePixelsFromTheText pins the tighter gutter: the
-// marker starts at the card text edge and the item text starts 12px in, for
-// both bullets and numbers.
 func TestNoteMarkersSitTwelvePixelsFromTheText(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("- Bullet item\n1. Number item")
@@ -440,8 +383,6 @@ func TestNoteMarkersSitTwelvePixelsFromTheText(t *testing.T) {
 	assertNear(t, "number gutter", numberText.x-number.x, px(noteListIndentPx), 0.01)
 }
 
-// TestNoteBulletSitsOnTheFirstLineCentre proves the disc is lifted to the
-// optical centre of the first line rather than left on the text baseline.
 func TestNoteBulletSitsOnTheFirstLineCentre(t *testing.T) {
 	e := testEngine(t)
 	in := noteInput("- First item\n- Second item")
@@ -469,12 +410,7 @@ func TestNoteBulletSitsOnTheFirstLineCentre(t *testing.T) {
 	t.Fatal("the engine did not print the first bullet disc")
 }
 
-// TestNoteStartsAFreshPageWhenItDoesNotFit proves the card is atomic: a note
-// too tall for what the last table page has left moves whole to the next page
-// rather than being split or squeezed.
 func TestNoteStartsAFreshPageWhenItDoesNotFit(t *testing.T) {
-	// 55 lines are about 693pt: too tall for what the last table page has
-	// left after its rows, but comfortably shorter than an empty page.
 	lines := make([]string, 55)
 	for i := range lines {
 		lines[i] = "Note line " + itoa(i+1) + "."
@@ -489,8 +425,6 @@ func TestNoteStartsAFreshPageWhenItDoesNotFit(t *testing.T) {
 	if notePage == 0 {
 		t.Fatalf("the note shared page 1 with the items table; it must start a fresh page when it does not fit")
 	}
-	// A continuation page carries no chrome, so a fresh note page begins with
-	// the note label itself.
 	if texts := runTexts([]*page{pages[notePage]}); len(texts) == 0 || texts[0] != "Note" {
 		t.Errorf("the fresh note page does not begin with the note card; first runs: %q", texts)
 	}
@@ -501,8 +435,6 @@ func TestNoteStartsAFreshPageWhenItDoesNotFit(t *testing.T) {
 	}
 }
 
-// TestFormattedNoteStartsAFreshPageWhenItDoesNotFit extends the atomicity
-// guard to the rich-text layout: many bold bullet rows still move as one card.
 func TestFormattedNoteStartsAFreshPageWhenItDoesNotFit(t *testing.T) {
 	lines := make([]string, 40)
 	for i := range lines {
@@ -526,9 +458,6 @@ func TestFormattedNoteStartsAFreshPageWhenItDoesNotFit(t *testing.T) {
 	}
 }
 
-// TestEmptyNoteLeavesTheDocumentUnchanged is the "most quotations are
-// unchanged" rule at the strongest seam available without a browser: the PDF
-// bytes of a note-less document and of a whitespace-only note are identical.
 func TestEmptyNoteLeavesTheDocumentUnchanged(t *testing.T) {
 	base := sampleInput()
 

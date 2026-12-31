@@ -1,12 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-// #747: the one row-level menu both editors use. #746: the list now opens from
-// the row's grip, from the action ring's More… slot and (with "Show row
-// actions as a list") from a hold or a right-click; the aggregate header still
-// opens it from its ⋯. It renders in a portal on document.body, anchored to
-// whatever opened it, and flips upward when the viewport has no room below.
-
 export interface RowMenuItem {
   id: string;
   label: string;
@@ -14,16 +8,12 @@ export interface RowMenuItem {
   title?: string;
   disabled?: boolean;
   tone?: "danger";
-  /** #746: the item's shortcut, shown right-aligned ("Alt+↑"). */
   shortcut?: string;
-  /** An item that opens a disclosure elsewhere reports it (aria-expanded). */
   expanded?: boolean;
-  /** The id of the region the item controls (aria-controls). */
   controls?: string;
   onSelect: () => void;
 }
 
-/** The menu's width (w-52, or w-64 with shortcuts) and gaps, in px. */
 const ROW_MENU_WIDTH = 208;
 const ROW_MENU_WIDE = 256;
 const ROW_MENU_GAP = 4;
@@ -36,11 +26,6 @@ export interface RowMenuAnchor {
   right: number;
 }
 
-/**
- * Where the open menu sits: under its anchor, right edges aligned (or left
- * edges with `align: "start"`), or above it when the viewport has no room
- * below. Pure, so the flip is testable.
- */
 export function rowMenuPlacement(
   trigger: { top: number; bottom: number; right: number; left?: number },
   menuHeight: number,
@@ -60,11 +45,6 @@ export function rowMenuPlacement(
   return { top: below, left, placement: "bottom" };
 }
 
-/**
- * The open list. Keyboard: the arrows move, Home/End jump, Esc or Tab close
- * and hand focus back (`onClose(true)`); an outside press, a scroll or a
- * resize close it too. A divider sets the danger action (Delete) apart.
- */
 export function RowMenuPopup({
   id,
   label,
@@ -77,12 +57,9 @@ export function RowMenuPopup({
   id?: string;
   label: string;
   items: RowMenuItem[];
-  /** Re-read on every placement, so it follows a moving trigger. */
   anchor: () => RowMenuAnchor | null;
   align?: "start" | "end";
-  /** Presses on these nodes (the trigger) are not outside presses. */
   inside?: () => Array<Node | null>;
-  /** `refocus`: hand focus back to whatever opened the menu. */
   onClose: (refocus: boolean) => void;
 }) {
   const [position, setPosition] = useState<{
@@ -109,24 +86,17 @@ export function RowMenuPopup({
         { align, width }
       )
     );
-    // The anchor getter is rebuilt by the owner each render; placing once on
-    // open is the contract, so it is read through the closure.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [align, width]);
 
   useLayoutEffect(() => {
     place();
   }, [place]);
 
-  // Focus the first item only once the menu is placed: until then it is
-  // visibility:hidden, and a browser refuses focus inside a hidden subtree.
   const placed = position !== null;
   useEffect(() => {
     if (!placed) return;
     const first = items.findIndex((item) => !item.disabled);
     if (first >= 0) itemRefs.current[first]?.focus({ preventScroll: true });
-    // Focus moves once, when the menu becomes visible.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [placed]);
 
   useEffect(() => {
@@ -137,13 +107,10 @@ export function RowMenuPopup({
     const onPointerDown = (event: MouseEvent) => {
       if (!isInside(event.target)) closeRef.current(false);
     };
-    // Anything that moves the anchor would leave the menu floating in the
-    // wrong place, so it closes; focus goes back when it was inside the menu.
     const onMove = (event: Event) => {
       if (event.type === "scroll" && isInside(event.target)) return;
       closeRef.current(menuRef.current?.contains(document.activeElement) ?? false);
     };
-    // Esc closes the menu wherever focus is.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -159,8 +126,6 @@ export function RowMenuPopup({
       window.removeEventListener("scroll", onMove, true);
       window.removeEventListener("resize", onMove);
     };
-    // The listeners live as long as the popup; `inside` is read live.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const enabledIndexes = (): number[] => {
@@ -200,7 +165,6 @@ export function RowMenuPopup({
   };
 
   const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    // The list is a portal: its keys must not reach the row's own shortcuts.
     event.stopPropagation();
     if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
@@ -275,9 +239,6 @@ export function RowMenuPopup({
             }`}
           >
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-            {/* The shortcut is drawn from an attribute so the item's text
-                (and its name) stays the action alone; aria-keyshortcuts
-                carries the keys. */}
             {item.shortcut === undefined ? null : (
               <span
                 aria-hidden="true"
@@ -295,11 +256,6 @@ export function RowMenuPopup({
   );
 }
 
-/**
- * The ⋯ trigger, kept for the PO aggregate header (lines and sub-items open
- * the same list from their grip). Enter/Space or the arrows open it; focus
- * returns to the trigger on Esc and after an in-place action.
- */
 export function RowMenu({
   label,
   items,
@@ -307,7 +263,6 @@ export function RowMenu({
 }: {
   label: string;
   items: RowMenuItem[];
-  /** #735: the quotation tour points at the menu that now holds Split. */
   tutorialAnchor?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -361,8 +316,6 @@ export function RowMenu({
             ...item,
             onSelect: () => {
               item.onSelect();
-              // Keep focus on the trigger for in-place actions; when the
-              // action moved focus elsewhere, leave it there.
               const active = document.activeElement;
               const trigger = triggerRef.current;
               if (

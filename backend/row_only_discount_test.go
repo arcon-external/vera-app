@@ -8,9 +8,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #652: a new revision is row-only. The builder keeps reading a stored
-// legacy header discount for history, but Prepare refuses to create one.
-
 func rowOnlyQuotationInput(items []QuotationItemInput, discountPercent uint8) QuotationInput {
 	return QuotationInput{
 		Items:           items,
@@ -47,10 +44,6 @@ func TestPrepareRefusesANewWholeOrderDiscount(t *testing.T) {
 	}
 }
 
-// TestRowOnlyTotalsAndMarginsEqualTheSumOfRows pins the arithmetic the new
-// model promises: the document totals are exactly the summed row totals, and
-// profit is exactly the summed per-row margins. Nothing is rounded twice or
-// counted on a package rollup the rows did not earn.
 func TestRowOnlyTotalsAndMarginsEqualTheSumOfRows(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -106,8 +99,6 @@ func TestRowOnlyTotalsAndMarginsEqualTheSumOfRows(t *testing.T) {
 			q.Data.NettProfit, marginTotal)
 	}
 
-	// The internal report is the other reader of the same figures: it must
-	// carry the identical sums, not a second calculation.
 	bd, err := q.GetInternalBreakdown()
 	if err != nil {
 		t.Fatalf("GetInternalBreakdown: %v", err)
@@ -132,9 +123,6 @@ func TestRowOnlyTotalsAndMarginsEqualTheSumOfRows(t *testing.T) {
 	}
 }
 
-// TestBuildPricingStillReadsAStoredLegacyHeaderDiscount is the historical half
-// of #652: an already-issued revision keeps its discount and printed totals,
-// so the builder must still compute them when a legacy draft is re-read.
 func TestBuildPricingStillReadsAStoredLegacyHeaderDiscount(t *testing.T) {
 	items := mustBuildItems(t, []QuotationItemInput{
 		{Description: "Plain", Qty: 1, UoM: "Lot", UnitPrice: 1000},
@@ -144,9 +132,6 @@ func TestBuildPricingStillReadsAStoredLegacyHeaderDiscount(t *testing.T) {
 
 	pricing := buildPricing(items, 10, 0, 0)
 
-	// List 1000 + 1800 = 2800; the stored 10% whole-order discount is 280 and
-	// the historical grand is 2520. The row discount (200) is a separate figure
-	// and does not replace the legacy one.
 	if pricing.MarginalizedSubtotal != 2800 || pricing.MarginalizedDiscount != 280 ||
 		pricing.MarginalizedGrand != 2520 {
 		t.Errorf("legacy totals = %d/%d/%d; want 2800/280/2520",

@@ -10,12 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Ticket #536: a session now has two deadlines. expires_at is the idle
-// deadline the renewal endpoint may push forward; absolute_expires_at is the
-// hard cap that no renewal may cross. These tests pin the store half of that
-// contract: what issuance stamps, what renewal extends, and which typed
-// SessionError an ended session answers with.
-
 func sessionInfo(t *testing.T, database *Store, tokenHash string, now time.Time) SessionInfo {
 	t.Helper()
 	_, info, err := database.GetSession(context.Background(), tokenHash, now)
@@ -97,8 +91,6 @@ func TestRenewSessionExtendsTheIdleDeadlineUpToTheAbsoluteCap(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
-	// An hour of work: the idle deadline slides to now+1h+8h, still below the
-	// cap, so the cap does not clamp it.
 	first := now.Add(time.Hour)
 	renewed, err := database.RenewSession(ctx, "renew-token", first, 8*time.Hour)
 	if err != nil {
@@ -114,9 +106,6 @@ func TestRenewSessionExtendsTheIdleDeadlineUpToTheAbsoluteCap(t *testing.T) {
 		t.Error("CanRenew = false while the idle deadline is below the cap")
 	}
 
-	// A session an hour from its cap: renewal has a full idle lifetime to
-	// add but the cap clamps it, so the deadline lands exactly on the cap and
-	// no further renewal is possible.
 	nearCapIdle := absolute.Add(-time.Hour)
 	if err := database.CreateSession(ctx, user.ID, "near-cap-token", nearCapIdle, absolute, false); err != nil {
 		t.Fatalf("CreateSession near the cap: %v", err)
@@ -132,7 +121,6 @@ func TestRenewSessionExtendsTheIdleDeadlineUpToTheAbsoluteCap(t *testing.T) {
 		t.Error("CanRenew = true at the absolute cap; renewal would extend nothing")
 	}
 
-	// At the cap the session is over, and renewal answers the typed expiry.
 	_, err = database.RenewSession(ctx, "renew-token", absolute, 8*time.Hour)
 	wantSessionCode(t, err, SessionCodeExpired)
 }
@@ -180,11 +168,6 @@ func TestRenewSessionRefusesEndedSessions(t *testing.T) {
 	}
 }
 
-// TestRenewSessionRefusesAnEndBetweenReadAndWrite proves the UPDATE's WHERE
-// clause, not just the read path. The session row is locked, the renewal's
-// read completes and its UPDATE blocks; the transaction then expires the row
-// and commits. Without the WHERE guards the blocked UPDATE would slide an
-// expired session forward and report success.
 func TestRenewSessionRefusesAnEndBetweenReadAndWrite(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_renew_race")
 	ctx := context.Background()
@@ -216,9 +199,6 @@ func TestRenewSessionRefusesAnEndBetweenReadAndWrite(t *testing.T) {
 		done <- renewErr
 	}()
 
-	// The read is a plain MVCC read and does not wait on the lock; the UPDATE
-	// does. Half a second is far longer than the read takes locally, so by now
-	// the renewal is parked on the row lock.
 	time.Sleep(500 * time.Millisecond)
 
 	expired := now.Add(-time.Minute)
@@ -263,9 +243,6 @@ func TestRenewSessionRefusesAnInactiveAccount(t *testing.T) {
 	wantSessionCode(t, err, SessionCodeInactive)
 }
 
-// TestSessionExpiryHonoursTheAbsoluteCap is the read path: a session whose
-// idle deadline is still in the future is nevertheless over once the cap has
-// passed, so no route may keep answering as if it were live.
 func TestSessionExpiryHonoursTheAbsoluteCap(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_absolute_read")
 	ctx := context.Background()
@@ -286,11 +263,6 @@ func TestSessionExpiryHonoursTheAbsoluteCap(t *testing.T) {
 	wantSessionCode(t, err, SessionCodeExpired)
 }
 
-// TestMigration047BackfillsExistingSessions pins the migration's promise:
-// sessions issued before the sliding model keep the deadline they were given
-// and are not silently extended. Their remembered flag is inferred from the
-// lifetime they were stamped with, because the column did not exist when they
-// were created.
 func TestMigration047BackfillsExistingSessions(t *testing.T) {
 	schema := "vera_test_session_migration"
 	resetTestSchema(t, testDSN(t), schema)
@@ -354,7 +326,6 @@ func TestMigration047BackfillsExistingSessions(t *testing.T) {
 		}
 	}
 
-	// Opening the store applies 047 over the legacy rows.
 	database, err := Open(ctx, Config{DSN: testDSN(t), Schema: schema})
 	if err != nil {
 		t.Fatalf("open store: %v", err)

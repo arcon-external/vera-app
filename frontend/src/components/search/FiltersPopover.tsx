@@ -1,39 +1,22 @@
-// rc5 (#733): the Filters button and its panel, for a list whose filters do
-// not fit as two inline Selects. A non-modal dialog anchored under the button:
-// focus moves in on open, Esc / Done / an outside press close it and return
-// focus to the button. The panel stays mounted (hidden) when closed, so
-// controls keep their state and server-rendered markup still carries them.
-//
-// FROZEN INTERFACE (FiltersPopoverProps, FilterFieldProps).
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui";
 
 export interface FiltersPopoverProps {
-  /** The panel id (aria-controls), e.g. "po-list-filters". */
   id: string;
-  /** Active filter dimensions (never the search text); 0 hides the badge. */
   activeCount: number;
-  /** FilterField blocks. */
   children: ReactNode;
-  /** Footer "Clear filters"; disabled while activeCount is 0. */
   onClear: () => void;
-  /** Button text; default "Filters". */
   label?: string;
-  /** Panel edge to align with the button. Default "start". */
   align?: "start" | "end";
-  /** Static snapshots only: render open. */
   defaultOpen?: boolean;
 }
 
 export interface FilterFieldProps {
   label: string;
-  /** Optional one-line help under the control. */
   hint?: string;
   children: ReactNode;
 }
 
-/** One labelled control inside the panel. */
 export function FilterField({ label, hint, children }: FilterFieldProps) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1.5">
@@ -87,7 +70,6 @@ export function FiltersPopover({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (wrapRef.current?.contains(target as Node) === true) return;
-      // A Select inside the panel renders its menu in a portal on <body>.
       if (target?.closest?.('[role="listbox"]') != null) return;
       setOpen(false);
     };
@@ -143,8 +125,6 @@ export function FiltersPopover({
             close(true);
           }
         }}
-        // Wide: a panel under the button. Narrow: a sheet pinned to the
-        // bottom of the viewport, so it can never run off the right edge.
         className={`z-30 rounded-xl border border-rule bg-white shadow-pop max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 sm:absolute sm:top-full sm:mt-2 sm:w-[28rem] ${
           align === "end" ? "sm:right-0" : "sm:left-0"
         }`}

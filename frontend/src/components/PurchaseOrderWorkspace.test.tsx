@@ -5,11 +5,6 @@ import type { PurchaseOrderWorkspace } from "../poWorkspace";
 import type { CurrencyInfo } from "../format";
 import { blankPurchaseOrderDraft } from "../purchaseOrder";
 
-// Issue #491: the PO workspace's Editor tab is the entry surface, while Drafts
-// and Archive are the same list pinned to one stored state. The suite runs on
-// node with no DOM; the list's fetch effect never runs here, so this owns the
-// composition, not the query (poList and the DOM suite own that).
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -69,8 +64,6 @@ function render(tab: "editor" | "drafts" | "archive"): string {
 describe("PurchaseOrderWorkspacePage tabs (issue #491)", () => {
   it("Editor opens the full blank editor, not an entry card or record list", () => {
     const html = render("editor");
-    // The header and empty line editor render immediately; opening creates
-    // nothing until Save draft or Link quotation.
     expect(html).toContain('input');
     expect(html).toContain('aria-label="Customer PO number"');
     expect(html).toContain('data-tutorial="po-link"');

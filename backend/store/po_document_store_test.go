@@ -14,12 +14,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #472: one optional customer PO PDF, versioned, organization-scoped and
-// deliberately removable. These tests drive the real store against a
-// disposable schema: exact bytes, prior-version retention, one active document
-// under a real concurrent race, the database's own active-pointer index, and
-// removal metadata that survives as history.
-
 func attachTestDocument(t *testing.T, database *Store, ctx context.Context, purchaseOrderID int64, user AuthUser, data []byte) PurchaseOrderDocument {
 	t.Helper()
 	document, err := database.AttachPurchaseOrderDocument(ctx, PurchaseOrderDocumentUpload{
@@ -191,8 +185,6 @@ func TestAttachPurchaseOrderDocumentKeepsOneActiveUnderARealRace(t *testing.T) {
 	ctx := poContext(t, database)
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	// Eight uploads rather than two: a single lucky interleaving must not be
-	// able to make an unserialized version allocator look correct.
 	const racers = 8
 	var wait sync.WaitGroup
 	results := make([]PurchaseOrderDocument, racers)
@@ -244,9 +236,6 @@ func TestAttachPurchaseOrderDocumentKeepsOneActiveUnderARealRace(t *testing.T) {
 		t.Fatalf("versions = %d; want all %d concurrent uploads retained", len(state.Versions), racers)
 	}
 
-	// The database is the final guard: even code that forgot to swap the
-	// pointer cannot store a second active row. Break the Go path deliberately
-	// and prove the index refuses it.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -322,9 +311,6 @@ func TestPurchaseOrderDocumentsAreScopedToTheirOrganization(t *testing.T) {
 	draftA := createFinalizeDraft(t, database, ctxA, user, firstQuotation)
 	attachTestDocument(t, database, ctxA, draftA.ID, user, minimalPDF(nil, ""))
 
-	// A second organization is a test fixture, not a product feature; the
-	// product seeds exactly one until tenancy grows. It exists here to prove
-	// that an org-scoped read cannot cross the boundary.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -360,8 +346,6 @@ func TestPurchaseOrderDocumentsAreScopedToTheirOrganization(t *testing.T) {
 	}); !errors.Is(err, ErrPurchaseOrderDocumentNotFound) {
 		t.Fatalf("org A removed org B document = %v; want not found", err)
 	}
-	// And the reverse direction: org B cannot reach org A's document, which
-	// would otherwise be reachable by guessing a sequential id.
 	if _, err := database.GetActivePurchaseOrderDocument(ctxB, draftA.ID); !errors.Is(err, ErrPurchaseOrderDocumentNotFound) {
 		t.Fatalf("org B read org A document = %v; want not found", err)
 	}
@@ -437,8 +421,6 @@ func TestFinalizePurchaseOrderWritesAbsenceFieldsOnlyWhenThereIsNoPDF(t *testing
 		draft := createFinalizeDraft(t, database, ctx, user, secondQuotation)
 		attachTestDocument(t, database, ctx, draft.ID, user, minimalPDF(nil, ""))
 		input := finalizeInput(draft, user, "PO-ATTACHED-STRAY")
-		// A client that sends the checkbox anyway must not turn an attached
-		// save into a recorded absence.
 		input.DocumentConfirmed = true
 		saved, err := database.FinalizePurchaseOrder(ctx, input)
 		if err != nil {
@@ -477,10 +459,6 @@ func TestFinalizePurchaseOrderWritesAbsenceFieldsOnlyWhenThereIsNoPDF(t *testing
 	})
 }
 
-// Issue #611: the customer PO PDF is evidence, not a purchase-order value. A
-// record finalized without one keeps its version, saved state, no-PDF
-// confirmation and empty correction history while a PDF is attached, replaced
-// and removed, and every document version stays readable.
 func TestSavedPurchaseOrderDocumentChangesLeaveTheRecordAndItsHistoryUntouched(t *testing.T) {
 	database := openTestSchema(t, "vera_po_611_saved_document")
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Saved document invariant")
@@ -514,9 +492,6 @@ func TestSavedPurchaseOrderDocumentChangesLeaveTheRecordAndItsHistoryUntouched(t
 		t.Fatalf("documents before attach = %+v; want none", state.Versions)
 	}
 
-	// assertRecordUnchanged is the invariant under test. It names each field
-	// the ticket protects, then compares the whole stored record so a silent
-	// write to any other column fails too.
 	assertRecordUnchanged := func(t *testing.T, step string) {
 		t.Helper()
 		stored, err := database.GetPurchaseOrder(ctx, saved.ID)

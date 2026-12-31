@@ -1,18 +1,5 @@
 import type { FeaturesTutorialStep } from "../components/FeaturesTutorial";
 
-// Issue #595: the Quotation Features Tutorial script. It is deliberately
-// workspace-shaped rather than a generic carousel: each step names a real
-// control, and the final step always lands on the workspace's Features
-// Tutorial card so replay is one click away.
-//
-// Every target is the smallest element that carries the idea. A whole card or
-// column is only used when the step is about the whole card (totals, the
-// customer document); a field, a button or a ghost is never highlighted with
-// its surrounding row.
-//
-// Issue #602: this script lives on its own so later tickets can change the
-// Quotation tour without touching the Purchase Order tour.
-
 export const QUOTATION_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
   {
     id: "quotation-tabs",
@@ -156,17 +143,17 @@ export const QUOTATION_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
         their sum at quantity 1. Press <strong>Next</strong> when you are done.
       </p>
     ),
-    // #735: Split lives in the row menu. A click step would advance on the
-    // click that only opens the menu, and an event step would hide Next and
-    // make the split compulsory, so this step explains and waits for Next.
+    
+    
+    
     advance: "next",
   },
   {
     id: "quotation-totals",
     target: '[data-tutorial="quotation-totals"]',
     page: "create",
-    // The rail is against the right edge; place the guide in the main column
-    // so it never covers the totals it is explaining.
+    
+    
     placement: "left",
     title: "Know the number before you issue it",
     body: (

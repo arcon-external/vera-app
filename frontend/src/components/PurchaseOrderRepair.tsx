@@ -26,18 +26,6 @@ import {
 import { PurchaseOrderDifferenceReviewView } from "./PurchaseOrderFinalize";
 import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from "./ui";
 
-// Issue #475: the admin source-link repair.
-//
-// The saved record's own values are the starting point. The admin picks a new
-// issued revision through the same two-step selector (repair mode), reviews
-// every difference against it with the #471 rules (no choice preselected),
-// corrects any line match, and must type the reason the history keeps. Only
-// then does the repair write; success returns to the saved view, which shows
-// the new source. Nothing here writes a confirmation number: the server keeps
-// it for a same-customer repair and refuses a cross-customer move once one is
-// assigned.
-
-/** One readable side of the source change. */
 function SourceSide({
   label,
   quoteNumber,
@@ -62,7 +50,6 @@ function SourceSide({
   );
 }
 
-/** The old link, the new link and the rules this repair is bound by. */
 export function PurchaseOrderSourceChange({
   review,
   confirmationNumber,
@@ -137,23 +124,12 @@ export interface PurchaseOrderRepairConfirmationViewProps {
   onBack: () => void;
   onSave: () => void;
   saving: boolean;
-  /** A named version conflict: the values must be re-read before retrying. */
   stale?: boolean;
   error: string | null;
-  /**
-   * #518: what the review settled for lines with no match on the other side.
-   * They are not a new decision here — the summary repeats them so the whole
-   * comparison is visible before the write.
-   */
   acknowledgedMissing?: string[];
   acknowledgedExtra?: number[];
 }
 
-/**
- * The last step before the repair writes: the old and new link, the values the
- * review settled, and the required reason. The Save button is a local decision
- * only; the server repeats every rule inside its transaction.
- */
 export function PurchaseOrderRepairConfirmationView({
   review,
   evaluation,
@@ -226,7 +202,7 @@ export function PurchaseOrderRepairConfirmationView({
             {total === null ? "-" : formatMoney(currency, total)}
           </span>
         </p>
-        {/* #518: the full comparison's line acknowledgements, restated. */}
+        
         <p className="mt-1 text-small text-ink-700">
           <span className="font-medium text-ink-900">Acknowledged omissions: </span>
           {acknowledgedMissing.length === 0
@@ -296,19 +272,11 @@ export function PurchaseOrderRepairConfirmationView({
 export interface PurchaseOrderRepairPageProps {
   review: PurchaseOrderReviewDTO;
   currency: CurrencyInfo;
-  /** Leaves without writing; the saved view still shows the old source. */
   onCancel: () => void;
-  /** The server's record after a successful repair. */
   onRepaired: (order: PurchaseOrderDTO) => void;
-  /** Reports unsaved choices/reason so the page guard can ask before leaving. */
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/**
- * The repair flow's container: the review, the reason and the versioned write.
- * A stale version is a named conflict, never an overwrite: the repair path is
- * the admin operation, and an ordinary overwrite cannot become one by racing.
- */
 export function PurchaseOrderRepairPage({
   review,
   currency,
@@ -328,8 +296,6 @@ export function PurchaseOrderRepairPage({
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // A stale version cannot be retried with the same values: the record moved,
-  // so the panel asks for a reload instead of offering an overwrite.
   const [stale, setStale] = useState(false);
 
   const evaluation = evaluateReview(
@@ -365,8 +331,6 @@ export function PurchaseOrderRepairPage({
     setReason(value);
     onDirtyChange?.(true);
   };
-  // A corrected match is an unsaved change of its own: it is as much of the
-  // repair as a chosen value, and it must be what the payload carries.
   const changeMatch = (
     lineKey: number,
     source: PurchaseOrderSourceLineDTO | null

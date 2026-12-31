@@ -193,7 +193,6 @@ describe("month readout (issue #641)", () => {
 
   it("keeps the annual summary's actual when the year guard is unavailable", () => {
     const overview = clone(purchaseOrderReportMonthFixture());
-    // Force the annual path by removing the day overview's month summary.
     delete overview.monthSummary;
     const annual = purchaseOrderReportYearFixture();
     annual.monthSummary!.projection = {
@@ -241,7 +240,6 @@ describe("month readout (issue #641)", () => {
       annualStatus: "ready",
       annualError: "",
     });
-    // The day path wins, so the table agrees with the daily chart.
     expect(readout.usesOverviewMonthSummary).toBe(true);
     expect(readout.primary).toEqual(overview.monthSummary!.actual);
     expect(readout.estimate?.kind).toBe("remainder");
@@ -249,8 +247,6 @@ describe("month readout (issue #641)", () => {
   });
 
   it("renders a loaded zero past month as genuine zeros with an unknown margin %", () => {
-    // The overview is deliberately the partial "this year" snapshot, so the
-    // selected past month needs its own annual source.
     const overview = purchaseOrderReportFixture();
     const annual = purchaseOrderReportYearFixture();
     const january = annual.periods[0];
@@ -489,7 +485,6 @@ describe("stale evidence (issue #645)", () => {
       annualStatus: "loading",
       annualError: "",
     });
-    // Callers that omit the new inputs keep the historical fresh behaviour.
     expect(fresh.stale).toBe(false);
     expect(fresh.refreshing).toBe(false);
 
@@ -598,8 +593,6 @@ describe("month comparison selection (issue #642)", () => {
     expect(all.rejected).toBe(false);
     expect(all.months).toHaveLength(12);
 
-    // A specific click while All is selected focuses that month even though
-    // it was already checked.
     const focused = toggleMonthInSelection(all.months, "2026-03");
     expect(focused.rejected).toBe(false);
     expect(focused.months).toEqual(["2026-03"]);
@@ -837,7 +830,6 @@ describe("month aggregate (issue #642)", () => {
   });
 });
 
-// Issue #643: the independent category comparison's pure decisions.
 const SUPPLIED_CODES = ["FM", "FAB", "SUPPLY_GEN", "OTHERS", "UNASSIGNED"];
 
 function categoryUniverse(
@@ -861,7 +853,6 @@ function restrictedOverview(category: string): {
   return { overview, universe: categoryUniverse(base) };
 }
 
-/** The all-category snapshot with one genuine zero-activity supplied row. */
 function withZeroFab(source: PurchaseOrderReportData): PurchaseOrderReportData {
   const copy = clone(source);
   copy.categories = copy.categories.map((row): PurchaseOrderReportCategory =>
@@ -920,7 +911,6 @@ describe("category source identity (issue #643)", () => {
     expect(categorySourceRequest(all).key).toBe(
       reportSourceKey(all.filter, all.asOf)
     );
-    // The registry seeds the ready overview under that exact key: 0 reads.
 
     const { overview: restricted, universe } = restrictedOverview("FM");
     expect(overviewSuppliesAllCategories(restricted)).toBe(false);
@@ -930,11 +920,9 @@ describe("category source identity (issue #643)", () => {
     );
     expect(request.key).toBe(reportSourceKey(universe.filter, universe.asOf));
 
-    // FM -> FAB on the same range/currency addresses the same all-category key.
     const fab = restrictedOverview("FAB").overview;
     expect(categorySourceRequest(fab).key).toBe(request.key);
 
-    // Selecting one code or all five never changes the one source identity.
     const one = toggleCategoryInSelection(null, SUPPLIED_CODES, "FAB");
     const many = toggleCategoryInSelection(
       one.explicitCodes,
@@ -969,7 +957,6 @@ describe("category source identity (issue #643)", () => {
     wrongCurrency.filter.currency = "USD";
     expect(categorySourceMatchesOverview(overview, wrongCurrency)).toBe(false);
 
-    // A restricted FM snapshot is never a substitute for the universe.
     expect(categorySourceMatchesOverview(overview, overview)).toBe(false);
 
     const otherAsOf = clone(universe);
@@ -1089,14 +1076,12 @@ describe("category selection state machine (issue #643)", () => {
   });
 
   it("moves single navigation along supplied order with the same clamp as subsets", () => {
-    // Single: the next supplied row replaces the single code, clamped at ends.
     expect(nextActiveCategory(SUPPLIED_CODES, "FM", -1)).toBe("FM");
     expect(nextActiveCategory(SUPPLIED_CODES, "FM", 1)).toBe("FAB");
     expect(nextActiveCategory(SUPPLIED_CODES, "FAB", 1)).toBe("SUPPLY_GEN");
     expect(nextActiveCategory(SUPPLIED_CODES, "UNASSIGNED", 1)).toBe(
       "UNASSIGNED"
     );
-    // Subset focus: moves within the selected codes only.
     const subset = ["FM", "OTHERS", "UNASSIGNED"];
     expect(nextActiveCategory(subset, "FM", 1)).toBe("OTHERS");
     expect(nextActiveCategory(subset, null, 1)).toBe("OTHERS");
@@ -1158,7 +1143,6 @@ describe("category readout (issue #643)", () => {
     expect(readout.sourceLabel).toBe("All-category snapshot");
     expect(readout.scopeMatchesOverview).toBe(true);
     expect(readout.supplied.map((item) => item.code)).toEqual(SUPPLIED_CODES);
-    // Selected rows follow supplied order, not click order.
     expect(readout.selected.map((item) => item.code)).toEqual([
       "FAB",
       "UNASSIGNED",

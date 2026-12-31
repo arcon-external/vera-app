@@ -1,43 +1,24 @@
-// rc5 (#733): the one search field in Vera. Every list, picker and table
-// filter renders this — see /home/tristan/dev/vera-agents/rc5/search-pattern.md.
-//
-// FROZEN INTERFACE (SearchFieldProps). The field is controlled and immediate:
-// it never debounces. A server list debounces at its data layer
-// (usePagedList, the PO list effect) so the field never lies about its value.
-
 import { useId, useRef, type KeyboardEvent, type Ref } from "react";
 
 export type SearchFieldSize = "list" | "picker";
 
 export interface SearchFieldProps {
-  /** Accessible name, e.g. "Search quotations". Visible only with showLabel. */
   label: string;
-  /** The searchable fields, e.g. "Number, customer, subject" (≤ 28 chars). */
   placeholder: string;
   value: string;
-  /** Every keystroke, immediately. */
   onChange: (value: string) => void;
-  /** After ✕ or Esc emptied the field (onChange("") has already run). */
   onClear?: () => void;
-  /** Enter: search now instead of waiting for the debounce. */
   onSubmit?: () => void;
-  /** "list" = 40px (list toolbars), "picker" = 36px (pickers, popovers). */
   size?: SearchFieldSize;
-  /** Show the label above the field (forms only). Default: sr-only. */
   showLabel?: boolean;
-  /** A server search is in flight: spinner replaces the magnifier. */
   busy?: boolean;
-  /** The focus-search key to hint while empty, e.g. "/". Wide screens only. */
   shortcutHint?: string;
   autoFocus?: boolean;
   inputRef?: Ref<HTMLInputElement>;
   id?: string;
-  /** Picker wiring: the listbox this field drives. */
   ariaControls?: string;
   ariaActiveDescendant?: string;
-  /** Picker wiring: arrow keys etc. Runs after the field's own Esc/Enter. */
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
-  /** Width/flex classes for the wrapper. Default "w-full". */
   className?: string;
   maxLength?: number;
 }

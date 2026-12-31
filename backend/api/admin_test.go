@@ -15,9 +15,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// adminTestSetup opens an isolated clone, already migrated, and bootstraps one
-// admin. It returns the server, DB handle (for seeding), and an admin bearer
-// token.
 func adminTestSetup(t *testing.T, identity string) (*Server, *store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -83,10 +80,6 @@ func TestStaffDeniedAdminEndpoints(t *testing.T) {
 		{http.MethodPatch, "/v1/admin/users/1/role", `{"role":"staff"}`},
 		{http.MethodPatch, "/v1/admin/users/1/active", `{"active":false}`},
 		{http.MethodPost, "/v1/admin/users/1/reset", ""},
-		// The company writes (issue #432): the whole-record PUT and the three
-		// narrow per-tab routes. A route missing from this list is a route whose
-		// admin gate nothing checks, which is how the units route stayed
-		// ungated until these landed.
 		{http.MethodPut, "/v1/admin/company", `{"legalName":"PT Hijack"}`},
 		{http.MethodPut, "/v1/admin/company/general", `{"legalName":"PT Hijack"}`},
 		{http.MethodPut, "/v1/admin/company/theme/quotation", `{"deep":"#000000"}`},
@@ -126,7 +119,6 @@ func TestAdminUserLifecycle(t *testing.T) {
 		t.Fatalf("users = %d; want bootstrap admin + new staff", len(users))
 	}
 
-	// Redeem the invite, log in as staff, then deactivate → session dies.
 	_, reset := doAdminRequest(t, server, token, http.MethodPost, userPath+"/reset", "")
 	invite, _ := reset["token"].(string)
 	if invite == "" {
@@ -183,7 +175,6 @@ func TestInviteTokenSingleUse(t *testing.T) {
 		t.Fatal("no invite token issued")
 	}
 
-	// Redeeming consumes the token.
 	code, redeemed := doAdminRequest(t, server, "", http.MethodPost, "/v1/auth/redeem",
 		`{"token":"`+firstToken+`","newPassword":"invite-password"}`)
 	if code != http.StatusOK {
@@ -192,13 +183,10 @@ func TestInviteTokenSingleUse(t *testing.T) {
 	if email, _ := redeemed["email"].(string); email != "invite@example.com" {
 		t.Errorf("redeem email = %q; want invite@example.com", email)
 	}
-	// Reuse is rejected.
 	if code, _ := doAdminRequest(t, server, "", http.MethodPost, "/v1/auth/redeem",
 		`{"token":"`+firstToken+`","newPassword":"other-password"}`); code != http.StatusUnauthorized {
 		t.Fatalf("second redeem = %d; want 401", code)
 	}
-	// A fresh issue invalidates nothing outstanding except by replacement:
-	// the newest token works.
 	_, second := doAdminRequest(t, server, token, http.MethodPost, resetPath, "")
 	secondToken, _ := second["token"].(string)
 	if secondToken == "" || secondToken == firstToken {
@@ -292,8 +280,6 @@ func TestCreateUserRejectsInvalidEmail(t *testing.T) {
 	}
 }
 
-// Compare BenchmarkRedeemUnknownToken against BenchmarkPasswordHash to
-// measure the cost avoided for a dead token (not a timing assertion).
 func BenchmarkRedeemUnknownToken(b *testing.B) {
 	database := openTestDatabaseStore(b, "vera_api_bench_redeem")
 	server := NewServer(database, nil, nil)

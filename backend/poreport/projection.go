@@ -6,29 +6,8 @@ import (
 	"time"
 )
 
-// companyLocation is the company's commercial date context: WIB (Asia/Jakarta,
-// UTC+7). The API server may run in UTC, but a report's "as of" month is the
-// month the office is working in. There is no company timezone setting yet, so
-// this fixed zone is the single source of truth until one exists.
 var companyLocation = time.FixedZone("WIB", 7*60*60)
 
-// Project builds the monthly and yearly forecast series from complete monthly
-// history. It never fails the actual report: every branch returns a series with
-// a status and, when unavailable, a stable reason. Actual figures are not part
-// of this function and are never mixed into its buckets.
-//
-// The caller supplies history already filtered to the report's organization,
-// currency and category. The window used is the complete months before both the
-// report's To month and the as-of month in WIB. Zero months between the first
-// observed historical PO month and that end are filled so seasonality sees the
-// real gaps; months before the first observed PO are not invented. The first
-// observed month is part of the complete window and is counted in CompleteMonths.
-//
-// An unavailable series states one reason, in this order: no_data_in_range when
-// the actual population is empty; insufficient_history when the sample guard
-// fails; incomplete_cost_basis when some history month's amount is not fully
-// costed; value_out_of_range when an input or forecast cannot be named exactly.
-// A forecast never becomes actual evidence and is never added to a total.
 func Project(history []HistoryMonth, query Query, asOf time.Time, actualPoCount int64) Projection {
 	normalized, err := NormalizeQuery(query)
 	if err != nil {
@@ -67,11 +46,6 @@ func Project(history []HistoryMonth, query Query, asOf time.Time, actualPoCount 
 	return Projection{Monthly: monthly, Yearly: yearly}
 }
 
-// UnavailableProjection returns both series unavailable with one reason and one
-// basis. The caller uses it when the stored history cannot be represented
-// exactly (for example, an aggregate outside the exact JSON range), so Project
-// never receives a truncated sample. Actual figures are independent of this
-// function and are never suppressed by it.
 func UnavailableProjection(reason string, basis ProjectionBasis) Projection {
 	return Projection{
 		Monthly: unavailableSeries(MethodMonthly, reason, basis),
@@ -79,11 +53,6 @@ func UnavailableProjection(reason string, basis ProjectionBasis) Projection {
 	}
 }
 
-// monthlyBuckets builds the next twelve months. Each bucket reads the same
-// calendar month from every complete history month; when that month has no
-// history at all, it reads the last three complete months instead. Amount and
-// capital share the same observations, and margin is derived from the two
-// medians rather than forecast separately.
 func monthlyBuckets(sample historySample, query Query) ([]ProjectedBucket, error) {
 	to, err := parseReportDate(query.To)
 	if err != nil {
@@ -122,11 +91,6 @@ func monthlyBuckets(sample historySample, query Query) ([]ProjectedBucket, error
 	return buckets, nil
 }
 
-// projectedBucket holds the one shape both series use: an amount band from the
-// observations, a capital base from the same window, and a derived signed
-// margin. A passing sample is fully costed (costed == amount), so the amount
-// base is also the costed amount base; margin is that base minus capital.
-// Values are exact int64 and the band is ordered low <= base <= high.
 func projectedBucket(period time.Time, source string, amounts, capitals []int64) (ProjectedBucket, error) {
 	base, err := percentileInc(amounts, 1, 2)
 	if err != nil {
@@ -154,9 +118,6 @@ func projectedBucket(period time.Time, source string, amounts, capitals []int64)
 	return makeProjectedBucket(period, source, low, base, high, capital, len(amounts))
 }
 
-// makeProjectedBucket derives the single margin figure and its percentage from
-// an already chosen amount base and capital base. The band is only ever on the
-// amount; capital uncertainty is not invented.
 func makeProjectedBucket(period time.Time, source string, low, base, high, capital int64, sampleSize int) (ProjectedBucket, error) {
 	if err := CheckExact(low); err != nil {
 		return ProjectedBucket{}, err
@@ -193,11 +154,6 @@ func makeProjectedBucket(period time.Time, source string, low, base, high, capit
 	}, nil
 }
 
-// yearlyBuckets projects three calendar years from the trailing twelve complete
-// months. The base is that trailing sum held flat; the band is the P25-P75 of
-// every rolling twelve-month total, widened only when it would exclude the base.
-// The capital base comes from the same trailing window, so margin is derived
-// from a pair that saw the same months.
 func yearlyBuckets(sample historySample, query Query) ([]ProjectedBucket, error) {
 	if len(sample.months) < 12 {
 		return nil, ErrInvalid
@@ -282,8 +238,6 @@ func projectionReason(err error) string {
 	return ReasonInsufficientHistory
 }
 
-// historySample is the complete-month window every forecast reads. basis is
-// shared by both series so the screen shows one sample window.
 type historySample struct {
 	basis      ProjectionBasis
 	months     []completeMonth
@@ -291,9 +245,6 @@ type historySample struct {
 	overflow   bool
 }
 
-// completeMonth is one observed or zero-filled calendar month, already converted
-// to exact int64 metrics. An overflow in the source keeps the month position but
-// invalidates the forecast, never the actual report.
 type completeMonth struct {
 	month   time.Time
 	metrics Metrics
@@ -310,7 +261,7 @@ type aggregateMonth struct {
 
 func buildHistorySample(history []HistoryMonth, query Query, asOf time.Time) historySample {
 	asOfDate := companyDate(asOf)
-	to, _ := parseReportDate(query.To) // NormalizeQuery already proved it.
+	to, _ := parseReportDate(query.To)
 	historyEnd := firstOfMonth(to)
 	if asOfMonth := firstOfMonth(asOfDate); asOfMonth.Before(historyEnd) {
 		historyEnd = asOfMonth
@@ -383,8 +334,6 @@ func buildHistorySample(history []HistoryMonth, query Query, asOf time.Time) his
 			} else if _, err := exactInt64(current.capital); err != nil {
 				overflow = true
 			}
-			// An extra expense is pass-through, not absent cost: only the
-			// non-extra revenue may carry uncosted money.
 			costedBasis := new(big.Int).Sub(current.amount, current.extra)
 			if current.costed.Cmp(costedBasis) < 0 || current.uncosted.Sign() > 0 {
 				incomplete = true
@@ -418,10 +367,6 @@ func isObserved(month *aggregateMonth) bool {
 		month.capital.Sign() != 0
 }
 
-// bigIntValue converts an aggregate to int64 for storage. Any value outside
-// int64 is already flagged as overflow by the caller; it cannot be represented
-// in the DTO, and the whole series becomes unavailable rather than losing a
-// digit silently.
 func bigIntValue(value *big.Int) int64 {
 	if !value.IsInt64() {
 		return 0
@@ -429,9 +374,6 @@ func bigIntValue(value *big.Int) int64 {
 	return value.Int64()
 }
 
-// seriesForGuard applies the sample-size guard and, for a passing sample,
-// leaves the series for the monthly or yearly builder. The builders replace the
-// empty placeholder before Project returns.
 func seriesForGuard(method string, sample historySample, minimumMonths int) ProjectionSeries {
 	series := ProjectionSeries{
 		Status:  ProjectionStatusUnavailable,

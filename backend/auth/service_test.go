@@ -12,10 +12,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// resetAuthSchema drops a test schema so a rerun on a warm database behaves
-// exactly like a fresh one. The tests below bootstrap a user, which refuses
-// once one exists, so without this the second run of the suite fails with
-// "bootstrap is disabled: users already exist".
 func resetAuthSchema(t *testing.T, schema string) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(),
@@ -172,9 +168,6 @@ func TestCreateUserRequiresPassword(t *testing.T) {
 	}
 }
 
-// sessionRow is the stored expiry state of the session a token identifies,
-// read straight from the sessions row: the values under test are what the
-// database keeps, not what the service remembers.
 type sessionRow struct {
 	ExpiresAt         time.Time
 	AbsoluteExpiresAt time.Time
@@ -206,8 +199,6 @@ func TestLoginIssuesTheLifetimeTheClientAskedFor(t *testing.T) {
 	if _, err := service.Bootstrap(ctx, "lifetime@example.com", "Lifetime", "initial-password"); err != nil {
 		t.Fatalf("Bootstrap failed: %v", err)
 	}
-	// A fake clock: the expiry is stamped from it, so the assertion is
-	// exact rather than a tolerance around time.Now().
 	fixed := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
 	service.now = func() time.Time { return fixed }
 
@@ -218,9 +209,6 @@ func TestLoginIssuesTheLifetimeTheClientAskedFor(t *testing.T) {
 		wantCap    time.Duration
 		remembered bool
 	}{
-		// The values are written out, not the constants: a test that
-		// asserts the same symbol the implementation picks proves the
-		// wiring but pins nothing about the duration.
 		{"unremembered session idles for a working day under a week cap", false, 8 * time.Hour, 7 * 24 * time.Hour, false},
 		{"remembered session idles for thirty days under a ninety-day cap", true, 30 * 24 * time.Hour, 90 * 24 * time.Hour, true},
 	} {
@@ -245,9 +233,6 @@ func TestLoginIssuesTheLifetimeTheClientAskedFor(t *testing.T) {
 	}
 }
 
-// TestRenewSessionSlidesTheIdleDeadlineByTheSessionsOwnLifetime pins the
-// service half of renewal: a standard session slides by a working day and a
-// remembered one by thirty days, and neither moves the absolute cap.
 func TestRenewSessionSlidesTheIdleDeadlineByTheSessionsOwnLifetime(t *testing.T) {
 	database := testStore(t, "vera_auth_test_renew")
 	ctx := context.Background()
@@ -293,10 +278,6 @@ func TestRenewSessionSlidesTheIdleDeadlineByTheSessionsOwnLifetime(t *testing.T)
 	}
 }
 
-// TestRedeemRevokesTheSessionsTheOldPasswordAuthorized is the revocation
-// gap: a redeemed invite or reset used to leave every session the old
-// password had issued alive. Now that a remembered session lives a month,
-// that is a month of access with a password the holder has already rotated.
 func TestRedeemRevokesTheSessionsTheOldPasswordAuthorized(t *testing.T) {
 	database := testStore(t, "vera_auth_test_redeem_revoke")
 	ctx := context.Background()
@@ -306,7 +287,6 @@ func TestRedeemRevokesTheSessionsTheOldPasswordAuthorized(t *testing.T) {
 		t.Fatalf("Bootstrap failed: %v", err)
 	}
 
-	// A session the holder is actively using when the password is reset.
 	token, _, err := service.Login(ctx, "redeem@example.com", "initial-password", false)
 	if err != nil {
 		t.Fatalf("Login failed: %v", err)
@@ -327,8 +307,6 @@ func TestRedeemRevokesTheSessionsTheOldPasswordAuthorized(t *testing.T) {
 	if _, err := service.Validate(ctx, token); err == nil {
 		t.Fatal("a session issued before the password reset still validates; want it revoked with the reset")
 	}
-	// The redemption really took effect: the new password signs in, and
-	// the old one no longer does.
 	if _, _, err := service.Login(ctx, "redeem@example.com", "rotated-password", true); err != nil {
 		t.Fatalf("Login with the redeemed password failed: %v", err)
 	}

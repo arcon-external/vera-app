@@ -10,9 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestPrepareEndpointCarriesTheQuotationNote pins the prepare wire: the note
-// is accepted, trimmed exactly as Prepare trims it, and returned on the
-// customer preview so the review screen shows the text that will print.
 func TestPrepareEndpointCarriesTheQuotationNote(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_quote_note_prepare")
 
@@ -29,9 +26,6 @@ func TestPrepareEndpointCarriesTheQuotationNote(t *testing.T) {
 	}
 }
 
-// TestPrepareEndpointRejectsANoteOverTheLimit pins the validation error the
-// desktop and CLI surface: 1001 characters is a 422 naming the limit, not a
-// database failure later in the export.
 func TestPrepareEndpointRejectsANoteOverTheLimit(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_quote_note_limit")
 
@@ -47,13 +41,6 @@ func TestPrepareEndpointRejectsANoteOverTheLimit(t *testing.T) {
 	}
 }
 
-// TestExportStoresSignsAndReturnsTheQuotationNote is the end-to-end note
-// proof at the API seam:
-//
-//   - export accepts the note, stores it on the immutable revision, and the
-//     detail read returns it;
-//   - the evidence read returns the same note, so the printed code verifies;
-//   - editing the stored note after issue breaks verification.
 func TestExportStoresSignsAndReturnsTheQuotationNote(t *testing.T) {
 	const schema = "vera_api_quote_note_export"
 	resetTestSchema(t, schema)
@@ -100,7 +87,6 @@ func TestExportStoresSignsAndReturnsTheQuotationNote(t *testing.T) {
 		t.Fatal("a genuine note-bearing revision did not verify")
 	}
 
-	// Editing the note in storage is tampering with signed content.
 	pool, err := pgxpool.New(ctx, database.DSN())
 	if err != nil {
 		t.Fatalf("pool: %v", err)

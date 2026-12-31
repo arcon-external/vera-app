@@ -11,14 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #655: line_kind discriminates a quotation-backed line from an explicit
-// extra expense line. The extra line is a pass-through: it has no quotation
-// reference, owns no allocation, and reports as Extra Expense instead of
-// uncosted revenue. Everything the quotation owns (ghosts, Unsold, Pipeline,
-// variance) is untouched by it.
-
-// readStoredLineKinds reads the live line_kind column by line number, so a test
-// can prove what the writer stored rather than only what the reader returned.
 func readStoredLineKinds(t *testing.T, database *Store, orderID int64) map[int]string {
 	t.Helper()
 	rows, err := database.pool.Query(t.Context(), fmt.Sprintf(`
@@ -45,10 +37,6 @@ func readStoredLineKinds(t *testing.T, database *Store, orderID int64) map[int]s
 	return kinds
 }
 
-// TestPurchaseOrderLineKindRoundTripsAndDefaultsToQuotation proves three
-// things at once: a legacy payload with no kind writes `quotation` (never the
-// empty string, which would bypass the column default), the kind round-trips
-// through save and read, and an extra line owns no allocation row.
 func TestPurchaseOrderLineKindRoundTripsAndDefaultsToQuotation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_kind")
 	quotation := seedReportQuotation(t, database, 2, "PT. Kind Buyer", "Line kind source",
@@ -72,9 +60,6 @@ func TestPurchaseOrderLineKindRoundTripsAndDefaultsToQuotation(t *testing.T) {
 			itemLineKind(draft.Items), PurchaseOrderLineKindQuotation)
 	}
 
-	// An older editor sends no kind at all. The store must normalize the empty
-	// string before the INSERT names the NOT NULL column: the database default
-	// does not apply to an explicitly supplied empty value.
 	legacy := finalizeInput(draft, user, "").PurchaseOrderUpdate
 	for index := range legacy.Items {
 		legacy.Items[index].LineKind = ""
@@ -124,8 +109,6 @@ func TestPurchaseOrderLineKindRoundTripsAndDefaultsToQuotation(t *testing.T) {
 		t.Errorf("extra line kept a quotation reference: %+v", corrected.Items[1])
 	}
 
-	// The extra must not own an allocation: an allocation would make it a
-	// quotation-backed line in the report and in the bought-state read.
 	allocations := readAllocations(t, database, ctx, corrected.ID)
 	if len(allocations) != 1 {
 		t.Fatalf("allocations = %d; want only the quoted line's", len(allocations))
@@ -137,9 +120,6 @@ func TestPurchaseOrderLineKindRoundTripsAndDefaultsToQuotation(t *testing.T) {
 		t.Errorf("the extra line owns an allocation row")
 	}
 
-	// A correction snapshots the kind beside the line, so history can still tell
-	// a deliberate extra from a legacy null-reference line. The first snapshot
-	// predates the extra; the second was taken with it present.
 	if _, err := database.CorrectPurchaseOrder(ctx,
 		correctionFromSavedOrder(corrected, user, "recheck the freight line")); err != nil {
 		t.Fatalf("second correction: %v", err)
@@ -222,8 +202,6 @@ func TestPurchaseOrderLineKindValidationRefusesInvalidKinds(t *testing.T) {
 		})
 	}
 
-	// The compatibility window keeps a legacy null-reference line legal while
-	// its kind says quotation: only #658's strict cutover retires it.
 	legacy := correctionFromSavedOrder(saved, user, "legacy free line remains legal")
 	legacy.Items = append(legacy.Items, PurchaseOrderItem{
 		Description: "Legacy free line", QuantityScaled: QuantityScale,
@@ -260,11 +238,6 @@ func allocationCountForItem(t *testing.T, database *Store, itemID int64) int {
 	return count
 }
 
-// TestExtraLineRefusesAnAllocationBeforeItClearsTheOrder reaches the defensive
-// guard directly: validation refuses an extra line with a reference before any
-// writer runs, so the allocation writer must not assume it was checked. It
-// refuses before the DELETE, leaving the existing allocation intact inside the
-// still-open transaction instead of half-clearing the record.
 func TestExtraLineRefusesAnAllocationBeforeItClearsTheOrder(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_kind_defensive")
 	ctx := poContext(t, database)
@@ -310,8 +283,6 @@ func TestExtraLineRefusesAnAllocationBeforeItClearsTheOrder(t *testing.T) {
 	if !errors.Is(err, ErrPurchaseOrderLineKindInvalid) {
 		t.Fatalf("extra-with-reference allocation error = %v; want ErrPurchaseOrderLineKindInvalid", err)
 	}
-	// The refusal runs before the DELETE, so the row is still visible inside the
-	// transaction that refused it.
 	var remaining int
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
 		`SELECT COUNT(*) FROM %s.purchase_order_allocations WHERE purchase_order_id = $1`,
@@ -324,12 +295,6 @@ func TestExtraLineRefusesAnAllocationBeforeItClearsTheOrder(t *testing.T) {
 	}
 }
 
-// TestExtraLineRefusesAnAllocationRow is the database's own guard, proven by a
-// genuine upgrade: on 054 a raw allocation insert for a null-reference line
-// succeeds, because nothing distinguishes it from a legacy line. After 055 the
-// same row is refused by the composite kind foreign key. The store's typed
-// refusal runs first on every write path; this test is what catches a path that
-// bypasses the store.
 func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_655_kind_guard")
 	po518ApplyThrough(t, database, 54)
@@ -374,9 +339,6 @@ func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 		return itemID
 	}
 
-	// INSERT with source_revision_id NULL: the revision foreign key is skipped,
-	// so only the line-kind key can decide whether an extra line may own this
-	// row. That is exactly the bypass this guard exists for.
 	insertAllocation := func(itemID int64) error {
 		_, err := pool.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_allocations (
@@ -394,8 +356,6 @@ func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 		t.Fatalf("pre-055 schema refused the allocation: %v (the red proof would not hold)", err)
 	}
 
-	// 055 is the migration under test. The pre-existing allocation defaults to
-	// quotation kind and still satisfies the new key.
 	po518ApplyOnly(t, database, 55)
 	var survivingKind string
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
@@ -407,8 +367,6 @@ func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 		t.Fatalf("upgraded allocation kind = %q; want quotation", survivingKind)
 	}
 
-	// Make the line a deliberate extra, as the store does once a match is
-	// cleared. The old allocation must go first: the key it names is changing.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`DELETE FROM %s.purchase_order_allocations WHERE purchase_order_item_id = $1`,
 		schema), extraItemID); err != nil {
@@ -436,8 +394,6 @@ func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 			pgErr.ConstraintName)
 	}
 
-	// The refusal is the kind, not the fixture: the same insert for a
-	// quotation-kind line still succeeds.
 	quotationItemID := insertLine(2, "Quotation-kind line")
 	if err := insertAllocation(quotationItemID); err != nil {
 		t.Fatalf("quotation-kind allocation = %v; want it accepted", err)

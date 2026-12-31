@@ -207,8 +207,6 @@ func TestValidateSnapshotAcceptsALegacySnapshotWithoutCurrentProjection(t *testi
 	}
 	text := renderPageText(t, snapshot)
 	requireText(t, text, "Current-period projection", "No current-period projection is available in this snapshot.")
-	// A snapshot with no current projection is not current-period trimmed: it
-	// keeps every actual period.
 	requireText(t, periodTableText(text), "Jan 2025", "Dec 2025 IP")
 }
 

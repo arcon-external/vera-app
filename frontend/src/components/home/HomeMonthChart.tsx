@@ -3,17 +3,9 @@ import type { CurrencyInfo } from "../../format";
 import { formatMoney } from "../../format";
 import { compactChartMoney } from "../../poReportChart";
 
-// Issue #741: the admin month card's chart. The month so far as a running
-// total, with the server's forecast for the rest of the month as a band to
-// month end. It fills its container at any width: the SVG stretches, its
-// strokes do not (non-scaling-stroke), and every label is HTML so type never
-// distorts. Hovering the plot reads the running total for that day; the plot
-// carries `data-chart-surface`, so the cursor map gives it a crosshair.
-
 const W = 1000;
 const H = 300;
 
-/** The smallest 1/2/2.5/5 step that covers top in at most maxTicks gridlines. */
 export function niceStep(top: number, maxTicks: number): number {
   if (top <= 0) return 1;
   const magnitude = Math.pow(10, Math.floor(Math.log10(top / maxTicks)));
@@ -45,7 +37,6 @@ export function HomeMonthChart({ daily, daysInMonth, remainder, currency, monthS
   const actual = running;
   const top = actual + (remainder?.high ?? 0);
   const step = niceStep(top, 3);
-  // Headroom above the highest point rather than a whole extra gridline.
   const yMax = top <= 0 ? 1 : Math.max(top * 1.08, step);
   const span = Math.max(daysInMonth - 1, 1);
   const x = (dayIndex: number) => (dayIndex / span) * W;
@@ -59,7 +50,6 @@ export function HomeMonthChart({ daily, daysInMonth, remainder, currency, monthS
     remainder === null
       ? null
       : `${x(last)},${y(actual)} ${x(end)},${y(actual + remainder.high)} ${x(end)},${y(actual + remainder.low)}`;
-  // An empty month draws the baseline only: a scale over nothing is noise.
   const ticks =
     top <= 0 ? [] : Array.from({ length: Math.ceil(top / step) }, (_, index) => step * (index + 1)).filter((tick) => tick < yMax);
   const short = (value: number) => compactChartMoney(currency, value);

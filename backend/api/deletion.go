@@ -11,16 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #480: admin-only permanent deletion of a Quotation/PO record or its
-// chain. Every route is gated by requireAdmin; the store re-reads the actor's
-// stored role inside the same transaction, so the gate is not the only one.
-//
-// The flow is three calls: preview (what would go), challenge (the ten-letter
-// second confirmation for a chain), confirm (the irreversible write). The
-// confirmation carries the preview's fingerprint, so a chain that changed in
-// between is refused with a 409 that names the changes and includes a fresh
-// preview. Nothing is deleted on a stale confirmation.
-
 func (s *Server) previewDeletion(context echo.Context) error {
 	var request apicontract.DeletionPreviewRequest
 	if err := context.Bind(&request); err != nil {
@@ -104,10 +94,6 @@ func (s *Server) confirmDeletion(context echo.Context) error {
 	return context.JSON(http.StatusOK, response)
 }
 
-// deletionError maps the store's named refusals to stable response codes. The
-// modal branches on the code, never on the message: a changed chain must
-// restart the confirmation, an expired challenge must ask for a new one, and a
-// typed number must stay typed.
 func (s *Server) deletionError(context echo.Context, targetType string, targetID int64, err error) error {
 	var changed *store.DeletionChainChangedError
 	if errors.As(err, &changed) {
@@ -122,9 +108,6 @@ func (s *Server) deletionError(context echo.Context, targetType string, targetID
 				Before: change.Before, After: change.After,
 			})
 		}
-		// A fresh preview is best-effort: the target may itself be gone now,
-		// and a 409 with changes and no preview is still more useful than a
-		// 500.
 		previewContext, previewErr := s.organizationContext(context.Request().Context())
 		if previewErr != nil {
 			return context.JSON(http.StatusConflict, response)
@@ -171,9 +154,6 @@ func (s *Server) deletionError(context echo.Context, targetType string, targetID
 			"error": err.Error(), "code": "deletion_scope_unavailable", "field": "scope",
 		})
 	case errors.Is(err, store.ErrDeletionCrossOrgLinked):
-		// The connected record belongs to another organization, so this
-		// organization cannot remove it and must not try: a conflict with the
-		// record's current connections, not a server failure.
 		return context.JSON(http.StatusConflict, map[string]string{
 			"error": err.Error(), "code": "deletion_cross_org_linked",
 		})

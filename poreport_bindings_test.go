@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #629's generated desktop surface. Wails generates the report models
-// from the domain types themselves, so the JSON tags are the wire contract the
-// screen consumes. The method-name guard above proves the call exists; these
-// checks pin the shape the frontend compiles against, including the nullable
-// percentages: null means "unknown at zero capital", never zero percent.
-
 func TestGeneratedPurchaseOrderReportBindingUsesTheContractTags(t *testing.T) {
 	declaration, err := os.ReadFile(filepath.Join("frontend", "wailsjs", "go", "backend", "Quotation.d.ts"))
 	if err != nil {
@@ -36,7 +30,6 @@ func TestGeneratedPurchaseOrderReportBindingUsesTheContractTags(t *testing.T) {
 		"Metrics": {
 			"poCount: number;", "amountMinor: number;", "costedMinor: number;",
 			"uncostedMinor: number;", "capitalMinor: number;", "marginMinor: number;",
-			// Nullable scalar percentages stay optional in the generated model.
 			"marginBps?: number;", "coverageBps?: number;",
 		},
 		"Period":          {"periodStart: string;", "partial: boolean;", "inProgress: boolean;"},
@@ -56,10 +49,6 @@ func TestGeneratedPurchaseOrderReportBindingUsesTheContractTags(t *testing.T) {
 	}
 }
 
-// TestGeneratedPurchaseOrderReportExportUsesTheFrozenContract pins #632's
-// binding exactly: the supplied snapshot travels as a string and a successful
-// save returns the chosen path, while an empty string means the user
-// cancelled. The PDF is rendered from that snapshot, not fetched again.
 func TestGeneratedPurchaseOrderReportExportUsesTheFrozenContract(t *testing.T) {
 	declaration, err := os.ReadFile(filepath.Join("frontend", "wailsjs", "go", "backend", "Quotation.d.ts"))
 	if err != nil {

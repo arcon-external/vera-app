@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { PurchaseOrderLine } from "./purchaseOrder";
 import { canMovePoUnit, movePoUnit, planPoBlockMove } from "./poRowMoves";
 
-// #746: Move up / Move down on purchase order rows. A plain or split line
-// moves past one sibling at its level: inside its aggregate among that
-// aggregate's lines, or at the top level, where a whole aggregate block is a
-// single sibling. An aggregate header moves its whole block.
-
 function line(key: number, overrides: Partial<PurchaseOrderLine> = {}): PurchaseOrderLine {
   return {
     key,
@@ -30,7 +25,6 @@ function line(key: number, overrides: Partial<PurchaseOrderLine> = {}): Purchase
 
 const keys = (lines: PurchaseOrderLine[] | null) => lines?.map((entry) => entry.key) ?? null;
 
-// 1 plain, 2+3 a split line "s", 4+5 aggregate 7, 6 plain.
 const DOC = [
   line(1),
   line(2, { groupKey: "s" }),
@@ -85,9 +79,7 @@ describe("movePoUnit", () => {
   });
 });
 
-// #746: the PO selection bar moves a contiguous same-parent block.
 describe("planPoBlockMove", () => {
-  // Editor view of DOC: items keyed by their group's first line.
   const items = [
     { key: 1, subItems: [] },
     {

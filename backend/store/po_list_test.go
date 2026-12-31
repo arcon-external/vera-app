@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// Issue #469: the PO archive reads purchase_orders, not quotations. These
-// tests drive the real store against a disposable schema: the default 15-row
-// page and a caller-chosen one (#492), newest received first, search over the
-// three promised fields, the customer/date/state filters, the source-missing
-// predicate, and the #465 organization boundary.
-//
-// They observe stored behaviour only: the returned rows and their count. The
-// SQL behind them may change entirely.
-
-// seedPOListQuotation writes one issued revision for a chosen client code. The
-// customer code is a parameter because the multi-customer filter needs two
-// distinct customer ids, and the code is what resolves them.
 func seedPOListQuotation(t *testing.T, database *Store, code int16, customerName, subject string) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -64,8 +52,6 @@ func seedPOListQuotation(t *testing.T, database *Store, code int16, customerName
 	return record
 }
 
-// createPOForList creates one PO from a seeded revision and an explicit
-// received date, so ordering and date-range assertions are deterministic.
 func createPOForList(t *testing.T, database *Store, ctx context.Context, quotation QuotationRecord, user AuthUser, received string) PurchaseOrder {
 	t.Helper()
 	var receivedDate *time.Time
@@ -88,8 +74,6 @@ func createPOForList(t *testing.T, database *Store, ctx context.Context, quotati
 	return order
 }
 
-// setPOListNumber stores the customer PO number, the field the search promises
-// to cover. Update replaces the lines; the copied ones are passed back.
 func setPOListNumber(t *testing.T, database *Store, ctx context.Context, order PurchaseOrder, user AuthUser, number string) PurchaseOrder {
 	t.Helper()
 	updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -105,17 +89,12 @@ func setPOListNumber(t *testing.T, database *Store, ctx context.Context, order P
 	return updated
 }
 
-// setPOListState moves a stored record into the saved state. Only #471 may
-// save through the API, so the state filter reaches the column directly.
 func setPOListState(t *testing.T, database *Store, ctx context.Context, id int64, state string) {
 	t.Helper()
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	// A saved row must carry its final identity (migration 032). The archive
-	// test only needs the state, so seed a synthetic number and actor rather
-	// than pretending the #471 final-save rules do not exist.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
 			state = $2,
@@ -166,7 +145,6 @@ func TestListPurchaseOrdersPaginatesFifteenPerPageNewestReceivedFirst(t *testing
 	if len(first.Rows) != 15 {
 		t.Fatalf("page 1 rows = %d; want 15", len(first.Rows))
 	}
-	// Newest received first: the last created PO carries 2026-01-16.
 	if got := dateOnly(first.Rows[0].ReceivedDate); got != "2026-01-16" {
 		t.Errorf("first row received date = %s; want 2026-01-16", got)
 	}
@@ -207,9 +185,6 @@ func TestListPurchaseOrdersPaginatesFifteenPerPageNewestReceivedFirst(t *testing
 		t.Errorf("page 2 row received date = %s; want the oldest 2026-01-01", got)
 	}
 
-	// The customer facet is org-wide and alphabetical, independent of the
-	// page: both customers are offered even though page 1 only names the one
-	// whose PO is newest.
 	if len(first.Customers) != 2 {
 		t.Fatalf("customer facet = %+v; want the two PO customers", first.Customers)
 	}
@@ -230,9 +205,6 @@ func TestListPurchaseOrdersHonoursARequestedPageSize(t *testing.T) {
 		createPOForList(t, database, ctx, quotation, user, fmt.Sprintf("2026-01-%02d", index))
 	}
 
-	// Each case pins one thing: the effective size the response reports, the
-	// rows LIMIT actually returned, and the page count derived from the same
-	// size. 21 rows make 15, 20, 8, 1 and 100 all distinguishable.
 	cases := []struct {
 		name      string
 		pageSize  int
@@ -265,8 +237,6 @@ func TestListPurchaseOrdersHonoursARequestedPageSize(t *testing.T) {
 		})
 	}
 
-	// Offset uses the same effective size as LIMIT: at 20 a page, page 2 holds
-	// exactly the oldest PO instead of repeating page 1's rows.
 	second, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{Page: 2, PageSize: 20})
 	if err != nil {
 		t.Fatalf("page 2 at size 20: %v", err)
@@ -275,8 +245,6 @@ func TestListPurchaseOrdersHonoursARequestedPageSize(t *testing.T) {
 		t.Fatalf("page 2 at size 20 = %+v; want the oldest row only", second.Rows)
 	}
 
-	// Out-of-range sizes are refused, never clamped to the nearest bound: a
-	// silently shortened page would look like a correct answer.
 	for _, invalid := range []int{-1, PurchaseOrderListMaxPageSize + 1} {
 		if _, err := database.ListPurchaseOrders(ctx,
 			PurchaseOrderListQuery{Page: 1, PageSize: invalid}); !errors.Is(err, ErrPurchaseOrderInvalid) {
@@ -332,8 +300,6 @@ func TestListPurchaseOrdersSearchesPONumberQuoteNumberAndCustomerName(t *testing
 		})
 	}
 
-	// The search finds the selected PO by its customer number, not only its
-	// snapshot name.
 	found, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{Search: "PO-ALPHA-1", Page: 1})
 	if err != nil {
 		t.Fatalf("search by exact PO number: %v", err)
@@ -461,7 +427,6 @@ func TestListPurchaseOrdersFiltersByCustomersReceivedRangeAndState(t *testing.T)
 		})
 	}
 
-	// Page below one is the first page, not an empty result.
 	page, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{Page: 0})
 	if err != nil {
 		t.Fatalf("page 0: %v", err)
@@ -509,7 +474,6 @@ func TestListPurchaseOrdersIsOrganizationScoped(t *testing.T) {
 		t.Errorf("org B searched org A's quotation into view: %+v", searched.Rows)
 	}
 
-	// The owner still sees it.
 	owner, err := database.ListPurchaseOrders(ctxA, PurchaseOrderListQuery{Page: 1})
 	if err != nil {
 		t.Fatalf("list org A: %v", err)
@@ -518,8 +482,6 @@ func TestListPurchaseOrdersIsOrganizationScoped(t *testing.T) {
 		t.Errorf("org A rows = %+v; want PO %d", owner.Rows, order.ID)
 	}
 
-	// No organization context is refused rather than silently reading every
-	// row.
 	if _, err := database.ListPurchaseOrders(context.Background(), PurchaseOrderListQuery{Page: 1}); err == nil {
 		t.Error("listing without an organization succeeded; want refusal")
 	}
@@ -533,8 +495,6 @@ func TestListPurchaseOrdersSourceMissingPredicateOnLiveRows(t *testing.T) {
 	quotation := seedPOListQuotation(t, database, 2, "PT. Alpha", "Live source")
 	order := createPOForList(t, database, ctx, quotation, user, "2026-02-10")
 
-	// A live link is never source missing: "only" answers zero for it. The
-	// reachable state after #480 deletion is covered by the repair suite.
 	only, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{SourceMissing: PurchaseOrderSourceMissingOnly, Page: 1})
 	if err != nil {
 		t.Fatalf("sourceMissing=only: %v", err)
@@ -597,17 +557,12 @@ func TestListPurchaseOrdersRejectsAPageWhoseOffsetOverflows(t *testing.T) {
 	database := openTestSchema(t, "vera_po_list_page_overflow")
 	ctx := poContext(t, database)
 
-	// 614891469123651722 = floor(MaxInt64/15)+2, so (page-1)*15 wraps
-	// negative and Postgres rejects the OFFSET. That must be invalid input,
-	// never a database error the caller sees as a server failure.
 	if _, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{
 		Page: 614891469123651722,
 	}); !errors.Is(err, ErrPurchaseOrderInvalid) {
 		t.Errorf("overflowing page error = %v; want ErrPurchaseOrderInvalid", err)
 	}
 
-	// One less is representable: an empty page, not a refusal. This pins that
-	// the guard rejects only the unrepresentable offset and never clamps.
 	boundary, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{
 		Page: 614891469123651721,
 	})
@@ -620,9 +575,6 @@ func TestListPurchaseOrdersRejectsAPageWhoseOffsetOverflows(t *testing.T) {
 }
 
 func TestEscapeLikeStillCoversTheListSearch(t *testing.T) {
-	// The archive reuses the selector's escape helper. This pins that the
-	// helper is still the one both queries call, so a future change cannot
-	// silently widen the archive search.
 	if got := escapeLike(`50%_done\now`); got != `50\%\_done\\now` {
 		t.Errorf("escapeLike = %q; want every wildcard neutralised", got)
 	}

@@ -8,16 +8,6 @@ import (
 	"testing"
 )
 
-// Issue #471: the final save. These tests drive the real store against a
-// disposable schema: the minimum a saved record must carry, per-customer
-// uniqueness (including a real concurrent race), the explicit difference
-// decisions, the printed-total explanation, the no-PDF confirmation, and the
-// promise that a final save never mutates the source Quotation revision.
-
-// seedFinalizeQuotation writes a small, arithmetically consistent issued
-// revision in FTZ so the PO carries no PPN: two lines, one priced (qty 2 at
-// 100 = 200) and one free (qty 1 at 0). The free line lets a test omit a
-// source line without changing the printed total.
 func seedFinalizeQuotation(t *testing.T, database *Store, customerCode int, customerName, subject string) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -92,18 +82,12 @@ func createFinalizeDraft(t *testing.T, database *Store, ctx context.Context, use
 	return draft
 }
 
-// finalizeInput builds the payload a final save would carry from the stored
-// draft: every editable field as stored, in line order, plus an explicit
-// number. Tests then change only the field they are exercising.
 func finalizeInput(draft PurchaseOrder, user AuthUser, number string) PurchaseOrderFinalize {
 	items := make([]PurchaseOrderItem, len(draft.Items))
 	for index, item := range draft.Items {
 		item.LineNumber = index + 1
 		items[index] = item
 	}
-	// #628: a saved record always names a business category. Existing tests are
-	// about other final-save rules, so a draft without one gets OTHERS here; a
-	// test exercising the category rule sets the field itself.
 	category := draft.BusinessCategory
 	if category == "" {
 		category = PurchaseOrderBusinessCategoryOthers
@@ -134,8 +118,6 @@ func finalizeInput(draft PurchaseOrder, user AuthUser, number string) PurchaseOr
 	}
 }
 
-// revisionFingerprint composes the source revision's stored bytes. A final save
-// must not change any of them.
 func revisionFingerprint(t *testing.T, database *Store, ctx context.Context, quotationID int64, revision int16) string {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -185,19 +167,14 @@ func TestFinalizePurchaseOrderSavesTheRecordAndKeepsTheQuotation(t *testing.T) {
 	if !saved.PDFAbsentConfirmed {
 		t.Error("the no-PDF confirmation was not recorded")
 	}
-	// 2 x 100 with no tax, no discount and no adjustment: the calculated total
-	// equals the document's printed total.
 	if saved.GrandTotalMinor != 200 {
 		t.Errorf("grand = %d; want the printed 200", saved.GrandTotalMinor)
 	}
 
-	// The source revision is bit-for-bit unchanged.
 	if after := revisionFingerprint(t, database, ctx, quotation.ID, quotation.RevisionNumber); after != before {
 		t.Errorf("the final save rewrote the quotation revision:\nbefore %s\nafter  %s", before, after)
 	}
 
-	// Saved is one-way. A save from the old base is a warnable conflict; a save
-	// stating the current version is the state rule.
 	if _, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: draft.ID, UpdatedBy: user.ID, Items: input.Items,
 	}); !errors.Is(err, ErrPurchaseOrderNotDraft) {
@@ -225,7 +202,6 @@ func TestFinalizePurchaseOrderRequiresTheFinalSaveMinimum(t *testing.T) {
 		t.Fatalf("blank number error = %v; want ErrPurchaseOrderIncomplete", err)
 	}
 
-	// Zero lines: a draft may reach that state, a saved record may not.
 	emptyDraft, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: draft.ID, UpdatedBy: user.ID, PONumber: "PO-EMPTY", Items: []PurchaseOrderItem{},
 	})
@@ -236,8 +212,6 @@ func TestFinalizePurchaseOrderRequiresTheFinalSaveMinimum(t *testing.T) {
 		t.Fatalf("zero lines error = %v; want ErrPurchaseOrderIncomplete", err)
 	}
 
-	// The record is still a draft: neither refusal wrote anything, and the
-	// zero-line draft reads back exactly as it was saved (#580).
 	reloaded, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
@@ -262,8 +236,6 @@ func TestFinalizePurchaseOrderRequiresAUniqueNumberPerCustomer(t *testing.T) {
 	second := createFinalizeDraft(t, database, ctx, user, secondQuote)
 	other := createFinalizeDraft(t, database, ctx, user, otherQuote)
 
-	// Drafts may share a number, including case and whitespace variants, and
-	// carry no comparison key until the final save.
 	secondSavedDraft, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
 		ID: second.ID, UpdatedBy: user.ID, PONumber: "PO-471", Items: second.Items,
 	})
@@ -283,7 +255,6 @@ func TestFinalizePurchaseOrderRequiresAUniqueNumberPerCustomer(t *testing.T) {
 	if _, err := database.FinalizePurchaseOrder(ctx, secondInput); !errors.Is(err, ErrPurchaseOrderNumberTaken) {
 		t.Fatalf("case variant error = %v; want ErrPurchaseOrderNumberTaken", err)
 	}
-	// The refused record is still a draft with no key.
 	reloaded, err := database.GetPurchaseOrder(ctx, second.ID)
 	if err != nil {
 		t.Fatalf("reload second: %v", err)
@@ -292,7 +263,6 @@ func TestFinalizePurchaseOrderRequiresAUniqueNumberPerCustomer(t *testing.T) {
 		t.Errorf("refused duplicate changed the draft: %+v", reloaded)
 	}
 
-	// A different customer may reuse the number: uniqueness is per customer.
 	if _, err := database.FinalizePurchaseOrder(ctx, finalizeInput(other, user, "PO-471")); err != nil {
 		t.Fatalf("different customer finalize: %v", err)
 	}
@@ -317,8 +287,6 @@ func TestFinalizePurchaseOrderNumberRaceHasOneWinner(t *testing.T) {
 		wait.Add(1)
 		go func(index int) {
 			defer wait.Done()
-			// Both requests carry the same organization context, exactly as two
-			// simultaneous API requests would.
 			_, errs[index] = database.FinalizePurchaseOrder(ctx, inputs[index])
 		}(index)
 	}
@@ -339,7 +307,6 @@ func TestFinalizePurchaseOrderNumberRaceHasOneWinner(t *testing.T) {
 		t.Fatalf("race = %d successes / %d refusals; want exactly one winner", successes, refused)
 	}
 
-	// Exactly one saved row carries the number.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -360,7 +327,6 @@ func TestFinalizePurchaseOrderTreatsDifferenceChoicesAsAdvisory(t *testing.T) {
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
 
-	// A changed payment-term wording is a difference and no decision is needed.
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Differences")
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	changedTerms := finalizeInput(draft, user, "PO-DIFF")
@@ -373,7 +339,6 @@ func TestFinalizePurchaseOrderTreatsDifferenceChoicesAsAdvisory(t *testing.T) {
 		t.Errorf("saved terms = %q; want the entered wording", saved.PaymentTerms)
 	}
 
-	// A malformed choice value is still refused.
 	badQuotation := seedFinalizeQuotation(t, database, 3, "PT. Buyer Two", "Differences bad")
 	bad := createFinalizeDraft(t, database, ctx, user, badQuotation)
 	malformed := finalizeInput(bad, user, "PO-DIFF-BAD")
@@ -385,8 +350,6 @@ func TestFinalizePurchaseOrderTreatsDifferenceChoicesAsAdvisory(t *testing.T) {
 		t.Fatalf("malformed choice error = %v; want ErrPurchaseOrderUnresolvedDifference", err)
 	}
 
-	// A stale or contradictory decision from an older desktop is accepted as
-	// advisory and never blocks the save.
 	legacyQuotation := seedFinalizeQuotation(t, database, 4, "PT. Buyer Three", "Differences legacy")
 	legacy := createFinalizeDraft(t, database, ctx, user, legacyQuotation)
 	legacyInput := finalizeInput(legacy, user, "PO-DIFF-LEGACY")
@@ -420,8 +383,6 @@ func TestFinalizePurchaseOrderTreatsMissingExtraAndStaleAcknowledgementsAsAdviso
 		UnitPriceMinor: 0,
 	}}
 
-	// Drop the free source line and add a zero-priced extra: no acknowledgements
-	// are needed.
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Lines")
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	input := finalizeInput(draft, user, "PO-LINES")
@@ -430,8 +391,6 @@ func TestFinalizePurchaseOrderTreatsMissingExtraAndStaleAcknowledgementsAsAdviso
 		t.Fatalf("advisory missing/extra lines finalize: %v", err)
 	}
 
-	// Stale acknowledgements (a missing label no longer missing, an extra number
-	// not on the order) are ignored rather than refused.
 	staleQuotation := seedFinalizeQuotation(t, database, 3, "PT. Buyer Two", "Lines stale")
 	stale := createFinalizeDraft(t, database, ctx, user, staleQuotation)
 	staleInput := finalizeInput(stale, user, "PO-LINES-STALE")
@@ -472,12 +431,6 @@ func TestFinalizePurchaseOrderRefusesDuplicateMatches(t *testing.T) {
 	}
 }
 
-// TestFinalizePurchaseOrderKeepsThePurchaseOrdersOwnTotal is the judge's
-// regression for the monetary rule: the saved grand total belongs to the
-// purchase order, not to the quotation. The quotation printed 200; the
-// customer's order adds a 50 freight line the quotation never carried.
-// Acknowledging that extra line is the whole rule -- no adjustment is needed to
-// reverse the difference, and the saved total is 250.
 func TestFinalizePurchaseOrderKeepsThePurchaseOrdersOwnTotal(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_own_total")
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Own total")
@@ -507,11 +460,6 @@ func TestFinalizePurchaseOrderKeepsThePurchaseOrdersOwnTotal(t *testing.T) {
 	}
 }
 
-// TestFinalizePurchaseOrderIgnoresARetiredDocumentAdjustment pins the
-// retirement of the signed adjustment (#573): a caller may still send one, but
-// it is ignored rather than applied. The order calculates 250 from its lines;
-// the submitted +10 with a reason changes neither the total nor the stored
-// adjustment.
 func TestFinalizePurchaseOrderIgnoresARetiredDocumentAdjustment(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_document_adjustment")
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "Document adjustment")
@@ -613,7 +561,6 @@ func TestGetPurchaseOrderReviewReturnsTheExactSource(t *testing.T) {
 		t.Errorf("document state = %q; want %q", review.DocumentState, PurchaseOrderDocumentNone)
 	}
 
-	// Another organization cannot read it.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -669,15 +616,11 @@ func TestFinalizePurchaseOrderRefusesACorruptedSourceLink(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 
-	// Currency is copied from the revision and is not editable; a row that
-	// disagrees with its source cannot be compared as if the amounts were equal.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		"UPDATE %s.purchase_orders SET currency = 'EUR' WHERE id = $1",
 		database.configSchema()), draft.ID); err != nil {
 		t.Fatalf("corrupt currency: %v", err)
 	}
-	// The row's version trigger moved the record forward, so the writer must
-	// state the version it now carries.
 	corrupted, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen corrupted record: %v", err)
@@ -694,13 +637,11 @@ func TestFinalizePurchaseOrderRefusesACorruptedSourceLink(t *testing.T) {
 		t.Fatalf("restore currency: %v", err)
 	}
 
-	// A revision that is no longer the record's source cannot be reviewed.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		"UPDATE %s.purchase_orders SET source_revision = 99 WHERE id = $1",
 		database.configSchema()), draft.ID); err != nil {
 		t.Fatalf("corrupt revision: %v", err)
 	}
-	// The currency restore and the revision change each moved the version on.
 	missing, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reopen missing-revision record: %v", err)
@@ -713,9 +654,6 @@ func TestFinalizePurchaseOrderRefusesACorruptedSourceLink(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline pins #653: a new PO
-// line starts at the row-discounted quotation price and copies no discount.
-// The source's printed totals remain evidence of what was issued.
 func TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_seed")
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -768,13 +706,10 @@ func TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline(t *testing.T) {
 		t.Errorf("whole-PO discount = %d (%d minor); want the retired zero",
 			draft.DiscountPercent, draft.DiscountMinor)
 	}
-	// 2 x 114 = 228: the row-discounted baseline is the negotiated price, and
-	// the 5% row discount is not copied as a second, editable discount.
 	if draft.SubtotalMinor != 228 || draft.GrandTotalMinor != 228 {
 		t.Errorf("PO totals = subtotal %d / grand %d; want 228/228",
 			draft.SubtotalMinor, draft.GrandTotalMinor)
 	}
-	// The source's printed figures still record its own row discount.
 	if draft.PrintedSubtotalMinor != 240 || draft.PrintedDiscountMinor != 12 ||
 		draft.PrintedGrandTotalMinor != 228 {
 		t.Errorf("printed snapshot = %d/%d/%d; want 240/12/228",
@@ -797,10 +732,6 @@ func TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline(t *testing.T) {
 	}
 }
 
-// seedLegacyHeaderQuotation writes the pre-#652 shape through the lowest-level
-// path available: a normal row-only revision, then the stored whole-order
-// discount column and its printed totals directly. SaveRevision deliberately
-// refuses a new header discount, so only a fixture can create history.
 func seedLegacyHeaderQuotation(t *testing.T, database *Store, customerName, subject string) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -887,9 +818,6 @@ func TestQuotationAvailabilityReportsALegacyWholeOrderDiscount(t *testing.T) {
 	}
 }
 
-// TestLegacyHeaderRevisionRemainsReadable pins the other half of #652: the
-// stored revision keeps its discount and printed totals, and reading it again
-// never rewrites them.
 func TestLegacyHeaderRevisionRemainsReadable(t *testing.T) {
 	database := openTestSchema(t, "vera_store_legacy_header_read")
 	qctx := poContext(t, database)
@@ -919,10 +847,6 @@ func TestLegacyHeaderRevisionRemainsReadable(t *testing.T) {
 	}
 }
 
-// TestRowOnlyRevisionTotalsAreTheSumOfRows proves the store does not recompute
-// or round the row-only arithmetic on its way to disk: the figures Prepare
-// summed are the figures a later read reports, and the retired whole-order
-// discount stays zero.
 func TestRowOnlyRevisionTotalsAreTheSumOfRows(t *testing.T) {
 	database := openTestSchema(t, "vera_store_row_only_sums")
 	qctx := poContext(t, database)
@@ -1006,10 +930,6 @@ func TestFinalizePurchaseOrderPersistsCorrectedMatches(t *testing.T) {
 	ctx := poContext(t, database)
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	// The customer's document order is changed: line 1 now follows the free
-	// source line and line 2 the priced one. The customer line numbers stay
-	// 1 and 2; only the match references move, which is the correction this
-	// slice exists to persist.
 	one, three := 1, 3
 	input := finalizeInput(draft, user, "PO-MATCH")
 	input.Items = []PurchaseOrderItem{

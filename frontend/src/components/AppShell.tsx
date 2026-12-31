@@ -5,18 +5,6 @@ import { VeraLogo } from "./VeraLogo";
 import type { SignedInUser } from "./LoginPage";
 import type { AppPage } from "../poLeaveGuard";
 
-// Issue #491: the shell belongs to a workspace, not to one page. Home is the
-// one global surface; inside a workspace the brand names that workspace, the
-// logo becomes a back arrow, and only that workspace's tabs render. Clients and
-// Team left the Quotation nav because they are admin features, not quotation
-// pages.
-//
-// Issue #494: the profile menu is contextual. It offers Account settings and
-// Sign out everywhere, and a workspace's own settings only while that
-// workspace is the current context. A settings page keeps the context it was
-// opened from, so the entry does not vanish when the page changes; the page
-// title, the back target and the absence of tabs are deliberately unchanged.
-
 export type WorkspaceId =
   | "quotation"
   | "purchase-order"
@@ -26,13 +14,8 @@ export type WorkspaceId =
   | "quotation-settings"
   | "purchase-order-settings";
 
-/** The three domains that own a settings surface in the profile menu. */
 export type WorkspaceDomain = "quotation" | "purchase-order" | "admin";
 
-/**
- * The workspace a settings page was opened from, or null when it was opened
- * from Home. App owns the state; the shell only reads it.
- */
 export type SettingsOrigin = WorkspaceDomain | null;
 
 interface WorkspaceTab {
@@ -59,11 +42,6 @@ const ADMIN_TABS: WorkspaceTab[] = [
   { label: "Backups", page: "admin-backups" },
 ];
 
-/**
- * Which workspace a page belongs to. Home belongs to none; Account settings,
- * Quotation settings and Purchase Order settings are profile surfaces with no
- * tabs of their own.
- */
 export function workspaceForPage(page: AppPage): WorkspaceId | null {
   if (page === "home") return null;
   if (page === "settings") return "account";
@@ -104,11 +82,6 @@ function isSettingsPage(page: AppPage): boolean {
   );
 }
 
-/**
- * The page entrance is for entering a workspace, not for every page change.
- * A tab switch inside one workspace and a return from settings keep the
- * already-mounted surface exactly as it was, so neither replays the entrance.
- */
 function shouldSkipPageMotion(previous: AppPage, next: AppPage): boolean {
   if (previous === next) return true;
   const previousWorkspace = pageMotionWorkspace(previous);
@@ -154,11 +127,6 @@ export function workspaceTabs(workspace: WorkspaceId | null): WorkspaceTab[] {
   }
 }
 
-/**
- * Issue #494: which workspace the profile menu is speaking for. A domain page
- * names its own workspace; a settings page retains the one it was opened from;
- * Home, and a settings page opened from Home, have no context.
- */
 export function profileMenuContext(
   page: AppPage,
   settingsOrigin: SettingsOrigin = null
@@ -179,14 +147,12 @@ export function profileMenuContext(
 }
 
 function tabIsActive(page: AppPage, tabPage: AppPage): boolean {
-  // A quotation detail is still Archive work, not a fourth tab.
   if (tabPage === "archive") return page === "archive" || page === "detail";
   return page === tabPage;
 }
 
 interface AppShellProps {
   page: AppPage;
-  /** Every navigation goes through the caller's leave guard. */
   onNavigate: (page: AppPage) => void;
   draftCount?: number;
   companyName?: string;
@@ -194,30 +160,10 @@ interface AppShellProps {
   actionBar?: ReactNode;
   user?: SignedInUser | null;
   onSignOut?: () => void;
-  /**
-   * Ticket 02: the shell Back arrow follows the page history. When set, the
-   * arrow calls this instead of navigating Home, so Back from a settings
-   * page returns to the preserved workspace and only a second Back reaches
-   * Home. Unset keeps the old Home navigation (standalone harnesses).
-   */
   onBack?: () => void;
-  /**
-   * Issue #492 owns these two settings surfaces. They render only when a
-   * caller supplies the callback, so this issue does not grow pages it does
-   * not implement.
-   */
   onOpenQuotationSettings?: () => void;
   onOpenPurchaseOrderSettings?: () => void;
-  /**
-   * Issue #494: the workspace a settings page was opened from. It only widens
-   * the profile menu; the page title, back arrow and tabs ignore it.
-   */
   settingsOrigin?: SettingsOrigin;
-  /**
-   * Marks the whole shell unreachable while a modal layer owns the page: the
-   * discard prompt sets it so focus and assistance technology stay inside the
-   * one dialog. The caller owns the dialog, so the shell only mirrors it.
-   */
   inert?: boolean;
 }
 
@@ -228,11 +174,6 @@ function initials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-/**
- * Issue #494: every profile-menu entry carries a small decorative icon. The
- * label is the accessible name, so the glyph is hidden from assistive
- * technology rather than given a name of its own.
- */
 function MenuIcon({ children }: { children: ReactNode }) {
   return (
     <svg
@@ -273,20 +214,9 @@ export function AppShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  // The trigger and its popover are one dismissal group: focus or a pointer
-  // leaving this node closes the menu, whichever gesture opened it.
   const menuGroupRef = useRef<HTMLDivElement>(null);
-  // Round-2 U4: the visible shell-header height drives the sheet/trigger top
-  // offset below 1024 (the header wraps to two rows on narrow screens, so a
-  // fixed 64px offset would hide the sheet heading). Measured, never guessed:
-  // a ResizeObserver keeps --shell-header-h exact across wraps and zooms.
-  // No ResizeObserver (older runtimes, jsdom) leaves the 64px CSS fallback.
   const shellRootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
-  // Enter-only page motion. Two identical animation names alternate on each
-  // page change, so the CSS animation restarts without removing the class for
-  // a frame (which would flash the new page) and without remounting the
-  // preserved workspace below it.
   const [pageMotion, setPageMotion] = useState<"a" | "b">("a");
   const previousPage = useRef<AppPage | null>(null);
   useLayoutEffect(() => {
@@ -313,17 +243,12 @@ export function AppShell({
     observer.observe(header);
     return () => observer.disconnect();
   }, []);
-  // Set only when a keyboard gesture opens the menu, so a pointer click does
-  // not steal focus from the trigger.
   const focusOnOpen = useRef<"first" | "last" | null>(null);
   const workspace = workspaceForPage(page);
   const tabs = workspaceTabs(workspace);
   const name = workspaceName(workspace);
   const isAdmin = user?.Role === "admin";
   const profileContext = profileMenuContext(page, settingsOrigin);
-  // Issue #494: the entry is offered by context, never by the mere presence of
-  // a callback. A context with no supplied callback still shows nothing, so the
-  // menu can never offer an entry that does nothing.
   const offersQuotationSettings =
     profileContext === "quotation" && onOpenQuotationSettings !== undefined;
   const offersPurchaseOrderSettings =
@@ -338,9 +263,6 @@ export function AppShell({
         []
     );
 
-  // A keyboard user may open the menu with ArrowDown/ArrowUp from the trigger;
-  // the menu then takes focus at the end they asked for, as the menu-button
-  // pattern expects. Effects run after the items exist.
   useEffect(() => {
     if (!menuOpen || focusOnOpen.current === null) return;
     const items = menuItems();
@@ -349,9 +271,6 @@ export function AppShell({
     target?.focus();
   }, [menuOpen]);
 
-  // A pointer on anything outside the trigger+popover group dismisses it even
-  // when the target is not focusable, so no focusout ever fires. Inside the
-  // group the menu's own items and the trigger keep their click behaviour.
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -368,26 +287,18 @@ export function AppShell({
     triggerRef.current?.focus();
   };
 
-  // Escape belongs to the whole group, not just the list: a keyboard user can
-  // Shift+Tab back to the trigger while the menu is open, and Enter/Space opens
-  // with focus inside the list. Either way Escape closes and returns focus.
   const onMenuGroupKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!menuOpen || event.key !== "Escape") return;
     event.preventDefault();
     closeMenu();
   };
 
-  // Focus leaving the group closes the popover. Moving between the trigger and
-  // its items stays inside and does not close it.
   const onMenuGroupBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (!menuGroupRef.current?.contains(event.relatedTarget as Node | null)) {
       setMenuOpen(false);
     }
   };
 
-  // Issue #494: the menu keeps its menu/menuitem roles, so it honours the keys
-  // that pattern promises. Arrow keys move with wrapping, Home/End jump to the
-  // ends; Escape is handled for the whole group above. Tab is left alone.
   const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const items = menuItems();
     if (items.length === 0) return;
@@ -414,9 +325,6 @@ export function AppShell({
   };
 
   return (
-    // Issue #494: data-settings-origin exposes the remembered context the menu
-    // reads, the same way data-workspace exposes the page's workspace, so the
-    // Home-reset and no-capture-on-Keep behaviours are observable in tests.
     <div
       ref={shellRootRef}
       className="flex min-h-full flex-col bg-paper"
@@ -437,10 +345,6 @@ export function AppShell({
           {workspace === null ? (
             <div className="flex items-center gap-2">
               <VeraLogo className="h-9 w-auto" />
-              {/* Issue #494: one vertically centred group — Vera | Business
-                  Suite — with the mark beside it. The divider is a literal
-                  glyph, hidden from assistive technology because the two names
-                  already read in order. */}
               <span className="flex items-center gap-2 leading-none">
                 <span className="text-[17px] font-semibold leading-none tracking-[-0.03em] text-ink-950">
                   Vera
@@ -460,11 +364,6 @@ export function AppShell({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                // Ticket 02: one Back arrow for the page history. From a
-                // settings page it returns to the preserved workspace (never
-                // straight Home); from a workspace it returns Home. The label
-                // names the nearer target; the visual placement is Jessy's
-                // follow-up and stays out of this structure change.
                 aria-label={
                   workspace === "account" ||
                   workspace === "quotation-settings" ||
@@ -516,9 +415,6 @@ export function AppShell({
             >
               {tabs.map((tab) => {
                 const active = tabIsActive(page, tab.page);
-                // Only worth a badge when there is something to come back to,
-                // and only on an inactive tab: a count on the tab you are
-                // already looking at is noise.
                 const badge =
                   workspace === "quotation" &&
                   tab.page === "drafts" &&
@@ -552,17 +448,11 @@ export function AppShell({
             </nav>
           ) : null}
 
-          {/* The company name must never wrap: at the desktop's own 1024px
-              there is room for it on one line, and a wrapped two-line block
-              is what pushed the header past its 64px. */}
           <span className="ml-auto hidden max-w-[220px] truncate whitespace-nowrap text-micro font-medium uppercase tracking-[0.16em] text-ink-500 lg:block">
             {companyName}
           </span>
           {user ? (
             <>
-              {/* #741: below lg the bell leads the right-hand group, so the
-                  bell and the account menu sit together and the header
-                  stays one row at 360. */}
               <div className="ml-auto lg:ml-0">
                 <NotificationBell
                   user={user}
@@ -581,9 +471,6 @@ export function AppShell({
                   onClick={() => setMenuOpen((open) => !open)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
-                      // Enter/Space take the same opener path as ArrowDown:
-                      // open on the first entry. The keydown default would
-                      // otherwise synthesise a second, toggling click.
                       event.preventDefault();
                       if (menuOpen) {
                         setMenuOpen(false);

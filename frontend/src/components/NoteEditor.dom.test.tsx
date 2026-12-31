@@ -1,16 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIST_INSIDE_BLOCK } from "../noteFixtures";
 import { NoteEditor, type NoteEditorProps } from "./NoteEditor";
-
-// The rich-text note editor (#535). The tests pin the external behaviour the
-// staff and the stored source depend on: the toolbar runs the four supported
-// commands, the shortcuts are scoped to the editor and accept Ctrl and Cmd,
-// every edit serializes to the restricted Markdown source, the caret is never
-// reset by a re-render, paste can only insert the allowlisted subset, and the
-// 1000-rune limit refuses rather than truncates.
 
 type Command = { command: string; value: string };
 
@@ -169,8 +161,6 @@ describe("NoteEditor tutorial reveal", () => {
       container.querySelector('[data-tutorial="quotation-note-toolbar"]')
     ).not.toBeNull();
 
-    // The note step hands focus to the guide; the toolbar stays revealed so
-    // the next step can point at it.
     act(() => editor.blur());
     expect(container.querySelector('[role="toolbar"]')).not.toBeNull();
   });
@@ -228,8 +218,6 @@ describe("NoteEditor source sync", () => {
   });
 
   it("serializes a list nested in a toolbar block to the Markdown source", () => {
-    // The same fixture the serializer tests use: the toolbar wraps its list in
-    // a block, and the editor must report the list source, not flattened text.
     const { editor, onChange } = mount({ value: "" });
     typeInto(editor, LIST_INSIDE_BLOCK.html);
     expect(onChange).toHaveBeenLastCalledWith(LIST_INSIDE_BLOCK.source);

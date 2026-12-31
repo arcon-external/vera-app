@@ -25,13 +25,6 @@ import {
   type PurchaseOrderFulfillmentPage,
 } from "./poFulfillment";
 
-// Issue #657 phase B: the pure contract behind the Fulfillment card. The server
-// owns status derivation and every figure; this module only normalizes the wire
-// page, names the four statuses in one order, groups aggregate children, and
-// formats money/quantity for the screen. It deliberately has no supplier unit
-// cost field, so a wire field the server must not send is dropped rather than
-// rendered.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -91,8 +84,6 @@ function wirePage(): poreport.FulfillmentPage {
                 allocatedQuantityScaled: 30000,
               },
             ],
-            // A field the server must never send. The normalizer is a
-            // whitelist, so this must not survive into the screen's shape.
             costUnitMinor: 10000,
           },
           {
@@ -173,8 +164,6 @@ describe("normalizePurchaseOrderFulfillmentPage", () => {
     expect(quotation.extraExpenses[0].amountMinor).toBe(1000000);
     expect(quotation.extraExpenses[0].groupTitle).toBe("Delivered package");
 
-    // Story 42, at the pure seam: the normalized item is a whitelist. It has
-    // no key that names a cost or a supplier.
     for (const key of Object.keys(plain)) {
       expect(key.toLowerCase()).not.toContain("cost");
       expect(key.toLowerCase()).not.toContain("supplier");
@@ -191,8 +180,6 @@ describe("normalizePurchaseOrderFulfillmentPage", () => {
     expect(plain.groupTitle).toBe("");
     expect(plain.removed).toBe(false);
 
-    // A wire row from before the subject field existed renders with no
-    // subject, never a fabricated title.
     const legacy = wirePage();
     delete (legacy.quotations[0] as { subject?: string }).subject;
     expect(
@@ -440,9 +427,9 @@ describe("summary totals and token highlighting", () => {
 
   it("counts latest-revision leaves fully bought, excluding removed leaves and closed remainders", () => {
     const items = [
-      leaf({ quotationItemNo: 1, boughtQuantityScaled: 50000 }), // fully bought
-      leaf({ quotationItemNo: 2, boughtQuantityScaled: 60000 }), // over-bought is fully bought
-      leaf({ quotationItemNo: 3, boughtQuantityScaled: 20000 }), // partial
+      leaf({ quotationItemNo: 1, boughtQuantityScaled: 50000 }),
+      leaf({ quotationItemNo: 2, boughtQuantityScaled: 60000 }),
+      leaf({ quotationItemNo: 3, boughtQuantityScaled: 20000 }),
       leaf({
         quotationItemNo: 4,
         quotedQuantityScaled: 0,
@@ -457,7 +444,6 @@ describe("summary totals and token highlighting", () => {
         unsoldQuantityScaled: 0,
       }),
     ];
-    // 5 latest-revision leaves, 2 fully bought (the removed leaf is history).
     expect(fulfillmentLeafSummary(items)).toEqual({
       leaves: 5,
       fullyBought: 2,

@@ -8,17 +8,6 @@ import (
 	"testing"
 )
 
-// Issue #654, wave 2: the aggregate group lives inside the ordinary purchase
-// order write paths. These tests drive the real store against a disposable
-// schema: the draft save, the final save, a correction, a source repair, the
-// legacy-client refusal, the null-reference child seam and the report proofs.
-//
-// Group ids are not stable across saves, so every assertion reads the group the
-// store returned instead of naming an id it wrote earlier.
-
-// aggregateSaveFixture is one real draft from the standard seeded revision: a
-// plain line (depth 1) and one split package of two sub-items (depths 2 and 3),
-// so mixed-depth grouping is exercised by the ordinary fixture data.
 type aggregateSaveFixture struct {
 	database *Store
 	ctx      context.Context
@@ -46,9 +35,6 @@ func newAggregateSaveFixture(t *testing.T, schemaName string) aggregateSaveFixtu
 	return aggregateSaveFixture{database: database, ctx: ctx, user: user, order: order}
 }
 
-// draftUpdate is the ordinary draft save payload: every editable value as
-// stored, the submitted line set, and the submitted groups. Tests change only
-// the field they exercise.
 func draftUpdate(order PurchaseOrder, user AuthUser, items []PurchaseOrderItem, groups []PurchaseOrderAggregateGroupInput) PurchaseOrderUpdate {
 	return PurchaseOrderUpdate{
 		ID:                    order.ID,
@@ -74,9 +60,6 @@ func draftUpdate(order PurchaseOrder, user AuthUser, items []PurchaseOrderItem, 
 	}
 }
 
-// indexedItems copies the stored lines and appends the submitted group index to
-// each one in order, so a test can express "these lines are one group" without
-// repeating the whole line payload.
 func indexedItems(items []PurchaseOrderItem, indexes ...int) []PurchaseOrderItem {
 	copied := append([]PurchaseOrderItem{}, items...)
 	for index := range copied {
@@ -88,8 +71,6 @@ func indexedItems(items []PurchaseOrderItem, indexes ...int) []PurchaseOrderItem
 	return copied
 }
 
-// childAllocationCount is how many allocation rows one stored line owns. A
-// grouped child keeps its own allocation; the header owns none.
 func childAllocationCount(t *testing.T, database *Store, ctx context.Context, itemID int64) int {
 	t.Helper()
 	var count int
@@ -101,11 +82,6 @@ func childAllocationCount(t *testing.T, database *Store, ctx context.Context, it
 	return count
 }
 
-// TestPurchaseOrderDraftSaveRefusesALegacyNilGroupSubmission pins the
-// compatibility contract at the store boundary: a client that cannot express
-// groups (a nil slice) may still save a record that has none, but it must never
-// silently ungroup a record saved by a newer client. The empty non-nil slice is
-// the deliberate ungroup, and it keeps working.
 func TestPurchaseOrderDraftSaveRefusesALegacyNilGroupSubmission(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_legacy")
 	grouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -119,10 +95,6 @@ func TestPurchaseOrderDraftSaveRefusesALegacyNilGroupSubmission(t *testing.T) {
 	}
 	storedGroupID := grouped.AggregateGroups[0].ID
 
-	// A legacy client cannot express groups. It also carries no persisted ids
-	// for a line it edited, which is the ordinary older-editor payload: the
-	// value match fails and the row is replaced, so the membership it cannot
-	// see is lost. A changed number makes a silent header write visible too.
 	legacyItems := indexedItems(grouped.Items)
 	for index := range legacyItems {
 		legacyItems[index].ID = 0
@@ -169,9 +141,6 @@ func TestPurchaseOrderDraftSaveRefusesALegacyNilGroupSubmission(t *testing.T) {
 		}
 	}
 
-	// The deliberate ungroup is an empty non-nil slice, and after it a legacy
-	// client can save the record again: the window still covers every record an
-	// old client could have created.
 	ungrouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
 		draftUpdate(reopened, fixture.user, indexedItems(reopened.Items),
 			[]PurchaseOrderAggregateGroupInput{}))
@@ -187,13 +156,6 @@ func TestPurchaseOrderDraftSaveRefusesALegacyNilGroupSubmission(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftSaveRefusesInvalidAggregatePlacementWithoutWriting
-// drives every malformed placement through the real save: an empty group, a
-// gap, half a split package, a bad index, a blank header, a zero display
-// quantity and a client that names groups but submits none. Each is refused
-// with the typed error, and the stored record keeps its version, its number
-// and its lines with no group at all: the refusal must not half-apply a header
-// or a membership.
 func TestPurchaseOrderDraftSaveRefusesInvalidAggregatePlacementWithoutWriting(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_refusals")
 	group := itemGroupInput("Package", QuantityScale, "Lot")
@@ -203,9 +165,7 @@ func TestPurchaseOrderDraftSaveRefusesInvalidAggregatePlacementWithoutWriting(t 
 		groups   []PurchaseOrderAggregateGroupInput
 		indexes  []int
 		messages []string
-		// plain submits free lines with no split display group, so the
-		// contiguity and index rules are not shadowed by the package rule.
-		plain bool
+		plain    bool
 	}{
 		{
 			name:     "group without a child",
@@ -295,10 +255,6 @@ func TestPurchaseOrderDraftSaveRefusesInvalidAggregatePlacementWithoutWriting(t 
 	}
 }
 
-// plainIndexedItems builds a submitted line set with no quotation reference and
-// no split display group, so the contiguity and index rules can be exercised
-// without the package rule firing first. The lines are not saved: they are only
-// the payload of a refused write.
 func plainIndexedItems(t *testing.T, fixture aggregateSaveFixture, indexes ...int) []PurchaseOrderItem {
 	t.Helper()
 	base := fixture.order.Items[:len(indexes)]
@@ -315,9 +271,6 @@ func plainIndexedItems(t *testing.T, fixture aggregateSaveFixture, indexes ...in
 	return items
 }
 
-// aggregateInputsFromStored converts the read shape back to a submitted group
-// set, which is what every later write path sends: the ids are internal and are
-// never resubmitted.
 func aggregateInputsFromStored(groups []PurchaseOrderAggregateGroup) []PurchaseOrderAggregateGroupInput {
 	inputs := make([]PurchaseOrderAggregateGroupInput, len(groups))
 	for index, group := range groups {
@@ -331,10 +284,6 @@ func aggregateInputsFromStored(groups []PurchaseOrderAggregateGroup) []PurchaseO
 	return inputs
 }
 
-// TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations proves the final save
-// writes the submitted groups, leaves every child's own allocation in place and
-// does not move the record's money. A grouped draft finalized by a client that
-// cannot express groups is refused and stays a draft.
 func TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_finalize")
 	grouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -344,8 +293,6 @@ func TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations(t *testing.T) {
 		t.Fatalf("group the draft: %v", err)
 	}
 
-	// A legacy final save cannot represent the groups: it is refused before the
-	// state transition and the draft keeps them.
 	legacy := finalizeInput(grouped, fixture.user, "PO-654-LEGACY")
 	legacy.Items = indexedItems(grouped.Items)
 	if _, err := fixture.database.FinalizePurchaseOrder(fixture.ctx, legacy); !errors.Is(err, ErrPurchaseOrderClientOutdated) {
@@ -363,8 +310,6 @@ func TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations(t *testing.T) {
 		t.Fatalf("groups after the refused final save = %d; want 1", len(stillDraft.AggregateGroups))
 	}
 
-	// The final save carries the groups: a renamed title and the toggle are
-	// written, every child keeps its allocation, and the money is unchanged.
 	finalize := finalizeInput(grouped, fixture.user, "PO-654-FINAL")
 	finalize.Items = indexedItems(grouped.Items, 1, 1, 1)
 	finalize.AggregateGroups = []PurchaseOrderAggregateGroupInput{{
@@ -409,7 +354,6 @@ func TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations(t *testing.T) {
 			grouped.SubtotalMinor, grouped.PpnMinor, grouped.GrandTotalMinor)
 	}
 
-	// The review reads the same groups through the ordinary read path.
 	review, err := fixture.database.GetPurchaseOrderReview(fixture.ctx, fixture.order.ID)
 	if err != nil {
 		t.Fatalf("review the saved record: %v", err)
@@ -419,10 +363,6 @@ func TestFinalizePurchaseOrderKeepsGroupsAndChildAllocations(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderCorrectionSnapshotsTheReplacedGroupLayout regroups a saved
-// record and proves the history keeps the layout it replaced: the old group's
-// title, display order and toggle, and each snapshot line's group order. A
-// legacy correction that cannot express groups is refused before the snapshot.
 func TestPurchaseOrderCorrectionSnapshotsTheReplacedGroupLayout(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_correction")
 	grouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -439,8 +379,6 @@ func TestPurchaseOrderCorrectionSnapshotsTheReplacedGroupLayout(t *testing.T) {
 		t.Fatalf("finalize the grouped draft: %v", err)
 	}
 
-	// A legacy correction names no groups: refused before the snapshot, so the
-	// record and its history are exactly as the final save left them.
 	legacy := correctionInput(saved, fixture.user, "legacy correction", saved.Version)
 	legacy.Items = indexedItems(saved.Items)
 	if _, err := fixture.database.CorrectPurchaseOrder(fixture.ctx, legacy); !errors.Is(err, ErrPurchaseOrderClientOutdated) {
@@ -450,8 +388,6 @@ func TestPurchaseOrderCorrectionSnapshotsTheReplacedGroupLayout(t *testing.T) {
 		t.Fatalf("history after the refused correction = %v, %v; want none", history, err)
 	}
 
-	// The real correction splits the record into two groups: the plain line
-	// alone, then the package's two children. Both are renamed and toggled.
 	correction := correctionInput(saved, fixture.user, "split the customer lines", saved.Version)
 	correction.Items = indexedItems(saved.Items, 1, 2, 2)
 	correction.AggregateGroups = []PurchaseOrderAggregateGroupInput{
@@ -512,10 +448,6 @@ func TestPurchaseOrderCorrectionSnapshotsTheReplacedGroupLayout(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderCorrectionCanUngroupAndHistoryKeepsTheOldLayout pins the
-// ungroup correction: the live record drops both groups, and the history still
-// says what the layout was. Group ids are never stable, so the snapshot is read
-// by display order.
 func TestPurchaseOrderCorrectionCanUngroupAndHistoryKeepsTheOldLayout(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_ungroup_correction")
 	grouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -578,10 +510,6 @@ func TestPurchaseOrderCorrectionCanUngroupAndHistoryKeepsTheOldLayout(t *testing
 	}
 }
 
-// TestPurchaseOrderOverwriteSnapshotsCarryGroups proves both overwrite kinds
-// keep the group layout they replaced: the explicit draft overwrite and a final
-// save that overwrote a draft. The live record moves on to the submitted
-// layout; the history keeps the replaced one.
 func TestPurchaseOrderOverwriteSnapshotsCarryGroups(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_overwrite")
 	first, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -669,11 +597,6 @@ func TestPurchaseOrderOverwriteSnapshotsCarryGroups(t *testing.T) {
 	}
 }
 
-// TestRepairPurchaseOrderSourcePreservesGroups moves a grouped saved record to
-// another revision and proves the repair carries the aggregate layout with it:
-// the live groups, each child's membership and allocation, and the snapshot of
-// the replaced record. A repair that cannot express groups is refused before
-// anything is written.
 func TestRepairPurchaseOrderSourcePreservesGroups(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_repair")
 	target := seedPOQuotation(t, fixture.database, "PT. Aggregate Save", "Aggregate replacement")
@@ -693,8 +616,6 @@ func TestRepairPurchaseOrderSourcePreservesGroups(t *testing.T) {
 		t.Fatalf("finalize the grouped draft: %v", err)
 	}
 
-	// A legacy repair names no groups: refused before the snapshot and before
-	// the source moves.
 	legacy := repairInput(t, saved, admin, target, "legacy repair")
 	legacy.Items = indexedItems(saved.Items)
 	if _, err := fixture.database.RepairPurchaseOrderSource(fixture.ctx, legacy); !errors.Is(err, ErrPurchaseOrderClientOutdated) {
@@ -712,8 +633,6 @@ func TestRepairPurchaseOrderSourcePreservesGroups(t *testing.T) {
 		t.Fatalf("history after the refused repair = %d entries, %v; want none", len(history), err)
 	}
 
-	// The real repair resubmits the same layout; the record follows the target
-	// revision and keeps its groups, memberships and per-child allocations.
 	repair := repairInput(t, saved, admin, target, "the order followed the wrong revision")
 	repair.Items = indexedItems(saved.Items, 1, 1, 1)
 	repair.AggregateGroups = aggregateInputsFromStored(saved.AggregateGroups)
@@ -761,10 +680,6 @@ func TestRepairPurchaseOrderSourcePreservesGroups(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderNullReferenceChildrenGroupWithoutAnAllocation pins the #655
-// seam: a line with no quotation reference can be a group child before any UI
-// path exists. The group persists with its derived total, and the free lines
-// own no allocation (there is no quotation leaf to allocate).
 func TestPurchaseOrderNullReferenceChildrenGroupWithoutAnAllocation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654w2_null_reference")
 	user := poTestUser(t, database)
@@ -813,11 +728,6 @@ func TestPurchaseOrderNullReferenceChildrenGroupWithoutAnAllocation(t *testing.T
 	}
 }
 
-// TestAggregateGroupStoreTypesCarryNoInternalEconomics is the Story 42 guard
-// for the new store shapes: a group header is customer-facing presentation, so
-// no field may name a supplier cost, a margin, PPH23, profit, nett or variance.
-// The two derived money fields are the group's total and its display unit
-// price, which are the customer's own figures.
 func TestAggregateGroupStoreTypesCarryNoInternalEconomics(t *testing.T) {
 	types := []any{
 		PurchaseOrderAggregateGroup{},
@@ -847,9 +757,6 @@ func TestAggregateGroupStoreTypesCarryNoInternalEconomics(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderStaleSaveWithGroupChangesWritesNothing proves the version
-// check still runs before the group write: a save holding an old version cannot
-// replace the lines or the layout, and the stored groups are untouched.
 func TestPurchaseOrderStaleSaveWithGroupChangesWritesNothing(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_stale")
 	grouped, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
@@ -888,10 +795,6 @@ func TestPurchaseOrderStaleSaveWithGroupChangesWritesNothing(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftSaveRoundTripsAggregateGroups groups a plain line and a
-// whole split package through the real draft save, then reads the group, its
-// derived total, the children's membership and their allocations back. The PO's
-// own money must not move: grouping is presentation, not pricing.
 func TestPurchaseOrderDraftSaveRoundTripsAggregateGroups(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_654w2_roundtrip")
 	items := indexedItems(fixture.order.Items, 1, 1, 1)
@@ -938,8 +841,6 @@ func TestPurchaseOrderDraftSaveRoundTripsAggregateGroups(t *testing.T) {
 		t.Errorf("display unit price = %v; want %d", stored.DisplayUnitPriceMinor, wantTotal/2)
 	}
 
-	// Grouping writes no money: the header, PPN and grand total are the line
-	// set's totals, which did not change.
 	if saved.SubtotalMinor != fixture.order.SubtotalMinor ||
 		saved.PpnMinor != fixture.order.PpnMinor ||
 		saved.GrandTotalMinor != fixture.order.GrandTotalMinor {
@@ -949,9 +850,6 @@ func TestPurchaseOrderDraftSaveRoundTripsAggregateGroups(t *testing.T) {
 			fixture.order.GrandTotalMinor)
 	}
 
-	// Removing a child rewrites the membership: the group survives over the
-	// remaining lines with the smaller derived total. Here the plain line is
-	// removed and the whole split package stays grouped.
 	withoutPlain := saved.Items[1:]
 	shrunk, err := fixture.database.UpdatePurchaseOrderDraft(fixture.ctx,
 		draftUpdate(saved, fixture.user, indexedItems(withoutPlain, 1, 1),
@@ -970,9 +868,6 @@ func TestPurchaseOrderDraftSaveRoundTripsAggregateGroups(t *testing.T) {
 			shrunk.AggregateGroups[0].TotalMinor, shrunk.Items[0].NetMinor+shrunk.Items[1].NetMinor)
 	}
 
-	// Reopening the record reads the same picture back: groups and membership
-	// are persisted, not a response-only convenience. Group ids are not stable
-	// across saves, so the reopened group is the surviving one's id.
 	surviving := shrunk.AggregateGroups[0]
 	reopened, err := fixture.database.GetPurchaseOrder(fixture.ctx, fixture.order.ID)
 	if err != nil {
@@ -989,12 +884,6 @@ func TestPurchaseOrderDraftSaveRoundTripsAggregateGroups(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftSaveRefusesASplitPackageWithoutStoredGroupKeys proves
-// the server derives the display-group key the client derives (#648). A
-// pre-migration row carries no group_key, so the client identifies a split
-// package by its quotation item (`q:<item>`); without the same derivation the
-// placement rule sees no package and lets one package sit in two aggregates,
-// which the customer document renders as half a package in each.
 func TestPurchaseOrderDraftSaveRefusesASplitPackageWithoutStoredGroupKeys(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_648_split_key")
 
@@ -1016,8 +905,6 @@ func TestPurchaseOrderDraftSaveRefusesASplitPackageWithoutStoredGroupKeys(t *tes
 		}
 	}
 
-	// The whole package in one aggregate is the arrangement the rule allows,
-	// so the derivation must not refuse every package without a stored key.
 	together := indexedItems(fixture.order.Items, 0, 1, 1)
 	for index := range together {
 		together[index].GroupKey = ""

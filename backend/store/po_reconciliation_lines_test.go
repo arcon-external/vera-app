@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// Ticket 05 drives the whole comparable surface through the persisted
-// session: stable line identities across saves and reorders, removal as
-// line_removed, the link-time tax item, line-item validation and the Final
-// Save blockers. All tests run against a disposable Postgres schema.
-
-// lineDifferenceItem builds one line difference item keyed by stable identity.
 func lineDifferenceItem(t *testing.T, lineKey, field, suffix, label string, poValue, sourceValue any, sourceRef string) POReconciliationItem {
 	t.Helper()
 	return POReconciliationItem{
@@ -29,7 +23,6 @@ func lineDifferenceItem(t *testing.T, lineKey, field, suffix, label string, poVa
 	}
 }
 
-// lineMatchItem builds one line-set item (missing/extra/duplicate).
 func lineMatchItem(t *testing.T, key, field, kind, label string, lineKey, sourceRef *string, poValue, sourceValue any, status, resolution string) POReconciliationItem {
 	t.Helper()
 	item := POReconciliationItem{
@@ -57,7 +50,6 @@ func lineMatchItem(t *testing.T, key, field, kind, label string, lineKey, source
 	return item
 }
 
-// saveLineItem appends one item to the live session.
 func saveLineItem(t *testing.T, database *Store, ctx context.Context, poID, actorID int64, item POReconciliationItem) POReconciliationSession {
 	t.Helper()
 	loaded, err := database.GetPOReconciliation(ctx, poID)
@@ -72,8 +64,6 @@ func saveLineItem(t *testing.T, database *Store, ctx context.Context, poID, acto
 	return saved
 }
 
-// draftUpdateWithLines saves the given lines (carrying IDs and client keys)
-// as one ordinary draft save.
 func draftUpdateWithLines(t *testing.T, database *Store, ctx context.Context, draft PurchaseOrder, user AuthUser, lines []PurchaseOrderItem) PurchaseOrder {
 	t.Helper()
 	updated, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -116,8 +106,6 @@ func TestPOReconciliationIdentitySurvivesReorder(t *testing.T) {
 			updated.Items[0].LineNumber, updated.Items[1].LineNumber)
 	}
 
-	// A review item keyed to the stable identity follows the row, not the
-	// position: quantity of A stays quantity of A after another reorder.
 	keyA := purchaseOrderLineKeyForRow(idA)
 	item := lineDifferenceItem(t, keyA, "line:quantity", "quantity", "Line 2 quantity", 20000, 20000, "1")
 	saveLineItem(t, database, ctx, draft.ID, user.ID, item)
@@ -141,7 +129,6 @@ func TestPOReconciliationIdentitySurvivesReorder(t *testing.T) {
 		t.Errorf("stable item key %q missing after two reorders: %+v", "line:"+keyA+":quantity", rehydrated.Items)
 	}
 
-	// An unknown row id is refused, and one row cannot be claimed twice.
 	ghost := append([]PurchaseOrderItem{}, again.Items...)
 	ghost[0].ID = 999999
 	if _, err := updateDraft(t, database, ctx, PurchaseOrderUpdate{
@@ -203,8 +190,6 @@ func TestPOReconciliationEditorAliasBindsAcrossSaves(t *testing.T) {
 		t.Errorf("alias %q missing from identities %+v", freight.ClientKey, session.LineIdentities)
 	}
 
-	// A second line claiming the same alias is refused, at the input and at
-	// the row: the alias names exactly one row of its purchase order.
 	second := append([]PurchaseOrderItem{}, updated.Items...)
 	second = append(second, PurchaseOrderItem{
 		ClientKey:      freight.ClientKey,
@@ -279,7 +264,6 @@ func TestPOReconciliationDuplicateRemovalUnblocksSurvivor(t *testing.T) {
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	idA, idB := draft.Items[0].ID, draft.Items[1].ID
 
-	// Both lines claim source line 1: a blocking duplicate (R-08).
 	lines := append([]PurchaseOrderItem{}, draft.Items...)
 	one := 1
 	lines[0].QuotationItemNo = &one
@@ -298,8 +282,6 @@ func TestPOReconciliationDuplicateRemovalUnblocksSurvivor(t *testing.T) {
 	saveLineItem(t, database, ctx, draft.ID, user.ID, dupA)
 	saveLineItem(t, database, ctx, draft.ID, user.ID, dupB)
 
-	// Removing one claimant resolves its item as line_removed and unblocks
-	// the survivor as match_corrected; the survivor stays matched.
 	survivor := draftUpdateWithLines(t, database, ctx, matched, user, matched.Items[:1])
 	if len(survivor.Items) != 1 || survivor.Items[0].ID != idA {
 		t.Fatalf("survivor = %+v; want only row %d", survivor.Items, idA)
@@ -397,8 +379,6 @@ func TestPOReconciliationTaxItemSeededAtLinkWithKeepChoice(t *testing.T) {
 	ctx := poContext(t, database)
 	draft := createBlankDraft(t, database, ctx, user)
 
-	// Move the blank draft to a NonFTZ basis before linking, so the link
-	// records an explicit keep-PO choice against an FTZ source.
 	update := blankDraftUpdate(draft, draft.Version, user)
 	update.TaxZone = "NonFTZ"
 	update.TaxType = "Goods"
@@ -450,8 +430,6 @@ func TestPOReconciliationTaxItemSeededAtLinkWithKeepChoice(t *testing.T) {
 	assertTriple("tax PO value", tax.POValue, "NonFTZ", "Goods", "")
 	assertTriple("tax source value", tax.SourceValue, "FTZ", "Goods", "")
 
-	// The generic writer refuses any tax mutation, while an identical
-	// resubmission stays idempotent.
 	loaded, err := database.GetPOReconciliation(ctx, linked.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
@@ -510,8 +488,6 @@ func TestPOReconciliationLineItemValidation(t *testing.T) {
 		var key string
 		for _, line := range updated.Items {
 			if line.Description == "Unmatched freight" {
-				// First-seen wins: this row entered with an editor alias,
-				// so the recorded session key is the alias, not id:<row>.
 				key = line.ClientKey
 			}
 		}
@@ -592,8 +568,6 @@ func TestPOReconciliationLineItemValidation(t *testing.T) {
 	t.Run("malformed discount refused", func(t *testing.T) {
 		database, ctx, user, draft := newDraft(t, "vera_po_lines_val6")
 		key := purchaseOrderLineKeyForRow(draft.Items[0].ID)
-		// Key casing follows Go's encoding/json semantics (case-insensitive
-		// match, PascalCase on the wire); shape, not casing, is enforced.
 		for name, discount := range map[string]string{
 			"unknown field": `{"Enabled":true,"Percent":5,"Extra":1}`,
 			"percent range": `{"Enabled":true,"Percent":101}`,
@@ -690,8 +664,6 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 		}
 		return database, ctx, user, draft
 	}
-	// finalizeWithDecisions reloads the draft and saves it with the given
-	// positional decisions plus document confirmation.
 	finalizeWithDecisions := func(t *testing.T, database *Store, ctx context.Context, draft PurchaseOrder, user AuthUser, number string, decisions []PurchaseOrderDecision, missing []string, extra []int) error {
 		fresh, err := database.GetPurchaseOrder(ctx, draft.ID)
 		if err != nil {
@@ -739,10 +711,6 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 		if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
 			t.Fatalf("finalize = %v; want the duplicate refusal", err)
 		}
-		// The live duplicate is refused by the decisions validator before the
-		// session gate runs; its message names the duplicating lines. The
-		// gate's own still-duplicated branch (a match_corrected claim while
-		// the clash persists) is covered directly below.
 		if !strings.Contains(err.Error(), "match the same quotation line") {
 			t.Errorf("error = %v; want the duplicate blocker named", err)
 		}
@@ -841,9 +809,6 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 
 	t.Run("unknown reference acknowledgement cannot clear", func(t *testing.T) {
 		database, ctx, user, draft := newGateDraft(t, "vera_po_gate_unknown")
-		// A plain extra line (no reference) is acknowledged, but its recorded
-		// item claims the unknown reference 99: acknowledgement alone must
-		// never clear an unknown reference (R-02).
 		lines := append([]PurchaseOrderItem{}, draft.Items...)
 		lines = lines[:1]
 		lines = append(lines, PurchaseOrderItem{
@@ -888,8 +853,6 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 			"line:"+key+":match", "line:match", POReconciliationKindExtraLine,
 			"Line 2 match", strPointer(key), nil, nil, nil,
 			POReconciliationStatusResolved, POReconciliationResolutionAckExtra))
-		// Correct the line to match source line 3: the acknowledgement is now
-		// stale, and the advisory gate ignores it instead of refusing.
 		fixed := append([]PurchaseOrderItem{}, changed.Items...)
 		three := 3
 		for i := range fixed {
@@ -950,8 +913,6 @@ func TestPOReconciliationUnknownReferenceWithoutItemRefused(t *testing.T) {
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
-	// An unknown reference cannot even be saved on a live draft: correction
-	// is required before any acknowledgement could exist (R-02).
 	lines := append([]PurchaseOrderItem{}, draft.Items...)
 	unknown := 99
 	lines[1].QuotationItemNo = &unknown
@@ -961,9 +922,6 @@ func TestPOReconciliationUnknownReferenceWithoutItemRefused(t *testing.T) {
 	}); !errors.Is(err, ErrPurchaseOrderBadReference) {
 		t.Fatalf("draft save with an unknown reference = %v; want ErrPurchaseOrderBadReference", err)
 	}
-	// A hand-written unknown row still cannot finalize: the saved-reference
-	// validator is the first backstop, and the session gate names the same
-	// blocker for acknowledged unknowns.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -1024,9 +982,6 @@ func TestPOReconciliationEditorIdentityRoundTrip(t *testing.T) {
 	}
 }
 
-// findSessionItem returns the session item with the given key, failing the
-// test when no such item exists. Sessions now seed the link-time tax item at
-// creation, so tests look items up by key instead of assuming positions.
 func findSessionItem(t *testing.T, items []POReconciliationItem, key string) POReconciliationItem {
 	t.Helper()
 	for _, item := range items {

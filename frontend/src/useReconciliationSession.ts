@@ -66,15 +66,10 @@ export interface UseReconciliationSessionOptions {
   sourceState: PurchaseOrderSourceState;
   sourceQuotationId: number;
   sourceRevision: number;
-  /** Latest known PO row version: the R-04 concurrency token for saves. */
   poVersion: number;
-  /** Correction mode and saved views display the stored session read-only. */
   readOnly: boolean;
-  /** Source scalars for live comparison; null until the review source loads. */
   source: ReconciliationSourceValues | null;
-  /** Source lines for line matching; null until the review source loads. */
   sourceLines: PurchaseOrderSourceLineDTO[] | null;
-  /** Editor lines with raw values, in display order. */
   lines: ReconciliationEditorLine[];
   currency: CurrencyInfo;
   actor: ReconciliationActor;
@@ -87,13 +82,6 @@ export interface UseReconciliationSessionOptions {
   ) => void;
 }
 
-/**
- * The live reconciliation session controller for the PO editor. Owns the
- * session the server created for the linked revision, the blur-commit state
- * machine, notices, filters, the keep-step and announcements. The editor owns
- * the form values; this hook only reads them at commit time and writes them
- * back on Use Quotation.
- */
 export function useReconciliationSession(options: UseReconciliationSessionOptions) {
   const {
     transport,
@@ -139,7 +127,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
     "header:paymentTerms": null,
     "header:incoterms": null,
   });
-  // Ticket 05: line commit feedback, keyed `clientKey:field`.
   const [lineNotices, setLineNotices] = useState<Record<string, CommitNotice>>({});
   const [lineValidationErrors, setLineValidationErrors] = useState<
     Record<string, string | null>
@@ -150,8 +137,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
   const [loadToken, setLoadToken] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [blockedAnnouncement, setBlockedAnnouncement] = useState("");
-  // The items as last successfully saved; a save with no changes is skipped
-  // so an untouched pane never churns versions.
   const savedItemsRef = useRef<string | null>(null);
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -162,9 +147,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
 
-  // Loads the stored session once the editor mounts with a live source. A
-  // missing session is not an error: the first commit builds the local shell
-  // and the draft save persists it.
   useEffect(() => {
     if (!liveRef.current) {
       setStatus("idle");
@@ -192,8 +174,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
         }
       },
       () => {
-        // A missing Wails runtime rejects outside the adapter's mapping;
-        // the pane shows its error state with a retry.
         if (cancelled) return;
         setError("The reconciliation could not be loaded.");
         setStatus("error");
@@ -202,17 +182,10 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
     return () => {
       cancelled = true;
     };
-    // orderId identity only: a version bump must not reload the session.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transport, orderId, sourceState, loadToken]);
 
   const reload = useCallback(() => setLoadToken((token) => token + 1), []);
 
-  // Ticket 05: declarative line-set sync. Rematches and removals flow through
-  // this effect, never through imperative calls: the editor edits its lines,
-  // and the session's identities plus missing/extra/unknown/duplicate items
-  // follow. Idempotent: reconcile returns the same reference when nothing
-  // changed, so depending on the session cannot loop.
   const lineSignature = JSON.stringify(
     lines.map((line) => [
       line.clientKey,
@@ -256,9 +229,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       });
       return changed ? next : current;
     });
-    // Signatures pin the inputs; the session dep re-syncs after a commit or
-    // save rebuilds it without touching the line set.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lineSignature, sourcesSignature, orderId, sourceQuotationId, sourceRevision, poVersion, session]);
 
   const sessionKeyFor = useCallback(
@@ -308,10 +278,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
     [orderId, sourceQuotationId, sourceRevision, poVersion]
   );
 
-  /**
-   * One blur-commit of one header field. Never runs per keystroke: the caller
-   * wires onBlur (and Select onChange, which is itself a commit).
-   */
   const commitField = useCallback(
     (
       field: HeaderFieldKey,
@@ -322,7 +288,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       const currentSource = sourceRef.current;
       if (currentSource === null) return null;
       const def = fieldDef(field);
-      // F3: selects commit the NEW value, not React's previous render.
       const poValue = explicitValue ?? getFieldValueRef.current(field);
       const sourceValue =
         field === "header:paymentTerms"
@@ -337,9 +302,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
         now: new Date().toISOString(),
       });
       let item = result.item;
-      // The inline editor has no pane: a differing field is a visible "using
-      // my value" state, so the commit itself records that keep instead of
-      // leaving an unresolved review item nobody can resolve.
       if (
         options?.autoKeep === true &&
         item !== null &&
@@ -377,16 +339,9 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       }
       return { ...result, item };
     },
-    // session read for the count only; the transition itself is pure.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [actor.id, findItem, upsertItem, session]
   );
 
-  /**
-   * Ticket 05: one blur-commit of one line field. Same notice/review
-   * behaviour as commitField, keyed by the stable line identity. Unmatched
-   * lines never compare; invalid numbers are validation errors, never items.
-   */
   const commitLine = useCallback(
     (
       lineKey: string,
@@ -463,8 +418,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       }
       return { ...result, item };
     },
-    // sessionKey read for the identity; the transition itself is pure.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [findItem, upsertItem, session]
   );
 
@@ -554,9 +507,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       if (HEADER_FIELDS[field] !== undefined) {
         applyFieldValueRef.current(field, String(value));
       } else if (typeof used.Field === "string" && used.Field.startsWith("line:")) {
-        // #517: write the source value back into the editor line. Item keys
-        // carry the stable session key (`line:{sessionKey}:{suffix}`), so it
-        // is mapped back to the editor alias before applying the value.
         const segments = used.Key.split(":");
         const suffix = segments[segments.length - 1];
         const sessionKey = segments.slice(1, -1).join(":");
@@ -605,21 +555,12 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
 
   const showAll = useCallback(() => setFilter("all"), []);
 
-  /**
-   * Persists the session after a successful draft save, carrying the row
-   * version the draft save just produced (R-04). A save with no new content
-   * is skipped; a session failure never fails the draft save. The returned
-   * session is the post-call truth (the server's answer after a save, the
-   * current session when skipped) so callers never reason from a stale
-   * render closure about whether the session is persisted yet (N4/U2).
-   */
   const persistAfterDraftSave = useCallback(
     async (
       rowVersion: number
     ): Promise<{ ok: boolean; message?: string; version?: number; session: ReconciliationSession | null }> => {
       if (readOnlyRef.current || !liveRef.current) return { ok: true, session };
       const current = session;
-      // Nothing compared and no stored row: nothing to persist.
       if (current === null) return { ok: true, session: null };
       const serialized = JSON.stringify(current.Items);
       if (current.ID > 0 && serialized === savedItemsRef.current) {
@@ -632,9 +573,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
       if (result.status === "saved") {
         savedItemsRef.current = JSON.stringify(result.session.Items);
         setSession(result.session);
-        // The session save bumps the row version (R-04) exactly like a draft
-        // save does. Callers adopt the returned version so the next submit
-        // names the row as the server now stands, not the draft-save one.
         return { ok: true, version: result.session.POVersion, session: result.session };
       }
       return { ok: false, message: result.message, session: current };
@@ -642,12 +580,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
     [transport, orderId, session]
   );
 
-  // #517: named Final Save blockers from the live line set. Unresolved
-  // items of any kind plus unacknowledged missing/extra lines, every
-  // duplicate group and every unknown reference (acknowledged or not).
-  // Memoized on content signatures: the caller builds fresh arrays every
-  // render, and the shell gate effect depends on this reference — a new
-  // identity per render would re-fire the gate and its setState forever.
   const derivedLineSet = useMemo(
     () =>
       sourceLines === null
@@ -661,7 +593,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
             })),
             sourceLines
           ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session, lineSignature, sourcesSignature]
   );
   const ackedMissingRefs = new Set(
@@ -716,14 +647,9 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
               acknowledged: ackedExtraKeys.has(entry.sessionKey),
             })),
           }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [session, derivedLineSet]
   );
 
-  /**
-   * Ticket 05: section 5.5 for lines. Kept line decisions with unchanged
-   * values pre-fill the keep choice under the review's positional keys.
-   */
   const prefillMissing = useCallback(
     (sources: PurchaseOrderSourceLineDTO[]): string[] => {
       if (session === null) return [];
@@ -735,9 +661,6 @@ export function useReconciliationSession(options: UseReconciliationSessionOption
             typeof entry.SourceLineRef === "string"
         ).map((entry) => entry.SourceLineRef as string)
       );
-      // U2: the review keys acknowledgements by the source label it renders.
-      // The label prefers LineLabel and falls back to the numeric reference;
-      // accept either so a session ack survives a label/reference mismatch.
       return sources
         .map((source) => ({
           label:

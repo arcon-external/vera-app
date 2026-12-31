@@ -1,8 +1,3 @@
-/**
- * #740: which selected lines a delete may remove. A quotation always keeps at
- * least one line (the same rule as the ⋯ Remove), so a selection covering
- * every line keeps the first selected one; the caller says so in its notice.
- */
 export interface LineDeletePlan<T extends { key: number }> {
   remaining: T[];
   removedKeys: number[];

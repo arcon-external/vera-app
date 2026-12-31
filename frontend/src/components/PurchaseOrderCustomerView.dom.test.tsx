@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,17 +9,6 @@ import type {
 } from "../purchaseOrder";
 import type { CustomerPOHeader } from "../poCustomerView";
 import { PurchaseOrderCustomerView } from "./PurchaseOrderCustomerView";
-
-// Issue #654: the customer view card.
-//
-// The card renders the same projection the print document carries, so staff see
-// exactly what the customer will see. It holds no figure of its own: the totals
-// are the purchase order's, and the aggregate toggle is the one stored on the
-// aggregate, not a second switch in this card.
-//
-// The print opens a blank window, writes the generated HTML and calls print.
-// It never calls the server; a blocked popup is a message, never a silent
-// failure.
 
 const USD: CurrencyInfo = {
   code: "USD",

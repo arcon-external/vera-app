@@ -1,59 +1,4 @@
--- 041_po_reconciliation: live header reconciliation sessions (#502, ticket 04).
---
--- A reconciliation session is the retained record of one PO against one exact
--- source revision. A never-linked draft has no session and no invented source.
--- Linking (or creating from a Quotation) creates one active session for the
--- exact revision; draft saves retain it; reopen returns the same IDs, mappings
--- and history. Finalize makes the session read-only. A source repair (ticket
--- 06) will deactivate the old session and install a new one; this migration
--- only provides the generation column and the uniqueness that makes a return
--- to a previously used revision possible.
---
--- # Uniqueness (R-06)
---
--- UNIQUE (purchase_order_id, source_quotation_id, source_revision, generation)
--- lets a repair back to a previously used revision insert a new generation
--- instead of colliding with the retained history. At most one session is
--- active per PO (partial unique index on purchase_order_id WHERE active),
--- which also means at most one active per PO/source pair.
---
--- # Source revision reference
---
--- source_quotation_id + source_revision are the immutable link (the revision
--- number 0 is real, never "no source"). source_revision_id is the exact
--- quotation_revisions row when it still exists; it is SET NULL on source
--- deletion so old sessions stay readable (R-07: pre-041 records have no
--- session at all, and no backfill invents one).
---
--- # Immutability
---
--- A session attached to a saved record cannot be edited through the
--- draft-session writer. The BEFORE UPDATE triggers below enforce it even for
--- a hand-written statement: a readonly session refuses every update, and a
--- session whose PO is saved refuses every update. Finalize updates the session
--- to readonly BEFORE it flips the PO to saved, so the allowed transition is
--- never blocked by its own guard. DELETEs are left to the FK cascade so
--- whole-chain PO deletion (#480) still removes its sessions; direct deletes
--- of readonly/saved sessions are refused.
---
--- # Values
---
--- Item values are JSONB because one slot carries text, integers (quantity
--- x10_000, money minor units, whole-PO percent), Discount {Enabled, Percent}
--- and TaxBasis triples, or null for missing-source slots. History is a JSONB
--- array, oldest-first, of recorded reference/state/value changes with their
--- original actor and time. Line identities are a JSONB array on the session:
--- [{Key, ID, Removed}], where Key is `id:<row>` for a persisted line or
--- `client:<UUID>` for an editor line, ID is null before the first save, and
--- Removed marks a deleted line whose history is retained.
---
--- Money stays integer minor units; no float enters these columns (AGENTS.md
--- section 10). All amounts that cross to the desktop are bounded to
--- 2^53-1 by the Go validators; these CHECKs are the backstop for kind, status
--- and key shape only.
 
--- Composite identity indexes: they let the foreign keys below enforce the
--- organisation/PO/source relationships instead of trusting the writer.
 CREATE UNIQUE INDEX IF NOT EXISTS purchase_orders_identity_org_idx
     ON {{schema}}.purchase_orders (id, org_id);
 
@@ -79,9 +24,6 @@ CREATE TABLE IF NOT EXISTS {{schema}}.purchase_order_reconciliation_sessions (
     UNIQUE (id, org_id, purchase_order_id),
     FOREIGN KEY (purchase_order_id, org_id)
         REFERENCES {{schema}}.purchase_orders (id, org_id) ON DELETE CASCADE,
-    -- The revision pointer must name the exact revision of the source pair.
-    -- Source deletion clears only the pointer column (Postgres 15+ column
-    -- list), so the source pair and old session stay readable.
     FOREIGN KEY (source_revision_id, source_quotation_id, source_revision)
         REFERENCES {{schema}}.quotation_revisions (id, quotation_id, revision_number)
         ON DELETE SET NULL (source_revision_id),
@@ -133,10 +75,6 @@ CREATE INDEX IF NOT EXISTS purchase_order_reconciliation_items_session_idx
 CREATE INDEX IF NOT EXISTS purchase_order_reconciliation_items_po_idx
     ON {{schema}}.purchase_order_reconciliation_items (org_id, purchase_order_id);
 
--- Immutability guards. They raise 23514 so a hand-written UPDATE fails the
--- same way a CHECK violation does. Cascade deletes bypass the DELETE guard
--- because the parent PO row is already gone when it fires.
-
 CREATE OR REPLACE FUNCTION {{schema}}.purchase_order_reconciliation_session_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -145,8 +83,8 @@ DECLARE
     po_state TEXT;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        -- The source pair must name a real revision, even when the revision
-        -- pointer is NULL (a nullable composite FK skips validation).
+        
+        
         IF NOT EXISTS (
             SELECT 1 FROM {{schema}}.quotation_revisions
             WHERE quotation_id = NEW.source_quotation_id
@@ -171,8 +109,8 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF TG_OP = 'DELETE' THEN
-        -- Whole-chain PO deletion cascades here after the parent row is
-        -- gone; that is the only delete path that may remove a session.
+        
+        
         SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
         IF NOT FOUND THEN
             RETURN OLD;
@@ -192,10 +130,10 @@ BEGIN
         RETURN OLD;
     END IF;
     IF OLD.readonly THEN
-        -- Two maintenance paths are allowed on a read-only session:
-        --   * source deletion clears the revision pointer (FK maintenance);
-        --   * the session is deactivated so a repair can install a new active
-        --     generation. Content, attribution and po_version stay frozen.
+        
+        
+        
+        
         IF NEW.source_revision_id IS DISTINCT FROM OLD.source_revision_id
            AND NEW.source_revision_id IS NOT NULL THEN
             RAISE EXCEPTION
@@ -230,8 +168,8 @@ BEGIN
     END IF;
     SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
     IF FOUND AND po_state = 'saved' THEN
-        -- Same allowances for sessions of saved records: clear the revision
-        -- pointer only, or deactivate for a repair.
+        
+        
         IF NEW.source_revision_id IS DISTINCT FROM OLD.source_revision_id
            AND NEW.source_revision_id IS NOT NULL THEN
             RAISE EXCEPTION
@@ -310,8 +248,8 @@ BEGIN
         session_found := FOUND;
         SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
         po_found := FOUND;
-        -- Cascade from a deleted PO or session arrives after its parent is
-        -- gone; that is the only delete path that may remove an item.
+        
+        
         IF NOT po_found THEN
             RETURN OLD;
         END IF;
@@ -329,8 +267,8 @@ BEGIN
         END IF;
         RETURN OLD;
     END IF;
-    -- An UPDATE can retarget the row at another session/PO. The destination
-    -- must be mutable even when the old parent was.
+    
+    
     SELECT s.readonly INTO session_readonly
     FROM {{schema}}.purchase_order_reconciliation_sessions s WHERE s.id = NEW.session_id;
     IF FOUND AND session_readonly THEN

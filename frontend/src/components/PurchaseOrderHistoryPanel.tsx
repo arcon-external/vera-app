@@ -11,32 +11,11 @@ import { sourceRepairChoiceLabel, sourceRepairSummary } from "../poRepair";
 import { formatQuantityScaled, purchaseOrderBusinessCategoryLabel } from "../purchaseOrder";
 import { Badge, Card, SectionHeading, StatusBanner } from "./ui";
 
-// Issue #473: the readable correction history. Every entry is an immutable
-// snapshot of the values a correction replaced, with the reason staff typed,
-// the actor and time, and the customer PO PDF version the record referenced at
-// that moment. Nothing here reads the live record, so a later source-link
-// repair (#475) cannot rewrite what the history says.
-//
-// Wave 2 renders the whole retained snapshot, grouped, rather than a handful of
-// fields: a correction that changed only the billing address, the ship-to code,
-// a contact detail or a date is still understandable months later.
-//
-// Issue #654: a snapshot that carried aggregate groups prints each group's
-// title, stored display quantity and unit, and customer-visibility setting
-// immediately above that group's child lines. The snapshot is authoritative —
-// no group total or unit price is derived here — and a snapshot without groups
-// renders exactly as it did before aggregates existed.
-
 export interface PurchaseOrderHistoryPanelProps {
   entries: PurchaseOrderHistoryEntry[];
   currency: CurrencyInfo;
   loading?: boolean;
   error?: string | null;
-  /**
-   * Opens every "Previous values" disclosure on first render. The snapshot
-   * harness uses it so the evidence shows the retained values; the app leaves
-   * it closed so a long history stays scannable.
-   */
   expandPreviousValues?: boolean;
 }
 
@@ -45,7 +24,6 @@ function historyTime(iso: string): string {
   return formatted === "" ? "an unknown time" : formatted;
 }
 
-/** One labelled group of retained values inside the "Previous values" block. */
 function HistoryGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0">
@@ -57,16 +35,10 @@ function HistoryGroup({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-/** The two-column value grid every header group shares. */
 function HistoryFields({ children }: { children: ReactNode }) {
   return <dl className="grid gap-2 text-small sm:grid-cols-2">{children}</dl>;
 }
 
-/**
- * One retained header value. An empty stored value reads as "—" instead of a
- * blank, so "the field was empty then" is distinguishable from "the panel does
- * not show this field".
- */
 function HistoryField({
   label,
   value,

@@ -10,18 +10,10 @@ import (
 	"vera-app/backend/store"
 )
 
-// validLeadTimeItem is one plain line, so these tests carry a quotable
-// document without reaching into another test's fixtures.
 func validLeadTimeItem() QuotationItemInput {
 	return QuotationItemInput{Description: "Item", Qty: 1, UoM: "Lot", UnitPrice: 1000}
 }
 
-// TestFormatLeadTimePinsTheIssueExamples is the composition contract, stated
-// with the exact strings the issue asks for: segments in order, zeros skipped,
-// ", " between and ", and " before the last, singular/plural per count, and a
-// dash when nothing is stated. Anything that prints the lead time reads this
-// one function's output, so a divergence here is a divergence on the customer's
-// document.
 func TestFormatLeadTimePinsTheIssueExamples(t *testing.T) {
 	for name, tc := range map[string]struct {
 		years, months, weeks, days uint8
@@ -48,10 +40,6 @@ func TestFormatLeadTimePinsTheIssueExamples(t *testing.T) {
 	}
 }
 
-// TestPrepareComposesTheDisplayLeadTime proves the app layer composes the
-// sentence once and both readers of it agree: QuotationData.LeadTime is what
-// the template's {{.LeadTime}} prints, and the preview DTO carries the same
-// string beside the four figures as entered.
 func TestPrepareComposesTheDisplayLeadTime(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -99,10 +87,6 @@ func TestPrepareComposesTheDisplayLeadTime(t *testing.T) {
 	}
 }
 
-// TestPrepareAcceptsNoLeadTimeAtAll is the other end of the same rule: a
-// quotation may state no lead time, which used to be refused ("lead time must
-// be greater than zero"). Zero in every unit is not a missing field, and the
-// document says so with a dash rather than a commitment to deliver instantly.
 func TestPrepareAcceptsNoLeadTimeAtAll(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -132,15 +116,6 @@ func TestPrepareAcceptsNoLeadTimeAtAll(t *testing.T) {
 	}
 }
 
-// TestCanonicalKeepsADayOnlyLeadTimeByteIdentical is the #407 compatibility
-// guarantee, in the same shape #274's and #255's are: a revision whose lead
-// time is stated in days only -- which is every revision signed before years,
-// months and weeks existed -- must produce exactly the bytes it always did.
-//
-// The golden below is copied verbatim from TestCanonicalFormatIsPinned, which
-// predates this change; if these bytes ever differ, do NOT bump
-// CanonicalPrefix to "fix" it -- that stops every code already printed from
-// verifying. Find what started emitting a line instead.
 func TestCanonicalKeepsADayOnlyLeadTimeByteIdentical(t *testing.T) {
 	const golden = `VERA1:QUOTE
 number: 15020005
@@ -165,9 +140,6 @@ ppn_amount: 30305
 grand_total: 305805`
 
 	revision := testSignable()
-	// The three longer units are the only thing this change added; a stored
-	// revision predating them reads back as zero, exactly as a fresh one with
-	// no such units does.
 	revision.LeadTimeYears = 0
 	revision.LeadTimeMonths = 0
 	revision.LeadTimeWeeks = 0
@@ -178,22 +150,14 @@ grand_total: 305805`
 	}
 }
 
-// TestOldRevisionWithoutStoredUnitsStillVerifies is the other half: a revision
-// stored before the columns existed, whose evidence therefore carries only
-// lead_time_days, must still verify against a signature made over the old
-// bytes. This is the check that turns "the day line is unconditional" from a
-// claim into a proof.
 func TestOldRevisionWithoutStoredUnitsStillVerifies(t *testing.T) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	publicKey := key.Public().(ed25519.PublicKey)
 
-	// Signed before the three columns existed: only a day figure exists.
 	stored := testSignable()
 	stored.LeadTimeDays = 14
 	signature := SignCanonical(key, CanonicalRevision(stored))
 
-	// Read back from evidence the way GetRevisionEvidenceByShortID returns a
-	// pre-025 row: the new columns default to 0.
 	reloaded := stored
 	reloaded.LeadTimeDays = 14
 	reloaded.LeadTimeYears = 0
@@ -204,8 +168,6 @@ func TestOldRevisionWithoutStoredUnitsStillVerifies(t *testing.T) {
 		t.Fatalf("a revision with no stored units stopped verifying:\n%s", CanonicalRevision(reloaded))
 	}
 
-	// And a mutation of the day figure still breaks it, which is what keeps
-	// the field signed at all.
 	tampered := reloaded
 	tampered.LeadTimeDays = 60
 	if VerifyCanonical(publicKey, CanonicalRevision(tampered), signature) {
@@ -213,11 +175,6 @@ func TestOldRevisionWithoutStoredUnitsStillVerifies(t *testing.T) {
 	}
 }
 
-// TestCanonicalCoversTheLongerLeadTimeUnits is the positive half: when a
-// revision does state its lead time in years, months or weeks, those figures
-// print on the customer's document, so they are signed content -- and a
-// revision that states none of them emits nothing, exactly like a row with no
-// discount.
 func TestCanonicalCoversTheLongerLeadTimeUnits(t *testing.T) {
 	revision := testSignable()
 	revision.LeadTimeDays = 0
@@ -235,8 +192,6 @@ func TestCanonicalCoversTheLongerLeadTimeUnits(t *testing.T) {
 		}
 	}
 
-	// A stored revision that has none of them emits none of them, so its
-	// bytes are what they always were.
 	bare := testSignable()
 	bare.LeadTimeYears = 0
 	bare.LeadTimeMonths = 0
@@ -247,7 +202,6 @@ func TestCanonicalCoversTheLongerLeadTimeUnits(t *testing.T) {
 		}
 	}
 
-	// Each unit's figure is covered: dropping one changes the signed bytes.
 	for name, mutate := range map[string]func(r *SignableRevision){
 		"years":  func(r *SignableRevision) { r.LeadTimeYears = 0 },
 		"months": func(r *SignableRevision) { r.LeadTimeMonths = 0 },
@@ -264,10 +218,6 @@ func TestCanonicalCoversTheLongerLeadTimeUnits(t *testing.T) {
 	}
 }
 
-// TestSignableMappersCarryTheLeadTimeUnits pins that both mappers -- the one
-// that signs at export and the one that recomputes from stored rows -- carry
-// the four units, so a revision signed at export verifies against the row it
-// became.
 func TestSignableMappersCarryTheLeadTimeUnits(t *testing.T) {
 	data := QuotationData{
 		QuoteNumber: "1502260099", RevisionID: 0,
@@ -288,9 +238,6 @@ func TestSignableMappersCarryTheLeadTimeUnits(t *testing.T) {
 	}
 }
 
-// TestRevisionDraftKeepsTheLeadTimeUnitsAsEntered closes the loop from
-// prepared data to the stored snapshot: the draft carries the four figures,
-// and the display sentence is not what gets stored -- history holds numbers.
 func TestRevisionDraftKeepsTheLeadTimeUnitsAsEntered(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -316,7 +263,6 @@ func TestRevisionDraftKeepsTheLeadTimeUnitsAsEntered(t *testing.T) {
 			draft.LeadTimeYears, draft.LeadTimeMonths, draft.LeadTimeWeeks, draft.LeadTimeDays)
 	}
 
-	// And the same four figures sign the same bytes the revision will.
 	signable := SignableFromData(q.Data)
 	if signable.LeadTimeYears != 1 || signable.LeadTimeMonths != 2 ||
 		signable.LeadTimeWeeks != 3 || signable.LeadTimeDays != 4 {
@@ -325,9 +271,6 @@ func TestRevisionDraftKeepsTheLeadTimeUnitsAsEntered(t *testing.T) {
 	}
 }
 
-// TestRenderInputCarriesTheComposedSentence pins the seam: the native renderer
-// reads the display string the template reads, not the four numbers, so the
-// two documents cannot disagree about the lead time (the #377 lesson).
 func TestRenderInputCarriesTheComposedSentence(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())

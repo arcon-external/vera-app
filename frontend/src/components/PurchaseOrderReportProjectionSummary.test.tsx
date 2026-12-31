@@ -11,11 +11,6 @@ import {
   PurchaseOrderReportProjectionSummary,
 } from "./PurchaseOrderReportProjectionSummary";
 
-// Issue #644: the overview keeps exactly one compact forecast status visible and
-// moves the full basis/method/range prose into Details. The compact readout is a
-// new public surface; the full summary stays the disclosure's content and keeps
-// its existing standalone render.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,

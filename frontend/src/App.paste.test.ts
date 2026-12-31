@@ -2,12 +2,6 @@ import { describe, expect, it } from "vitest";
 import { parsePasteMoneyCell, parsePastedLeadTimeDays } from "./App";
 import type { CurrencyInfo } from "./format";
 
-// The paste handlers in App.tsx route every pasted money cell through
-// parseMoneyInput with the LIVE profile currency. These tests pin the
-// stored minor-unit strings for both conventions plus the refusal cases:
-// a paste that cannot be parsed stores "" (the field renders empty) and
-// never a silently wrong number.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -33,7 +27,6 @@ describe("parsePasteMoneyCell", () => {
   });
 
   it("parses a whole-dollar USD figure to minor units, not dollars", () => {
-    // The old strip-non-digits path stored "1500" here ($15.00): 100x off.
     expect(parsePasteMoneyCell(USD, "$1,500")).toBe("150000");
   });
 
@@ -52,8 +45,6 @@ describe("parsePasteMoneyCell", () => {
   });
 
   it("refuses a figure from another convention instead of converting it", () => {
-    // There is no rate to convert with: IDR grouping under a USD profile
-    // is a refused parse, not $150,000.00.
     expect(parsePasteMoneyCell(USD, "15.000.000")).toBe("");
   });
 
@@ -71,8 +62,6 @@ describe("parsePastedLeadTimeDays", () => {
   });
 
   it("reads empty and unreadable cells as unstated, not the old default", () => {
-    // The paste used to fall back to 60 when the cell held nothing; an empty
-    // cell now means no lead time was stated.
     expect(parsePastedLeadTimeDays("")).toBe(0);
     expect(parsePastedLeadTimeDays(undefined)).toBe(0);
     expect(parsePastedLeadTimeDays("abc")).toBe(0);

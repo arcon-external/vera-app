@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Issue #496: a Purchase Order can start before its source Quotation exists.
-// These tests drive the real store against a disposable schema and pin the
-// three live row shapes: linked, formerly linked (with a complete former-source
-// reference) and never linked (no fabricated source at all), plus the server's
-// own currency/tax defaults and the audit snapshot's honest NULLs.
-
 func createBlankDraft(t *testing.T, database *Store, ctx context.Context, user AuthUser) PurchaseOrder {
 	t.Helper()
 	draft, err := database.CreatePurchaseOrderBlankDraft(ctx, PurchaseOrderBlankCreate{
@@ -130,7 +124,6 @@ func TestSourceLessDraftSavesAndReopensIncompleteValues(t *testing.T) {
 		t.Errorf("reopened = %+v; want the stored values", reopened)
 	}
 
-	// A second save updates the same row rather than creating another.
 	update := blankDraftUpdate(reopened, reopened.Version, user)
 	update.PONumber = "CUSTOMER-PO-1-REVISED"
 	again, err := database.UpdatePurchaseOrderDraft(ctx, update)
@@ -164,7 +157,6 @@ func TestSourceLessDraftFinalizeAndReviewRefuseAtTheStoreBoundary(t *testing.T) 
 	}); !errors.Is(err, ErrPurchaseOrderSourceMissing) {
 		t.Errorf("finalize of a never-linked draft = %v; want ErrPurchaseOrderSourceMissing", err)
 	}
-	// The refusal is neutral: it names the missing link, not a deletion.
 	if errors.Is(err, ErrPurchaseOrderSourceMissing) &&
 		!containsAny(ErrPurchaseOrderSourceMissing.Error(), "link a quotation", "live source") {
 		t.Errorf("refusal wording = %q; want neutral link guidance", ErrPurchaseOrderSourceMissing.Error())
@@ -349,7 +341,6 @@ func TestLinkedDraftKeepsItsFrozenCurrencyAndTaxBasis(t *testing.T) {
 		ExpectedVersion: draft.Version,
 		Items:           draft.Items,
 	}
-	// The seeded source is USD/FTZ, so changing it to NonFTZ must be refused.
 	if _, err := database.UpdatePurchaseOrderDraft(ctx, update); !errors.Is(err, ErrPurchaseOrderInvalid) {
 		t.Errorf("change a linked draft's tax basis = %v; want ErrPurchaseOrderInvalid", err)
 	}
@@ -459,8 +450,6 @@ func TestSourceLessDraftIsIsolatedToItsOrganization(t *testing.T) {
 		t.Errorf("another organization saw %d source-less drafts; want none", len(page.Rows))
 	}
 
-	// Creation is tenant-scoped too: the other organization gets its own row,
-	// and neither can read the other's.
 	theirs := createBlankDraft(t, database, other, user)
 	if theirs.ID == mine.ID || theirs.OrgID == mine.OrgID {
 		t.Fatalf("second organization draft = %+v; want its own id and org", theirs)

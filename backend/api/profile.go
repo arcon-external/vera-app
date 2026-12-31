@@ -33,7 +33,6 @@ func init() {
 	image.RegisterFormat("webp", "RIFF????WEBP", webp.Decode, webp.DecodeConfig)
 }
 
-// avatarURL renders stored avatar bytes as a data URL, or "" when absent.
 func avatarURL(user store.AuthUser) string {
 	if len(user.Avatar) == 0 || user.AvatarMime == "" {
 		return ""
@@ -41,7 +40,6 @@ func avatarURL(user store.AuthUser) string {
 	return "data:" + user.AvatarMime + ";base64," + base64.StdEncoding.EncodeToString(user.Avatar)
 }
 
-// validateAvatar decodes and bounds-checks an uploaded picture.
 func validateAvatar(data []byte, mime string) error {
 	if len(data) == 0 {
 		return fmt.Errorf("avatar is empty")

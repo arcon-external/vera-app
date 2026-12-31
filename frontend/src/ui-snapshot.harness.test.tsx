@@ -1,22 +1,3 @@
-// ui-snapshot.harness.test.tsx — a local, evidence-only render harness.
-//
-// `npm --prefix frontend test` skips this file (UI_SNAPSHOT is unset): the
-// suite stays green and the file stays visible-but-skipped. `scripts/ui-snapshot.sh`
-// sets UI_SNAPSHOT=1, runs only this file, and screenshots every page it writes.
-//
-// This is not a test in the assertion sense and not a pixel diff. It renders a
-// registered component with renderToString (the house pattern), wraps it in a
-// shell copied from the app root, inlines the freshly built Tailwind CSS and the
-// Inter face the PDF already bundles, and writes one self-contained HTML per
-// case. The screenshot is the evidence; a person (or a vision-capable model)
-// reads the PNG. Nothing here is committed: pages land in UI_SNAPSHOT_DIR.
-//
-// What it cannot see, stated here so it is not assumed: no effects, no
-// interactions (keyboard, paste, focus), no real OS font, no animation end
-// states, and no pixel diff against a baseline. A case may crop its screenshot
-// to a named heading so a below-the-fold state is visible; that shifts the
-// viewport, never the rendered page.
-
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -188,8 +169,6 @@ import {
   type ReportFilterState,
 } from "./poReportPage";
 
-// frontend/src -> frontend -> repo root. Resolved from this file, not cwd, so
-// the harness behaves the same however it is invoked.
 const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(SRC_DIR, "..");
 const REPO_ROOT = path.resolve(FRONTEND_DIR, "..");
@@ -208,8 +187,6 @@ const INCOTERM_OPTIONS = [
   "DDP",
 ].map((value) => ({ value, label: value }));
 
-// The pilot case: the lead-time group (#407) that has never been rendered. The
-// figures are the issue's example, so the four segments read 2 / 10 / 4 / 5.
 const DETAILS: DetailsState = {
   subject: "Supply and installation of electrical and mechanical systems",
   recipientName: "Budi Santoso",
@@ -230,34 +207,13 @@ const DETAILS: DetailsState = {
 interface SnapshotCase {
   name: string;
   element: ReactElement;
-  /**
-   * Shifts the rendered page up so this heading sits at the top of the
-   * screenshot. Used when the state under review is below the 900px fold; it
-   * changes the screenshot's viewport position only, never the rendered page.
-   */
   cropToHeading?: string;
-  /**
-   * Issue #724: the Reports chart measures its container in the browser, which
-   * a static page cannot do. A case that sets this is also written once per
-   * viewport (`<name>-w360.html`, `-w1280.html`, `-w1600.html`) with the chart
-   * laid out at the card's real content width for that viewport; the plain
-   * `<name>.html` uses the 1280 width.
-   */
   chartViewports?: boolean;
-  /**
-   * Issue #741: the case renders its own AppShell, so the page skips the
-   * harness's copy of the main container (one header, one content width).
-   */
   bare?: boolean;
 }
 
-// The page shell below is `max-w-[1560px] px-5 lg:px-8`, and the chart sits in
-// a Card with `p-5` and a 1px border on each side. This is the width the
-// chart's surface measures in the browser at a given viewport.
 const CHART_SNAPSHOT_VIEWPORTS = [360, 1280, 1600] as const;
 
-// #732: the Pipeline / Realized Variance pair with the reviewer's own figures,
-// so a net loss, a price loss and a closed loss all print with a true minus.
 function reportWithLossCards() {
   const report = purchaseOrderReportFixture();
   report.pipeline = {
@@ -292,10 +248,6 @@ function withChartWidth(element: ReactElement, viewport: number): ReactElement {
   );
 }
 
-// The PO source selector fixture (issue #467): two available Quotations and
-// one already used, so the screenshot proves the used row is greyed and marked
-// without needing an interaction. The three states are the reducer's real
-// output, not hand-written markup.
 const PO_SELECTOR_ROWS: POSourceQuotation[] = [
   {
     id: 12,
@@ -366,8 +318,6 @@ const PO_SELECTOR_STEP_ONE = {
   total: 17,
   totalPages: 2,
 };
-// Issue #730: a full page (15 rows) as the reviewer's real data showed it, so
-// the case proves rows keep their natural height and the pager stays pinned.
 const PO_SELECTOR_FULL_PAGE = {
   ...PO_SELECTOR_STEP_ONE,
   rows: Array.from({ length: 15 }, (_, i) => ({
@@ -397,10 +347,6 @@ const PO_SELECTOR_STEP_TWO = poSourceSelectorReducer(
   }
 );
 
-// The manual PO draft editor (issue #468): the copied quotation lines, the
-// editable header fields and the dirty-cancel state. Currency is the PO's own
-// snapshot (USD here) rather than the live profile, so the money fields prove
-// denomination follows the document.
 const PO_EDITOR_USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -410,7 +356,6 @@ const PO_EDITOR_USD: CurrencyInfo = {
   decimalSep: ".",
   symbolSpaced: false,
 };
-// Issue #496: a source-less draft starts in the live company currency.
 const PO_EDITOR_IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -516,8 +461,6 @@ const PO_EDITOR_INITIAL = initialPurchaseOrderEditorState(
   PO_EDITOR_ORDER,
   PO_EDITOR_USD
 );
-// #739: the same order with 200-character descriptions on the plain line,
-// the split parent and its first sub-item, plus an empty extra line.
 const PO_WRAP_DESCRIPTION =
   "Supply, delivery and installation of LV distribution panels with ACB incomers, metering, " +
   "busbar trunking, cable glands and labelling, factory tested and commissioned on site with reports";
@@ -546,11 +489,6 @@ const PO_WRAP_ORDER: PurchaseOrderDTO = {
   ],
 };
 const PO_WRAP_STATE = initialPurchaseOrderEditorState(PO_WRAP_ORDER, PO_EDITOR_USD);
-// #654: one aggregate line over the plain line and the split package. The
-// header's derived total is the sum of all three child rows and its derived
-// unit price divides that by the display quantity of 2; the children keep their
-// depth and their own discounts. This is a presentation state, not a money
-// change: the line values below the header are the same order as above.
 const PO_AGGREGATE_ORDER: PurchaseOrderDTO = {
   ...PO_EDITOR_ORDER,
   Items: PO_EDITOR_ORDER.Items.map((item) => ({
@@ -578,10 +516,6 @@ const PO_EDITOR_CALCULATION = calculatePurchaseOrder(
   PO_EDITOR_INITIAL,
   PO_EDITOR_USD
 );
-// The correction editor and its history (issue #473). The saved record is at
-// version 4; the reason is required, the confirmation number is text rather
-// than a control, and the two retained snapshots show a correction with its
-// attachment reference and a recovered draft without one.
 const PO_CORRECTING_STATE = initialPurchaseOrderEditorState(
   { ...PO_EDITOR_ORDER, State: "saved", Version: 4, ConfirmationNumber: "2302260001" },
   PO_EDITOR_USD
@@ -698,9 +632,6 @@ const PO_HISTORY: PurchaseOrderHistoryEntry[] = [
   },
 ];
 
-// #518: the saved record's reconciliation read. The outer POVersion matches
-// the record above (1) so the snapshot shows the settled current generation;
-// the older generation exists so the Session history disclosure is visible.
 const PO_SAVED_RECONCILIATION_SESSION: backend.POReconciliationSession = {
   ID: 21,
   PurchaseOrderID: 7,
@@ -778,10 +709,6 @@ const PO_EDITOR_UOM_OPTIONS = [
   { value: "Pc", label: "Pc" },
 ];
 
-// The single optional customer PO PDF (issue #472), shown in both branches:
-// empty, attached with one retained prior version, and the inline removal
-// confirmation. The bytes are irrelevant to the panel; only the metadata is
-// rendered.
 const PO_DOCUMENT_NONE: PurchaseOrderDocumentStateDTO = {
   Document: null,
   Versions: [],
@@ -831,11 +758,6 @@ const PO_DOCUMENT_ATTACHED: PurchaseOrderDocumentStateDTO = {
   ],
 };
 
-// The final-save review (issue #471): the exact source revision beside the
-// entered PO. Two differing values (payment terms and the first line's price),
-// one source line the PO omits, and one extra PO line, so the screenshot shows
-// both choices unpressed, the missing/extra review, and the printed-total
-// check with its unexplained remainder.
 const PO_REVIEW_SOURCE: PurchaseOrderSourceDTO = {
   QuotationID: 12,
   RevisionNumber: 2,
@@ -926,9 +848,6 @@ const PO_REVIEW_EVALUATION = evaluateReview(
   []
 );
 
-// The source repair (issue #475) compares the same record against a genuinely
-// different link, so the old → new pair in the evidence is not two identical
-// quotations: revision 2 becomes revision 0 of another issued quotation.
 const PO_REPAIR_SOURCE: PurchaseOrderSourceDTO = {
   ...PO_REVIEW_SOURCE,
   QuotationID: 19,
@@ -954,10 +873,6 @@ const PO_REPAIR_EVALUATION = evaluateReview(
   []
 );
 
-// The PO archive (issue #469, #481): a mixed page of drafts and saved records,
-// one row without a customer PO number, one source-missing row whose former
-// quotation is named beside its own readable values, the independent Source
-// filter, the customer multi-select and the 31-row pagination.
 const PO_LIST_ROWS: POListRowDTO[] = [
   {
     UUID: "uuid-po-9",
@@ -1024,10 +939,6 @@ const PO_LIST_CUSTOMERS = [
 const PO_DRAFT_ROWS = PO_LIST_ROWS.filter((row) => row.State === "draft");
 const PO_SAVED_ROWS = PO_LIST_ROWS.filter((row) => row.State === "saved");
 
-// rc4 (#725): the quotation Archive and Drafts rendered inside the real AppShell
-// (the page grid and width the reviewer sees), with a hand-built list state
-// because renderToString runs no effects. Searching, paging and stale-dimming
-// are asserted in ListPaging.dom.test.tsx; this shows composition only.
 function harnessList<T>(
   rows: T[],
   over: Partial<PagedListState<T>> = {}
@@ -1116,10 +1027,6 @@ const PO_LIST_ARCHIVE: POListState = {
   total: 23,
   totalPages: 2,
 };
-// Issue #496: the three source states the archive copy must keep distinct. A
-// never-linked draft has no quotation or Customer; a former row keeps its
-// former source; a live revision 00 is a real link. The case exists so the
-// copy is read at both widths, not only asserted in SSR.
 const PO_LIST_SOURCE_MISSING_496: POListState = {
   ...initialPOListStateFor("drafts"),
   rows: [
@@ -1175,8 +1082,6 @@ const PO_LIST_SOURCE_MISSING_496: POListState = {
   total: 3,
   totalPages: 1,
 };
-// rc5 (#733): enough customers for the Filters panel's checklist to grow
-// its own search field (more than six).
 const SEARCH_GALLERY_CUSTOMERS = [
   { ID: 1, Name: "PT. Infineon Technologies Batam" },
   { ID: 2, Name: "PT. Datalec Global Solution" },
@@ -1200,9 +1105,6 @@ const PO_LIST_NO_MATCH: POListState = {  ...initialPOListStateFor("archive"),
   totalPages: 1,
 };
 
-
-// Ticket 04: one unresolved header difference, one kept resolution and the
-// link-time tax basis, as the pane shows them mid-reconciliation.
 const PO_RECONCILIATION_SESSION = {
   ID: 3,
   PurchaseOrderID: 7,
@@ -1391,10 +1293,6 @@ const PO_RECONCILIATION_LINE_SESSION = {
   ],
 };
 
-// The issued-Quotation detail header (#467 wave 2): the second PO entry path
-// beside Edit, with the revision picker present because this quotation has
-// three issued revisions. Only the header is rendered; the page fetches its
-// revision in an effect, which this harness never runs.
 const DETAIL_QUOTATION = {
   QuoteNumber: "1502260012",
   RevisionNumber: 2,
@@ -1403,10 +1301,6 @@ const DETAIL_QUOTATION = {
   Subject: "Supply and installation of electrical systems",
 } as ArchivedQuotation;
 
-// The line-item editor fixture (issue #430): the proof surface for the UoM
-// select's background chevron. One plain line (its own UoM select) plus one
-// line whose panel is open with a sub-item, so both UoMSelect call sites — the
-// line row and the sub-item row — are on the page.
 const EDITOR_ITEMS: EditorItem[] = [
   {
     key: 0,
@@ -1454,10 +1348,6 @@ const EDITOR_ITEMS: EditorItem[] = [
   },
 ];
 
-// #735: a realistic quotation for the composed editor page — ten lines with
-// one split into three priced sub-items, two row discounts, one row
-// discounted below cost (line 7: +15% then −20%), one line without margin,
-// one with description lines, and a bought count.
 function quoteLine(
   key: number,
   description: string,
@@ -1540,9 +1430,6 @@ const QUOTE_PAGE_UOMS = [
   { value: "m2", label: "m²" },
 ];
 
-// #739: a 200-character description on a plain line, a split parent and one
-// of its sub-items, plus an empty row, so the screenshots show wrapping rows
-// growing and an empty row keeping today's single-row height.
 const WRAP_DESCRIPTION_200 =
   "Supply, delivery and installation of cable tray 300 mm hot-dip galvanised with covers, brackets, " +
   "splice plates and earthing bonding at every joint, tested and handed over with as-built drawings";
@@ -1559,17 +1446,13 @@ const QUOTE_WRAP_ITEMS: EditorItem[] = [
   quoteLine(3, "", "1", "Lot", "", null),
 ];
 
-/** App.tsx's quotation page frame (max-w-[1280px], editor beside the rail),
- *  with the real ItemEditor and SummaryRail. */
 function QuotationEditorPageFrame({
   items = QUOTE_PAGE_ITEMS,
   selected,
   undoNotice = false,
 }: {
   items?: EditorItem[];
-  /** #740: keys shown selected, with the selection bar above the lines. */
   selected?: number[];
-  /** #740: show the "N lines deleted · Undo" notice above the lines. */
   undoNotice?: boolean;
 }) {
   return (
@@ -1636,11 +1519,6 @@ function QuotationEditorPageFrame({
   );
 }
 
-// The served label set for the Template panel case: the 26 entries in document
-// order, each carrying its built-in default. Two entries are served as a
-// company would leave them after editing — one overridden, one cleared — so the
-// snapshot shows the Reset button and the Built-in badge beside the untouched
-// rows. This mirrors GET /v1/company/labels; the wording is the server's.
 function label(
   Key: string,
   Default: string,
@@ -1686,12 +1564,6 @@ const TEMPLATE_LABELS: CompanyLabelEntry[] = [
   label("termsIncoterm", "4. Incoterms: {incoterm}", 300, true),
 ];
 
-
-// #480: the permanent-deletion dialog. Three states are evidence: a single
-// record with the surviving document listed, a whole chain with the issued
-// ten-letter challenge, and a chain that moved between the challenge and the
-// confirmation. The dialog is an overlay in the app; here it is rendered inline
-// because the harness screenshots a page, not a modal interaction.
 const DELETION_PREVIEW: DeletionPreviewDTO = {
   TargetType: "quotation",
   TargetID: 12,
@@ -1821,10 +1693,6 @@ const DELETION_CHANGED = deletionReducer(DELETION_CHAIN_READY, {
   },
 });
 
-// A second maximum-figure evidence case in the widest supported currency
-// spelling: AED is a spaced Latin code (26 characters for a negative value),
-// so the 360px one-column KPI cell is read against the longest accepted form,
-// not only the familiar Rp.
 const REPORTS_MAX_AED = purchaseOrderReportMaxFixture();
 REPORTS_MAX_AED.filter = { ...REPORTS_MAX_AED.filter, currency: "AED" };
 
@@ -1862,9 +1730,6 @@ function zeroMonthMetrics() {
   };
 }
 
-// Issue #641: the static Reports evidence must include the real month browser,
-// not the old fallback period table. These readouts are the same pure selection
-// the live hook passes; no financial figure is recomputed here.
 const REPORT_MONTH_ANNUAL = purchaseOrderReportYearWithRecordedFutureFixture();
 const REPORT_MONTH_CURRENT_READOUT = resolveMonthReadout({
   overview: purchaseOrderReportFixture(),
@@ -1874,10 +1739,6 @@ const REPORT_MONTH_CURRENT_READOUT = resolveMonthReadout({
   annualError: "",
 });
 
-// Issue #644: the full-page current Month/Year evidence now runs through the
-// same Overview + independent month browser the live page renders. These
-// readouts select the current month from the coherent #641 day/year fixtures;
-// no figure is recomputed.
 const REPORT_DAY_PAGE_READOUT = resolveMonthReadout({
   overview: purchaseOrderReportMonthFixture(),
   month: "2026-11",
@@ -2037,14 +1898,6 @@ function monthReportView(
   );
 }
 
-// Issue #631: the chart snapshot cases share the Reports view's real props and
-// the same normalized server snapshot the screen consumes. The harness renders
-// to a string and screenshots at 360 and 1280 only (there is no 390 viewport).
-//
-// What the static render cannot show: the chart's measured container width is a
-// client effect, so chart cases set `chartViewports` and are written once per
-// viewport with the card's real content width (chartSurfaceWidth). Hover,
-// keyboard and entry motion remain hand-driven/DOM-tested.
 const REPORT_CATALOGUE: CurrencyInfo[] = [
   {
     code: "IDR",
@@ -2066,17 +1919,6 @@ const REPORT_CATALOGUE: CurrencyInfo[] = [
   },
 ];
 
-// Issue #657: the Fulfillment drill-down's settled page with rc3 pagination,
-// search summary and collapsible quotation rows. It is the view's own shape,
-// not the server type, because the harness renders the presentational View.
-// The view sends the default 10-row page size and echoes 10 in the page. The
-// facts are chosen to exercise every block a reader must judge at both widths:
-// an open quotation with an added subject, a grouped depth-1 child and a
-// depth-3 child under one title, a closed quotation whose remainder is Closed
-// Loss and whose Unsold is exactly zero, a standalone extra expense line, saved
-// PO contributions on every priced leaf, and one price loss beside one price
-// extra so the variance column is not a single sample. Rows are collapsed by
-// default; one case expands quotation 7 through expandedQuotationIds.
 const FULFILLMENT_SNAPSHOT_PAGE: PurchaseOrderFulfillmentPage = {
   asOf: "2026-11-19",
   filter: {
@@ -2281,11 +2123,6 @@ function reportChartView(
   );
 }
 
-// Issue #642: static evidence for the live month comparison. The readouts and
-// the aggregate are the same pure selection results the hook passes; every
-// figure is read from a supplied server snapshot. These cases cannot show the
-// live modal, focus restoration, paging or request counts — the DOM suites own
-// those.
 function monthComparisonSource(
   report: PurchaseOrderReportData,
   months: readonly string[],
@@ -2389,10 +2226,6 @@ function monthComparisonView(
   );
 }
 
-// Issue #643: static evidence for the independent By category comparison. The
-// readout is the same pure selection result the hook passes; every figure is
-// read from a supplied all-category snapshot. These cases cannot show the live
-// modal, focus restoration or request counts — the DOM suites own those.
 function categoryComparisonView(
   overview: PurchaseOrderReportData,
   source: PurchaseOrderReportData,
@@ -2448,9 +2281,6 @@ function categoryComparisonView(
   );
 }
 
-// The restricted Performance case: an FM snapshot with no purchase orders
-// above a genuine all-category section whose source is the unrestricted
-// fixture at the same range and currency.
 const REPORT_CATEGORY_RESTRICTED = cloneReport(purchaseOrderReportFixture());
 REPORT_CATEGORY_RESTRICTED.filter = {
   ...REPORT_CATEGORY_RESTRICTED.filter,
@@ -2478,7 +2308,6 @@ const REPORT_CATEGORY_FAB_READOUT = resolveCategoryReadout({
   explicitCodes: ["FAB"],
 });
 
-
 function sharedReportSnapshot(): PurchaseOrderReportData {
   const raw = JSON.parse(
     readFileSync(
@@ -2496,18 +2325,10 @@ function sharedReportSnapshot(): PurchaseOrderReportData {
   return normalizePurchaseOrderReport(raw.report);
 }
 
-// The shared fixture is read only when this case renders, never at module load:
-// the harness is collected by every test run even when UI_SNAPSHOT is unset.
 function SharedReportChartView(): ReactElement {
   return reportChartView(sharedReportSnapshot());
 }
 
-// #722: the two rc4 PO row surfaces. The aggregate header is wrapped in a
-// @container sized like the editor column (~852px at 1280, 320px at 360), so
-// the shared PO_LINE_GRID columns are exercised at the grid breakpoint and
-// the stacked card layout below it. The line-match case shows every status
-// chip, the read-only form, variance/legacy badges and the suggestion,
-// ambiguous and just-auto-matched chip family.
 const SNAPSHOT_AGGREGATE_HEADER_ELEMENT = (
   <div className="@container mx-auto flex w-full max-w-[852px] flex-col gap-3">
     <div className="overflow-hidden rounded-xl border border-accent-200 bg-accent-50/25">
@@ -2552,11 +2373,6 @@ const SNAPSHOT_AGGREGATE_HEADER_ELEMENT = (
   </div>
 );
 
-// #722: the PO line states the editor fixtures do not reach -- a long
-// description, a variance chip, a bought count, a row whose quantity and price
-// fail validation, a selected row and the 3-digit row numbers of a long PO.
-// The wrapper is the editor column of the real page (max 1216px at 1280), so
-// the grid renders at its real width; 360 shows the stacked cards.
 function snapshotPoLine(
   key: number,
   overrides: Partial<EditorItem> = {}
@@ -2877,10 +2693,6 @@ function LineMatchChipSnapshot() {
   );
 }
 
-// Issue #724: reproduces the review's all-categories year view. Four category
-// lines are visible in the lower margin panel; the partial current month
-// (November) is at 200% and clamps to the top edge instead of flattening every
-// other value into the bottom 10% of the scale.
 function categoryLinesReport(): PurchaseOrderReportData {
   const report = purchaseOrderReportYearFixture();
   report.currentProjection.currentMonth!.actual.marginBps = 20_000;
@@ -2909,9 +2721,6 @@ function categoryLinesReport(): PurchaseOrderReportData {
   return report;
 }
 
-
-// #723: the source card in its real home — the editor's sticky 320/340px rail
-// beside a stand-in editor column (the real editor needs its whole reducer).
 function sourceRailComparison(): POComparison {
   return {
     matched: [],
@@ -2974,9 +2783,6 @@ function SourceCardInRail({ open }: { open: boolean }): ReactElement {
   );
 }
 
-
-// rc5 (#733): the search pattern's gallery. Each block is a list card as the
-// pages render it, so spacing and widths are the real ones.
 function GalleryCard({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
@@ -3110,7 +2916,6 @@ const HOME_VARIANTS: [string, HomeData, boolean, boolean?, ("quotation" | "po")?
   ["AdminEmpty", HOME_DATA_ADMIN_EMPTY, true],
   ["Partial", homePartial(HOME_DATA_ADMIN), true],
   ["StaffPartial", homePartial(HOME_DATA_STAFF), false],
-  // Issue #748: seven PO fixes beside quotation work, collapsed and expanded.
   ["ManyFixes", HOME_DATA_MANY_FIXES, true],
   ["ManyFixesStaff", HOME_DATA_MANY_FIXES_STAFF, false],
   ["ManyFixesExpanded", HOME_DATA_MANY_FIXES, true, true],
@@ -3148,9 +2953,6 @@ const HOME_CASES: SnapshotCase[] = HOME_VARIANTS.map(([variant, data, isAdmin, s
   ),
 }));
 
-// #747: sub-item selection in both editors -- a selected parent (every
-// descendant checked) and children only (the parent mixed). Static pages show
-// the checked state; the live menu proof is shot from a real browser session.
 function snapshotSelSub(id: number, description: string, bullets: string[] = []): EditorSubItem {
   return {
     id,
@@ -3219,8 +3021,6 @@ function snapshotSelectionElement(
 
 const CASES: SnapshotCase[] = [
   {
-    // #743: cursor states the cursor audit reads and no other page renders —
-    // a control whose own request is running, and a refused one.
     name: "CursorStates",
     element: (
       <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 p-6">
@@ -3240,9 +3040,6 @@ const CASES: SnapshotCase[] = [
   { name: "POSourceCardRail", element: <SourceCardInRail open={false} /> },
   { name: "POSourceCardRailOpen", element: <SourceCardInRail open /> },
   {
-    // Ticket #536: the "Stay signed in" window, idle and with the last
-    // operational failure shown. The 360 render is the informative one: the
-    // sentence and the button have to wrap inside the narrowest column.
     name: "SessionRenewBanner",
     element: (
       <SessionRenewBanner
@@ -3281,11 +3078,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The Company settings General tab (#432): the two edited fields, the
-    // currency picker and the logo card, with the tab's own save row under the
-    // profile card. The snapshot carries the chip's "Saved" state, so the row
-    // reads as a row rather than an error; the Unsaved changes state is pinned
-    // in CompanyGeneralPanel.test.tsx.
     name: "CompanyGeneralPanel",
     element: (
       <CompanyGeneralPanel
@@ -3311,16 +3103,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The Company settings Units tab (issue #337; the select restyle and the
-    // row relayout of #429): the chevron-styled canonical-unit picker and the
-    // served unit list with its captioned fields ("Value — stored" /
-    // "Label — printed") and the footer row holding the badge and the row
-    // controls. A representative slice of the seeded list — canonical first, a
-    // short token (m2 whose label is the wider m²), and the widest seed
-    // (Quarter) — so the snapshot reads the layout at both widths.
-    //
-    // The save row at the bottom is the shared shape all four Company tabs now
-    // render (#432): the button, the live chip and the standing hint.
     name: "CompanyUnitsPanel",
     element: (
       <CompanyUnitsPanel
@@ -3344,14 +3126,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The Company settings Template tab (issue #339): all 26 editable labels,
-    // grouped, prefilled from the served shape. The fixture below mirrors what
-    // GET /v1/company/labels serves — the wording is the server's, copied here
-    // so the snapshot reads the real panel. Three row states are shown: an
-    // override (docTitle prints PROPOSAL, so its Reset button appears), a
-    // cleared field (columnQty is empty and marked Built-in), and untouched
-    // rows. The colour card that shares this tab is the existing
-    // CompanyThemePanel and needs no case of its own.
     name: "CompanyTemplatePanel",
     element: (
       <CompanyTemplatePanel
@@ -3364,24 +3138,10 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The Company settings Portal tab (issue #340): the verification page
-    // preview beside the four portal colours.
-    //
-    // What this case cannot show, stated so it is not assumed: the panel
-    // fetches the real document from the server in an effect, and
-    // renderToString runs no effects — so the screenshot is the panel's
-    // pending state (header, intro, the five state buttons, the pending
-    // rectangle, the fixed-wording note). The iframe the document lands in is
-    // the same one ReviewPanel and QuotationDetailPage already use, and the
-    // document itself is rendered by the server, not here. Seeing a real
-    // verdict in the preview stays hand-driven.
     name: "PortalPreviewPanel",
     element: <PortalPreviewPanel theme={EMPTY_THEME} />,
   },
   {
-    // The Company settings Portal tab (#432): the verification page preview
-    // above the four portal colours, with the tab's own save row and the frozen
-    // sentence about the verdict colours that stay fixed.
     name: "CompanyPortalTab",
     element: (
       <CompanyPortalTab
@@ -3395,20 +3155,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The Company settings merged Quotation tab (issues #429/#432): the real
-    // sample document on top, then the four quotation colours, the 26 editable
-    // labels, the tab's own save row and the two standing notes. The fixture
-    // reuses the Template panel's served set above (one override, one cleared
-    // field) so the preview and the wording snapshot the same draft, and the
-    // stacked shape is the Portal tab's, verbatim.
-    //
-    // What this case cannot show, stated so it is not assumed: the panel
-    // fetches the document from the binding in an effect, and renderToString
-    // runs no effects — so the screenshot is the preview's pending state
-    // (header, intro, the pending rectangle, the sample notes, the disabled
-    // download) above the live colour, wording and save stacks. The document
-    // itself is rendered by the engine, not here, and the blur/Enter
-    // re-render stays hand-driven.
     name: "CompanyQuotationTab",
     element: (
       <CompanyQuotationTab
@@ -3431,49 +3177,19 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The sign-in page's update notice (issue #436): the only surface a staff
-    // member locked out by a rollout has to find the fix. The props come from
-    // the shared fixture through loginUpdateNotice (#558), so the render is
-    // the live v-prefixed shape — v0.12.1 running, v0.13.1 available, the
-    // windows installer resolved by the Go side — and the 360 render shows the
-    // copy wrapping beside the Download button inside the narrowest column it
-    // ever sits in. Pure markup: no effect runs, which is the point.
     name: "LoginUpdateNotice",
     element: <LoginUpdateNotice {...loginUpdateNotice(UPDATE_NEWER)!} />,
   },
   {
-    // The state the login page exists for (#436's follow-up): the build is
-    // below the server's minimum supported version, so the notice takes
-    // UpdateBanner's danger tone and its wording instead of the mild "is
-    // available" copy. That sentence is the longer of the two, so the 360
-    // render here is the more informative one.
     name: "LoginUpdateNoticeRequired",
     element: <LoginUpdateNotice {...loginUpdateNotice(UPDATE_REQUIRED)!} />,
   },
   {
-    // The assembled sign-in page (issue #434): the logo, the form, and the
-    // keep-me-signed-in checkbox in its default unchecked state, so the
-    // whole surface finally has render evidence at both widths — the
-    // checkbox sits between the password field and the submit button, and
-    // its helper copy is the longest sentence in the narrow 360 column.
-    //
-    // What this case cannot show, stated so it is not assumed: the update
-    // notice never appears here, because the mount effect that resolves it
-    // runs in the browser only and renderToString runs no effects — this is
-    // the page as a staff member sees it when the update check is silent
-    // (up to date, or unreachable). The notice itself is the two cases
-    // above. Checking the box, typing, and submitting stay hand-driven.
     name: "LoginPage",
     element: <LoginPage onSignedIn={() => undefined} />,
   },
-  // Issue #741: the home dashboard ("Desk") inside the real AppShell for an
-  // admin, a staff member, an empty organisation (staff and admin) and a
-  // loading + partial-failure page. Clicks, the chart's hover readout and
-  // keyboard order stay hand-driven; HomePage.dom.test.tsx drives the rows.
   ...HOME_CASES,
   {
-    // Issue #491: the shell on Home — Vera + Business Suite, no workspace tabs,
-    // no back arrow.
     name: "AppShellHome",
     element: (
       <AppShell page="home" onNavigate={() => undefined}>
@@ -3482,7 +3198,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #491: the Quotation workspace's three tabs beside the back arrow.
     name: "AppShellQuotation",
     element: (
       <AppShell page="create" onNavigate={() => undefined}>
@@ -3491,7 +3206,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #491: the PO workspace's tabs with Drafts active.
     name: "AppShellPurchaseOrder",
     element: (
       <AppShell page="po-drafts" onNavigate={() => undefined}>
@@ -3500,7 +3214,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #491: the Admin workspace's four tabs with Company active.
     name: "AppShellAdmin",
     element: (
       <AppShell page="admin-company" onNavigate={() => undefined}>
@@ -3509,8 +3222,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #630: Reports is its own global workspace. The shell names it,
-    // offers Back to Home, and renders no PO tabs.
     name: "AppShellReports",
     element: (
       <AppShell page="reports" onNavigate={() => undefined}>
@@ -3519,25 +3230,11 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #630/#644: the assembled Reports page with a stable normalized
-    // fixture. It is the presentational View, so renderToString shows the
-    // loaded screen without effects. The Overview owns the controls, actual
-    // KPIs, coverage and embedded chart; the category table and independent
-    // month browser stay outside it. The detailed method/range prose is in the
-    // closed Details region, so the default screenshot shows the compact
-    // forecast status rather than repeated paragraphs.
-    //
-    // What this case cannot show: loading, error and empty states (covered by
-    // the DOM suite), filter interactions, and the chart's measured width and
-    // motion (covered by the DOM suite; chartViewports lays the static chart
-    // out at each viewport's real card width).
     name: "Reports",
     chartViewports: true,
     element: (
       <PurchaseOrderReportsView
         filters={{
-          // The fixture is the "this year to today" snapshot on 19 Nov 2026,
-          // so the controls name the same inclusive range the report covers.
           preset: "this-year",
           period: null,
           from: "2026-01-01",
@@ -3601,15 +3298,10 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #655: the same year snapshot with a pass-through extra expense line, so
-    // the Extra Expense bucket and the non-extra coverage sentence are visible
-    // at both widths.
     name: "ReportsExtraExpense",
     element: (
       <PurchaseOrderReportsView
         filters={{
-          // The fixture is the "this year to today" snapshot on 19 Nov 2026,
-          // so the controls name the same inclusive range the report covers.
           preset: "this-year",
           period: null,
           from: "2026-01-01",
@@ -3673,12 +3365,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // v0.24.0-rc3: the Reports toolbar and Performance | Fulfillment tabs with
-    // both export actions enabled. The same presentational view carries the
-    // one filter toolbar (preset dates, bucket, category, currency and the
-    // exports at the right) above the Performance overview; the tablist sits
-    // above both panels. Interaction, tab switching and keyboard focus remain
-    // hand/DOM-driven and are covered by PurchaseOrderReportsPage.shell.test.
     name: "ReportsToolbarTabs",
     element: (
       <PurchaseOrderReportsView
@@ -3728,17 +3414,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #657: the Fulfillment drill-down with a settled page, rendered through
-    // the presentational View because renderToString runs no effects. Rows are
-    // collapsed by default (rc3), so this case shows the quotation header
-    // summary rows: quote number, status, customer, subject, leaf progress and
-    // realized/unsold/closed-loss totals. The closed quotation sits below the
-    // 900px fold at 360; the 1280 read is the evidence for it.
-    //
-    // What this case cannot show: loading, error and empty states, status and
-    // search interactions, paging controls, row expansion and the refresh
-    // epoch (all covered by the card and page DOM suites). The separate
-    // ReportsFulfillmentAdmin case covers expanded rows and closure actions.
     name: "ReportsFulfillment",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -3761,11 +3436,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #648 + rc3: the admin variant with quotation 7 expanded through
-    // expandedQuotationIds, so one screenshot shows both an expanded row (the
-    // grouped children, standalone extra and per-leaf purchase orders) and the
-    // still-collapsed closed quotation beneath it. The Close/Reopen actions are
-    // visible on the header rows at both widths.
     name: "ReportsFulfillmentAdmin",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -3793,8 +3463,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #641: a loaded past month with no orders is genuine zero evidence,
-    // not a hidden section. The year KPI strip stays its own actual figures.
     name: "ReportsMonthPastZero",
     element: monthReportView(
       REPORT_MONTH_PAST_ZERO,
@@ -3803,8 +3471,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #641: a future month inside the current year reads only the
-    // current-year projection bucket. POs and Costed amount are not forecast.
     name: "ReportsMonthFutureAvailable",
     element: monthReportView(
       REPORT_MONTH_FUTURE,
@@ -3813,8 +3479,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #641: an unavailable future forecast states its stable reason and
-    // never invents zeros. The month table remains visible.
     name: "ReportsMonthFutureUnavailable",
     element: monthReportView(
       REPORT_MONTH_FUTURE_UNAVAILABLE,
@@ -3823,11 +3487,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: three selected months, chronological, in the shared grid;
-    // every row shares one height and the odd final card keeps its own column
-    // width. The same vertical metric table is used as the single-month
-    // table. Cropped to its heading so the screenshot frames the section, not
-    // the report's top.
     name: "ReportsMonthComparisonGrid",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3837,9 +3496,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: December 2025 before January 2026, with each card naming its
-    // own snapshot/as-of. The 2025 source is a loaded zero year, so the card is
-    // genuine zero evidence rather than an unfetched guess.
     name: "ReportsMonthCrossYear",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3850,9 +3506,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: the default All presentation: one wide twelve-row table and
-    // the annual server snapshot's Recorded total, with December's forecast as
-    // a separate marked line below the table.
     name: "ReportsMonthAllAggregate",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3862,8 +3515,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: the remembered All/Individual display: the year's twelve
-    // vertical cards in the two-column comparison grid.
     name: "ReportsMonthAllIndividual",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3873,8 +3524,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: the explicit choose-months state. It is not a zero-valued
-    // financial report; the picker trigger stays available above it.
     name: "ReportsMonthEmpty",
     cropToHeading: "By period",
     element: monthComparisonView(
@@ -3884,10 +3533,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #642: the real open picker surface (the same controller surface,
-    // statically rendered) over the report. Item clicks and paging are DOM
-    // behaviour and are covered by the page suite; this case is the 360/1280
-    // visual read of labels, checks, count and the conspicuous X.
     name: "ReportsMonthPickerOpen",
     element: (
       <div>
@@ -3916,10 +3561,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #643: three independently selected Business categories: the
-    // two-column grid's pair plus the odd final card in its own column. Cropped
-    // to the section heading so the screenshot frames By category, not the
-    // report top.
     name: "ReportsCategoryComparisonGrid",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -3930,9 +3571,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #643: All categories in the remembered Individual display: five
-    // vertical cards, two pairs and the fifth card in its own column. The 360
-    // render is the narrow-window read of the one-column grid and exact money.
     name: "ReportsCategoryAllIndividual",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -3943,11 +3581,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #643: the real open category picker surface (the same controller
-    // surface, statically rendered) over the report. Item clicks, background
-    // updates and focus restoration are DOM behaviour in the page suite; this is
-    // the 360/1280 visual read of supplied labels, the visible check and count,
-    // and the conspicuous X.
     name: "ReportsCategoryPickerOpen",
     element: (
       <div>
@@ -3974,10 +3607,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #643: Performance is restricted to FM and has no purchase orders,
-    // while By category still shows the genuine all-category universe. The scope
-    // caption names the inherited range/currency/business date and the local All
-    // selection, never FM as if it filtered this section.
     name: "ReportsCategoryRestrictedPerformance",
     cropToHeading: "By category",
     element: categoryComparisonView(
@@ -3988,27 +3617,18 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #631/#644, normal actual data: the Overview cropped to its
-    // Performance heading so the grouped money columns, zero baseline, margin %
-    // line, compact legend and one forecast status are legible.
     name: "ReportsChartActual",
     chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportFixture()),
   },
   {
-    // A historical shared snapshot with a real negative period (December). It
-    // is not the current month or year, so it draws actuals only and the
-    // compact forecast status states the no-ghost reason.
     name: "ReportsChartForecastNegative",
     chartViewports: true,
     cropToHeading: "Performance",
     element: <SharedReportChartView />,
   },
   {
-    // Issue #638/#644: the full Reports screen in Month mode. The Overview
-    // states "Current month to date", keeps one period toggle and draws the
-    // daily ghost view; the independent month browser sits below it.
     name: "ReportsCurrentMonth",
     chartViewports: true,
     element: reportChartView(
@@ -4018,9 +3638,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #638/#644: the full Reports screen in Year mode. The Overview
-    // states "Current year to date" and the chart shows November's remainder
-    // stack plus the December ghost month.
     name: "ReportsCurrentYear",
     chartViewports: true,
     element: reportChartView(
@@ -4030,10 +3647,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #638/#644: the current calendar month by day. Days 20 to 30 are the
-    // server's ghost buckets after the horizontal dashed divider; the one
-    // compact forecast status is visible and the full basis/range prose is in
-    // the closed Details region.
     name: "ReportsChartCurrentMonth",
     chartViewports: true,
     cropToHeading: "Performance",
@@ -4044,9 +3657,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #638/#644: the current calendar year by month. November carries the
-    // stacked projected remainder; December is the one ghost month. Both are
-    // visibly outside the actual totals.
     name: "ReportsChartCurrentYear",
     chartViewports: true,
     cropToHeading: "Performance",
@@ -4057,10 +3667,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #724 review reproduction, on the real Reports page: the
-    // all-categories year view draws every category line by default, names
-    // each line at its latest value in the right gutter, and clamps the partial
-    // current month (November, 200%) to the top edge of the margin panel.
     name: "ReportsChartCategoryLines",
     chartViewports: true,
     cropToHeading: "Performance",
@@ -4071,7 +3677,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #734: margin line visibility (Default).
     name: "ReportsChartLinesDefault",
     chartViewports: true,
     element: (
@@ -4085,7 +3690,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #734: margin line visibility (AllOn).
     name: "ReportsChartLinesAllOn",
     chartViewports: true,
     element: (
@@ -4099,7 +3703,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #734: margin line visibility (AllOff).
     name: "ReportsChartLinesAllOff",
     chartViewports: true,
     element: (
@@ -4113,9 +3716,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The standalone chart card (heading, period toggle, projection card) on
-    // the same review data. Nothing in the app renders it today, but it is the
-    // component's default mode and the reviewer read it.
     name: "ReportsChartCategoryLinesStandalone",
     chartViewports: true,
     element: (
@@ -4128,20 +3728,12 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #631, JavaScript's largest exact money range: the money axis must
-    // keep a finite compact domain at this magnitude, and the negative margin
-    // space must remain below zero.
     name: "ReportsChartMaxRange",
     chartViewports: true,
     cropToHeading: "Performance",
     element: reportChartView(purchaseOrderReportMaxFixture()),
   },
   {
-    // Issue #630 review: the same assembled screen at JavaScript's largest
-    // exact money figure. The 360 render is the evidence that the KPI strip
-    // uses one column and keeps the complete `Rp9.007.199.254.740.991` inside
-    // the card; 1280 is the five-column desktop read. The tables also carry
-    // maximum figures so a wide value cannot silently truncate.
     name: "ReportsMaxAmounts",
     element: (
       <PurchaseOrderReportsView
@@ -4198,8 +3790,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The same maximum figures in the widest supported spelling (spaced AED).
-    // The 360 render is the different-currency half of the KPI evidence.
     name: "ReportsMaxAed",
     element: (
       <PurchaseOrderReportsView
@@ -4256,16 +3846,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #494: the assembled Admin Company page, not the shell alone. The
-    // primary bar is the only Clients/Team/Company/Backups navigation, and the
-    // Company profile's own General/Units/Quotation/Portal bar sits in the body
-    // where the duplicate main tablist used to be. The card's effects do not
-    // run under renderToString, so the panel below the bar is its loading
-    // state; that is enough for the placement question, because the bar renders
-    // before the fetch resolves.
-    //
-    // What this case cannot show: the Company panels' loaded content, tab
-    // switching, keyboard order and focus stay hand-driven.
     name: "AppShellAdminCompany",
     element: (
       <ToastProvider>
@@ -4280,13 +3860,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Ticket 03: the Drafts tab as a docket list. At ≥1024 a wrapping table
-    // with no min-width and no horizontal scroll; below 1024 the same rows
-    // stack as cards. The filters collapse behind a toggle with chips.
-    //
-    // What this case cannot show: typing, opening a row, the fetch effect,
-    // focus order and the real breakpoint behavior stay hand-driven and are
-    // read from the PNGs, not asserted here.
     name: "PurchaseOrderDrafts",
     element: listShell(
       "po-drafts",
@@ -4301,9 +3874,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc4 (#725): the quotation Archive inside the real shell: search field,
-    // table, pager. Row 3 is closed with a long customer name; row 1 has the
-    // longest subject.
     name: "QuotationArchive",
     element: listShell(
       "archive",
@@ -4317,8 +3887,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc4 (#725): the quotation Drafts list, including an unnamed draft and one
-    // long name.
     name: "QuotationDrafts",
     element: listShell(
       "drafts",
@@ -4330,7 +3898,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): Quotation Drafts mid-search: highlights in the rows.
     name: "QuotationDraftsSearch",
     element: listShell(
       "drafts",
@@ -4345,7 +3912,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): Quotation Drafts' shared no-match state.
     name: "QuotationDraftsNoMatch",
     element: listShell(
       "drafts",
@@ -4363,8 +3929,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): Fulfillment with a typed search, status filter and the
-    // shared pager below the rows.
     name: "ReportsFulfillmentSearch",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -4391,7 +3955,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): Fulfillment's shared no-match state with a status filter.
     name: "ReportsFulfillmentNoMatch",
     element: (
       <PurchaseOrderFulfillmentCardView
@@ -4421,8 +3984,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): the PO source selector with a typed search (the field and
-    // the used-filter share the pinned row), and its compact no-match state.
     name: "POSelectorSearch",
     element: (
       <POQuotationSelectorView
@@ -4446,14 +4007,10 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): every state of the shared search pattern on one page, in
-    // list cards at the real shell width: idle with the / hint, typing,
-    // in-flight, filters with chips, no match, picker size, Filters open.
     name: "SearchGallery",
     element: listShell("po-archive", <SearchGallery />),
   },
   {
-    // rc5 (#733): the quotation Archive mid-search: highlights in the rows.
     name: "QuotationArchiveSearch",
     element: listShell(
       "archive",
@@ -4470,7 +4027,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): the quotation Archive's shared no-match state.
     name: "QuotationArchiveNoMatch",
     element: listShell(
       "archive",
@@ -4489,8 +4045,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // rc5 (#733): the PO archive with three filter dimensions active: the
-    // chips row under the toolbar and the Filters panel open over the list.
     name: "PurchaseOrderArchiveFilters",
     element: listShell(
       "po-archive",
@@ -4516,8 +4070,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #491: the Archive tab. The state is pinned to saved records, so the
-    // State control is gone while search, dates, customers and source remain.
     name: "PurchaseOrderArchive",
     element: listShell(
       "po-archive",
@@ -4532,10 +4084,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The filtered empty state (issue #469): four active filter dimensions,
-    // no match, and the enabled Reset filters action. It is the case that
-    // proves an empty page is not the unfiltered "No purchase orders yet"
-    // message.
     name: "PurchaseOrderArchiveNoMatch",
     element: (
       <PurchaseOrderListView
@@ -4549,11 +4097,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #496: never-linked, formerly-linked and a real revision 00 in one
-    // list. The first row must read "No quotation linked" with no fabricated
-    // Customer, the second keeps its former source, and the third keeps
-    // "Revision 0". The Source missing badge is shared, because the filter and
-    // the user-facing state are shared.
     name: "PurchaseOrderSourceMissing496",
     element: (
       <PurchaseOrderListView
@@ -4567,10 +4110,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Ticket 04: the two-pane editor composition: form column plus the
-    // sticky rail at 1024 and above, the sheet trigger below. The pane
-    // content is the same component in both places; only the layout wrapper
-    // changes with the breakpoint.
     name: "PurchaseOrderEditorTwoPane",
     element: (
       <>
@@ -4620,11 +4159,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Ticket 07: the reconciliation surfaces at both widths. At 360 the sheet
-    // fills the viewport between the header and the action bar; at 1280 the
-    // rail is the same pane. The editor's sheet state is internal, so this
-    // case renders the settled sheet shell directly; the fixed action bar is
-    // included so the bottom offset is visible.
     name: "PurchaseOrderReconciliationSurfaces",
     element: (
       <div className="flex min-h-[560px] flex-col">
@@ -4704,11 +4238,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Ticket 04: the live reconciliation pane with an unresolved difference,
-    // a kept resolution and the link-time tax basis. Unresolved first, then
-    // resolved; under D4 the count reads 1 for reports. What this case cannot show is
-    // committing, keep/use and the Final Save gate: those are interaction and
-    // stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationPane",
     element: (
       <ReconciliationPaneContent
@@ -4736,12 +4265,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Ticket 05: the line set in the pane. A differing line field, a missing
-    // line with its Add line action, an extra line, an unknown reference with
-    // its recorded acknowledgement (still blocking), a blocking duplicate and
-    // the link-time tax basis triple, plus the derived totals strip. What
-    // this case cannot show is committing, rematch and the Final Save gate:
-    // those are interaction and stay in the DOM suite and hand-driven review.
     name: "PurchaseOrderReconciliationLineSet",
     element: (
       <div className="flex min-h-0 flex-col gap-3">
@@ -4801,14 +4324,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #623: the Quotation editor's hero, a new draft. The accent-800
-    // surface, the DRAFT badge, the live customer total (PPN included) and the
-    // four-item meta row come from the same computePricing path the Summary
-    // rail uses. 360 is the informative width: the badge row, the total block
-    // and the meta row must wrap instead of overflowing.
-    //
-    // What this case cannot show: live typing (the App DOM suite drives it)
-    // and the hero's read-only nature, which the component suite pins.
     name: "QuotationHeroDraft",
     element: (
       <QuotationHero
@@ -4833,10 +4348,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #623: editing an issued revision. The quotation number is the
-    // title, the badge row names the source revision and the revision Export
-    // will create, and the status line repeats both so they cannot be
-    // confused.
     name: "QuotationHeroIssued",
     element: (
       <QuotationHero
@@ -4861,15 +4372,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #624: the Features Tutorial's practice Quotation workspace, hero
-    // included, so the tour can be compared with the real editor at both
-    // widths. The workspace caps its content at the editor's 1280px in the
-    // shell, the notice spans it above the grid, and the hero is the left
-    // column's first child above the practice details, lines and summary; the
-    // practice quotation is always a draft.
-    //
-    // What this case cannot show: live typing (the tutorial DOM suite drives
-    // it) and the guide overlay, which mounts only in the running app.
     name: "QuotationTutorialPractice",
     element: (
       <QuotationTutorialWorkspace
@@ -4883,12 +4385,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The PO source selector, step 1 (issue #467): search, the checked
-    // filter, pagination, and a used Quotation greyed with its reason. The
-    // list scrolls inside the dialog rather than growing the page.
-    //
-    // What this case cannot show: typing, paging, selection, focus order and
-    // the browser's real scrollbar stay hand-driven.
     name: "POSelectorStepOne",
     element: (
       <POQuotationSelectorView
@@ -4901,9 +4397,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #730: a full page of 15 rows inside the dialog. Rows must keep their
-    // natural height, the dialog body is the one scroll region and the pager
-    // sits in the dialog footer.
     name: "POSelectorFullPage",
     element: (
       <POQuotationSelectorView
@@ -4915,8 +4408,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Step 2 (issue #467): three issued revisions, newest first, with the
-    // Link revision action disabled until one is chosen.
     name: "POSelectorStepTwo",
     element: (
       <POQuotationSelectorView
@@ -4929,10 +4420,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The selector in repair mode (issue #475): the same two steps with the
-    // repair wording. The server has already exempted the repaired record's
-    // own Quotation, so the remaining occupied rows are still disabled and no
-    // "Open draft" shortcut is offered.
     name: "POSelectorRepairMode",
     element: (
       <POQuotationSelectorView
@@ -4952,9 +4439,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #656: a closed quotation and an expired-unclosed one. Closed is disabled
-    // with its own badge; expired-unclosed keeps its remaining quantity and is
-    // selectable, so the two states must read differently at 360 and 1280.
     name: "POSelectorClosedAndExpired",
     element: (
       <POQuotationSelectorView
@@ -4983,18 +4467,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The manual PO draft editor (issue #468/#470, header from #580): the hero
-    // names the customer's PO number with the quotation identity in the Source
-    // quotation block; the Purchase order details card sits under it. Lines are
-    // in the PO's own USD currency with per-row discount controls, and the split
-    // line carries its own "Remove split line" control. At 360 this is the case
-    // that says whether the five-field line grid reflows instead of overflowing.
-    //
-    // The totals panel sits below the 900px viewport, so it has its own case
-    // (PurchaseOrderTotals) rather than being cropped out of this one.
-    //
-    // What this case cannot show: typing, Select behaviour, saving, and the
-    // click that opens the discard confirmation stay hand-driven.
     name: "PurchaseOrderEditor",
     element: (
       <PurchaseOrderEditorView
@@ -5011,11 +4483,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #654: the aggregate presentation. The header card carries the derived
-    // total and unit price, the display quantity/unit and the print toggle;
-    // the three child rows below it are the same order as the normal editor,
-    // with their split package and row discounts intact. At 360 this is the
-    // case that says whether the header fields reflow instead of overflowing.
     name: "PurchaseOrderAggregateEditor",
     cropToHeading: "Line items",
     element: (
@@ -5033,37 +4500,22 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #722: the aggregate header alone on the shared line grid, plus the
-    // invalid childless card. The @container wrapper matches the editor
-    // column width, so 1280 shows the column grid and 360 the stacked layout.
     name: "PurchaseOrderAggregateHeader",
     element: SNAPSHOT_AGGREGATE_HEADER_ELEMENT,
   },
   {
-    // #722: every line-match chip state in the same compact 24px chip family:
-    // interactive status triggers, read-only chips, variance/legacy badges,
-    // suggestion, ambiguous and just-auto-matched chips.
     name: "PurchaseOrderLineMatch",
     element: <LineMatchChipSnapshot />,
   },
   {
-    // #722: PO line states inside the real editor-column width -- long
-    // description, variance and bought chips, an invalid row (errors under
-    // the inputs), a selected row and a line with detail lines.
     name: "PurchaseOrderLineStates",
     element: SNAPSHOT_PO_LINE_STATES_ELEMENT,
   },
   {
-    // #722: a 101-line PO, so the lead column is proven with 3-digit row and
-    // sub-item numbers ("101", "101.2"). The screenshot is read at its foot.
     name: "PurchaseOrderLinesLong",
     element: SNAPSHOT_PO_LONG_ELEMENT,
   },
   {
-    // Inline quotation values: a differing Payment terms field is blue until
-    // used, and the linked source lines sit in the same comparison shape the
-    // editor's quotation ghosts consume. The line section is the crop so the
-    // ghost under line 1 and the unmatched item are both visible.
     name: "PurchaseOrderInlineQuote",
     cropToHeading: "Line items",
     element: (
@@ -5133,7 +4585,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The two inline-valued header fields at their blue (available) state.
     name: "PurchaseOrderInlineFields",
     cropToHeading: "Purchase order details",
     element: (
@@ -5152,11 +4603,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #580: a linked draft that has had its last line removed. The hero keeps
-    // the customer PO number, the Source quotation block keeps the quotation
-    // identity, and the line section shows the empty state with Add line. The
-    // zero-line draft is saveable; only Final Save refuses it. The empty state
-    // sits below the 900px fold, so the viewport starts at the line section.
     name: "PurchaseOrderEmptyLines580",
     cropToHeading: "Line items",
     element: (
@@ -5177,12 +4623,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #496: the PO-first blank editor. It has no source, Customer,
-    // quote number, revision or printed totals, but it is the full manual-entry
-    // form: Link a Quotation at the top, the editable source basis (currency
-    // and tax triple) and the PO-owned header/lines. At 360 the link card,
-    // basis grid and header wrap instead of overflowing, and the header must
-    // never read "Draft 0" or "revision 0".
     name: "PurchaseOrderFirstDraft496",
     element: (
       <PurchaseOrderEditorView
@@ -5212,9 +4652,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The correction editor (issue #473): the required reason, the saved
-    // record's version, and the protected confirmation number shown as text.
-    // At 360 this says whether the reason card and the protected note wrap.
     name: "PurchaseOrderCorrectionEditor",
     element: (
       <PurchaseOrderEditorView
@@ -5235,9 +4672,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The version warning (issue #473): the two choices when a draft really is
-    // still a draft -- the current version, the writer's name and time, and
-    // Overwrite as the primary action.
     name: "PurchaseOrderVersionConflict",
     element: (
       <div className="min-h-[420px] bg-paper p-4">
@@ -5261,9 +4695,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The saved-record transition (issue #473 wave 2): a draft write met a
-    // record that is already saved, so the dialog offers no Overwrite. The
-    // correction form, with its required reason, is the one safe way forward.
     name: "PurchaseOrderSavedRecordTransition",
     element: (
       <div className="min-h-[420px] bg-paper p-4">
@@ -5288,9 +4719,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The correction history (issue #473): a saved correction with its
-    // attachment reference and a recovered draft, each with reason, actor,
-    // time, versions, replaced lines and totals.
     name: "PurchaseOrderHistory",
     element: (
       <PurchaseOrderHistoryPanel
@@ -5301,12 +4729,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The final-save difference review (issue #471, redesigned by #582): every
-    // differing value as a two-sided diff with both choices unpressed, the
-    // fixed currency statement, the summary strip, one omitted source line,
-    // two extra PO lines (one with a suggestion), the corrected match picker
-    // and the recalculated totals. At 360 the sides stack under `↓` instead of
-    // overflowing.
     name: "PurchaseOrderDifferenceReview",
     element: (
       <PurchaseOrderDifferenceReviewView
@@ -5328,10 +4750,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #582: the same review after decisions. One value chose the quotation and
-    // one kept the PO entry, so the selected side says "Will be used" and the
-    // other is muted; the missing and extra lines are acknowledged, so their
-    // rows show the ACKNOWLEDGED chip instead of the action.
     name: "PurchaseOrderDifferenceReviewDecided",
     element: (
       <PurchaseOrderDifferenceReviewView
@@ -5356,9 +4774,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The repair difference review (issue #475): the same #471 choices against
-    // the candidate revision, no choice preselected, and the repair wording
-    // instead of the final-save one.
     name: "PurchaseOrderRepairReview",
     element: (
       <PurchaseOrderDifferenceReviewView
@@ -5381,10 +4796,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The repair confirmation (issue #475): old link → new link, the kept
-    // confirmation number, the choices this repair stores and the required
-    // reason. At 360 this says whether the link pair and the reason field
-    // stack instead of overflowing.
     name: "PurchaseOrderRepairConfirmation",
     element: (
       <PurchaseOrderRepairConfirmationView
@@ -5401,8 +4812,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the confirmation repeats the review's line acknowledgements, so
-    // the whole comparison is visible before the repair writes.
     name: "PurchaseOrderRepairAckSummary",
     element: (
       <PurchaseOrderRepairConfirmationView
@@ -5421,9 +4830,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The required final confirmation when no customer PDF exists (#471).
-    // The checkbox is unchecked and Final save is disabled: the deliberate
-    // acknowledgement must be given, not assumed.
     name: "PurchaseOrderFinalConfirmation",
     element: (
       <PurchaseOrderFinalConfirmationView
@@ -5443,13 +4849,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // A saved record (issue #471/#472): read-only PO fields and totals, the
-    // printed source figures beside them, the recorded no-PDF confirmation and
-    // the attachment panel's empty state. The document metadata is supplied so
-    // the SSR snapshot shows the settled state rather than a loading line.
-    //
-    // #474: this record has no confirmation number, so the panel shows "Not
-    // assigned" and the later Assign action.
     name: "PurchaseOrderSaved",
     element: (
       <PurchaseOrderSavedView
@@ -5463,9 +4862,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The saved record with an active customer PO PDF (#609 review): the PDF
-    // attached badge, the uploader id beside size and date, and the compact
-    // earlier-versions disclosure under the file.
     name: "PurchaseOrderSavedPdfAttached",
     element: (
       <PurchaseOrderSavedView
@@ -5479,8 +4875,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The saved record with the admin source-repair action (issue #475), beside
-    // Correct. The action is absent from the staff case above.
     name: "PurchaseOrderSavedRepairAction",
     element: (
       <PurchaseOrderSavedView
@@ -5496,11 +4890,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // A saved record whose source Quotation was deleted (issue #481): the
-    // independent Source missing badge and banner, the former quotation named
-    // beside the record's own readable values, the no-new-downstream rule, and
-    // the admin-only Link Quotation action. Correct is absent because the
-    // server refuses a correction while the source is missing.
     name: "PurchaseOrderSavedSourceMissing",
     element: (
       <PurchaseOrderSavedView
@@ -5523,10 +4912,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // A saved record whose confirmation number is issued (#474): the number is
-    // read-only beside Copy, with the manual-submission explanation and no
-    // Submitted claim. The warning banner is shown because the stored sequence
-    // crossed 8000.
     name: "PurchaseOrderSavedConfirmationAssigned",
     element: (
       <PurchaseOrderSavedView
@@ -5546,11 +4931,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the saved record's read-only reconciliation history. The rail
-    // holds the current generation (context line, count, saved-only filters,
-    // the resolved difference and the tax triple), the 360 trigger duplicates
-    // its state, and the previous generation is disclosed — never the current
-    // one. No Keep/Use/acknowledge control exists.
     name: "PurchaseOrderSavedReconciliation",
     element: (
       <PurchaseOrderSavedView
@@ -5566,9 +4946,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the same record with an earlier generation selected — the
-    // "Previous saved session" context, the Previous badge and Back to current
-    // session. The harness selects it up front because SSR cannot click.
     name: "PurchaseOrderSavedReconciliationHistory",
     element: (
       <PurchaseOrderSavedView
@@ -5583,8 +4960,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the read is still in flight. The loading sentence and skeleton,
-    // no count and no filters, while the saved record itself stays readable.
     name: "PurchaseOrderSavedReconciliationLoading",
     element: (
       <PurchaseOrderSavedView
@@ -5597,8 +4972,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the read failed. The alert sentence and Try again, never the
-    // no-session claim.
     name: "PurchaseOrderSavedReconciliationError",
     element: (
       <PurchaseOrderSavedView
@@ -5612,8 +4985,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: a saved PO that predates reconciliation sessions. The exact
-    // no-session sentence, no count, no filters and no history disclosure.
     name: "PurchaseOrderSavedReconciliationNoSession",
     element: (
       <PurchaseOrderSavedView
@@ -5627,9 +4998,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: the saved session's source quotation was deleted. The notice names
-    // the stored source and revision, and the retained items still render —
-    // availability is context, not the no-session branch.
     name: "PurchaseOrderSavedReconciliationSourceDeleted",
     element: (
       <PurchaseOrderSavedView
@@ -5658,8 +5026,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #518: a saved session that recorded no differences. The empty-session
-    // sentence and a 0 resolved count, with no filters and no history.
     name: "PurchaseOrderSavedReconciliationEmpty",
     element: (
       <PurchaseOrderSavedView
@@ -5684,9 +5050,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The attachment panel with no PDF (#472): the exact empty-state sentence
-    // and Attach. At 360 this says whether the action row wraps instead of
-    // overflowing.
     name: "PurchaseOrderDocumentNone",
     element: (
       <PurchaseOrderDocumentPanelView
@@ -5700,8 +5063,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The attachment panel with version 2 active and version 1 retained
-    // (#472): filename, size, "Version 2 of 2", View, Replace and Remove.
     name: "PurchaseOrderDocumentAttached",
     element: (
       <PurchaseOrderDocumentPanelView
@@ -5715,8 +5076,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Removal's own confirmation (#472): no second dialog exists elsewhere,
-    // and the copy says the prior document versions are kept.
     name: "PurchaseOrderDocumentRemovalConfirmation",
     element: (
       <PurchaseOrderDocumentPanelView
@@ -5731,11 +5090,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The explained calculation (issue #470): every stage from line totals to
-    // the grand total, with PPN printed separately and the source document's
-    // printed figures in their own group. The whole-PO discount and the signed
-    // adjustment are retired (#573). Rendered alone because the editor page
-    // pushes it below the fold.
     name: "PurchaseOrderTotals",
     element: (
       <PurchaseOrderTotals
@@ -5748,10 +5102,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The same panel when the display-only aggregate gross cannot be named
-    // exactly (issue #470 wave 3). Each line and the stored subtotal/grand are
-    // exact; only the sum of line grosses is above 2^53-1. This case proves the
-    // long status text fits at 360 without clipping the money column.
     name: "PurchaseOrderTotalsExactRange",
     element: (
       <PurchaseOrderTotals
@@ -5768,9 +5118,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The same panel while an input cannot be parsed (issue #470 wave 2): an
-    // explicit pending state, never a column of fabricated zeros. The printed
-    // group stays visible because it is source evidence, not our arithmetic.
     name: "PurchaseOrderTotalsPending",
     element: (
       <PurchaseOrderTotals
@@ -5783,9 +5130,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The one discard dialog (issue #468, wave 3): Cancel and a guarded tab
-    // click open this same modal, so both widths must keep both choices
-    // readable and the scrim must cover the page behind it.
     name: "PurchaseOrderTabDiscard",
     element: (
       <div className="min-h-[420px] bg-paper p-4">
@@ -5800,13 +5144,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #499: the free Quotation. Exactly one PO action -- Create PO from
-    // this Quotation -- sits beside Copy and Edit. At 360 this case says
-    // whether the three actions wrap without overflowing.
-    //
-    // What this case cannot show: the click that creates the PO, the real
-    // clipboard write, and the page below the header (which fetches its
-    // revision in an effect) stay hand-driven.
     name: "QuotationDetailHeaderFree",
     element: (
       <QuotationDetailHeader
@@ -5830,9 +5167,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #499: a draft occupies the Quotation, so the creation action is
-    // replaced by Open PO draft. The revision picker still switches the
-    // displayed revision; the occupancy answer does not change with it.
     name: "QuotationDetailHeaderOpenDraft",
     element: (
       <QuotationDetailHeader
@@ -5856,9 +5190,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #499: the finalized case. The same occupancy becomes View PO, so
-    // the screenshot proves the three labels are distinct and that neither
-    // occupied state offers another creation attempt.
     name: "QuotationDetailHeaderViewPO",
     element: (
       <QuotationDetailHeader
@@ -5882,9 +5213,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #656: the closed header. Create PO is gone, the Closure block names who
-    // closed it and why, and an admin sees the Reopen action beside Copy/Edit.
-    // This case is the layout proof for the long reason sentence at 360.
     name: "QuotationDetailHeaderClosed",
     element: (
       <QuotationDetailHeader
@@ -5919,9 +5247,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #656: the ask-for-a-reason dialog, empty and ready. The submit is the
-    // disabled button until a reason is typed; the width and the 500-character
-    // counter are what this case proves.
     name: "QuotationCloseDialogOpen",
     element: (
       <QuotationCloseDialog
@@ -5936,9 +5261,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #480: single-record scope. The connected purchase order is listed as
-    // surviving, because deleting the quotation releases its link rather than
-    // deleting it.
     name: "DeletionDialogRecord",
     element: (
       <DeletionDialogView
@@ -5956,9 +5278,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #480: whole-chain scope with the issued challenge. The ten letters are
-    // the second confirmation; this is the state where the delete button is
-    // still disabled until the admin types them.
     name: "DeletionDialogChain",
     element: (
       <DeletionDialogView
@@ -5976,10 +5295,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #480: the challenge card on its own. In the 900px dialog screenshot the
-    // card sits below the fold of the dialog's own scroll container, so this
-    // case is the evidence that the issued letters, the expiry and the input
-    // render legibly at both widths.
     name: "DeletionDialogChallengePanel",
     element: (
       <DeletionChallengePanel
@@ -5991,8 +5306,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #480: the changed-chain stop. Nothing was deleted; the modal names what
-    // moved and asks for the confirmation to be renewed.
     name: "DeletionDialogChanged",
     element: (
       <DeletionDialogView
@@ -6010,17 +5323,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // The line-item editor (issue #430): the proof surface for the UoM
-    // select's background chevron. The fixture above renders one plain line
-    // and one line with an open sub-item panel, so both UoMSelect call sites
-    // are on the page and the screenshot shows whether the arrow paints —
-    // the defect was a data-URI SVG drawn without its xmlns, which Chrome
-    // paints as nothing at all, silently.
-    //
-    // What this case cannot show, stated so it is not assumed: grid
-    // navigation, paste handling and every other interaction stay
-    // hand-driven — this is the initial render with a representative
-    // fixture and the served unit list resolved.
     name: "ItemEditor",
     element: (
       <ItemEditor
@@ -6058,23 +5360,18 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #735: the quotation editor in its real page frame — ten lines, one
-    // split, discounts, a below-cost row — beside the real Summary rail.
     name: "QuotationEditorPage",
     element: <QuotationEditorPageFrame />,
   },
   {
-    // #740: two quotation lines selected, with the selection bar.
     name: "QuotationEditorSelection",
     element: <QuotationEditorPageFrame selected={[1, 3]} />,
   },
   {
-    // #740: after a delete — the Undo notice above the lines.
     name: "QuotationEditorUndo",
     element: <QuotationEditorPageFrame undoNotice />,
   },
   {
-    // #740: the PO line grid with a selection, the PO bar and the shared Undo notice.
     name: "PurchaseOrderSelectionUndo",
     element: (
       <div className="mx-auto flex w-full max-w-[1216px] flex-col gap-2">
@@ -6108,14 +5405,10 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #739: long descriptions wrap and their rows grow; the empty line keeps
-    // today's single-row height. The page runs the real fitDescriptionHeight
-    // (injected below), so the heights are measured by the browser.
     name: "QuotationEditorWrap",
     element: <QuotationEditorPageFrame items={QUOTE_WRAP_ITEMS} />,
   },
   {
-    // #739: the PO editor with the same treatment, in its real page.
     name: "PurchaseOrderEditorWrap",
     cropToHeading: "Line items",
     element: (
@@ -6133,7 +5426,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #735: the same page inside the app shell, as staff see it.
     name: "AppShellQuotationEditor",
     element: (
       <AppShell page="create" onNavigate={() => undefined}>
@@ -6142,10 +5434,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #492: the Quotation defaults surface, at both widths. A
-    // representative saved set (Services with a category, a default subject)
-    // shows every control the page can render, including the conditional
-    // service-category field.
     name: "QuotationSettings",
     element: (
       <QuotationSettingsPage
@@ -6164,9 +5452,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // Issue #492: the Purchase Order defaults surface. The received date is
-    // filled, so the date control reads as an entered value rather than an
-    // empty box.
     name: "PurchaseOrderSettings",
     element: (
       <PurchaseOrderSettingsPage
@@ -6199,7 +5484,6 @@ const CASES: SnapshotCase[] = [
     element: snapshotSelectionElement("purchase-order", ["sub:1:10", "subsub:1:10:0", "subsub:1:10:1", "sub:1:12"], "2 sub-items"),
   },
   {
-    // #749: the blocked Final Save as the shell bar shows it (badge, no strip).
     name: "s749-final-save-blocked",
     element: (
       <div className="flex items-center gap-3 border-b border-rule bg-white px-4 py-3">
@@ -6218,9 +5502,6 @@ const CASES: SnapshotCase[] = [
     ),
   },
   {
-    // #746: the row grips and the batch move buttons. At a narrow container
-    // the grip is always shown (no hover on touch-width screens), so the
-    // cursor audit reads its grab cursor; the bar carries Move up / down.
     name: "o746-rows-narrow-grips-quotation",
     element: (
       <div className="mx-auto w-[360px]">
@@ -6270,10 +5551,6 @@ const CASES: SnapshotCase[] = [
   },
 ];
 
-// newestBuiltCss reads the most recently written frontend/dist/assets/*.css.
-// The script builds the frontend first, so this is the CSS for the code as it
-// stands now, not a stale copy. Read lazily (inside the test): a fresh checkout
-// has no dist/, and reading at module load would break the skipped suite.
 function newestBuiltCss(): string {
   const assetsDir = path.join(FRONTEND_DIR, "dist", "assets");
   const files = readdirSync(assetsDir)
@@ -6299,9 +5576,6 @@ function fontFace(): string {
   ].join("\n");
 }
 
-// buildPage assembles one self-contained page: the built CSS, then the Inter
-// face, then a body font-family that puts Inter first over the app's system
-// stack. The last rule wins over Tailwind preflight's html font-family.
 function buildPage(
   name: string,
   markup: string,
@@ -6410,8 +5684,6 @@ describe.skipIf(!ENABLED)("UI snapshot harness", () => {
       const file = path.join(OUT_DIR, `${snapshotCase.name}.html`);
       writeFileSync(file, page, "utf8");
 
-      // Cheap guards that the page is real: the markup landed and the styles
-      // and font data are inlined (a page without them screenshots unstyled).
       expect(page).toContain(markup);
       expect(page).toContain("@font-face");
       expect(page).toContain("data:font/ttf;base64,");

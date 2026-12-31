@@ -7,9 +7,6 @@ import (
 	"github.com/gpdf-dev/gpdf/document"
 )
 
-// pathHasCurveEndingAt reports whether p has a cubic ending at (x, y). A
-// rounded corner's curve ends where the straight edge resumes, so this is how
-// the tests tell a square corner from a rounded one.
 func pathHasCurveEndingAt(p document.Path, x, y float64) bool {
 	for _, seg := range p.Segments {
 		if seg.Op != document.PathCurveTo || len(seg.Points) == 0 {
@@ -23,8 +20,6 @@ func pathHasCurveEndingAt(p document.Path, x, y float64) bool {
 	return false
 }
 
-// TestRoundedPathCornerOrder pins the argument order. Four distinct radii make
-// a swap visible: top-left 1, top-right 2, bottom-right 3, bottom-left 4.
 func TestRoundedPathCornerOrder(t *testing.T) {
 	p := roundedPath(0, 0, 100, 100, 1, 2, 3, 4)
 

@@ -1,20 +1,11 @@
 package gpdf
 
-// Unsplit description lines (issue #485, feature 2) on the native path.
-//
-// A plain item's description lines arrive as structured DescriptionLines and
-// lay out as one scope row each -- the same merged row the split/prices-off
-// side draws -- while the main row keeps its own values and no bullet list.
-
 import (
 	"testing"
 
 	"vera-app/backend/render/quotation"
 )
 
-// descLinesInput is one plain item with two description lines and a second
-// plain item without any. Prices are distinct per column so a leaked price
-// cell on a line row reads as the wrong figure, not a duplicate.
 func descLinesInput() Input {
 	in := sampleInput()
 	in.Items = []Item{{
@@ -32,8 +23,6 @@ func descLinesInput() Input {
 	return in
 }
 
-// TestEngineItemsMapsDescriptionLines pins the seam mapping: the plain
-// bullets never return to SubItems, and the main text carries no list.
 func TestEngineItemsMapsDescriptionLines(t *testing.T) {
 	items := engineItems([]quotation.Item{{
 		No:          1,
@@ -63,9 +52,6 @@ func TestEngineItemsMapsDescriptionLines(t *testing.T) {
 	}
 }
 
-// TestDescriptionLinesLayOutAsScopeRows pins the row model: a plain item with
-// two lines measures as its main row plus two scope rows carrying the X.Y
-// numbers, and the scope rows carry no numeric cells of their own.
 func TestDescriptionLinesLayOutAsScopeRows(t *testing.T) {
 	e := testEngine(t)
 	in := descLinesInput()
@@ -93,9 +79,6 @@ func TestDescriptionLinesLayOutAsScopeRows(t *testing.T) {
 	}
 }
 
-// TestDescriptionLinesRenderOnce pins the draw: Render completes, each line
-// appears exactly once, the main row keeps its own figures, and the line
-// rows carry no price cells.
 func TestDescriptionLinesRenderOnce(t *testing.T) {
 	in := descLinesInput()
 	data := renderBounded(t, in)
@@ -120,8 +103,6 @@ func TestDescriptionLinesRenderOnce(t *testing.T) {
 	}
 }
 
-// TestManyDescriptionLinesFragment pins the pagination path: 200 long
-// description lines fragment across pages with no lost or duplicated line.
 func TestManyDescriptionLinesFragment(t *testing.T) {
 	in := sampleInput()
 	lines := make([]DescLine, 0, 200)

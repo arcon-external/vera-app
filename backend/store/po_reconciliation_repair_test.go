@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-// B2 (#518): a source repair installs the next reconciliation generation.
-//
-// Before B2 the repair wrote the record, the correction and the satellite only;
-// the reconciliation history still pointed at the old session, which stayed
-// active and unchanged. These tests are the red side of that gap and then the
-// contract of the new generation.
-
-// poRepairSavedOrder finalizes one PO from an issued revision and returns the
-// saved record plus the actors a repair needs.
 func poRepairSavedOrder(t *testing.T, database *Store, ctx context.Context,
 	quotation QuotationRecord, number string) (PurchaseOrder, AuthUser, AuthUser) {
 	t.Helper()
@@ -60,7 +51,6 @@ func poRepairItemKeys(session POReconciliationSession) []string {
 	return keys
 }
 
-// TestRepairInstallsReadOnlyReconciliationGeneration is B2's first red proof.
 func TestRepairInstallsReadOnlyReconciliationGeneration(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_newgen")
 	ctx := poContext(t, database)
@@ -122,7 +112,6 @@ func TestRepairInstallsReadOnlyReconciliationGeneration(t *testing.T) {
 		t.Errorf("the old generation lost its retained items")
 	}
 
-	// The full seed always carries the adopted tax basis.
 	tax := poRepairFindItem(t, current.Session, "link:taxBasis")
 	if tax.Kind != POReconciliationKindTaxBasis || tax.Resolution == nil ||
 		*tax.Resolution != POReconciliationResolutionUsedQuote {
@@ -131,14 +120,9 @@ func TestRepairInstallsReadOnlyReconciliationGeneration(t *testing.T) {
 	}
 }
 
-// TestRepairUseKeepsThePreUseComparison is the plan's concrete proof: the
-// admin applies the quotation's quantity (3 → 2) with an explicit choice, and
-// the new session still records that 3 was compared against 2.
 func TestRepairUseKeepsThePreUseComparison(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_use")
 	ctx := poContext(t, database)
-	// The stored record follows a revision that carries quantity 3; the target
-	// revision carries 2, so Use is a real 3 -> 2 move.
 	original := seedRepairQuotationWith(t, database, repairQuotationOptions{
 		CustomerCode: 2, CustomerName: "PT. Buyer", Subject: "Original",
 		Address: "Jl. Billing A", Currency: "USD", TaxZone: "FTZ",
@@ -160,8 +144,6 @@ func TestRepairUseKeepsThePreUseComparison(t *testing.T) {
 
 	history := poRepairHistory(t, database, ctx, repaired.ID)
 	current := history.Sessions[0]
-	// The identity is the first-seen key of the surviving row; resolve it from
-	// the installed session rather than assuming the row id.
 	key := current.Session.LineIdentities[0].Key
 	item := poRepairFindItem(t, current.Session, "line:"+key+":quantity")
 
@@ -193,10 +175,6 @@ func TestRepairUseKeepsThePreUseComparison(t *testing.T) {
 	}
 }
 
-// TestRepairRecordsTheTaxTripleChange proves the semantic triple is persisted,
-// not just the legacy category: a Goods record repaired onto a Services target
-// must carry type and service category afterwards, with the old triple in the
-// tax item.
 func TestRepairRecordsTheTaxTripleChange(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_tax")
 	ctx := poContext(t, database)
@@ -240,8 +218,6 @@ func TestRepairRecordsTheTaxTripleChange(t *testing.T) {
 	}
 }
 
-// TestRepairLeavesNoGenerationOnRefusal proves the negative path: a refused
-// repair writes no generation and moves nothing.
 func TestRepairLeavesNoGenerationOnRefusal(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_refusal")
 	ctx := poContext(t, database)
@@ -288,8 +264,6 @@ func TestRepairLeavesNoGenerationOnRefusal(t *testing.T) {
 	}
 }
 
-// TestRepairGenerationRevisit keeps a return to a previously used revision legal
-// and gives each move its own generation without touching the old ones.
 func TestRepairGenerationRevisit(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_revisit")
 	ctx := poContext(t, database)
@@ -334,9 +308,6 @@ func TestRepairGenerationRevisit(t *testing.T) {
 	}
 }
 
-// TestRepairRetainsUntouchedAndRemovedLineState covers the line-set outcomes:
-// a newly extra line is acknowledged, a removed line is retired, and a line
-// that matches throughout produces no item.
 func TestRepairRetainsUntouchedAndRemovedLineState(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_lines")
 	ctx := poContext(t, database)
@@ -345,8 +316,6 @@ func TestRepairRetainsUntouchedAndRemovedLineState(t *testing.T) {
 	saved, _, admin := poRepairSavedOrder(t, database, ctx, original, "PO-518-B2-LINES")
 
 	input := repairInput(t, saved, admin, target, "drop the zero-value line")
-	// Remove the second line (the zero-value item) and keep the first, which
-	// matches the target throughout.
 	input.Items = input.Items[:1]
 	input.AcknowledgedMissing = []string{"3"}
 	input.Decisions = nil
@@ -367,8 +336,6 @@ func TestRepairRetainsUntouchedAndRemovedLineState(t *testing.T) {
 			}
 		}
 	}
-	// The removed zero-value line carried no field difference against the
-	// target, so its retirement is recorded only through the identity.
 	removed := false
 	for _, identity := range current.Session.LineIdentities {
 		if identity.Removed {
@@ -378,8 +345,6 @@ func TestRepairRetainsUntouchedAndRemovedLineState(t *testing.T) {
 	if !removed {
 		t.Errorf("the removed line has no retired identity: %v", current.Session.LineIdentities)
 	}
-	// The source line it used to claim becomes a missing-line item that the
-	// admin acknowledged.
 	ack := poRepairFindItem(t, current.Session, "source:3:match")
 	if ack.Kind != POReconciliationKindMissingLine || ack.Resolution == nil ||
 		*ack.Resolution != POReconciliationResolutionAckMiss {
@@ -387,8 +352,6 @@ func TestRepairRetainsUntouchedAndRemovedLineState(t *testing.T) {
 	}
 }
 
-// TestRepairInstallsIdentitiesFromThePreviousSession proves the new generation
-// reuses the row's first-seen identity instead of minting a parallel key.
 func TestRepairInstallsIdentitiesFromThePreviousSession(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_identity")
 	ctx := poContext(t, database)
@@ -418,10 +381,6 @@ func TestRepairInstallsIdentitiesFromThePreviousSession(t *testing.T) {
 	}
 }
 
-// TestRepairChoicesSeedTheFullItemSet drives one repair across every kept/used
-// path at once and asserts the canonical item set: no item for a field that
-// matches, a kept_po item that shows both sides, and a used_quotation item that
-// keeps the pre-Use comparison.
 func TestRepairChoicesSeedTheFullItemSet(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_fullseed")
 	ctx := poContext(t, database)
@@ -443,13 +402,12 @@ func TestRepairChoicesSeedTheFullItemSet(t *testing.T) {
 	}
 	input.Items[0].QuantityScaled = 2 * QuantityScale
 	input.Items[0].UnitPriceMinor = saved.Items[0].UnitPriceMinor
-	input.PaymentTerms = saved.PaymentTerms // keep the stored wording
+	input.PaymentTerms = saved.PaymentTerms
 	input.Decisions = []PurchaseOrderDecision{
 		{Key: "line:1:quantity", Choice: PurchaseOrderChoiceQuotation},
 		{Key: "line:1:unitPrice", Choice: PurchaseOrderChoicePO},
 		{Key: "header:paymentTerms", Choice: PurchaseOrderChoicePO},
 	}
-	// The second, zero-value line matches the target throughout.
 	input.AcknowledgedMissing = nil
 	if _, err := database.RepairPurchaseOrderSource(ctx, input); err != nil {
 		t.Fatalf("repair: %v", err)
@@ -519,15 +477,12 @@ func TestRepairChoicesSeedTheFullItemSet(t *testing.T) {
 		}
 	}
 
-	// The B1 read returns the same item set for the installed generation.
 	read := poRepairHistory(t, database, ctx, saved.ID)
 	if read.POVersion != current.Session.POVersion && read.Sessions[0].Session.ID != current.Session.ID {
 		t.Errorf("the history read and the repair disagree about the current generation")
 	}
 }
 
-// TestRepairCorrectionLeavesSessionsUntouched proves a later ordinary
-// correction advances the record and its correction history only.
 func TestRepairCorrectionLeavesSessionsUntouched(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_correction")
 	ctx := poContext(t, database)
@@ -566,12 +521,9 @@ func TestRepairCorrectionLeavesSessionsUntouched(t *testing.T) {
 	}
 }
 
-// TestRepairRemovesADifferingLine proves a retired line's field differences are
-// recorded as removals, not as values that happened to match.
 func TestRepairRemovesADifferingLine(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_remove")
 	ctx := poContext(t, database)
-	// The stored record differs from the target on the second line's price.
 	original := seedRepairQuotationWith(t, database, repairQuotationOptions{
 		CustomerCode: 2, CustomerName: "PT. Buyer", Subject: "Original",
 		Address: "Jl. Billing A", Currency: "USD", TaxZone: "FTZ",
@@ -595,8 +547,6 @@ func TestRepairRemovesADifferingLine(t *testing.T) {
 	if keptKey == "" {
 		t.Fatalf("first line has no identity")
 	}
-	// Keep only the second (zero-value, matching) line and acknowledge the
-	// priced source line as missing.
 	input.Items = input.Items[1:]
 	input.AcknowledgedMissing = []string{"1"}
 	input.Decisions = nil
@@ -625,9 +575,6 @@ func TestRepairRemovesADifferingLine(t *testing.T) {
 	}
 }
 
-// TestRepairSeedsTheFirstGenerationForALegacyRecord covers D1/R07's backend
-// half: a pre-041 saved record has no session, and the first real repair seeds
-// generation 1 rather than failing on the missing predecessor.
 func TestRepairSeedsTheFirstGenerationForALegacyRecord(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_legacy")
 	ctx := poContext(t, database)
@@ -686,8 +633,6 @@ func TestRepairSeedsTheFirstGenerationForALegacyRecord(t *testing.T) {
 	}
 }
 
-// TestRepairSameVersionRaceHasOneWinnerAndOneGeneration proves the row lock and
-// version CAS still let exactly one repair install a generation.
 func TestRepairSameVersionRaceHasOneWinnerAndOneGeneration(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_race")
 	ctx := poContext(t, database)
@@ -734,10 +679,6 @@ func TestRepairSameVersionRaceHasOneWinnerAndOneGeneration(t *testing.T) {
 	}
 }
 
-// TestRepairCorrectsAMissingSourceMatch covers the case the plan calls out: a
-// target line the locked record never claimed becomes the corrected match. The
-// missing item is resolved match_corrected, the old claim is acknowledged, and
-// the rematched line keeps the pre-correction scalars in its history.
 func TestRepairCorrectsAMissingSourceMatch(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_rematch")
 	ctx := poContext(t, database)
@@ -755,7 +696,6 @@ func TestRepairCorrectsAMissingSourceMatch(t *testing.T) {
 	rematchedRowID := saved.Items[1].ID
 
 	input := repairInput(t, saved, admin, target, "correct the second line's match")
-	// The second line claimed reference 3; the target's later issued line is 5.
 	line := input.Items[1]
 	line.QuotationItemNo = intPointer(5)
 	line.QuotationSubNo = nil
@@ -779,8 +719,6 @@ func TestRepairCorrectsAMissingSourceMatch(t *testing.T) {
 	history := poRepairHistory(t, database, ctx, saved.ID)
 	current := history.Sessions[0]
 
-	// The target line the stored record never claimed is now corrected, not
-	// merely acknowledged.
 	corrected := poRepairFindItem(t, current.Session, "source:5:match")
 	if corrected.Kind != POReconciliationKindMissingLine {
 		t.Errorf("corrected match kind = %q; want missing_line", corrected.Kind)
@@ -797,14 +735,11 @@ func TestRepairCorrectsAMissingSourceMatch(t *testing.T) {
 			len(corrected.History))
 	}
 
-	// The previously claimed reference is acknowledged, so the existing path is
-	// not weakened.
 	acknowledged := poRepairFindItem(t, current.Session, "source:3:match")
 	if acknowledged.Resolution == nil || *acknowledged.Resolution != POReconciliationResolutionAckMiss {
 		t.Errorf("the released reference resolution = %v; want acknowledged_missing", acknowledged.Resolution)
 	}
 
-	// The rematched row keeps its identity and the scalars it was compared with.
 	var lineKey string
 	for _, identity := range current.Session.LineIdentities {
 		if identity.ID != nil && *identity.ID == rematchedRowID && !identity.Removed {
@@ -832,8 +767,6 @@ func TestRepairCorrectsAMissingSourceMatch(t *testing.T) {
 	}
 }
 
-// poRepairFingerprint digests every row a repair can touch, so a rolled-back
-// failure can be compared byte for byte against the state before it.
 func poRepairFingerprint(t *testing.T, ctx context.Context, database *Store, poID int64) map[string]string {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -878,7 +811,6 @@ func poRepairFingerprint(t *testing.T, ctx context.Context, database *Store, poI
 	}
 	fingerprint := make(map[string]string, len(queries))
 	for name, query := range queries {
-		// Some queries name the schema twice.
 		placeholders := strings.Count(query, "%s")
 		var digest string
 		if err := pool.QueryRow(ctx, fmt.Sprintf(query, repeatString(schema, placeholders)...), poID).Scan(&digest); err != nil {
@@ -897,10 +829,6 @@ func repeatString(value string, count int) []any {
 	return values
 }
 
-// TestRepairLateFailureRollsBackEverything forces a failure after the PO update
-// and the line/alias write but before commit. The PO, correction snapshot,
-// satellite, lines, alias claims, deactivation and the absent new session must
-// all be byte-identical afterwards, and the same repair must then succeed.
 func TestRepairLateFailureRollsBackEverything(t *testing.T) {
 	database := openTestSchema(t, "vera_po_518_b2_latefail")
 	ctx := poContext(t, database)
@@ -947,7 +875,6 @@ func TestRepairLateFailureRollsBackEverything(t *testing.T) {
 		}
 	}
 
-	// Remove the fault and prove the transaction left nothing behind.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`DROP TRIGGER vera_test_fail_repair_session_trigger ON %s.purchase_order_reconciliation_sessions`, schema)); err != nil {
 		t.Fatalf("drop fault trigger: %v", err)

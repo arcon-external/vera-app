@@ -9,18 +9,6 @@ import {
 } from "./purchaseOrder";
 import { customerPOHeaderOf, projectCustomerRows } from "./poCustomerView";
 
-// Issue #654: the customer-facing projection of a purchase order.
-//
-// The projection is what staff can show and print from the workspace. It walks
-// the entered rows in document order, wraps each aggregate in one header row
-// and, only when the aggregate's stored toggle says so, emits the child tree.
-// Nothing internal — supplier cost, margin, variance, the quoted baseline or
-// the remaining quantity — may exist on a projected row.
-//
-// The specs read line numbers the way the store does: array order is
-// `line_number` order, and a split line is one parent heading with priced
-// sub-items beneath it.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -65,7 +53,6 @@ function group(
   };
 }
 
-/** One plain line: its own row, bullets attached, exact net amount. */
 function plainRows() {
   return [
     line({
@@ -79,7 +66,6 @@ function plainRows() {
   ];
 }
 
-/** One split line: a parent heading, two priced sub-items, sub-sub bullets. */
 function splitLines() {
   return [
     line({
@@ -213,8 +199,6 @@ describe("projectCustomerRows: aggregates", () => {
       totalMinor: 2500,
       children: null,
     });
-    // Title-only is absolute: neither child description may appear anywhere,
-    // including inside a hidden child list.
     const serialized = JSON.stringify(rows);
     expect(serialized).not.toContain("Widget");
     expect(serialized).not.toContain("Spare");
@@ -429,7 +413,6 @@ describe("projectCustomerRows: exact money", () => {
   });
 
   it("derives the display unit price with round-half-away, and keeps the exact total authoritative", () => {
-    // $0.01 over a display quantity of 2 is half a minor unit: rounds away.
     const half = projectCustomerRows(
       [line({ key: 1, quantity: "1", unitPrice: "$0.01", aggregateKey: 0 })],
       [group({ key: 0, title: "Half", orderedQuantity: "2" })],
@@ -437,8 +420,6 @@ describe("projectCustomerRows: exact money", () => {
     );
     expect(half[0]).toMatchObject({ totalMinor: 1, unitPriceMinor: 1 });
 
-    // $1.00 over 3 is 33.33…: the total is 100 and the unit price is 33, so
-    // 33 × 3 = 99 must never be mistaken for the order's value.
     const third = projectCustomerRows(
       [line({ key: 1, quantity: "1", unitPrice: "$1.00", aggregateKey: 0 })],
       [group({ key: 0, title: "Third", orderedQuantity: "3" })],
@@ -448,9 +429,6 @@ describe("projectCustomerRows: exact money", () => {
   });
 
   it("reports an out-of-range derived unit price as null rather than an inexact number", () => {
-    // $2 quadrillion over a display quantity of 0.0001 needs 2×10^19 minor
-    // units per unit: wider than the exact range, so the derivation refuses
-    // rather than printing an inexact figure. The total itself is in range.
     const rows = projectCustomerRows(
       [
         line({
@@ -487,9 +465,6 @@ describe("projectCustomerRows: exact money", () => {
   });
 
   it("carries a null amount, never a fabricated zero, for a line that cannot be totalled", () => {
-    // Only reachable from a draft the editor refuses to save: the view gates
-    // the projection on a complete calculation, so this row never prints. A
-    // zero here would still be a lie, so the projection keeps it unknown.
     const rows = projectCustomerRows(
       [line({ key: 1, description: "Pending", unitPrice: "", aggregateKey: null })],
       [],
@@ -702,8 +677,6 @@ describe("projectCustomerRows: nothing internal crosses the boundary", () => {
       USD
     );
 
-    // The confirmation path: the applied editor state, built from the values
-    // the review will submit. Same numbers, no persisted ids.
     const draft: PurchaseOrderEditorState = {
       ...saved,
       lines: saved.lines.map((entry) => ({ ...entry })),

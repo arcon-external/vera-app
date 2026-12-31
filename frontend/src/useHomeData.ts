@@ -11,12 +11,6 @@ import type {
 } from "./home";
 import type { HomeSource } from "./homeSource";
 
-// Issue #741 phase 2: the home page's sections, each loaded on its own.
-//
-// Staff never reach the admin read: `month` is requested only when isAdmin is
-// true, and `summary` only when it is false, so each role makes exactly the
-// calls its month card needs. A section's Try again reloads that section only.
-
 export type HomeSectionKey = "drafts" | "poDrafts" | "awaiting" | "recent" | "month" | "summary";
 
 export interface HomeData {
@@ -24,9 +18,7 @@ export interface HomeData {
   poDrafts: Section<{ rows: HomePODraft[]; total: number }>;
   awaiting: Section<{ rows: HomeAwaiting[]; total: number }>;
   recent: Section<{ rows: HomeQuotation[] }>;
-  /** Admin only; null for staff, who never call the report. */
   month: Section<HomeMonthPulse> | null;
-  /** Staff only; null for an admin, whose card reads the report instead. */
   summary: Section<HomeSummary> | null;
 }
 
@@ -56,7 +48,6 @@ export interface UseHomeDataOptions {
   source: HomeSource;
   isAdmin: boolean;
   range: MonthRange;
-  /** The report currency for the admin month card. */
   currency: string;
 }
 
@@ -65,8 +56,6 @@ export function useHomeData({ source, isAdmin, range, currency }: UseHomeDataOpt
   retry: (key: HomeSectionKey) => void;
 } {
   const [data, setData] = useState<HomeData>(() => initialHomeData(isAdmin));
-  // One token per section: a slow answer from an earlier attempt can never
-  // overwrite a newer one, and an unmounted page ignores every late answer.
   const tokens = useRef<Record<HomeSectionKey, number>>({
     drafts: 0,
     poDrafts: 0,
@@ -85,8 +74,6 @@ export function useHomeData({ source, isAdmin, range, currency }: UseHomeDataOpt
 
   const load = useCallback(
     (key: HomeSectionKey) => {
-      // The access rule lives here, not in the component: a staff page has no
-      // path that requests the report.
       if (key === "month" && !isAdmin) return;
       if (key === "summary" && isAdmin) return;
       const token = ++tokens.current[key];
@@ -103,8 +90,6 @@ export function useHomeData({ source, isAdmin, range, currency }: UseHomeDataOpt
         if (!mounted.current || tokens.current[key] !== token) return;
         setData((current) => ({ ...current, [key]: next }));
       };
-      // The call itself sits inside the promise chain, so a binding that
-      // throws synchronously is a section error rather than a page crash.
       void Promise.resolve()
         .then(read)
         .then(

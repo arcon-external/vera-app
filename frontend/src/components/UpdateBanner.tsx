@@ -33,10 +33,6 @@ function isDismissed(latest: string): boolean {
   }
 }
 
-// useUpdateState checks once per launch (after sign-in) and caches the
-// result, so offline launches still show a stale-but-honest state instead
-// of an error. Failures are silent here by design: the check must never
-// block startup, break offline use, or alias into a sign-out.
 export function useUpdateState(signedIn: boolean): {
   state: UpdateState | null;
   recheck: () => Promise<void>;
@@ -53,12 +49,9 @@ export function useUpdateState(signedIn: boolean): {
       try {
         window.localStorage.setItem(STATE_KEY, JSON.stringify(next));
       } catch {
-        // Cache is best-effort.
       }
     } catch (err: unknown) {
       const message = errorMessage(err, "");
-      // Offline or unreachable server: fall back to cache, stay silent.
-      // Anything else surfaces once so a broken check is visible.
       if (/reach|network|fetch|failed|econn|timeout/i.test(message)) {
         setState((current) => current ?? readCache());
       } else {
@@ -78,7 +71,6 @@ export function useUpdateState(signedIn: boolean): {
         try {
           window.localStorage.setItem(DISMISS_PREFIX + current.Latest, "1");
         } catch {
-          // Dismissal is best-effort.
         }
       }
       return null;
@@ -88,9 +80,6 @@ export function useUpdateState(signedIn: boolean): {
   return { state, recheck, dismiss };
 }
 
-// UpdateBanner renders above the shell on every page while an update is
-// pending. Never modal, never blocking: a quotation tool must not stand
-// between the user and their deadline.
 export function UpdateBanner({
   state,
   onDismiss,
@@ -98,14 +87,12 @@ export function UpdateBanner({
   state: UpdateState;
   onDismiss: () => void;
 }) {
-  // A required update ignores an earlier dismissal of the same version (#751).
   if (!state.UpdateAvailable || (!state.Required && isDismissed(state.Latest))) return null;
   const openDownload = () => {
     try {
       const target = state.DownloadURL || state.NotesURL;
       if (target) BrowserOpenURL(target);
     } catch {
-      // Opening the browser must never break the app.
     }
   };
   return (

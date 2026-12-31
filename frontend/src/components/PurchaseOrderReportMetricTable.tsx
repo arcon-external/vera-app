@@ -1,11 +1,3 @@
-// Issue #643: one vertical six-metric table shared by the month comparison and
-// the Business category comparison. The server owns every figure and every
-// percentage; this module only formats them. Negative margin is danger-toned
-// and a null ratio prints "-", so a loss or an unknown value is never shown as
-// a zero. `metricScope` selects the stable data marker each value cell carries
-// (`data-month-metric` or `data-category-metric`) without changing the table
-// shape.
-
 import type { JSX } from "react";
 import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderReportMetrics } from "../poReport";
@@ -18,7 +10,6 @@ export interface PurchaseOrderReportMetricTableProps {
   ariaLabel: string;
   id?: string;
   tabIndex?: number;
-  /** Emits data-month-metric or data-category-metric on each value td. */
   metricScope: "month" | "category";
 }
 
@@ -26,11 +17,6 @@ function money(entry: CurrencyInfo | null, minor: number): string {
   return reportMoney(entry, minor);
 }
 
-/**
- * The six vertical metric rows. A null metrics object renders the same six
- * rows with "-" values: the shape of the table never depends on a figure
- * being present, and no value is fabricated.
- */
 export function PurchaseOrderReportMetricTable({
   metrics,
   entry,

@@ -7,8 +7,6 @@ import { ToastProvider } from './toast'
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    {/* Outermost so no screen can blank the window: a render throw shows a
-        recoverable message instead. See components/ErrorBoundary.tsx. */}
     <ErrorBoundary>
       <ToastProvider>
         <App />

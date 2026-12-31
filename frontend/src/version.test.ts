@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { displayVersion } from "./version";
 
-// Issue #546: the login update notice prepended its own `v` to a value that
-// already carried one, so staff saw "Vera vv0.15.0". The helper is the one
-// place that decides the label; both the login notice and the in-app banner
-// read it.
 describe("displayVersion", () => {
   it("keeps a single v on a prefixed release", () => {
     expect(displayVersion("v0.15.0")).toBe("v0.15.0");

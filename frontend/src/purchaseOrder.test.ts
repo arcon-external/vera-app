@@ -31,10 +31,6 @@ import {
   type PurchaseOrderEditorState,
 } from "./purchaseOrder";
 
-// Issue #468: the draft editor's pure decisions. The suite drives the exact
-// values the database stores (4-decimal quantity, currency minor units), the
-// dirty-cancel guard, and the replace-lines payload.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -133,10 +129,6 @@ function initial(overrides: Partial<PurchaseOrderDTO> = {}) {
   return initialPurchaseOrderEditorState(order(overrides), USD);
 }
 
-// The shared contract fixtures. backend/store/po_contract_test.go and
-// backend/api/purchase_orders_test.go read the same files, so an order accepted
-// by the API cannot be silently refused here, and the whitespace set cannot
-// drift between the editor, the store and the schema.
 interface SharedCalculationCase {
   name: string;
   why: string;
@@ -188,15 +180,11 @@ describe("PO quantity parsing (issue #468)", () => {
   });
 
   it("treats redundant decimal formatting as the same number", () => {
-    // Comparison and storage are numeric: "1.0" and "1.00" are one unit, not
-    // two different quantities.
     expect(parseQuantityScaled("1.0")).toBe(parseQuantityScaled("1.00"));
     expect(parseQuantityScaled("2.500")).toBe(parseQuantityScaled("2.5"));
   });
 
   it("refuses a scaled quantity beyond the exact transport range", () => {
-    // 2^53-1 is the same ceiling the Go store and the schema enforce; beyond
-    // it a number cannot name every minor unit.
     expect(MAX_EXACT_MINOR).toBe(Number.MAX_SAFE_INTEGER);
     expect(parseQuantityScaled("900719925474.0991")).toBe(MAX_EXACT_MINOR);
     expect(parseQuantityScaled("900719925474.0992")).toBeNull();
@@ -304,7 +292,6 @@ describe("PO editor dirty-cancel guard (issue #468)", () => {
       version: 9,
     });
     expect(adopted.version).toBe(9);
-    // The version is not part of the working copy, so it alone is not dirty.
     expect(isPurchaseOrderDirty(adopted)).toBe(false);
 
     const replaced = purchaseOrderEditorReducer(adopted, {
@@ -445,7 +432,6 @@ describe("PO draft update payload (issue #468)", () => {
     expect(never.input?.Currency).toBe("USD");
     expect(never.input?.TaxZone).toBe("NonFTZ");
 
-    // A live row's basis stays server-frozen: empty means "keep".
     const live = buildPurchaseOrderUpdate(initial(), USD);
     expect(live.input?.Currency).toBe("");
     expect(live.input?.TaxZone).toBe("");
@@ -516,7 +502,6 @@ describe("PO draft update payload (issue #468)", () => {
       "30 days after delivery",
     );
 
-    // A draft may leave the terms unagreed; only the length is bounded.
     const cleared = purchaseOrderEditorReducer(initial(), {
       type: "headerChanged",
       patch: { paymentTerms: "   " },
@@ -547,21 +532,16 @@ describe("PO draft update payload (issue #468)", () => {
       error: `Payment terms must be ${MAX_PAYMENT_TERMS_LENGTH} characters or fewer.`,
     };
 
-    // BMP multi-byte text: 500 characters, 1500 UTF-8 bytes. The schema's
-    // char_length counts these as 500 and the store must agree.
     const ideographs = "界".repeat(MAX_PAYMENT_TERMS_LENGTH);
     expect(Array.from(ideographs)).toHaveLength(MAX_PAYMENT_TERMS_LENGTH);
     expect(withTerms(ideographs).input?.PaymentTerms).toBe(ideographs);
     expect(withTerms(ideographs + "界")).toEqual(overLimit);
 
-    // Astral text: each emoji is one character but two UTF-16 units, so the
-    // old `.length` guard refused 500 of them (1000 UTF-16 units) as over.
     const emoji = "😀".repeat(MAX_PAYMENT_TERMS_LENGTH);
     expect(Array.from(emoji)).toHaveLength(MAX_PAYMENT_TERMS_LENGTH);
     expect(withTerms(emoji).input?.PaymentTerms).toBe(emoji);
     expect(withTerms(emoji + "😀")).toEqual(overLimit);
 
-    // Mixed text at exactly 500 characters.
     const mixed = "PO 界 #".repeat(83) + "AB";
     expect(Array.from(mixed)).toHaveLength(MAX_PAYMENT_TERMS_LENGTH);
     expect(withTerms(mixed).input?.PaymentTerms).toBe(mixed);
@@ -574,9 +554,6 @@ describe("PO draft update payload (issue #468)", () => {
     expect(validDateField("")).toBe(true);
   });
 });
-
-// Issue #470: the exact calculation, mirrored from the Go pipeline. Expectations
-// are worked literals, never a second call of the same formula.
 
 describe("PO discount parsing (issue #470)", () => {
   it("accepts whole percentages from 0 to 100 and nothing else", () => {
@@ -652,7 +629,6 @@ describe("PO explained calculation (issue #470)", () => {
       netMinor: 0,
     });
 
-    // 2.5 x 650 = 1625; 10% is 162.5 and truncates to 162.
     const discounted = calculatePurchaseOrder(
       stateWith([
         {
@@ -676,8 +652,6 @@ describe("PO explained calculation (issue #470)", () => {
       { grossMinor: 840, discountMinor: 0, netMinor: 840 },
       { grossMinor: 450, discountMinor: 225, netMinor: 225 },
     ]);
-    // Subtotal 2528; the whole-PO discount is retired, so the subtotal is the
-    // base PPN is charged on and no stage sits between them.
     expect(discounted.totals).toMatchObject({
       grossMinor: 2915,
       rowDiscountMinor: 387,
@@ -718,8 +692,6 @@ describe("PO explained calculation (issue #470)", () => {
       netMinor: 200,
     });
     expect(calculation.lines[1]).toBeNull();
-    // A subtotal of only the parsable lines would understate the order, so no
-    // totals are published at all until the bad line is fixed.
     expect(calculation.totals).toBeNull();
     expect(calculation.error).toBe(
       "Line 2: quantity must be positive with up to 4 decimal places and within the supported range.",
@@ -727,8 +699,6 @@ describe("PO explained calculation (issue #470)", () => {
   });
 
   it("refuses the judge's counterexample instead of publishing an inexact total", () => {
-    // 3 x 9_007_199_254_740_991 is 27_021_597_764_222_973 in Go; a JS number
-    // reads the same figure back one minor unit lower, so it must be refused.
     const calculation = calculatePurchaseOrder(
       stateWith([{ quantity: "3", unitPrice: "90,071,992,547,409.91" }]),
       USD,
@@ -767,10 +737,6 @@ describe("PO explained calculation (issue #470)", () => {
 });
 
 describe("PO calculation agreement with the backend (issue #470 wave 3)", () => {
-  // The fixture's `want` values are the ones backend/api's shared test asserts
-  // against the real GET response. Handing them to the editor as a DTO is the
-  // reopen path the Judge used: if the API accepts an order, the editor must
-  // calculate it and build the save payload for it.
   function fixtureOrder(testCase: SharedCalculationCase): PurchaseOrderDTO {
     return order({
       PpnBps: testCase.ppnBps,
@@ -822,9 +788,6 @@ describe("PO calculation agreement with the backend (issue #470 wave 3)", () => 
       expect(calculation.totals!.grandTotalMinor).toBe(
         testCase.want.grandTotalMinor
       );
-      // The aggregate gross is display-only: it is never stored or sent, and
-      // here it is twice the exact bound, so it must say "unavailable" rather
-      // than refuse the order or print an inexact figure.
       expect(calculation.totals!.grossMinor).toBeNull();
       expect(calculation.totals!.rowDiscountMinor).toBeNull();
 
@@ -857,9 +820,6 @@ describe("PO calculation in the saved payload (issue #470)", () => {
     const result = buildPurchaseOrderUpdate(state, USD);
     expect(result.error).toBeNull();
     const input = result.input!;
-    // The whole-PO discount and the signed adjustment are retired (#573); the
-    // payload keeps their columns dormant rather than letting a stale value
-    // survive a save.
     expect(input.DiscountPercent).toBe(0);
     expect(input.AdjustmentMinor).toBe(0);
     expect(input.AdjustmentReason).toBe("");
@@ -902,8 +862,6 @@ describe("PO calculation in the saved payload (issue #470)", () => {
   });
 });
 
-// Issue #474: the confirmation number is optional. Absence is null and is
-// displayed as "Not assigned"; zero never stands in for an issued identifier.
 describe("confirmation number decisions (issue #474)", () => {
   it("renders absence as Not assigned, never as zero or an empty field", () => {
     expect(confirmationNumberOf(order())).toBe("");
@@ -927,20 +885,14 @@ describe("confirmation number decisions (issue #474)", () => {
         order({ State: "saved", ConfirmationNumber: "2302260001" })
       )
     ).toBe(false);
-    // An empty string from a hand-built payload is absence, not an issued
-    // identifier, so the action is still offered.
     expect(
       canAssignConfirmationNumber(order({ State: "saved", ConfirmationNumber: "" }))
     ).toBe(true);
   });
 });
 
-// Issue #496: a PO-first draft has no source, no Customer and no printed
-// totals. Presence is decided by the additive state, never by a zero id, so a
-// real revision 00 stays a live link.
 describe("PO-first draft states (issue #496)", () => {
   it("derives the source state from an older payload without inventing never", () => {
-    // An old server could send only live or former. Revision 00 is live.
     expect(
       sourceStateOf(
         order({ SourceState: undefined, SourceMissing: false, QuotationID: 7 })
@@ -951,7 +903,6 @@ describe("PO-first draft states (issue #496)", () => {
         order({ SourceState: undefined, SourceMissing: true, QuotationID: 7 })
       )
     ).toBe("former");
-    // The new enum is authoritative even when the numeric fields are zero.
     expect(
       sourceStateOf(
         order({ SourceState: "never", SourceMissing: true, QuotationID: 0 })
@@ -1012,10 +963,8 @@ describe("PO-first draft states (issue #496)", () => {
     expect(purchaseOrderPpnBps("FTZ", "Goods", "", "")).toBe(0);
     expect(purchaseOrderPpnBps("NonFTZ", "Services", "NonConstruction", "")).toBe(0);
     expect(purchaseOrderPpnBps("NonFTZ", "Services", "Construction", "")).toBe(0);
-    // The legacy category maps forward when the type is absent.
     expect(purchaseOrderPpnBps("NonFTZ", "", "", "SupplyOnly")).toBe(1100);
     expect(purchaseOrderPpnBps("NonFTZ", "", "", "SupplyInstall")).toBe(0);
-    // Invalid combinations are named, not silently treated as zero.
     expect(purchaseOrderPpnBps("NonFTZ", "Goods", "Construction", "")).toBeNull();
     expect(purchaseOrderPpnBps("NonFTZ", "Services", "", "")).toBeNull();
   });
@@ -1106,8 +1055,6 @@ describe("#517 stable line identity across load, payload and save", () => {
     DiscountMinor: 0,
     NetMinor: 20000,
   };
-  // Identical values to row A on purpose: only the id/alias may distinguish
-  // the two lines. A value-based match would confuse them.
   const rowB = {
     ...rowA,
     ID: 102,
@@ -1148,8 +1095,6 @@ describe("#517 stable line identity across load, payload and save", () => {
 
   it("carries aliases by id across a save that reorders the lines", () => {
     const before = initial(order({ Items: [rowA, rowB] }));
-    // The server returns the same rows swapped: ids and aliases travel with
-    // their rows, never with the display position.
     const after = purchaseOrderEditorReducer(before, {
       type: "saveSucceeded",
       order: order({ Items: [{ ...rowB, LineNumber: 1 }, { ...rowA, LineNumber: 2 }] }),
@@ -1206,8 +1151,6 @@ describe("PO business category (#628)", () => {
     expect(purchaseOrderBusinessCategoryLabel("FAB")).toBe("Fabrication");
     expect(purchaseOrderBusinessCategoryLabel("")).toBe("Unassigned");
     expect(purchaseOrderBusinessCategoryLabel(undefined)).toBe("Unassigned");
-    // A code this build does not know yet is shown as stored. Calling it
-    // Unassigned would silently erase a category someone else recorded.
     expect(purchaseOrderBusinessCategoryLabel("LEGACY_CODE")).toBe("LEGACY_CODE");
   });
 
@@ -1226,8 +1169,6 @@ describe("PO business category (#628)", () => {
   });
 
   it("keeps the category out of the draft-save blockers", () => {
-    // The requirement is Final Save's alone: a draft stays saveable while it
-    // is Unassigned, so this list must not carry it.
     const state = initial({ BusinessCategory: "" });
     const blockers = listValidationBlockers(state, USD);
     expect(blockers.map((entry) => entry.key)).not.toContain(
@@ -1257,7 +1198,6 @@ describe("validation blockers for the readiness gate (U8)", () => {
         },
       ],
     });
-    // Quantity is empty in the fixture order below; make it invalid text.
     const edited = {
       ...state,
       lines: state.lines.map((line) => ({ ...line, quantity: "" })),
@@ -1303,8 +1243,6 @@ describe("validation blockers for the readiness gate (U8)", () => {
   });
 });
 
-// Issue #573: the split-line fields travel with the replace-lines payload and
-// are bounded on the client before the server has to refuse them.
 describe("PO split-line payload (#573)", () => {
   it("sends the group key, parent title and description lines", () => {
     const state = initial();
@@ -1366,8 +1304,6 @@ describe("retained draft version (#584)", () => {
   });
 
   it("never moves backwards when the retained version is ahead", () => {
-    // A session save can adopt a version before React renders it; a lookup
-    // that ran on the older state must not undo it.
     expect(latestPersistedVersion(41, 5, { id: 41, version: 6 })).toBe(6);
   });
 
@@ -1380,10 +1316,6 @@ describe("retained draft version (#584)", () => {
   });
 });
 
-// Issue #654: one customer-facing aggregate line may wrap existing PO display
-// groups. The aggregate is presentation only; the payload carries its headers
-// as positions, never the editor's local keys, so a save that rekeys the groups
-// cannot mark the editor dirty.
 function groupedOrder(overrides: Partial<PurchaseOrderDTO> = {}): PurchaseOrderDTO {
   return order({
     AggregateGroups: [
@@ -1436,8 +1368,6 @@ function groupedOrder(overrides: Partial<PurchaseOrderDTO> = {}): PurchaseOrderD
 
 describe("PO line kind (#655)", () => {
   it("reads a missing kind as quotation and an explicit extra as extra", () => {
-    // The shared fixture predates #655: no LineKind is the compatibility shape
-    // an older server sends, and it must never read as anything but quotation.
     expect(initial().lines.map((line) => line.lineKind)).toEqual([
       "quotation",
       "quotation",
@@ -1494,7 +1424,6 @@ describe("PO line kind (#655)", () => {
       "extra",
     ]);
 
-    // Flipping a loaded line's kind is a data change, never a silent one.
     const flipped = purchaseOrderEditorReducer(initial(), {
       type: "lineChanged",
       key: 0,
@@ -1591,8 +1520,6 @@ describe("aggregate header state and payload (#654)", () => {
 
   it("stays clean after a save that rekeys the groups", () => {
     const state = initial(groupedOrder());
-    // Simulate a session that has already rekeyed the group (an ungroup and a
-    // fresh group in the same session), so the old key is not the loaded one.
     state.aggregateGroups = [{ ...state.aggregateGroups[0], key: 7 }];
     state.nextAggregateKey = 8;
     state.lines = state.lines.map((line) =>

@@ -37,9 +37,6 @@ func testPreviewInput() QuotationInput {
 	}
 }
 
-// Cost 250.000 (2x100.000 + 1x50.000); margin 20% -> list 300.000
-// (2x120.000 + 1x60.000); row discounts 10% -> sell 270.000; the retired
-// whole-order discount is 0; tax 2% -> 5.400; after-tax 264.600; nett 39.600.
 func TestGetCustomerPreviewMatchesSellData(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -86,7 +83,6 @@ func TestGetInternalBreakdown(t *testing.T) {
 	if bd.SellSubtotal != 270000 {
 		t.Errorf("SellSubtotal = %d; want the row-discounted 270000", bd.SellSubtotal)
 	}
-	// No cost-side discount, so the cost grand is the cost subtotal.
 	if bd.DiscountCost != 0 {
 		t.Errorf("DiscountCost = %d; want 0", bd.DiscountCost)
 	}
@@ -102,8 +98,6 @@ func TestGetInternalBreakdown(t *testing.T) {
 	if bd.TaxAmount != 5400 {
 		t.Errorf("TaxAmount = %d; want 5400", bd.TaxAmount)
 	}
-	// Nett reads the after-tax grand (270.000 - 5.400), not the customer
-	// total, so nothing collected for the state lands in it.
 	if bd.NettProfit != 14600 {
 		t.Errorf("NettProfit = %d; want 14600", bd.NettProfit)
 	}
@@ -116,10 +110,6 @@ func TestGetInternalBreakdown(t *testing.T) {
 	}
 }
 
-// TestInternalBreakdownCarriesSubItems proves the internal breakdown shows
-// the composition and the blended margin the composition actually earned:
-// total profit over total cost, rounded half-up and marked approximate when
-// the division is not whole.
 func TestInternalBreakdownCarriesSubItems(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -131,8 +121,6 @@ func TestInternalBreakdownCarriesSubItems(t *testing.T) {
 			Qty:           1,
 			ShowSubPrices: true,
 			SubItems: []QuotationSubItemInput{
-				// 100000 at 25% -> 125000; then 100000 x2 with no margin.
-				// Cost 300000, sell 325000, profit 25000 -> 8.33% -> ≈8%.
 				{Description: "First part", UoM: "EA", UnitCost: 100000, Qty: 1, MarginEnabled: true, MarginPercent: 25,
 					SubSubItems: []QuotationSubSubItemInput{{Description: "Included hardware"}}},
 				{Description: "Second part", UoM: "LS", UnitCost: 100000, Qty: 2},
@@ -326,8 +314,6 @@ func TestRenderedQuotationPPN(t *testing.T) {
 	}
 
 	t.Run("non-FTZ goods show PPN and PPN-inclusive grand", func(t *testing.T) {
-		// Sell 300.000, discount 10% -> 270.000; PPN 11% -> 29.700;
-		// customer grand 299.700.
 		rendered := render(t, TaxZoneNonFTZ, TaxTypeGoods, "")
 		if !strings.Contains(rendered, "PPN 11%") {
 			t.Error("non-FTZ goods quotation missing PPN row")
@@ -338,8 +324,6 @@ func TestRenderedQuotationPPN(t *testing.T) {
 		if !strings.Contains(rendered, "299.700") {
 			t.Error("non-FTZ goods quotation missing PPN-inclusive grand 299.700")
 		}
-		// PPh23 is the internal service rate. It must never print: the customer
-		// sees the price and, for non-FTZ goods, PPN -- nothing else.
 		for _, forbidden := range []string{"Nett", "Margin", "Profit", "Internal", "withholding", "final", "PPh23", "PPH23"} {
 			if strings.Contains(rendered, forbidden) {
 				t.Errorf("rendered quotation leaks internal concept %q", forbidden)
@@ -391,12 +375,6 @@ func TestRenderedQuotationTitle(t *testing.T) {
 	}
 }
 
-// TestRenderedQuotationHidesPackageInternals extends the no-leak rule to
-// package lines: a state-C rendering prints every sub's SELL price (that is
-// the customer's itemisation) but never a cost, a margin amount, or the
-// composed cost of the package. The figures are chosen so cost and sell differ
-// in every position, which makes the presence checks discriminating rather
-// than coincidental.
 func TestRenderedQuotationHidesPackageInternals(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -411,9 +389,6 @@ func TestRenderedQuotationHidesPackageInternals(t *testing.T) {
 			Qty:           1,
 			ShowSubPrices: true,
 			SubItems: []QuotationSubItemInput{
-				// Cost 1.234.000 at 25% -> sell 1.542.500, margin 308.500.
-				// No printed string contains another number as a substring,
-				// so every presence and absence check below is discriminating.
 				{Description: "First part", UoM: "EA", UnitCost: 1_234_000, Qty: 1, MarginEnabled: true, MarginPercent: 25,
 					SubSubItems: []QuotationSubSubItemInput{{Description: "Included mounting hardware"}}},
 				{Description: "Second part", UoM: "LS", UnitCost: 2_222, Qty: 1},
@@ -435,21 +410,18 @@ func TestRenderedQuotationHidesPackageInternals(t *testing.T) {
 	}
 	rendered := body.String()
 
-	// The customer's itemisation: both parts' sell prices are printed.
 	for _, want := range []string{"1.542.500", "2.222"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("rendered package is missing sell price %s", want)
 		}
 	}
-	// The internals: part costs, the composed package cost, and every
-	// margin-shaped figure must not appear anywhere.
 	for _, forbidden := range []string{
 		"Tax", "Nett", "Margin", "Profit", "Internal",
-		"1.234.000", // margined part's cost
-		"1.236.222", // composed package cost
-		"308.500",   // margin amount
-		"25%",       // margin rate
-		"+Rp",       // margin-money phrasing
+		"1.234.000",
+		"1.236.222",
+		"308.500",
+		"25%",
+		"+Rp",
 	} {
 		if strings.Contains(rendered, forbidden) {
 			t.Errorf("rendered package leaks internal value %q", forbidden)
@@ -457,10 +429,6 @@ func TestRenderedQuotationHidesPackageInternals(t *testing.T) {
 	}
 }
 
-// TestPreviewNoNilFieldsOnTheWire pins the JSON contract the desktop relies on:
-// a Go nil slice marshals to null, and null where the client expects an array
-// took the whole UI down (ReviewPanel read .length on it after Prepare). Every
-// repeated field must therefore arrive as [] rather than null, even when empty.
 func TestPreviewNoNilFieldsOnTheWire(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -476,7 +444,6 @@ func TestPreviewNoNilFieldsOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal internal breakdown: %v", err)
 	}
-	// Plain lines carry no sub-items; that is exactly the empty case.
 	if strings.Contains(string(internalJSON), `"SubItems":null`) {
 		t.Error(`internal breakdown serialized "SubItems":null; the desktop reads .length on it and the whole app blanks`)
 	}
@@ -497,35 +464,15 @@ func TestPreviewNoNilFieldsOnTheWire(t *testing.T) {
 	}
 }
 
-// internalEconomics are the field names that describe what a quotation earns the
-// company: per-line margin, the PPH23 withheld, and the nett profit.
-//
-// The list is spelled out rather than derived from InternalBreakdown, because
-// the two structs legitimately share names -- GrandTotal, Items, DiscountPercent
-// are all customer-facing. Only these belong to the operator alone.
 var internalEconomics = []string{
-	// What a line earned.
 	"MarginAmount", "MarginPercent", "MarginEnabled",
 	"DisplayMarginAmount", "DisplayMarginBlended", "MarginBlendedPercent",
-	// What the state withholds, and what is left.
 	"TaxAmount", "DisplayTax", "TaxRateBps", "TaxLabel",
 	"ProfitAmount", "NettProfit", "DisplayProfit", "DisplayNett",
 	"MarginalizedSubtotal", "MarginalizedDiscount", "MarginalizedGrand",
 	"MarginalizedGrandAfterTax",
 }
 
-// TestCustomerPreviewCarriesNoInternalEconomics pins the boundary between the
-// customer-facing view and the operator's.
-//
-// CustomerPreview was written in #28 as "sell prices only", with the internal
-// economics deliberately on InternalBreakdown instead. #48 then added three nett
-// totals to it as collateral, while adding the cost side the review screen
-// needed, and nothing read them for a month. A boundary described only by a
-// comment is not a boundary; this is the enforcement.
-//
-// PPN is deliberately absent from the list above. It is charged on top and
-// printed on the customer's quotation, so PpnAmount is customer-facing, while
-// TaxAmount (PPH23) is not. That distinction is the whole point of the rule.
 func TestCustomerPreviewCarriesNoInternalEconomics(t *testing.T) {
 	for _, target := range []any{CustomerPreview{}, CustomerPreviewItem{}} {
 		typ := reflect.TypeOf(target)
@@ -539,12 +486,6 @@ func TestCustomerPreviewCarriesNoInternalEconomics(t *testing.T) {
 	}
 }
 
-// TestCustomerPreviewKeepsTheCostSide is the other half of the same rule, and
-// guards against over-correcting.
-//
-// ReviewPanel renders its "Unit before margin / Total before margin" table from
-// CustomerPreview.Items, so these figures have a live consumer. Removing them to
-// make the struct look purer would blank a table staff check the margin against.
 func TestCustomerPreviewKeepsTheCostSide(t *testing.T) {
 	item := reflect.TypeOf(CustomerPreviewItem{})
 	for _, name := range []string{
@@ -560,6 +501,74 @@ func TestCustomerPreviewKeepsTheCostSide(t *testing.T) {
 	for _, name := range []string{"Items", "DisplaySubTotal", "DisplayGrandTotal", "DiscountPercent"} {
 		if _, carried := preview.FieldByName(name); !carried {
 			t.Errorf("CustomerPreview lost %s, which the review panel renders", name)
+		}
+	}
+}
+
+func TestCustomerPreviewSharesOnlyAllowlistedInternalFields(t *testing.T) {
+	pairs := []struct {
+		customer any
+		internal any
+		allowed  map[string]bool
+	}{
+		{
+			customer: CustomerPreview{},
+			internal: InternalBreakdown{},
+			allowed: map[string]bool{
+				"DiscountPercent": true,
+				"GrandTotal":      true,
+				"Items":           true,
+				"PpnAmount":       true,
+			},
+		},
+		{
+			customer: CustomerPreviewItem{},
+			internal: InternalPreviewItem{},
+			allowed: map[string]bool{
+				"Description":              true,
+				"DiscountEnabled":          true,
+				"DiscountPercent":          true,
+				"DisplayOriginalTotal":     true,
+				"DisplayOriginalUnitPrice": true,
+				"No":                       true,
+				"OriginalTotal":            true,
+				"OriginalUnitPrice":        true,
+				"Qty":                      true,
+			},
+		},
+		{
+			customer: CustomerPreviewItem{},
+			internal: InternalPreviewSubItem{},
+			allowed: map[string]bool{
+				"Description":              true,
+				"DiscountEnabled":          true,
+				"DiscountPercent":          true,
+				"DisplayOriginalTotal":     true,
+				"DisplayOriginalUnitPrice": true,
+				"OriginalTotal":            true,
+				"OriginalUnitPrice":        true,
+				"Qty":                      true,
+				"UoM":                      true,
+			},
+		},
+	}
+	for _, pair := range pairs {
+		ct := reflect.TypeOf(pair.customer)
+		it := reflect.TypeOf(pair.internal)
+		seen := make(map[string]bool, len(pair.allowed))
+		for i := 0; i < it.NumField(); i++ {
+			name := it.Field(i).Name
+			if _, ok := ct.FieldByName(name); ok {
+				seen[name] = true
+				if !pair.allowed[name] {
+					t.Errorf("%s shares internal field %s from %s without being allowlisted", ct.Name(), name, it.Name())
+				}
+			}
+		}
+		for name := range pair.allowed {
+			if !seen[name] {
+				t.Errorf("stale allowlist entry %s for (%s, %s)", name, ct.Name(), it.Name())
+			}
 		}
 	}
 }

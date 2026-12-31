@@ -22,9 +22,6 @@ func noteInput(note string) QuotationInput {
 	}
 }
 
-// TestPrepareTrimsAndCarriesTheNote proves the note is normalized once, at the
-// seam every caller goes through, and reaches all three consumers: the signed
-// data, the customer preview, and the immutable revision draft.
 func TestPrepareTrimsAndCarriesTheNote(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -53,9 +50,6 @@ func TestPrepareTrimsAndCarriesTheNote(t *testing.T) {
 	}
 }
 
-// TestPrepareTreatsAWhitespaceOnlyNoteAsAbsent keeps "empty means no block"
-// true for a note a person typed as spaces: trimming happens before the
-// canonical check, so the printed document and the signed payload agree.
 func TestPrepareTreatsAWhitespaceOnlyNoteAsAbsent(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -67,9 +61,6 @@ func TestPrepareTreatsAWhitespaceOnlyNoteAsAbsent(t *testing.T) {
 	}
 }
 
-// TestPrepareRejectsANoteOverTheLimit proves the 1000-character rule is
-// counted in characters, not bytes: a 1000-character multibyte note is
-// accepted and a 1001-character one is refused with the limit named.
 func TestPrepareRejectsANoteOverTheLimit(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())

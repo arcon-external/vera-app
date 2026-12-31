@@ -7,16 +7,6 @@ import (
 	"time"
 )
 
-// Issue #650, acceptance criterion 4: migration 052 backfills only the lines
-// that already name a quotation leaf, keeps their stored PO revenue, freezes the
-// row-discounted quotation baseline and the supplier cost, and leaves a
-// null-reference line alone. The fixture is a genuine pre-052 schema so the
-// migration's own SELECT is what writes the allocation.
-
-// seedBackfillQuotation issues one revision whose list price is 250 and whose
-// row-discounted sell is 200, with a 100 supplier cost. The PO below is priced
-// at 150, so a backfill that used the quotation total (or the list price) is
-// distinguishable from the stored PO revenue and from the discounted baseline.
 func seedBackfillQuotation(t *testing.T, database *Store) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -86,13 +76,6 @@ func TestAllocationBackfillFromMigration052(t *testing.T) {
 		t.Fatalf("read backfill customer: %v", err)
 	}
 
-	// Three lines: one duplicate source leaf, the matched historical line, and
-	// the null-reference legacy line. The duplicate is inserted first so
-	// physical row order disagrees with line_number order: a backfill that
-	// followed heap order would give item 1 to line 3, while the ordered
-	// backfill must choose line 1. Line 1's stored net (300) differs from the
-	// quotation's sell total (2 x 200 = 400) because the PO negotiated 150 a
-	// unit.
 	subtotal := int64(300 + 50 + 999)
 	var orderID int64
 	if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
@@ -129,7 +112,6 @@ func TestAllocationBackfillFromMigration052(t *testing.T) {
 	matchedLineID := insertLine(1, &itemNo, nil, 2*QuantityScale, 150, 300)
 	nullLineID := insertLine(2, nil, nil, QuantityScale, 50, 50)
 
-	// Apply the real migration: its backfill SELECT is the code under test.
 	po518ApplyOnly(t, database, 52)
 
 	type backfilledAllocation struct {

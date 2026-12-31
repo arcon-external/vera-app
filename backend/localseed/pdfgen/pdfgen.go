@@ -1,11 +1,3 @@
-// Package pdfgen builds small synthetic PDFs for the local seed.
-//
-// It exists so seeded fixtures can use a real PDF with known words and
-// positions without committing a customer document. The generator writes a
-// classic-xref, single-font document; a PDF reader sees ordinary text. This is
-// test support, not a production renderer: it supports the Helvetica base-14
-// face, ASCII text, multi-page tables and full-page image pages (for synthetic
-// scans), which is all the fixtures need.
 package pdfgen
 
 import (
@@ -20,8 +12,6 @@ const (
 	fontSize   = 10.0
 )
 
-// Line is one text run at a position measured from the page's top-left, in PDF
-// points. Size zero means 10pt.
 type Line struct {
 	Text string
 	X    float64
@@ -29,15 +19,11 @@ type Line struct {
 	Size float64
 }
 
-// Page is one synthetic page: either text lines or one full-page image.
-// Exactly one of Lines and Image is used; an image page has no text layer, so
-// it is the fixture for a scan.
 type Page struct {
 	Lines []Line
 	Image *ImagePage
 }
 
-// Build renders pages of lines into a valid PDF.
 func Build(pages [][]Line) []byte {
 	converted := make([]Page, len(pages))
 	for index, lines := range pages {
@@ -46,13 +32,11 @@ func Build(pages [][]Line) []byte {
 	return BuildMixed(converted)
 }
 
-// BuildMixed renders text pages and image-only pages into one PDF, which is
-// what a mixed text-header/scanned-table fixture needs.
 func BuildMixed(pages []Page) []byte {
 	objects := make([][]byte, 0, 3+len(pages)*3)
 	objects = append(objects,
 		[]byte("<< /Type /Catalog /Pages 2 0 R >>"),
-		nil, // page tree, filled once the page object numbers are known
+		nil,
 		[]byte("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
 	)
 	pageObjects := make([]int, 0, len(pages))

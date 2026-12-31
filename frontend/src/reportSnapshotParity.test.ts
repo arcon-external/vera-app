@@ -13,12 +13,6 @@ import {
   type ReportFilterState,
 } from "./poReportPage";
 
-// Issue #632 review: the Go PDF test reads this exact file and renders its
-// `report` through the export path. This test normalizes the same report and
-// server-renders the same view, then requires every expected metric string.
-// Function-level parity in report_formats.json cannot catch a screen that
-// formats the same value differently from the document; this can.
-
 interface SharedSnapshotFixture {
   description: string;
   expected: {
@@ -101,8 +95,6 @@ describe("shared report snapshot parity (issue #632)", () => {
       })
     );
 
-    // React separates adjacent text nodes with an empty comment; strip it so
-    // the assertion is about the rendered text, not the serializer's markers.
     const text = markup.replace(/<!-- -->/g, "");
     for (const expected of FIXTURE.expected.metrics) {
       expect(text, expected).toContain(expected);

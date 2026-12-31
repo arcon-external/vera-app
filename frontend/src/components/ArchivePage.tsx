@@ -22,9 +22,6 @@ import { SearchEmptyState } from "./search/SearchEmptyState";
 import { SearchField } from "./search/SearchField";
 import { useSearchShortcut } from "./search/useSearchShortcut";
 
-// The IDR entry, transcribed field-for-field from
-// backend/currency/currency.go. This is the prop default only -- the live
-// entry always arrives from the caller -- not a catalogue mirror.
 const IDR_ENTRY: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -38,19 +35,9 @@ const IDR_ENTRY: CurrencyInfo = {
 interface ArchivePageProps {
   onNewQuotation: () => void;
   onOpenQuotation: (id: number, revision: number) => void;
-  /** The live profile entry: fallback while the catalogue loads and for
-   * rows whose code it cannot resolve. Each row renders in its own
-   * REVISION currency (row.Currency), never this one, once resolved. */
   currency?: CurrencyInfo;
-  /** Whether the signed-in user may permanently delete a quotation. */
   isAdmin?: boolean;
-  /**
-   * Issue #645: a confirmed quotation deletion changed report evidence. A
-   * record deletion leaves a linked purchase order as Source missing; a chain
-   * deletion removes it entirely -- both change cost and margin.
-   */
   onDeleted?: () => void;
-  /** The signed-in account, so rows per page is remembered per user. */
   userId?: number | null;
 }
 
@@ -89,10 +76,6 @@ export function ArchivePage({
       };
     },
   });
-  // The catalogue, fetched like App.tsx fetches it: row codes resolve to
-  // entries here, so each row renders in its revision currency. Null until
-  // loaded (or when the binding fails) -- rows then fall back to the live
-  // entry rather than rendering nothing.
   const [catalogue, setCatalogue] = useState<CurrencyInfo[] | null>(null);
   useEffect(() => {
     let active = true;
@@ -122,7 +105,6 @@ interface ArchiveViewProps extends Omit<ArchivePageProps, "userId"> {
   catalogue: CurrencyInfo[] | null;
 }
 
-/** The rendered archive, a pure function of its list state. */
 export function ArchiveView({
   onNewQuotation,
   onOpenQuotation,
@@ -135,10 +117,6 @@ export function ArchiveView({
   const { pushToast } = useToast();
   const { rows, loading, loaded, error } = list;
   const searching = list.committed !== "";
-  // #480: the delete action opens the shared permanent-deletion dialog, which
-  // asks for the scope, the typed number and (for a chain) the ten-letter
-  // challenge. The old two-click inline delete is gone: it could remove a
-  // quotation without a reason, a typed confirmation or a surviving-PO plan.
   const [deletionTarget, setDeletionTarget] = useState<{ id: number; label: string } | null>(null);
   const deleteButton = (row: ArchivedQuotationSummary) =>
     isAdmin ? (
@@ -167,8 +145,6 @@ export function ArchiveView({
   const searchRef = useRef<HTMLInputElement>(null);
   const shortcutHint = useSearchShortcut(searchRef);
   const typed = list.searchText.trim();
-  // A server search is in flight: typed text not yet answered, or answered
-  // text whose page is still loading.
   const searchBusy = loading && (searching || typed !== "");
   const status = loaded
     ? searching
@@ -176,12 +152,8 @@ export function ArchiveView({
       : `${list.total} ${list.total === 1 ? "quotation" : "quotations"}`
     : "";
   const [activeIndex, setActiveIndex] = useState(-1);
-  // The highlight belongs to one page of rows; a new page starts unhighlighted.
   useEffect(() => setActiveIndex(-1), [list.page, list.pageSize, list.committed]);
 
-  // List navigation: arrows move a highlight, Enter opens. Focused buttons
-  // keep native behavior (Enter clicks), so the handler yields whenever
-  // the event starts inside a control.
   const focusRowButton = (index: number) => {
     const button = listRef.current?.querySelector(
       `[data-archive-row="${index}"] button`
@@ -205,8 +177,6 @@ export function ArchiveView({
       focusRowButton(next);
       return;
     }
-    // Enter on a focused control keeps its native click; elsewhere it
-    // opens the highlighted row.
     if (action === "archiveOpen" && !inControl && activeIndex >= 0 && activeIndex < rows.length) {
       const row = rows[activeIndex];
       onOpenQuotation(row.ID, row.RevisionNumber);
@@ -474,8 +444,6 @@ export function ArchiveView({
             setDeletionTarget(null);
             list.removed((row) => row.ID === deletedId);
             pushToast("success", "Quotation deleted.");
-            // The dialog calls this only after the server confirmed the
-            // deletion; a cancel or a failure never reaches here.
             onDeleted?.();
           }}
         />

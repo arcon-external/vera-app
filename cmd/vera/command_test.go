@@ -11,24 +11,16 @@ import (
 	"testing"
 )
 
-// isolate points the config directory at a temporary one, so a test can never
-// read or write the developer's real session.
-//
-// Both variables are set because os.UserConfigDir reads XDG_CONFIG_HOME on Linux
-// and $HOME/Library/Application Support on macOS, and this CLI ships to both.
 func isolate(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("VERA_TOKEN", "")
-	// Point at a closed port so a test that accidentally makes a request fails
-	// immediately instead of talking to production.
 	t.Setenv("VERA_API_URL", "http://127.0.0.1:1")
 	return dir
 }
 
-// runCLI drives the whole CLI in-process and reports what a caller would see.
 func runCLI(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -45,8 +37,6 @@ func TestUnknownCommandIsRefused(t *testing.T) {
 	if !strings.Contains(stderr, "unknown command") {
 		t.Errorf("stderr = %q; want it to name the unknown command", stderr)
 	}
-	// Printing the whole help here would bury the error; the pointer at the
-	// bottom of the message is enough.
 	if strings.Contains(stdout, "Commands:") {
 		t.Errorf("stdout printed the command list for an unknown command: %q", stdout)
 	}
@@ -68,8 +58,6 @@ func TestUnknownCommandUnderAKnownNoun(t *testing.T) {
 
 func TestHelpIsAvailableForEveryCommand(t *testing.T) {
 	isolate(t)
-	// Every leaf has to answer `vera help <path>`, because the usage errors
-	// point there: a usage error whose fix is a dead end is worse than none.
 	root := newApp(&bytes.Buffer{}, &bytes.Buffer{}).tree()
 	var walk func(c *command)
 	walk = func(c *command) {
@@ -79,8 +67,6 @@ func TestHelpIsAvailableForEveryCommand(t *testing.T) {
 			if code != exitOK {
 				t.Errorf("vera %s: exit %d, stderr %q", strings.Join(args, " "), code, stderr)
 			}
-			// A leaf states its usage; a group lists its verbs. Both have to
-			// say something, or the pointer from a usage error is a dead end.
 			if c.run != nil && !strings.Contains(stdout, "Usage:") {
 				t.Errorf("vera %s printed no usage line: %q", strings.Join(args, " "), stdout)
 			}
@@ -114,8 +100,6 @@ func TestGlobalFlagBeforeTheVerb(t *testing.T) {
 
 func TestGlobalFlagWithAValueBeforeTheVerb(t *testing.T) {
 	isolate(t)
-	// The URL must be read as the flag's value, not mistaken for a command
-	// name -- and `version` must still be found behind it.
 	code, stdout, stderr := runCLI(t, "--api", "http://127.0.0.1:1", "--timeout", "2s", "version")
 	if code != exitOK {
 		t.Fatalf("exit = %d, stderr %q; want 0", code, stderr)
@@ -138,9 +122,6 @@ func TestGlobalFlagAfterTheVerb(t *testing.T) {
 
 func TestFlagsMayFollowPositionalArguments(t *testing.T) {
 	isolate(t)
-	// flag.FlagSet stops at the first non-flag token, so without the
-	// interspersed parse this would silently ignore --out and proceed with an
-	// empty value -- a wrong answer rather than an error.
 	code, _, stderr := runCLI(t, "quotations", "rm", "not-a-number", "--yes")
 	if code != exitUsage {
 		t.Fatalf("exit = %d; want %d (stderr %q)", code, exitUsage, stderr)
@@ -152,8 +133,6 @@ func TestFlagsMayFollowPositionalArguments(t *testing.T) {
 
 func TestDoubleDashSeparatesArgumentsFromFlags(t *testing.T) {
 	isolate(t)
-	// After --, a token that looks like a flag is an argument, so version is
-	// handed "--json" and has to refuse it rather than printing JSON.
 	code, _, stderr := runCLI(t, "version", "--", "--json")
 	if code != exitUsage {
 		t.Errorf("exit = %d; want %d (stderr %q)", code, exitUsage, stderr)
@@ -165,7 +144,6 @@ func TestDoubleDashSeparatesArgumentsFromFlags(t *testing.T) {
 
 func TestConfigShowNeverPrintsTheToken(t *testing.T) {
 	dir := isolate(t)
-	// Plant a session the way `vera login` would.
 	seed := filepath.Join(dir, "vera")
 	if err := os.MkdirAll(seed, 0o700); err != nil {
 		t.Fatal(err)
@@ -230,8 +208,6 @@ func TestConfigSetWithNothingToSetIsAUsageError(t *testing.T) {
 
 func TestPlainHTTPToARemoteHostIsRefused(t *testing.T) {
 	isolate(t)
-	// A password or a bearer token crossing an open network in clear is the
-	// one mistake worth refusing outright.
 	code, _, stderr := runCLI(t, "clients", "list", "--api", "http://vera.example.com")
 	if code != exitError {
 		t.Errorf("exit = %d; want %d", code, exitError)
@@ -243,7 +219,6 @@ func TestPlainHTTPToARemoteHostIsRefused(t *testing.T) {
 
 func TestPlainHTTPToLoopbackIsAllowed(t *testing.T) {
 	isolate(t)
-	// Local development is exactly this, and it must not be blocked.
 	code, _, stderr := runCLI(t, "updates", "check", "--api", "http://127.0.0.1:1", "--timeout", "2s")
 	if code != exitServer {
 		t.Errorf("exit = %d; want %d (unreachable, not refused)", code, exitServer)
@@ -275,9 +250,6 @@ func TestQuietSuppressesHumanOutput(t *testing.T) {
 	}
 }
 
-// TestRateLimitedMapsToTheRetryLaterCode pins the handling of the 429 the login
-// limiter now returns. Without it the status falls through to the generic code
-// and a script cannot tell "wait and retry" from "this went wrong".
 func TestRateLimitedMapsToTheRetryLaterCode(t *testing.T) {
 	isolate(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +263,6 @@ func TestRateLimitedMapsToTheRetryLaterCode(t *testing.T) {
 	if code != exitServer {
 		t.Errorf("exit = %d; want %d for a 429", code, exitServer)
 	}
-	// The server's own words must survive to the user, not a generic message.
 	if !strings.Contains(stderr, "too many sign-in attempts") {
 		t.Errorf("stderr = %q; want the server's message", stderr)
 	}

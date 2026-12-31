@@ -14,7 +14,6 @@ import {
 } from "./selectionTree";
 import { clearSelection } from "./lineSelection";
 
-// Line 1 plain; line 2 split into subs 10 (two sub-sub-items) and 11; line 3 plain.
 const items = [
   { key: 1, subItems: [] },
   {
@@ -212,7 +211,6 @@ describe("planTreeDelete", () => {
   });
 });
 
-// #746: the selection bar's Move up / Move down for a contiguous block.
 describe("planBlockMove", () => {
   const rows = [
     { key: 1, subItems: [] as Array<{ id: number; bullets: string[] }> },

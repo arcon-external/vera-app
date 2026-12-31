@@ -1,21 +1,54 @@
 import { defineConfig } from "vitest/config";
 import path from "path";
 
-// The test suite runs against the same transform and resolver as `vite build`,
-// so a test importing a component's types is checked the way that build checks
-// the component. One config, two scripts, nothing to keep in sync.
+const jsdomIncludes = [
+  "src/**/*.dom.test.{ts,tsx}",
+  "src/components/DetailsPanel.test.tsx",
+  "src/components/PurchaseOrderFulfillmentCard.test.tsx",
+  "src/components/PurchaseOrderReportCategoryBrowser.test.tsx",
+  "src/components/PurchaseOrderReportChart.embedded.test.tsx",
+  "src/components/PurchaseOrderReportMonthAggregate.test.tsx",
+  "src/components/PurchaseOrderReportMonthTable.test.tsx",
+  "src/components/PurchaseOrderReportOverview.test.tsx",
+  "src/components/PurchaseOrderReportPicker.test.tsx",
+  "src/components/PurchaseOrderReportsPage.shell.test.tsx",
+  "src/components/PurchaseOrderReportsPage.test.tsx",
+  "src/components/QuotationDetailPage.test.tsx",
+  "src/components/ReconciliationTotalsStrip.test.tsx",
+  "src/invalidField.test.ts",
+  "src/note.test.ts",
+  "src/usePOReportSources.test.ts",
+  "src/useReconciliationSession.lines.test.tsx",
+];
+
+const resolve = {
+  alias: { "@backend": path.resolve(__dirname, "wailsjs/go/") },
+};
+
 export default defineConfig({
-  resolve: {
-    alias: { "@backend": path.resolve(__dirname, "wailsjs/go/") },
-  },
+  resolve,
   test: {
     globals: true,
-    // Pure modules, plus components rendered to a string, run on node: that is
-    // enough to catch a component that throws during render -- the failure that
-    // blanked the app after Prepare. Interaction is driven in jsdom instead;
-    // an interaction test opts in per file with `// @vitest-environment jsdom`,
-    // so the rest of the suite keeps the cheaper node environment.
-    environment: "node",
-    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    projects: [
+      {
+        resolve,
+        test: {
+          name: "jsdom",
+          globals: true,
+          environment: "jsdom",
+          include: jsdomIncludes,
+        },
+      },
+      {
+        resolve,
+        test: {
+          name: "node",
+          globals: true,
+          environment: "node",
+          include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+          exclude: jsdomIncludes,
+        },
+      },
+    ],
   },
 });

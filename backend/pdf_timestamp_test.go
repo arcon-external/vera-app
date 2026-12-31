@@ -72,12 +72,6 @@ func TestNormalizePDFTimestampsKeepsNonTimestampDifferences(t *testing.T) {
 	}
 }
 
-// normalizePDFTimestamps blanks the volatile creation/modification timestamps
-// Chrome's PrintToPDF embeds in two otherwise identical renders: the PDF info
-// dictionary values in /CreationDate (D:...) and /ModDate (D:...), and any XMP
-// metadata text in CreateDate, ModifyDate or MetadataDate elements. The filler
-// is same-length ASCII zeros so offsets stay intact, and documents without
-// timestamps (the native gpdf renderer) come back unchanged.
 func normalizePDFTimestamps(b []byte) []byte {
 	out := append([]byte(nil), b...)
 

@@ -12,27 +12,6 @@ import (
 	"vera-app/backend"
 )
 
-// frontend/wailsjs/go/** is generated build output, and nothing checked that it
-// matched the Go API.
-//
-// It went stale by accident: #294 added ExportTo and RenderPDF as bound methods
-// on Quotation and never regenerated the bindings, so the committed .js and .d.ts
-// were missing two methods. Nothing failed. Nothing would have. The desktop calls
-// these through the generated bindings, so a missing entry is a method the
-// frontend cannot reach -- discovered at runtime by whoever clicks the button.
-//
-// AGENTS.md §9 states the rule ("if method signatures change, regenerate and
-// verify frontend/wailsjs/go/*"), and a rule with no enforcement is how this
-// happened. This is the enforcement, and it needs no Wails CLI: the generated
-// files are text, and the Go side is reflection.
-
-// boundObjects mirrors main.go's Bind list. A test rather than a shared
-// constant because main.go's list is a slice literal inside a struct, and
-// extracting it to make a test easier would be the tail wagging the dog.
-//
-// If a fifth object is bound, add it here: the test then covers it, and until
-// someone does, the omission is visible in one place rather than invisible in
-// four generated files.
 func boundObjects() map[string]any {
 	return map[string]any{
 		"Quotation":   &backend.Quotation{},
@@ -43,8 +22,6 @@ func boundObjects() map[string]any {
 	}
 }
 
-// generatedBindingsPath is where wails generate module writes, relative to the
-// repository root this test runs from.
 func generatedBindingsPath(t *testing.T, typeName string) string {
 	t.Helper()
 	path := filepath.Join("frontend", "wailsjs", "go", "backend", typeName+".js")
@@ -55,7 +32,6 @@ func generatedBindingsPath(t *testing.T, typeName string) string {
 	return path
 }
 
-// TestGeneratedBindingsCoverEveryBoundMethod is the guard.
 func TestGeneratedBindingsCoverEveryBoundMethod(t *testing.T) {
 	for typeName, object := range boundObjects() {
 		t.Run(typeName, func(t *testing.T) {
@@ -66,17 +42,12 @@ func TestGeneratedBindingsCoverEveryBoundMethod(t *testing.T) {
 			generated := string(raw)
 
 			methods := exportedMethods(object)
-			// A type with no exported methods would make this test vacuous, and
-			// that is exactly what a rename to an unexported type looks like.
 			if len(methods) == 0 {
 				t.Fatalf("%s has no exported methods, so this check proves nothing", typeName)
 			}
 
 			var missing []string
 			for _, method := range methods {
-				// The generated file calls through a literal, so looking for the
-				// method's own name inside that call is enough to tell whether it
-				// was generated -- and it will not match a comment.
 				if !strings.Contains(generated, "['"+method+"']") {
 					missing = append(missing, method)
 				}
@@ -94,12 +65,6 @@ func TestGeneratedBindingsCoverEveryBoundMethod(t *testing.T) {
 	}
 }
 
-// TestGeneratedBindingsHaveNoOrphans is the other direction.
-//
-// A method deleted in Go but left in the generated file is a frontend that
-// compiles and then fails at the call, which is worse than one that fails to
-// build. The .d.ts is what the TypeScript side checks against, so an orphan
-// there is a promise the Go side no longer keeps.
 func TestGeneratedBindingsHaveNoOrphans(t *testing.T) {
 	for typeName, object := range boundObjects() {
 		t.Run(typeName, func(t *testing.T) {
@@ -125,10 +90,6 @@ func exportedMethods(object any) []string {
 	var methods []string
 	for i := 0; i < typ.NumMethod(); i++ {
 		method := typ.Method(i)
-		// Only methods the frontend could call: Wails binds exported methods
-		// with no context argument, but the context form is not used here, so
-		// filtering on export is enough and filtering further would silently
-		// exclude something.
 		if method.PkgPath == "" {
 			methods = append(methods, method.Name)
 		}
@@ -136,11 +97,6 @@ func exportedMethods(object any) []string {
 	return methods
 }
 
-// generatedMethodNames pulls the method names out of a generated binding file.
-//
-// The generated file calls through window['go']['backend']['Quotation']['Method'](),
-// so the method segment is the one followed by a call. Matching that shape keeps
-// the package and type segments out without special-casing them.
 var generatedMethodCall = regexp.MustCompile(`\['([A-Za-z_][A-Za-z0-9_]*)'\]\(`)
 
 func generatedMethodNames(generated string) []string {
@@ -165,18 +121,6 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-// TestGeneratedModelsExposeTheBase64DocumentFields is the field-shape half of
-// the binding guard.
-//
-// The method-name check above cannot see a generated model whose field type is
-// wrong, and that is exactly how the customer PO PDF preview shipped broken:
-// Go returned []byte, Wails put base64 text on the wire, and models.ts declared
-// number[]. The panel then built a zero-length Uint8Array. The Go DTO now says
-// DataBase64, and this test holds the generated TypeScript to the same promise.
-//
-// It reads the committed file rather than regenerating it because the Wails CLI
-// is not a build dependency of this repository; a mismatch means someone edited
-// a Go DTO and forgot `wails generate module`.
 func TestGeneratedModelsExposeTheBase64DocumentFields(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("frontend", "wailsjs", "go", "models.ts"))
 	if err != nil {
@@ -202,8 +146,6 @@ func TestGeneratedModelsExposeTheBase64DocumentFields(t *testing.T) {
 	}
 }
 
-// generatedClassBlock returns the body of `export class <name> { ... }` up to
-// the next exported class.
 func generatedClassBlock(models, class string) (string, bool) {
 	header := "export class " + class + " {"
 	start := strings.Index(models, header)
@@ -218,11 +160,6 @@ func generatedClassBlock(models, class string) (string, bool) {
 	return rest[:end], true
 }
 
-// TestGeneratedBindingsDeclareTheReconciliationHistoryRead closes the gap the
-// method-name guard leaves: the .d.ts promise and the models.ts field shapes of
-// the #518 archive read (#502). A missing or mistyped declaration compiles here
-// and fails in the frontend, which is exactly the failure mode this whole file
-// exists to prevent.
 func TestGeneratedBindingsDeclareTheReconciliationHistoryRead(t *testing.T) {
 	declaration, err := os.ReadFile(filepath.Join("frontend", "wailsjs", "go", "backend", "Quotation.d.ts"))
 	if err != nil {

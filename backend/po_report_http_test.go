@@ -9,11 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629: the desktop binding for the purchase-order report. The API
-// integration suite proves the server's arithmetic; this proves the wrapper
-// sends the promised query, returns the server snapshot unchanged, and surfaces
-// the server's typed refusal code for the screen to branch on.
-
 func TestGetPurchaseOrderReportSendsTheFilterAndReturnsTheSnapshot(t *testing.T) {
 	marginBps := int64(15000)
 	coverageBps := int64(10000)

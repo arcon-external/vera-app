@@ -12,33 +12,22 @@ import { reconciliationItemBlocks } from "../poReconciliation.lines";
 import { orderPaneItems } from "../poReconciliation";
 
 export interface ReconciliationPaneHandle {
-  /** Focuses the first action of the first unresolved item, if any. */
   focusFirstUnresolved: () => boolean;
-  /** Focuses the sticky count/status element. */
   focusCount: () => void;
-  /** Focuses an item's first action by key, if present. */
   focusItem: (key: string) => boolean;
 }
 
 export interface ReconciliationPaneContentProps {
-  /** Disambiguates ids when the rail and the sheet both mount. */
   idPrefix: string;
   session: ReconciliationSession | null;
   status: "idle" | "loading" | "ready" | "error";
   error: string | null;
-  /** e.g. "QT-2026-018 · revision 02". Null while the source is unknown. */
   sourceLabel: string | null;
   sourceRevision: number | null;
   noSource: boolean;
   formerSource: boolean;
-  /** Correction mode and saved views display the stored session read-only. */
   readOnly: boolean;
   readOnlyCaption?: string;
-  /**
-   * #518: a saved session's history. Adds the saved-only All/Resolved filter,
-   * the saved copy and the empty-session sentence; every action is already
-   * suppressed by `readOnly`. Never set on the draft editor or a correction.
-   */
   savedHistory?: boolean;
   filter: PaneFilter;
   onFilterChange: (filter: PaneFilter) => void;
@@ -51,27 +40,13 @@ export interface ReconciliationPaneContentProps {
   onUse: (key: string) => void;
   onLinkQuotation?: () => void;
   onRetry: () => void;
-  /** Line-set actions (ticket 05); absent in read-only harnesses. */
   onAddLineFromSource?: (reference: string) => void;
-  /**
-   * F1: display context for line-set cards, keyed by stable session key.
-   * Wire values stay canonical (null/reference); human descriptions travel
-   * here, never inside POValue/SourceValue.
-   */
   lineSummaries?: Record<string, { displayNumber: number; description: string }>;
-  /** Source line descriptions keyed by canonical reference ("2", "2.1"). */
   sourceDescriptions?: Record<string, string>;
   onFixMatch?: (lineKey: string) => void;
-  /** Formats money and quantity values; plain text needs none. */
   currency?: CurrencyInfo;
-  /** Renders item actor ids; null when the name is not known client-side. */
   actorNameFor: (actorId: number) => string | null;
-  /** Rendered beside the pane title; the sheet passes its Close button. */
   headerActions?: ReactNode;
-  /**
-   * U4: fill the bounded rail wrapper so only the item list scrolls. The
-   * sheet leaves this unset and scrolls the whole pane instead.
-   */
   fillHeight?: boolean;
   ref?: Ref<ReconciliationPaneHandle>;
 }
@@ -113,7 +88,6 @@ function formatPaneValue(
     return value === "" ? "(empty)" : value;
   }
   if (value !== null && typeof value === "object" && "TaxZone" in value) {
-    // Ticket 05: the link-time tax basis triple (contract section 6).
     const triple = value as { TaxZone?: unknown; TaxType?: unknown; ServiceCategory?: unknown };
     const parts = [triple.TaxZone, triple.TaxType, triple.ServiceCategory].filter(
       (part): part is string => typeof part === "string" && part !== ""
@@ -152,7 +126,6 @@ function itemCount(count: number): string {
   return `${count} ${count === 1 ? "item" : "items"}`;
 }
 
-/** Accessible count phrase under D4: blocking work to fix, advisory for reports. */
 function countSummary(blocking: number, advisory: number): string {
   const parts: string[] = [];
   if (blocking > 0) parts.push(`${itemCount(blocking)} to fix`);
@@ -160,7 +133,6 @@ function countSummary(blocking: number, advisory: number): string {
   return parts.length === 0 ? "Nothing to fix" : parts.join(", ");
 }
 
-/** Compact count badge: same two buckets without the repeated noun. */
 function shortCountSummary(blocking: number, advisory: number): string {
   const parts: string[] = [];
   if (blocking > 0) parts.push(`${blocking} to fix`);
@@ -168,18 +140,11 @@ function shortCountSummary(blocking: number, advisory: number): string {
   return parts.length === 0 ? "Nothing to fix" : parts.join(" · ");
 }
 
-// #518: a saved session's list is frozen, so it offers All and Resolved only.
 const SAVED_FILTERS: { id: PaneFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "resolved", label: "Resolved" },
 ];
 
-/**
- * Ticket 04: the reconciliation pane content, shared by the rail (aside, at
- * 1024 and above) and the sheet (below 1024). One component, two shells: the
- * editor renders it twice with different id prefixes, and only the layout
- * CSS decides which one shows. Never a modal: no aria-modal, no scrim.
- */
 export function ReconciliationPaneContent(props: ReconciliationPaneContentProps) {
   const {
     idPrefix,
@@ -217,8 +182,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
 
   const items = session?.Items ?? [];
   const unresolved = items.filter((entry) => entry.Status === "unresolved");
-  // D4: only duplicate/unknown references block Final Save; every other
-  // unresolved item is advisory evidence for reports.
   const blockingCount = unresolved.filter(reconciliationItemBlocks).length;
   const advisoryCount = unresolved.length - blockingCount;
   const ordered = orderPaneItems(items, filter);
@@ -228,8 +191,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     resolved: items.filter((entry) => entry.Status === "resolved").length,
   };
 
-  // #518: a saved session has no Unresolved tab. The list is frozen, so the
-  // saved surface offers All and Resolved only; the draft editor keeps three.
   const filters = savedHistory ? SAVED_FILTERS : FILTERS;
 
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -237,15 +198,9 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   const actionRefs = useRef(new Map<string, HTMLButtonElement>());
   const confirmYesRefs = useRef(new Map<string, HTMLButtonElement>());
   const handleRef = useRef<ReconciliationPaneHandle | null>(null);
-  // U9: after a pane action resolves or cancels, focus moves to the next
-  // unresolved action (or the count) instead of falling to the body.
-  // Set before calling the parent; the effect below runs after its update.
   const [pendingAfterAction, setPendingAfterAction] = useState<
     { kind: "next"; exclude: string } | { kind: "same"; key: string } | null
   >(null);
-  // U9: every pane decision moves focus after the parent's state lands.
-  // Resolving actions land on the next unresolved action (or the count);
-  // cancelling a keep confirm returns to that item's Keep trigger.
   const focusNextUnresolved = (excludeKey: string | null) => {
     const orderedAll = orderPaneItems(items, "all");
     const next =
@@ -268,21 +223,17 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     );
     run();
   };
-  // Resolved rows are 44px summaries; their read-only values expand in place.
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const toggleExpanded = (key: string) =>
     setExpandedKeys((keys) =>
       keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key]
     );
 
-  // Focus the confirmed keep step's Yes action when it opens.
   useEffect(() => {
     if (keepConfirmKey === null) return;
     confirmYesRefs.current.get(keepConfirmKey)?.focus();
   }, [keepConfirmKey]);
 
-  // U9: runs after the parent's state update lands, so the focused button
-  // exists in the new list (or the count takes over when nothing is left).
   useEffect(() => {
     if (pendingAfterAction === null) return;
     setPendingAfterAction(null);
@@ -296,17 +247,11 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
     focusNextUnresolved(
       pendingAfterAction.kind === "next" ? pendingAfterAction.exclude : null
     );
-    // Intentionally runs on the items identity, not the full list: the
-    // parent owns ordering and the refs map only holds rendered actions.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAfterAction, items]);
 
   useEffect(() => {
     handleRef.current = {
       focusFirstUnresolved: () => {
-        // U9: blocked activation reveals the first blocker even when the
-        // visible filter hides it; the editor switches the filter to All
-        // before calling, so the action below is rendered.
         const first = orderPaneItems(items, "all").find(
           (entry) => entry.Status === "unresolved"
         );
@@ -463,8 +408,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   };
 
   const renderUnknownCard = (item: ReconciliationItem) => {
-    // F1: the unknown claim lives in POValue (a reference string);
-    // SourceLineRef is always null on line:match items.
     const reference = typeof item.POValue === "string" ? item.POValue : "";
     const description = lineDescriptionOf(lineSummaries, item.LineKey);
     return cardShell(
@@ -502,9 +445,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   const renderDuplicateCard = (item: ReconciliationItem) => {
     const reference =
       typeof item.SourceLineRef === "string" ? item.SourceLineRef : "";
-    // U7: name every claimant line ("Lines 3 and 5"), not just this card's
-    // own line — the wire items are per-claimant but the staff decision is
-    // about the shared reference.
     const claimantNumbers = items
       .filter(
         (entry) =>
@@ -553,8 +493,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   };
 
   const actorNameForItem = (actorId: number): string | null => {
-    // U12: every resolved row names its actor; fall back to the id when no
-    // display name is known rather than printing a bare date.
     const known = actorNameFor(actorId);
     if (known !== null) return known;
     return actorId > 0 ? `User #${actorId}` : null;
@@ -572,9 +510,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
         ? `${actorNameForItem(item.ActorID) !== null ? `${chip} by ${actorNameForItem(item.ActorID)} · ` : ""}${formatPaneTime(item.UpdatedAt) ?? ""}`
         : null;
     if (item.Kind === "missing_line") return renderMissingCard(item);
-    // F1: an unknown claim is an extra_line whose POValue names the absent
-    // reference; a plain extra carries a null POValue. SourceLineRef is
-    // never set on line:match items.
     if (
       item.Kind === "extra_line" &&
       typeof item.POValue === "string" &&
@@ -1007,13 +942,6 @@ export function ReconciliationPaneContent(props: ReconciliationPaneContentProps)
   );
 }
 
-/**
- * The sticky count bar that opens the sheet below 1024. Never a modal: the
- * shell header and action bar stay interactive, Escape closes with focus back
- * on this trigger. The count is state-aware like the pane count: loading,
- * error and no-source states never claim Nothing to fix, a read-only record
- * shows its resolved count, and D4 splits blocking work from advisory evidence.
- */
 export function ReconciliationSheetTrigger({
   blockingCount,
   advisoryCount = 0,
@@ -1026,15 +954,10 @@ export function ReconciliationSheetTrigger({
   onOpen,
   ref,
 }: {
-  /** Unresolved items that block Final Save (duplicate/unknown references). */
   blockingCount: number;
-  /** Unresolved advisory items shown for reports; never a blocker. */
   advisoryCount?: number;
-  /** Pane load state; loading/error suppress the count. Defaults to ready. */
   status?: "loading" | "error" | "ready";
-  /** No quotation linked: there is nothing to count yet. */
   noSource?: boolean;
-  /** A read-only record shows its resolved count instead. */
   readOnly?: boolean;
   resolvedCount?: number;
   sourceLabel: string | null;

@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// rc4 (#725): one server-paged, searchable list. The quotation Archive and
-// Drafts share it. It owns the request token (an answer that is not the latest
-// request is dropped), the 250ms search debounce, and "stale while loading":
-// the previous rows stay put while the next page is in flight, so a page turn
-// never flashes an empty or skeleton state.
-
 export const SEARCH_DEBOUNCE_MS = 250;
 
 export interface PageQuery {
@@ -25,9 +19,7 @@ export interface PageResult<T> {
 export interface UsePagedListOptions<T> {
   fetchPage: (query: PageQuery) => Promise<PageResult<T>>;
   initialPageSize: number;
-  /** Called with the load error; the hook also exposes it as `error`. */
   onError?: (cause: unknown) => void;
-  /** Called after a size change so the choice can be remembered. */
   onPageSizeChange?: (pageSize: number) => void;
 }
 
@@ -65,7 +57,6 @@ export function usePagedList<T>(options: UsePagedListOptions<T>) {
         setRows(result.rows);
         setTotal(result.total);
         setTotalPages(Math.max(1, result.totalPages));
-        // The server clamps an out-of-range page; adopt what it answered.
         if (result.page >= 1 && result.page !== page) setPageState(result.page);
         if (result.pageSize >= 1 && result.pageSize !== pageSize) {
           setPageSizeState(result.pageSize);
@@ -81,7 +72,6 @@ export function usePagedList<T>(options: UsePagedListOptions<T>) {
     })();
   }, [page, pageSize, committed, nonce]);
 
-  // Typing commits after a pause and returns to page 1; clear/Enter commit now.
   useEffect(() => {
     if (searchText.trim() === committed) return;
     const timer = setTimeout(() => {
@@ -110,13 +100,11 @@ export function usePagedList<T>(options: UsePagedListOptions<T>) {
       setPageState(1);
       options.onPageSizeChange?.(next);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [options.onPageSizeChange]
   );
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
-  /** A row was removed: drop it now, then refetch (stepping back if the page emptied). */
   const removed = useCallback(
     (match: (row: T) => boolean) => {
       setRows((current) => current.filter((row) => !match(row)));
@@ -147,5 +135,4 @@ export function usePagedList<T>(options: UsePagedListOptions<T>) {
   };
 }
 
-/** What a list screen renders from; the snapshot harness builds one by hand. */
 export type PagedListState<T> = ReturnType<typeof usePagedList<T>>;

@@ -8,10 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #656 phase B: the desktop wrappers. The API suite proves the server;
-// these prove the desktop sends the promised request and maps the answer back
-// into the archive shape the detail page already renders.
-
 func TestCloseQuotationPostsTheReasonAndMapsTheDetail(t *testing.T) {
 	closedAt := "2026-11-20T03:04:05Z"
 	validUntil := "2026-12-01"

@@ -1,8 +1,3 @@
-// Issue #741: plausible December 2026 home data for the snapshot harness and
-// the component tests. Indonesian customers, IDR amounts, real-shaped quote
-// numbers. The shapes are the page's own (`HomeData`), so a fixture can never
-// show a figure the sources cannot produce.
-
 import type { HomeAwaiting, HomeDraft, HomeMonthPulse, HomePODraft, HomeQuotation, HomeSummary, Section } from "../../home";
 import type { HomeData } from "../../useHomeData";
 
@@ -143,7 +138,6 @@ export const HOME_FIXTURE_RECENT: HomeQuotation[] = [
   },
 ];
 
-// Daily saved-PO amounts, 1..24 December. Weekends are quiet, as in real data.
 const DAILY_PO = [
   42_100_000, 61_800_000, 0, 88_400_000, 35_000_000, 0, 0, 74_900_000, 58_250_000, 96_300_000, 41_700_000,
   66_000_000, 0, 0, 112_450_000, 38_900_000, 71_200_000, 54_600_000, 29_800_000, 0, 0, 83_600_000,
@@ -183,7 +177,6 @@ const BASE: Omit<HomeData, "month" | "summary"> = {
 export const HOME_DATA_ADMIN: HomeData = { ...BASE, month: ready(HOME_FIXTURE_MONTH), summary: null };
 export const HOME_DATA_STAFF: HomeData = { ...BASE, month: null, summary: ready(HOME_FIXTURE_SUMMARY) };
 
-/** A new organisation's first morning: every section answered, all empty. */
 export const HOME_DATA_EMPTY: HomeData = {
   drafts: ready({ rows: [], total: 0 }),
   poDrafts: ready({ rows: [], total: 0 }),
@@ -200,7 +193,6 @@ export const HOME_DATA_EMPTY: HomeData = {
   }),
 };
 
-/** An admin's empty organisation: the report answers with no POs and no forecast. */
 export const HOME_DATA_ADMIN_EMPTY: HomeData = {
   ...HOME_DATA_EMPTY,
   summary: null,
@@ -215,10 +207,6 @@ export const HOME_DATA_ADMIN_EMPTY: HomeData = {
   }),
 };
 
-/**
- * Loading and partial failure on one page: drafts arrived, the PO drafts read
- * failed, the waiting queue and the month are still loading.
- */
 export function homePartial(base: HomeData): HomeData {
   return {
     ...base,
@@ -230,12 +218,6 @@ export function homePartial(base: HomeData): HomeData {
   };
 }
 
-/**
- * A home source that answers every read with an empty page and never touches
- * a binding. App-level tests that are about another workspace use it so their
- * binding call counts stay about that workspace; the home's own reads are
- * covered by HomePage.dom.test.tsx against the real bindings module.
- */
 export function quietHomeSource(): import("../../homeSource").HomeSource {
   return {
     drafts: async () => ({ rows: [], total: 0 }),
@@ -247,11 +229,6 @@ export function quietHomeSource(): import("../../homeSource").HomeSource {
   };
 }
 
-/**
- * Issue #748: the reviewer's morning -- seven PO drafts with no business
- * category crowding out the quotation work. Rows differ by customer, quote
- * number and received date.
- */
 const MANY_CUSTOMERS = [
   "PT Contoh Satu Batam",
   "PT Panasonic Industrial Devices Batam",
@@ -278,7 +255,6 @@ export const HOME_DATA_MANY_FIXES: HomeData = {
 };
 export const HOME_DATA_MANY_FIXES_STAFF: HomeData = { ...HOME_DATA_MANY_FIXES, month: null, summary: HOME_DATA_STAFF.summary };
 
-/** Ten distinct offers about to lapse (Purchase Order work, never grouped) plus quotation drafts: more than a page. */
 export const HOME_DATA_MANY_OFFERS: HomeData = {
   ...HOME_DATA_ADMIN,
   poDrafts: ready({ rows: [], total: 0 }),

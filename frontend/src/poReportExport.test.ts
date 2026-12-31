@@ -216,7 +216,6 @@ describe("version-1 export envelope (issue #641/#642)", () => {
     expect(view.periods.sources).toEqual([1, 0]);
     expect(view.periods.currentMonthSource).toBe(0);
     expect(view.sources).toEqual([overview, annual2025]);
-    // The override appears once even though the envelope has two sources.
     expect(
       JSON.parse(JSON.stringify(view)).periods.currentMonthSource
     ).toBe(0);
@@ -319,8 +318,6 @@ describe("version-1 export envelope (issue #641/#642)", () => {
   });
 });
 
-// Issue #643: the explicit category selection inside the same version-1
-// envelope. An absent selection preserves the #641/#642 bytes exactly.
 function restrictedCategoryOverview(category: string): {
   overview: PurchaseOrderReportData;
   universe: PurchaseOrderReportData;
@@ -416,7 +413,6 @@ describe("category comparison export envelope (issue #643)", () => {
       codes: ["FM", "FAB", "UNASSIGNED"],
       layout: "individual",
     });
-    // The caller's array is never mutated.
     expect(input).toEqual(["UNASSIGNED", "FM", "FAB"]);
   });
 
@@ -509,8 +505,6 @@ describe("category comparison export envelope (issue #643)", () => {
         categories: categorySelection(universe, ["FM", "NOPE"], "individual"),
       })
     ).toThrow(/not present/);
-    // Non-canonical order is canonicalized, never silently dropped; an
-    // Aggregate subset remains refused after canonicalization.
     expect(() =>
       buildPurchaseOrderReportView(overview, {
         months: [],

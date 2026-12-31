@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./errors";
 
-// Issue #531: Wails rejects with more than a bare string. The poll used to read
-// only a string and treated every other shape as a sign-out. One helper now
-// owns the shapes so no call site can silently fall back to a generic message.
 describe("errorMessage", () => {
   it("reads a bare string", () => {
     expect(errorMessage("the server said no", "fallback")).toBe(

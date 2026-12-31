@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// noteDraft is a minimal valid revision draft carrying one quotation note.
-// The note is the only thing these tests vary.
 func noteDraft(note string) RevisionDraft {
 	return RevisionDraft{
 		CustomerCode:     2,
@@ -32,10 +30,6 @@ func noteDraft(note string) RevisionDraft {
 	}
 }
 
-// TestRevisionNoteRoundTripsThroughReadAndEvidence proves the note is stored on
-// the immutable revision and returned by both reads that recompute a
-// verification code: the archive/detail read and the evidence read. Missing
-// either one makes a noteful revision report tampering.
 func TestRevisionNoteRoundTripsThroughReadAndEvidence(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note")
 	ctx := context.Background()
@@ -63,9 +57,6 @@ func TestRevisionNoteRoundTripsThroughReadAndEvidence(t *testing.T) {
 	}
 }
 
-// TestAbsentRevisionNoteReadsAsEmpty is the migration story: a revision issued
-// before the column existed reads back an empty note from both paths, which is
-// what keeps its canonical bytes and printed code unchanged.
 func TestAbsentRevisionNoteReadsAsEmpty(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note_absent")
 	ctx := context.Background()
@@ -90,9 +81,6 @@ func TestAbsentRevisionNoteReadsAsEmpty(t *testing.T) {
 	}
 }
 
-// TestRevisionNoteOverTheLimitIsRefused keeps the store's own boundary honest:
-// the API and Prepare reject a long note with a validation message, and the
-// store refuses it too rather than relying on the caller.
 func TestRevisionNoteOverTheLimitIsRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note_limit")
 	ctx := context.Background()

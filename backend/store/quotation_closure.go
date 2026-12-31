@@ -11,23 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Issue #656: explicit quotation closure.
-//
-// Closing a quotation is a commercial decision, not a cleanup: the unbought
-// remainder stops being Unsold (a pipeline figure that is never subtracted from
-// realized variance) and becomes Closed Loss (a realized loss that is). It takes
-// an admin and a reason, it is refused while already closed, and reopening
-// restores Unsold.
-//
-// Closure lives on the quotation row, not on a revision: a revision is an
-// immutable document, while "we gave up on the rest of this order" is a fact
-// about the whole quotation. Reopening clears the three live columns, so every
-// action is also appended to quotation_closure_events; that table is the record
-// of who closed it, when and why after the live columns are gone.
-
-// QuotationClosure is the stored closure: who closed the quotation, when, and
-// why. CloseQuotation returns the closure it wrote; ReopenQuotation returns the
-// closure it removed.
 type QuotationClosure struct {
 	ClosedAt     time.Time
 	ClosedBy     int64
@@ -35,44 +18,22 @@ type QuotationClosure struct {
 	Reason       string
 }
 
-// ErrQuotationClosed refuses work that needs an open quotation. It is a distinct
-// sentinel because the remedy is different from "already bought": reopen it.
 var ErrQuotationClosed = errors.New("this quotation is closed; reopen it before ordering or revising")
 
-// ErrQuotationAlreadyClosed and ErrQuotationNotClosed are the idempotence
-// conflicts. A second close does not rewrite the first one's who/when/why, and
-// a reopen of an open quotation is not a silent success.
 var (
 	ErrQuotationAlreadyClosed = errors.New("this quotation is already closed")
 	ErrQuotationNotClosed     = errors.New("this quotation is not closed")
 )
 
-// ErrQuotationCloseReasonRequired keeps "why" mandatory: a closure with no
-// reason is not an auditable decision.
 var ErrQuotationCloseReasonRequired = errors.New("closing a quotation needs a reason")
 
-// MaxQuotationCloseReasonLength bounds the reason at 500 characters, not bytes:
-// the sentence is read by people, and a rejection at 500 ideographs must not be
-// a rejection at 500/3 of them. The database's CHECK refuses blank, not long.
 const MaxQuotationCloseReasonLength = 500
 
-// ErrQuotationCloseReasonTooLong refuses a reason over the bound. It is its own
-// sentinel so the wire can say "too long" rather than mislabel it as missing.
 var ErrQuotationCloseReasonTooLong = fmt.Errorf(
 	"the close reason must be at most %d characters", MaxQuotationCloseReasonLength)
 
-// ErrQuotationCloseForbidden refuses close or reopen from anyone but an enabled
-// admin. The route's middleware is the first gate; the store re-checks the
-// stored role inside the write transaction, exactly as the PO repair path does.
 var ErrQuotationCloseForbidden = errors.New("closing or reopening a quotation is an admin action")
 
-// CloseQuotation closes one quotation for the given actor.
-//
-// A quotation that does not exist answers ErrPOSourceNotFound, the package's
-// quotation-not-found sentinel. The reason is trimmed; an empty result is
-// ErrQuotationCloseReasonRequired. Closing an already-closed quotation is
-// ErrQuotationAlreadyClosed rather than a rewrite. Closing never touches a
-// purchase order, an allocation or a revision.
 func (s *Store) CloseQuotation(
 	ctx context.Context, quotationID int64, reason string, actorID int64,
 ) (QuotationClosure, error) {
@@ -98,8 +59,6 @@ func (s *Store) CloseQuotation(
 	if err != nil {
 		return QuotationClosure{}, err
 	}
-	// The quotation row is the lock: closure is one decision per quotation, so
-	// two admins closing at once produce one closure and one conflict.
 	current, err := readQuotationClosureForUpdate(ctx, tx, schema, quotationID)
 	if err != nil {
 		return QuotationClosure{}, err
@@ -132,12 +91,6 @@ func (s *Store) CloseQuotation(
 	}, nil
 }
 
-// ReopenQuotation restores a closed quotation. It returns the closure it
-// removed, because that is the record the live columns no longer carry.
-//
-// Reopening an open quotation is ErrQuotationNotClosed. Like a close, a reopen
-// never touches a purchase order, an allocation or a revision: the allocation
-// rows that were bought stay exactly where they were.
 func (s *Store) ReopenQuotation(
 	ctx context.Context, quotationID int64, actorID int64,
 ) (QuotationClosure, error) {
@@ -184,7 +137,6 @@ func (s *Store) ReopenQuotation(
 	}, nil
 }
 
-// quotationClosureRow is the locked quotation's live closure columns.
 type quotationClosureRow struct {
 	ClosedAt     *time.Time
 	ClosedBy     int64
@@ -192,9 +144,6 @@ type quotationClosureRow struct {
 	Reason       string
 }
 
-// readQuotationClosureForUpdate locks the quotation row and reads its current
-// closure. FOR UPDATE OF q is required because the actor name is a left join:
-// locking the users side would serialise admin profile writes for no reason.
 func readQuotationClosureForUpdate(
 	ctx context.Context, q purchaseOrderQuerier, schema string, quotationID int64,
 ) (quotationClosureRow, error) {
@@ -217,9 +166,6 @@ func readQuotationClosureForUpdate(
 	return row, nil
 }
 
-// appendQuotationClosureEvent records one close or reopen. The event is
-// append-only: nothing updates or deletes it, so the history survives the
-// reopen that clears the live columns.
 func appendQuotationClosureEvent(
 	ctx context.Context, q purchaseOrderQuerier, schema string,
 	quotationID int64, action, reason string, actorID int64,
@@ -233,10 +179,6 @@ func appendQuotationClosureEvent(
 	return nil
 }
 
-// requireQuotationClosureAdmin re-reads the actor's stored role inside the
-// write transaction and returns the display name the closure records. The
-// route's middleware is the first gate; this is the one a direct store caller
-// cannot skip.
 func requireQuotationClosureAdmin(
 	ctx context.Context, q purchaseOrderQuerier, schema string, userID int64,
 ) (string, error) {

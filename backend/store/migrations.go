@@ -58,7 +58,6 @@ func loadMigrations(schema string) ([]migration, error) {
 	return migrations, nil
 }
 
-// Migrate applies embedded migrations atomically and idempotently.
 func (s *Store) Migrate(ctx context.Context) error {
 	pool, err := s.poolOrError()
 	if err != nil {

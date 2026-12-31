@@ -8,8 +8,6 @@ import (
 )
 
 func TestTruncateCollapsesWhitespaceAndMarksTheCut(t *testing.T) {
-	// Descriptions are prose that arrives with newlines and runs of spaces from
-	// a paste; a table cell needs one line.
 	if got := truncate("Control   panel\nreplacement", 40); got != "Control panel replacement" {
 		t.Errorf("truncate = %q; want the whitespace collapsed", got)
 	}
@@ -20,7 +18,6 @@ func TestTruncateCollapsesWhitespaceAndMarksTheCut(t *testing.T) {
 	if len([]rune(got)) != 10 {
 		t.Errorf("truncate = %q (%d runes); want 10", got, len([]rune(got)))
 	}
-	// A description of exactly the limit is not a truncation.
 	if got := truncate("exactly ten", 11); got != "exactly ten" {
 		t.Errorf("truncate = %q; want it left alone", got)
 	}
@@ -34,8 +31,6 @@ func TestTableAlignsColumns(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("table printed %d lines; want 3 (%q)", len(lines), out.String())
 	}
-	// Every row must put NAME in the same column, which is the whole point of
-	// a table over a list of sentences.
 	column := strings.Index(lines[0], "NAME")
 	for i, line := range lines[1:] {
 		if strings.Index(line, strings.Fields(line)[1]) != column {
@@ -75,8 +70,6 @@ func TestWarningsSurviveQuiet(t *testing.T) {
 	a := newApp(&stdout, &stderr)
 	a.quiet = true
 	a.warn("something you should know")
-	// --quiet silences progress, not problems: a warning that vanishes is a
-	// warning nobody reads.
 	if !strings.Contains(stderr.String(), "something you should know") {
 		t.Errorf("stderr = %q; --quiet swallowed a warning", stderr.String())
 	}
@@ -95,8 +88,6 @@ func TestSessionFileIsOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A bearer token is a credential: anyone else on the machine must not be
-	// able to read it.
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("session file mode = %o; want 600", perm)
 	}
@@ -144,8 +135,6 @@ func TestCorruptSessionFileSaysSo(t *testing.T) {
 	if err == nil {
 		t.Fatal("a corrupt session file was accepted")
 	}
-	// Silently treating this as "signed out" would send someone hunting for a
-	// password problem that is really a permissions or corruption problem.
 	if !strings.Contains(err.Error(), "session.json") {
 		t.Errorf("error = %q; want it to name the file", err)
 	}

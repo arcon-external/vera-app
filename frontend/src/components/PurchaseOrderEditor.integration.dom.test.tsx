@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useReducer, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -208,7 +207,6 @@ function ViewHarness({
   );
 }
 
-
 let container: HTMLDivElement;
 let root: Root;
 
@@ -264,7 +262,6 @@ function checkbox(label: string): HTMLInputElement {
   return found;
 }
 
-/** A button's label without its keycap hint (the bar shows Esc and Delete keys). */
 function ownLabel(node: Element): string {
   const clone = node.cloneNode(true) as Element;
   clone.querySelectorAll("kbd").forEach((cap) => cap.remove());
@@ -382,7 +379,6 @@ describe("PO editor reference ghosts (rc3 C4/C6)", () => {
     });
 
     expect(ghostRefs()).toEqual(["2"]);
-    // Split group title is offered as one group; add the missing leaf.
     const card = document.querySelector<HTMLElement>('[data-quotation-ghost="2"]');
     if (card === null) throw new Error("no split ghost card");
     expect(card.textContent).toContain("Part B");
@@ -492,7 +488,6 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
       orderRef,
     });
 
-    // Before the link committed no matching ran.
     expect(document.querySelector('[data-line-match="extra"]')).not.toBeNull();
     act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
     expect(document.querySelector('[data-line-match="matched"]')).not.toBeNull();
@@ -500,7 +495,6 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     expect(orderRef.current.lines[0].quotationItemNo).toBe(1);
     expect(orderRef.current.lines[0].quotationSubNo).toBeNull();
     expect(orderRef.current.lines[0].matchOrigin).toBe("auto");
-    // Staff's typed values are untouched by matching.
     expect(input("Quantity for line 1").value).toBe("3");
     expect(input("Unit price for line 1").value).toBe("Rp12.000");
     expect(input("Description for line 1").value).toBe("Cable tray");
@@ -600,7 +594,6 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     expect(ghostRefs()).toEqual(["1", "2"]);
     expect(document.querySelectorAll('[data-line-match="extra"]')).toHaveLength(3);
 
-    // Restored lines are manual, so a later blur does not immediately re-match.
     await blur(input("Description for line 1"));
     expect(document.querySelector('[data-line-match="matched"]')).toBeNull();
     expect(document.querySelectorAll('[data-line-match="extra"]')).toHaveLength(3);
@@ -677,7 +670,6 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     });
 
     act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
-    // Different UoM is not exact: still extra, with a suggestion.
     expect(document.querySelector('[data-line-match="extra"]')).not.toBeNull();
     expect(document.body.textContent).toContain("Match to Quotation 1?");
     act(() => textButton("Match").click());
@@ -700,7 +692,6 @@ describe("PO editor auto-match and picker (rc3 C3.2/C5)", () => {
     act(() => textButton("Dismiss").click());
     expect(document.body.textContent).not.toContain("Match to Quotation 1?");
     expect(orderRef.current.lines[0].matchOrigin).toBe("manual");
-    // Editing again does not re-match.
     typeInto(input("Description for line 1"), "Cable tray ");
     return blur(input("Description for line 1")).then(() => {
       expect(document.querySelector('[data-line-match="extra"]')).not.toBeNull();
@@ -853,7 +844,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
 
     act(() => checkbox("Select line 1").click());
     const bar = document.querySelector<HTMLElement>("[data-po-selection-bar]");
-    // #747: the bar names what is selected.
     expect(bar?.textContent).toContain("1 line selected");
     expect(
       Array.from(bar?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
@@ -945,7 +935,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
     expect(document.querySelector("[data-po-selection-bar]")).toBeNull();
     expect(document.body.textContent).not.toContain("Delete 1 line?");
 
-    // Escape clears an active selection.
     act(() => checkbox("Select line 1").click());
     expect(document.querySelector("[data-po-selection-bar]")).not.toBeNull();
     act(() => {
@@ -1005,7 +994,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
 
       expect(pressKey("Delete").defaultPrevented).toBe(true);
       expect(confirmDialog()?.textContent).toBe(viaButton);
-      // Nothing is removed until the confirm is accepted.
       expect(input("Description for line 2").value).toBe("Line two");
       confirmDelete();
       expect(input("Description for line 2").value).toBe("Line three");
@@ -1104,7 +1092,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
         new MouseEvent("click", { bubbles: true, shiftKey: true })
       );
     });
-    // Range anchor line 1 through line 3 made the shift click select all three.
     expect(document.querySelector("[data-po-selection-bar]")?.textContent).toContain(
       "3 lines selected"
     );
@@ -1118,9 +1105,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       "2 lines selected"
     );
 
-    // Shift-click a ghost card replaces the selection with the range from the
-    // anchor (line 2) through the ghost order to the end: line 2, line 3 and
-    // both ghosts.
     const ghostFive = Array.from(
       document.querySelectorAll<HTMLElement>("[data-quotation-ghost]")
     ).find((node) => node.textContent?.includes("Ghost five"));
@@ -1134,7 +1118,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       "2 lines · 2 quotation items selected"
     );
 
-    // Escape inside a text input never clears the selection.
     const description = input("Description for line 1");
     description.focus();
     act(() => {
@@ -1146,7 +1129,6 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
       "2 lines · 2 quotation items selected"
     );
 
-    // Escape on a button clears it.
     const addLine = button("Add extra line");
     addLine.focus();
     act(() => {
@@ -1229,16 +1211,12 @@ describe("PO editor selection and aggregate tree (rc3 C7/C8)", () => {
     expect(isPurchaseOrderDirty(orderRef.current)).toBe(false);
 
     act(() => document.querySelector<HTMLButtonElement>('[data-testid="link-committed"]')!.click());
-    // Auto-match changed refs, so it is dirty; since baseline had no refs it
-    // is stored as a new reference. Saving after load round-trip must not send
-    // matchOrigin anywhere.
     expect(orderRef.current.lines[0].matchOrigin).toBe("auto");
     expect(serializePurchaseOrderEditor(orderRef.current)).not.toContain("matchOrigin");
     const payload = buildPurchaseOrderUpdate(orderRef.current, IDR);
     expect(payload.input).not.toBeNull();
     expect(JSON.stringify(payload.input)).not.toContain("matchOrigin");
     expect(JSON.stringify(payload.input)).not.toContain("auto");
-    // Compare the serialization of the same loaded order with no origin set.
     const reloaded = initialPurchaseOrderEditorState(
       linkedOrder({
         Items: [
@@ -1264,7 +1242,6 @@ describe("PO editor field errors and Final Save focus (rc3 C8/C8.1)", () => {
       order: linkedOrder({ Items: [dtoItem({ Description: "", UoM: "Pc" })] }),
       quoteLines: [],
     });
-    // Nothing is red before blurring or attempting Final Save.
     let description = input("Description for line 1");
     let quantity = input("Quantity for line 1");
     let unitPrice = input("Unit price for line 1");
@@ -1287,7 +1264,6 @@ describe("PO editor field errors and Final Save focus (rc3 C8/C8.1)", () => {
     expect(document.body.textContent).toContain("Enter a unit price.");
     expect(unitPrice.getAttribute("data-invalid-field")).toBe("line-0-unitPrice");
 
-    // Errors clear as the entry becomes valid.
     typeInto(quantity, "2");
     expect(quantity.getAttribute("aria-invalid")).toBeNull();
     description = input("Description for line 1");

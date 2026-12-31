@@ -1,10 +1,3 @@
-// rc5 (#733): a searchable multi-select for a filter panel (customers, …).
-// Short lists are plain checkboxes; past `searchThreshold` options a picker
-// SearchField narrows the list with the shared matching rule. The selection
-// survives the narrowing.
-//
-// FROZEN INTERFACE (FacetOption, FacetChecklistProps).
-
 import { useState } from "react";
 import { HighlightMatches, matchesSearch } from "./match";
 import { SearchField } from "./SearchField";
@@ -15,22 +8,15 @@ export interface FacetOption {
 }
 
 export interface FacetChecklistProps {
-  /** Visible group label, e.g. "Customers". */
   label: string;
-  /** Plural noun for the search label and empty text, e.g. "customers". */
   noun: string;
   options: readonly FacetOption[];
   selected: readonly (number | string)[];
   onToggle: (value: number | string) => void;
-  /** "Clear" beside the selected count. */
   onClear?: () => void;
-  /** Accessible name per checkbox; default the option label. */
   optionAriaLabel?: (option: FacetOption) => string;
-  /** Shown when there are no options at all. */
   emptyText?: string;
-  /** Options above this count get a search field. Default 6. */
   searchThreshold?: number;
-  /** The search field's placeholder (the fields it matches). Default "Name". */
   searchPlaceholder?: string;
 }
 

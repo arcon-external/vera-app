@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { useState } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -6,11 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PurchaseOrderWorkspacePage } from "./PurchaseOrderWorkspace";
 import type { PurchaseOrderWorkspace } from "../poWorkspace";
 import type { CurrencyInfo } from "../format";
-
-// Issue #491: Drafts and Archive are the same list component with a different
-// pinned state. Switching tabs must re-initialize that list; reusing the Drafts
-// reducer would leave the Archive tab querying drafts. The binding is replaced
-// at its module boundary, so the assertion is the request the server receives.
 
 const { listMock } = vi.hoisted(() => ({
   listMock: vi.fn(async (..._args: unknown[]) => ({

@@ -6,12 +6,8 @@ import (
 	"vera-app/backend/apiclient"
 )
 
-// apiClient is the shared veraserver client, configured once in main.go.
-// Tests replace it with a stub pointing at httptest servers.
 var apiClient *apiclient.Client
 
-// ConfigureAPI sets the shared API client. It must be called before any
-// network-backed method runs.
 func ConfigureAPI(client *apiclient.Client) {
 	apiClient = client
 }

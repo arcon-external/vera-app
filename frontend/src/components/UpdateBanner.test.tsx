@@ -4,19 +4,6 @@ import type { backend } from "@backend/models";
 import { UpdateBanner } from "./UpdateBanner";
 import { UPDATE_NEWER, UPDATE_REQUIRED } from "../updateFixture";
 
-// Ticket #558: the in-app banner and the login notice read the same served
-// check, so they must print the same labels. The versions come from
-// ../updateFixture.ts — the live `v`-prefixed shape — because a bare `0.x`
-// fixture let the doubled-`v` regression (#546: "Vera vv0.15.0") pass the
-// suite without ever looking like the contract.
-//
-// What this does NOT prove, stated so it is not assumed: the suite runs in
-// node with no DOM (vitest.config.ts), so the banner is rendered to a string
-// with its state handed in. The mount check, the cache fallback, the dismissal
-// and the download click are effects and events; they stay hand-driven, and
-// their wiring is App.tsx's (useUpdateState) rather than this component's.
-
-/** The banner's state is UpdateInfo plus the two launch flags. */
 function renderBanner(info: backend.UpdateInfo): string {
   return renderToStaticMarkup(
     <UpdateBanner
@@ -52,9 +39,6 @@ describe("UpdateBanner version labels", () => {
   });
 });
 
-// Node has no window, so a dismissal is stubbed in as a localStorage that holds
-// the key the banner writes. Ticket #751: a dismissed optional banner must not
-// hide the required one that follows it at the same version.
 describe("UpdateBanner dismissal", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

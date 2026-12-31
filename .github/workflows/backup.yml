@@ -2,7 +2,6 @@ name: Nightly database dump
 
 on:
   schedule:
-    # 02:00 WIB (UTC+7).
     - cron: "0 19 * * *"
   workflow_dispatch:
 
@@ -13,8 +12,6 @@ permissions:
 jobs:
   dump:
     name: Dump Neon to bucket
-    # A production dump over the network is the slowest thing here and the one
-    # least able to tolerate a silent hang at 02:00, when nobody is watching.
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -34,10 +31,6 @@ jobs:
       - name: Read database DSN
         id: dsn
         run: |
-          # Single source of truth for the database credential: the same
-          # secret the service reads at boot. Rotating the password means
-          # updating this one secret — two places holding overlapping
-          # credentials is how a rotation silently breaks.
           DSN="$(gcloud secrets versions access latest --secret=vera-postgres-dsn --project=vera-app-508411 | tr -d '\n')"
           echo "::add-mask::$DSN"
           echo "dsn=$DSN" >> "$GITHUB_OUTPUT"
@@ -48,10 +41,6 @@ jobs:
           PGSSLMODE: require
         run: |
           set -euo pipefail
-          # Call the pinned client by path: runner images ship an older
-          # preinstalled client that wins on PATH, and a mismatched pg_dump
-          # refuses to talk to the server. The major must match Neon (18);
-          # assert it so a drift fails loudly here instead of at 02:00.
           PG_BIN=/usr/lib/postgresql/18/bin
           "$PG_BIN/pg_dump" --version | grep -qE " 18\." || {
             echo "pg_dump is not 18: $("$PG_BIN/pg_dump" --version)" >&2; exit 1; }

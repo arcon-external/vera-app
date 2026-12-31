@@ -16,8 +16,6 @@ import {
   type QuotationCopyPayload,
 } from "./quotationClipboard";
 
-// A revision as the fixed detail endpoint returns it: raw stored values, the
-// joined "- " description form plain lines are saved in, and priced subs.
 function makeArchived(overrides: Partial<ArchivedQuotation> = {}): ArchivedQuotation {
   return {
     ID: 5,
@@ -81,8 +79,6 @@ function makeArchived(overrides: Partial<ArchivedQuotation> = {}): ArchivedQuota
     Items: [
       {
         ItemNo: 1,
-        // The raw stored form: main text plus "- " bullet lines, exactly as
-        // buildDescription saved them.
         Description: "Supply pump\n- Cast iron casing\n- Mechanical seal",
         Qty: 2,
         UoM: "Lot",
@@ -318,8 +314,6 @@ describe("archivedToEditorDraft", () => {
     const archived = makeArchived({ DiscountPercent: 10 });
     const draft = archivedToEditorDraft(archived);
     expect(draft.details.discountPercent).toBe(0);
-    // The archived record itself is untouched; the detail page still renders
-    // its stored value read-only.
     expect(archived.DiscountPercent).toBe(10);
   });
 
@@ -342,8 +336,6 @@ describe("archivedToEditorDraft", () => {
     );
     expect(draft.items.map((item) => item.no)).toEqual([7, 9]);
     expect(draft.items[1].subItems.map((sub) => sub.no)).toEqual([1]);
-    // The high-water mark keeps a new sub-item off the revision's existing
-    // numbers, so a bought sub-item number can never be reused.
     expect(draft.items[1].nextSubNo).toBe(2);
   });
 });
@@ -360,8 +352,6 @@ describe("applyQuotationCopy", () => {
     expect(applied.items).toHaveLength(2);
     expect(applied.items[0].key).toBe(0);
     expect(applied.items[1].subItems[0].unitCost).toBe("4000000");
-    // React keys and sub ids are assigned, one past the last used id handed
-    // back so the editor's counters continue without collision.
     expect(applied.items[1].subItems[0].id).toBe(1);
     expect(applied.nextSubId).toBe(2);
   });
@@ -371,9 +361,6 @@ describe("applyQuotationCopy", () => {
     const applied = applyQuotationCopy(parsed, CUSTOMERS);
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
-    // Plain line: 2 x 15,000,000 + 20% = 36,000,000 sell on 30,000,000 cost.
-    // Split line via its sub: 1 x 4,000,000 + 25% = 5,000,000 sell on
-    // 4,000,000 cost. FTZ goods charges no PPN and no services tax.
     const priced = computePricing(
       applied.items,
       applied.details.discountPercent,
@@ -402,9 +389,6 @@ describe("applyQuotationCopy", () => {
     const applied = applyQuotationCopy(parsed, CUSTOMERS);
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
-    // A copy is a brand-new quotation with no bought history, so its lines
-    // number from 1 rather than carrying the source revision's gap-ridden
-    // identity into work that never had it.
     expect(applied.items.map((item) => item.no)).toEqual([1, 2]);
     expect(applied.items[1].subItems.map((sub) => sub.no)).toEqual([1]);
   });
@@ -418,8 +402,6 @@ describe("applyQuotationCopy", () => {
 
   it("carries the addresses as information only, never as editor values", () => {
     const parsed = parseQuotationCopy(buildQuotationCopy(makeArchived())) as QuotationCopyPayload;
-    // The payload keeps what the revision stored; the editor has no address
-    // inputs, so the applied state must not grow any.
     expect(parsed.quotation.recipientAddress).toBe("Gedung Penerima 3");
     const applied = applyQuotationCopy(parsed, CUSTOMERS);
     expect(applied.ok).toBe(true);
@@ -568,8 +550,6 @@ describe("quotation note copy/paste (#535)", () => {
   });
 
   it("parses an old payload without a note as an empty note", () => {
-    // Version stays 1: a payload copied by a build before #535 has no note
-    // key, and must still paste.
     const raw = JSON.parse(buildQuotationCopy(makeArchived({ Note: NOTE })));
     delete raw.quotation.note;
     const parsed = parseQuotationCopy(JSON.stringify(raw));

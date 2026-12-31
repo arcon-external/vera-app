@@ -21,12 +21,6 @@ import {
 } from "./selectionTree";
 import { useSelectionKeys } from "./useSelectionKeys";
 
-/**
- * #740/#747: the quotation editor's selection over lines, sub-items and
- * sub-sub-items, delete (button or key) and undo. Items stay owned by the
- * caller; this only reads them and replaces the list on delete and undo.
- * Pricing is untouched.
- */
 export function useQuotationLineSelection(
   items: EditorItem[],
   setItems: (items: EditorItem[]) => void
@@ -102,8 +96,6 @@ export function useQuotationLineSelection(
     onClear: clear,
   });
 
-  // #746: a contiguous same-parent block moves one place; the selection
-  // follows the moved rows (sub-sub-item keys carry their position).
   const canMoveUp = roots.length > 0 && planBlockMove(items, roots, -1) !== null;
   const canMoveDown = roots.length > 0 && planBlockMove(items, roots, 1) !== null;
   const moveSelected = (direction: -1 | 1) => {
@@ -140,14 +132,12 @@ export function useQuotationLineSelection(
   return {
     selectedKeys,
     rowSelection,
-    /** Selection roots: a selected line counts once, its sub-items with it. */
     count: roots.length,
     summary,
     onRowSelect,
     onItemSelect,
     clear,
     deleteSelected,
-    /** #746: the bar's and the ring's batch actions. */
     selectionActions,
     notice,
     undo,

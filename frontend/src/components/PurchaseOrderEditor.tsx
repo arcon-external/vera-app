@@ -180,17 +180,6 @@ import {
 } from "../poReconciliationAdapter";
 import { useReconciliationSession } from "../useReconciliationSession";
 
-// Issue #468: the PO draft workspace. The header keeps the customer snapshot
-// read-only (a directory edit must not rewrite this order) while the agreed
-// commercial details stay editable; the lines are the customer's order, with
-// quantity as a 4-decimal string and money in the PO's own currency.
-//
-// The calculation (#470) is shown beside the entry: row discounts,
-// customer-facing PPN, and the grand total. The source
-// quotation's printed figures stay in their own group. Differences, PDF and
-// confirmation number belong to #471/#472/#474. A draft is deliberately
-// unfinished, so Save draft only stores what was entered.
-
 export interface HeaderFieldErrors {
   businessCategory?: string;
   poNumber?: string;
@@ -274,7 +263,6 @@ const EMPTY_CURRENCY_OPTIONS: CurrencyInfo[] = [];
 const EMPTY_HEADER_ERRORS: HeaderFieldErrors = {};
 const EMPTY_BLOCKERS: FinalSaveBlockerLink[] = [];
 
-/** The advisory comparison shared by the rail card and the standalone view. */
 function quoteComparisonFor(
   state: PurchaseOrderEditorState,
   quoteSource: ReconciliationSourceValues | null,
@@ -307,82 +295,42 @@ export interface PurchaseOrderEditorViewProps {
   state: PurchaseOrderEditorState;
   dispatch: (action: PurchaseOrderEditorAction) => void;
   currency: CurrencyInfo;
-  /** The loaded currency catalogue; the basis is editable before linking. */
   currencyOptions?: CurrencyInfo[];
   uomOptions: CompanyUnitOption[];
   incotermOptions: { value: string; label: string }[];
-  /** Exact quotation values for the inline field bars and ghost items. */
   quoteSource?: ReconciliationSourceValues | null;
   quoteLines?: PurchaseOrderSourceLineDTO[] | null;
-  /** #653: the current bought state, used for remaining-quantity badges. */
   availability?: POSourceAvailability | null;
-  /** Safe deferred linking for #497; it never replaces or creates a record. */
   onLinkQuotation?: () => void;
   onSave: () => void;
   onCancel: () => void;
-  /** Opens the final-save confirmation. */
   onFinalSave: () => void;
-  /** True while the confirmation's exact source is being loaded. */
   finalSaving: boolean;
-  /** "correction" replaces a saved record and requires the reason (#473). */
   mode?: "draft" | "correction";
   correctionReason?: string;
   onCorrectionReasonChange?: (value: string) => void;
-  /** Shown read-only in correction mode; there is no input for it. */
   confirmationNumber?: string;
-  /**
-   * Ticket 02: the Save draft / Final Save buttons live in the shell action
-   * bar instead of this footer. When true the footer keeps only Cancel and
-   * the status line, so the two primary actions never render twice. The
-   * standalone harnesses leave this unset and keep the footer buttons.
-   */
   actionsInShell?: boolean;
   onCommitField?: (field: HeaderFieldKey, explicitValue?: string) => void;
   onFocusField?: (field: HeaderFieldKey) => void;
   onFocusLine?: (lineKey: string, field: LineField) => void;
-  /** U1: removal that moves focus and announces; falls back to plain dispatch. */
   onRemoveLine?: (lineKey: string) => void;
-  /** U1: adding a line focuses the new description and announces it. */
   onAddLine?: () => void;
-  /**
-   * Ticket 05: line reconciliation wiring: blur commits each line field;
-   * feedback keys are `clientKey:field`. Absent in harnesses without a source.
-   */
   onCommitLine?: (
     lineKey: string,
     field: LineField,
     explicitRaw?: string | { enabled: boolean; percent: string | number }
   ) => void;
-  /**
-   * Ticket 04: the Final Save gate also applies to the standalone footer.
-   * When unresolved items block, the button stays focusable with
-   * aria-disabled and activates the same blocked path as the shell slot.
-   */
   gateUnresolvedCount?: number;
   gateBlockedMessage?: string | null;
   onBlockedActivate?: () => void;
-  /**
-   * The page renders totals in the sticky rail beside the form. Standalone
-   * harnesses leave this unset and keep the totals below the lines.
-   */
   totalsInRail?: boolean;
-  /** The page's rail owns the source card; standalone harnesses keep it inline. */
   sourcePanelInRail?: boolean;
-  /**
-   * Issue #604: the active tutorial step's reveal key. `quote-bar` keeps the
-   * Payment terms bar open while the guide explains it; `quote-bar-choice`
-   * additionally lets either bar action resolve the step.
-   */
   tutorialReveal?: string | null;
-  /** Issue #606: the ghost lesson targets the ✓/✕ pair of each ghost card. */
   tutorial?: boolean;
-  /** rc3: per-header-field validation messages shown after a Final Save try. */
   headerErrors?: HeaderFieldErrors;
-  /** rc3: every reason Final Save cannot proceed, listed near the action bar. */
   finalSaveBlockers?: FinalSaveBlockerLink[];
-  /** rc3: bumped after a draft link commits; the view auto-matches once. */
   autoMatchToken?: number;
-  /** rc3: true after a Final Save attempt (line field errors become visible). */
   validationAttempted?: boolean;
 }
 
@@ -392,108 +340,37 @@ export interface PurchaseOrderEditorPageProps {
   currencyOptions?: CurrencyInfo[];
   uomOptions: CompanyUnitOption[];
   incotermOptions: { value: string; label: string }[];
-  /** #497: the shared selector confirmed an exact pair; link it inline. */
   onLinkQuotation?: () => void;
-  /**
-   * #653: reads the current bought state for this draft's source, so ghost
-   * lines use the remaining quantity and the inline badges compare against the
-   * current answer. Optional for standalone harnesses.
-   */
   loadAvailability?: (
     quotationId: number,
     revision: number
   ) => Promise<POSourceAvailability>;
-  /**
-   * Reports the stored record. `corrected` is true when this save went through
-   * the correction flow, including a draft that was transitioned into one after
-   * an intervening finalization (wave 2 of #473), so the page can word its
-   * success message truthfully.
-   */
   onSaved: (order: PurchaseOrderDTO, corrected?: boolean) => void;
   onCancel: () => void;
-  /**
-   * Reports whether the draft holds unsaved changes, so the page that owns
-   * navigation (App) can ask before unmounting this editor. The editor stays
-   * the only place that decides dirtiness; App never re-derives it.
-   */
   onDirtyChange?: (dirty: boolean) => void;
-  /**
-   * Wave 2 of #473: the editor moved a draft write into the correction flow
-   * after an intervening finalization. App should treat this record as a
-   * correction from now on, so Cancel returns to the saved view instead of the
-   * archive.
-   */
   onCorrectionStart?: () => void;
-  /** "correction" edits a saved record; every save then needs a reason. */
   mode?: "draft" | "correction";
-  /**
-   * #497: the exact source App's shared selector confirmed for this draft.
-   * The editor persists its working copy, links immediately and clears the
-   * target through onLinkTargetHandled.
-   */
   pendingLinkTarget?: { quotationId: number; revisionNumber: number } | null;
   onLinkTargetHandled?: () => void;
-  /** #497: the link committed; App words its success message. */
   onLinked?: (order: PurchaseOrderDTO) => void;
-  /**
-   * rc3: the link attempt either committed or was refused. App settles the
-   * selector's awaiting confirm promise so a refusal shows inline at step 2.
-   */
-  /**
-   * rc3: after a link commits, wave 2 fills this optional auto-match hook.
-   * Wave 1 deliberately does no matching here.
-   */
   onLinkedAutoMatch?: () => void;
   onLinkResult?: (
     result:
       | { ok: true; order: PurchaseOrderDTO }
       | { ok: false; error: string }
   ) => void;
-  /**
-   * rc3: a touched draft whose tax basis differs asks for the inline keep/use
-   * choice. When supplied, the prompt is delegated (App renders it in selector
-   * step 2); otherwise the editor renders the same card inline.
-   */
   onLinkTaxChoice?: (prompt: PurchaseOrderLinkTaxPrompt | null) => void;
-  /**
-   * Ticket 02: renders Save draft / Final Save in the shell action bar. When
-   * true the footer keeps only Cancel; the entry view reports its actions
-   * through onShellActions so App can render them in the sticky shell slot
-   * that stays reachable while the form scrolls. The confirmation view keeps
-   * its own buttons and reports null.
-   */
   actionsInShell?: boolean;
   onShellActions?: (actions: POEditorShellActions | null) => void;
-  /**
-   * Ticket 04: the reconciliation backend. Defaults to the Wails bindings;
-   * component tests pass a fake. The pane never touches bindings directly.
-   */
   reconciliationTransport?: ReconciliationTransport;
-  /** Attribution for local keep/use decisions; the server stamps its own. */
   actorId?: number;
   actorName?: string;
-  /**
-   * Issue #595: the Features Tutorial runs on a client-only practice order.
-   * The editor still shows the real controls, but Save and Final Save are
-   * practice actions and the source review is supplied, never fetched.
-   */
   tutorial?: boolean;
   tutorialReview?: PurchaseOrderReviewDTO | null;
   onTutorialAction?: () => void;
-  /** Issue #604: the active step's reveal key, mapped to the quote bar. */
   tutorialReveal?: string | null;
 }
 
-/**
- * Ticket 02: the PO editor's primary actions as App's shell renders them.
- * The editor owns the enabled rules (saving, source-less) and the callbacks;
- * App only places the buttons in the sticky action-bar slot. Kept separate
- * from the footer markup so Jessy's visual follow-up touches one place.
- *
- * Ticket 04 extends the bridge with the reconciliation gate: the unresolved
- * header count, the blocked message, and the blocked-activation path that
- * focuses the first unresolved item instead of saving.
- */
 export interface POEditorShellActions {
   mode: "draft" | "correction";
   dirty: boolean;
@@ -502,7 +379,6 @@ export interface POEditorShellActions {
   sourceLess: boolean;
   unresolvedCount: number;
   blockedMessage: string | null;
-  /** rc3: the blocker summary near the action bar, each focusing its field. */
   finalSaveBlockers?: FinalSaveBlockerLink[];
   onSave: () => void;
   onFinalSave: () => void;
@@ -510,18 +386,6 @@ export interface POEditorShellActions {
   onBlockedActivate: () => void;
 }
 
-/**
- * The one discard confirmation. Both paths that can lose a draft's unsaved
- * state -- the editor's Cancel button and App's navigation guard -- open this
- * same component from one pending decision, so two confirmations can never
- * stand at once.
- *
- * It is modal: focus enters on Keep editing, Tab and Shift+Tab wrap inside the
- * dialog, Escape means Keep editing, and closing restores focus to the control
- * that opened it. The caller marks the background inert (AppShell's `inert`
- * prop); keeping that explicit rather than reaching outside this component
- * makes the ownership of the page visible where the page is composed.
- */
 export function PurchaseOrderDiscardPrompt({
   onKeepEditing,
   onDiscard,
@@ -530,16 +394,7 @@ export function PurchaseOrderDiscardPrompt({
 }: {
   onKeepEditing: () => void;
   onDiscard: () => void;
-  /**
-   * The control focused when the decision opened, captured before the shell
-   * became inert. Null falls back to whatever holds focus at mount.
-   */
   returnFocus?: HTMLElement | null;
-  /**
-   * Issue #491: the same modal now covers Quotation and Company edits, so the
-   * sentence names what is actually being discarded. The default keeps the PO
-   * draft wording for every existing call site.
-   */
   description?: string;
 }) {
   return (
@@ -572,11 +427,6 @@ export function PurchaseOrderDiscardPrompt({
   );
 }
 
-/**
- * The correction payload must not carry the source-basis fields, even when a
- * never-linked draft happens to hold them: a saved-record correction has no
- * editable currency or tax basis and the server refuses those fields by name.
- */
 function withoutSourceBasis(input: PurchaseOrderUpdateInput): Record<string, unknown> {
   const { Currency, TaxZone, TaxType, ServiceCategory, ...rest } = input;
   void Currency;
@@ -594,11 +444,6 @@ export interface FinalSaveBlockerItem {
   target: "link" | "field" | "line-add" | "match";
 }
 
-/**
- * Every reason Final Save cannot proceed, in the order the controls appear.
- * Advisory reconciliation items are deliberately absent; Save draft never
- * consults this list.
- */
 export function finalSaveBlockersFor(
   state: PurchaseOrderEditorState,
   validationBlockers: ReturnType<typeof listValidationBlockers>,
@@ -649,9 +494,6 @@ export function finalSaveBlockersFor(
       target: "field",
     });
   }
-  // rc3 C8: a line's description is required alongside its quantity and price.
-  // Listed before the numeric validation blockers so the focus helper reaches
-  // the description input first, matching document order.
   state.lines.forEach((line, index) => {
     if (line.description.trim() !== "") return;
     blockers.push({
@@ -722,8 +564,6 @@ function LockedField({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** A YYYY-MM-DD field reads as "10 Nov 2026" in the hero; the form keeps the
- *  ISO value because that is what the date input and the payload use. */
 function displayPurchaseOrderDate(raw: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
   if (match === null) return raw.trim() === "" ? "-" : raw;
@@ -738,11 +578,6 @@ function displayPurchaseOrderDate(raw: string): string {
   });
 }
 
-/**
- * One empty editor line, with the stable alias every write submits. The kind
- * defaults to quotation because a fresh split part of a sourced line fulfils
- * the same leaf; the explicit "Add extra line" action names extra itself.
- */
 function newEditorLine(
   key: number,
   uom: string,
@@ -769,8 +604,6 @@ function newEditorLine(
   };
 }
 
-/** A split-line identity. Source groups use `q:<itemNo>`; an extra group
- *  needs a value no other group can claim, so it gets a UUID. */
 function newGroupKey(): string {
   const cryptoObject = globalThis.crypto;
   const uuid =
@@ -829,20 +662,12 @@ export function PurchaseOrderEditorView({
     : undefined;
   const activeCurrency =
     currencyOptions.find((option) => option.code === state.currency) ?? currency;
-  // The panel and the save guard read the same pure calculation, so the number
-  // on screen is the number the payload will carry.
   const calculation = useMemo(
     () => calculatePurchaseOrder(state, activeCurrency),
     [state, activeCurrency]
   );
 
-  // #573: the flat rows are grouped for the quotation line-item component.
-  // Every edit maps back onto the rows that own the value; the parent row of a
-  // split line is a presentation, never a row of its own.
   const groups = useMemo(() => groupPurchaseOrderLines(state.lines), [state.lines]);
-  // #746: the lines as of the last dispatched move. A drag's drop runs
-  // several one-place moves in one event, before the next render; each must
-  // start from the previous one's result, not from this render's lines.
   const latestLines = useRef(state.lines);
   latestLines.current = state.lines;
   const plainGroupCount = groups.filter((group) => group.groupKey === "").length;
@@ -859,8 +684,6 @@ export function PurchaseOrderEditorView({
   const [inlineOriginalFields, setInlineOriginalFields] = useState<Set<string>>(new Set());
   const inlineOriginalValues = useRef<Record<string, string>>({});
 
-  // rc3 C4/C6: reference-based ghosts. A leaf is claimed by its reference
-  // alone (never by price or quantity); hidden refs last this session only.
   const leaves = useMemo(
     () => sourceLeaves(quoteLines ?? [], availability),
     [quoteLines, availability]
@@ -940,9 +763,6 @@ export function PurchaseOrderEditorView({
         previous !== undefined &&
         previous.length === next.length
       ) {
-        // Update the existing option objects in place so rows that are not
-        // re-rendered still see current claimed-by line numbers when their
-        // picker opens (LineMatch reads the same array reference).
         for (let index = 0; index < next.length; index++) {
           Object.assign(previous[index], next[index]);
         }
@@ -959,8 +779,6 @@ export function PurchaseOrderEditorView({
     return byLine;
   }, [hasLinkedQuotation, quoteLines, leaves, state.lines, pickerRefsSignature]);
 
-  // rc3 C5: suggestions/ambiguous results per clientKey; auto-matched lines
-  // remember they can still be undone back to a manual extra.
   const [matchHints, setMatchHints] = useState<
     Record<string, { suggestion?: MatchCandidate | null; ambiguous?: MatchCandidate[] | null }>
   >({});
@@ -1014,16 +832,11 @@ export function PurchaseOrderEditorView({
     setAutoMatchNotice({ count: result.assignments.size, snapshots });
   }, [autoMatchToken, state.lines, state.sourceState, quoteLines, availability, dispatch]);
 
-  // rc3 C8.1: field errors appear after that field was blurred once or after
-  // a Final Save attempt.
   const [blurredFields, setBlurredFields] = useState<Set<string>>(() => new Set());
   const [collapsedAggregateKeys, setCollapsedAggregateKeys] = useState<Set<string>>(
     () => new Set()
   );
 
-  // rc3 C2/D4: the comparison panel lists advisory differences for reports;
-  // it never gates Final Save and carries no resolve/choose actions. On the
-  // page layout the rail card owns this comparison, so the view skips it.
   const quoteComparison = useMemo(
     () =>
       sourcePanelInRail
@@ -1043,9 +856,6 @@ export function PurchaseOrderEditorView({
     ]
   );
 
-  // rc3 C7 / #747: one selection over the line tree (lines, their sub-items
-  // and each sub-item's sub-sub-items) and the ghost leaves, which sit beside
-  // the lines at the top level in panel order.
   const [selection, setSelection] = useState<SelectionState>(() =>
     clearSelection()
   );
@@ -1065,9 +875,6 @@ export function PurchaseOrderEditorView({
   const selectedGhostRefsOrdered = useMemo(
     () =>
       ghostLeafRefs.filter((ref) => selection.selected.has(`ghost:${ref}`)),
-    // Only the ghost part of the selection matters here; a line selection
-    // gesture must not re-render the ghost panel.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [ghostLeafRefs, ghostSelectionSignature]
   );
   const rowSelection = useMemo(
@@ -1167,11 +974,6 @@ export function PurchaseOrderEditorView({
 
   const clearSelected = () => setSelection(clearSelection());
 
-  /**
-   * Materializes the selected ghosts, moves every selected display group into
-   * one new aggregate at the earliest selected position, then drops any header
-   * left childless by the move.
-   */
   const groupSelection = () => {
     if (selectedCount === 0) return;
     const leafByRef = new Map(leaves.map((leaf) => [leaf.ref, leaf] as const));
@@ -1215,9 +1017,6 @@ export function PurchaseOrderEditorView({
 
   const deleteNoticeWatch = useMemo(
     () => ({}),
-    // A fresh identity whenever the lines or the hidden ghosts change: the
-    // next edit dismisses the delete notice.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [state.lines, hiddenRefs]
   );
   const deleteNotice = useDeleteNotice(deleteNoticeWatch);
@@ -1229,10 +1028,6 @@ export function PurchaseOrderEditorView({
       groups: state.aggregateGroups,
       hidden: hiddenRefs,
     };
-    // #747: the selection roots, by kind. A selected line takes its
-    // sub-items; a sub-item its sub-sub-items. Removing every sub-item of a
-    // split line removes the line, exactly as removing each one in turn does
-    // (a split line is only the presentation of its sub-item rows).
     let lines = [...state.lines];
     const removedKeys = new Set<number>();
     const removedBullets = new Map<number, Set<number>>();
@@ -1305,8 +1100,6 @@ export function PurchaseOrderEditorView({
       message: parts.join(" · "),
       restore: () => {
         dispatch({ type: "linesReplaced", lines: before.lines });
-        // aggregateAdded upserts by key, so re-adding every header restores
-        // the ones the delete pruned and leaves the others as they were.
         for (const group of before.groups) {
           dispatch({
             type: "aggregateAdded",
@@ -1321,12 +1114,8 @@ export function PurchaseOrderEditorView({
     });
   };
 
-  // #740: the key takes the bar's own path (confirm when matched lines are
-  // selected), so key and button behave identically.
   const deleteRequestRef = useRef<(() => void) | null>(null);
 
-  // #746: the bar's and the ring's Move up / Move down for a contiguous
-  // same-parent block; the selection follows the moved rows.
   const moveSelection = (direction: -1 | 1) => {
     const plan = planPoBlockMove(state.lines, editorItems, selectionRootKeys, direction);
     if (plan === null) return;
@@ -1411,11 +1200,6 @@ export function PurchaseOrderEditorView({
     );
   };
 
-  // #654: the server can return a group whose children were deleted out of
-  // band (rule 5 in the plan). The reducer prunes a group the moment its last
-  // child is removed in this editor, but a loaded childless group must still
-  // be visible and ungroupable, or the save would be blocked by a header the
-  // staff member cannot reach. Rendered after the line list, below.
   const orphanAggregateGroups = () =>
     state.aggregateGroups.filter(
       (group) =>
@@ -1942,10 +1726,6 @@ export function PurchaseOrderEditorView({
     latestLines.current = lines;
     dispatch({ type: "linesReplaced", lines });
   };
-  // #654: a removal that goes through `linesReplaced` (the standalone view's
-  // remove control and a sub-row removal) must also drop a header left with no
-  // children. The page's own remove path dispatches `lineRemoved`, which
-  // prunes in the reducer.
   const replaceLinesAndPrune = (lines: PurchaseOrderLine[]) => {
     dispatch({ type: "linesReplaced", lines });
     dispatch({ type: "aggregatePruned" });
@@ -2033,9 +1813,6 @@ export function PurchaseOrderEditorView({
   const enableSubItems = (key: number) => {
     const line = lineForKey(key);
     if (line === undefined) return;
-    // A line matched to a source item keeps that item's group key, so the
-    // split stays tied to the quotation line it came from. A line with no
-    // match (or one whose group already exists) gets its own identity.
     const sourceKey =
       line.quotationItemNo !== null ? `q:${line.quotationItemNo}` : "";
     const groupKey =
@@ -2047,9 +1824,6 @@ export function PurchaseOrderEditorView({
         state.lines,
         key,
         groupKey,
-        // A new part of a split line belongs to the same kind as the line it
-        // splits; an extra split stays extra and a quotation split stays
-        // quotation-backed.
         newEditorLine(
           state.nextKey,
           line.uom || uomOptions[0]?.value || "",
@@ -2064,8 +1838,6 @@ export function PurchaseOrderEditorView({
     field: EditorLineField,
     subId?: number
   ) => {
-    // A split line's parent title is a PO-only presentation, not a source
-    // line; committing it would overwrite the first sub-item's description.
     const group = groupForItem(itemKey);
     if (subId === undefined && group?.groupKey !== "" && field === "description") {
       return;
@@ -2132,8 +1904,6 @@ export function PurchaseOrderEditorView({
     replaceLines(patchSubLine(state.lines, subId, patch, activeCurrency));
   };
 
-  // #746: a top-level line (or a line inside an aggregate, among that
-  // aggregate's lines) moves one place; a whole aggregate counts as one.
   const moveItem = (key: number, direction: -1 | 1) => {
     const moved = movePoUnit(latestLines.current, { kind: "line", key }, direction);
     if (moved !== null) replaceLines(moved);
@@ -2274,9 +2044,6 @@ export function PurchaseOrderEditorView({
     return renderLineMatch(line, `Sub-item ${subIndex + 1} of line ${index + 1}`);
   };
 
-  // #718 performance: ItemEditor memoizes each row. Route every callback
-  // through one stable object so a selection gesture only re-renders the
-  // rows whose selection changed, not all 200 rows.
   const editorActionsRef = useRef<EditorStableActions | null>(null);
   editorActionsRef.current = {
     aggregateKeyOf: aggregateKeyForItem,
@@ -2418,9 +2185,6 @@ export function PurchaseOrderEditorView({
     state.taxType !== ""
       ? `${state.taxType}${state.serviceCategory !== "" ? ` / ${state.serviceCategory}` : ""}`
       : state.taxCategory;
-  // Keep the static form chrome out of selection-driven renders: selection
-  // lives in this view, and React skips a memoized element whose identity is
-  // unchanged even while the line grid updates on each selection gesture.
   const chromeSections = useMemo(
     () => (
       <>
@@ -2484,11 +2248,7 @@ export function PurchaseOrderEditorView({
               {sourceLess ? " · Source missing" : ""}
             </p>
           </section>
-    
-          {/* #580: the PO-owned details sit directly under the hero, which reads
-              the same state and updates as they change. The customer, quotation
-              identity, currency and tax basis are source snapshots, not controls
-              here. */}
+
           <Card className="p-4" data-tutorial="po-header">
             <SectionHeading
               title="Purchase order details"
@@ -2680,7 +2440,7 @@ export function PurchaseOrderEditorView({
                   : "The customer, quotation number and revision, currency and tax basis are snapshots of the issued quotation revision and cannot be edited here."}
             </p>
           </Card>
-    
+
           {!correcting && state.sourceState === "live" ? (
             <Card className="p-4" data-tutorial="po-source-basis">
               <SectionHeading
@@ -2713,11 +2473,11 @@ export function PurchaseOrderEditorView({
               </p>
             </Card>
           ) : null}
-    
+
           {state.error !== null ? (
             <StatusBanner tone="danger">{state.error}</StatusBanner>
           ) : null}
-    
+
           {correcting ? (
             <Card className="p-4">
               <SectionHeading
@@ -2753,9 +2513,7 @@ export function PurchaseOrderEditorView({
               </div>
             </Card>
           ) : null}
-    
-          {/* A never- or formerly-linked draft is still before a link, so the
-              source basis stays editable until one commits. */}
+
           {sourceLess && !correcting ? (
             <Card className="p-4">
               <SectionHeading
@@ -2855,7 +2613,7 @@ export function PurchaseOrderEditorView({
               </p>
             </Card>
           ) : null}
-    
+
           <Card className="p-4">
             <SectionHeading
               title="Addresses and contacts"
@@ -2925,8 +2683,6 @@ export function PurchaseOrderEditorView({
       inlineOriginalFields,
     ]
   );
-  // Static rail chrome outside selection-driven renders: a selection gesture
-  // inside the standalone view must not re-render the source card either.
   const sourceCard = useMemo(
     () =>
       sourcePanelInRail ? null : (
@@ -2970,7 +2726,7 @@ export function PurchaseOrderEditorView({
                 ) : null}
               </>
             )}
-      
+
             {actionsInShell ? null : (
             <>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
@@ -3108,10 +2864,6 @@ export function PurchaseOrderEditorView({
           onMoveUp={selectionActions.moveUp}
           onMoveDown={selectionActions.moveDown}
         />
-        {/* #722: one container-query root for the line grid and any orphan
-            aggregate header, so both use the same columns at the same width.
-            The empty state is the line editor's own (header-less card with
-            its Add line footer), so a new PO and a filled one share a frame. */}
         <div className="@container">
           <ItemEditor
             items={cachedEditorItems}
@@ -3200,14 +2952,6 @@ export function PurchaseOrderEditorView({
   );
 }
 
-/**
- * Reveal a live blocker target between the actual sticky chrome and focus
- * it without letting native focus scrolling undo the reveal. The header
- * height comes from the shell's live measurement, and the bottom save bar
- * is measured in place, so the target rests clear of both at the current
- * viewport instead of at a fixed offset. Shared by entry-gate and
- * validation focus routing.
- */
 function revealIntoView(target: HTMLElement): void {
   const shell = document.querySelector<HTMLElement>("[data-app-shell]");
   const declared =
@@ -3257,9 +3001,6 @@ export function PurchaseOrderEditorPage({
   onTutorialAction,
   tutorialReveal = null,
 }: PurchaseOrderEditorPageProps) {
-  // #473 wave 2: a draft write that meets an already-saved record keeps the
-  // working copy and continues as a correction. The transition is local to this
-  // editor; App still owns whether the record opened in correction mode.
   const [savedCorrection, setSavedCorrection] = useState(false);
   const correcting = mode === "correction" || savedCorrection;
   const [state, dispatch] = useReducer(
@@ -3269,26 +3010,16 @@ export function PurchaseOrderEditorPage({
   );
   const activeCurrency =
     currencyOptions.find((option) => option.code === state.currency) ?? currency;
-  // The final save is a confirmation view of this page, not a separate route:
-  // it reads the exact source from the server so the confirmation can show the
-  // document branch, while the inline editor already holds every choice.
   const [view, setView] = useState<"entry" | "confirm">("entry");
   const [review, setReview] = useState<PurchaseOrderReviewDTO | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [documentConfirmed, setDocumentConfirmed] = useState(false);
-  // #474: optional and unchecked until staff ask for it on the final save.
   const [assignConfirmation, setAssignConfirmation] = useState(false);
   const [finalSaving, setFinalSaving] = useState(false);
-  // #473: the required reason a correction carries, and the one warning a
-  // stale save gets. The working copy is never touched by either.
   const [reason, setReason] = useState("");
   const [conflict, setConflict] = useState<PurchaseOrderConflictDTO | null>(null);
-  // Which write the warning belongs to: Overwrite resumes the same one.
   const [pendingWrite, setPendingWrite] = useState<"save" | "finalize">("save");
 
-  // #653: the current bought state for this draft's pinned source. It is
-  // advisory: a failed read leaves the badges to the server DTO's own frozen
-  // baseline/remaining values rather than blocking the editor.
   const [availability, setAvailability] = useState<POSourceAvailability | null>(
     null
   );
@@ -3320,14 +3051,8 @@ export function PurchaseOrderEditorPage({
     order.SourceState,
   ]);
 
-  // #497: the link runs immediately. The exact source is previewed only to
-  // learn what is available; every current PO value is kept, so the editor can
-  // show the quotation values inline without asking for a second decision.
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
-  // rc3: the inline tax-basis choice for a touched draft whose basis differs
-  // from the quotation it is about to link. The external prompt (selector)
-  // takes precedence when the page supplies one.
   const [pendingTaxLink, setPendingTaxLink] = useState<{
     target: { quotationId: number; revisionNumber: number };
     draftLabel: string;
@@ -3359,17 +3084,10 @@ export function PurchaseOrderEditorPage({
     );
   };
 
-  // The async save and upload paths must see the editor as it is now, not as
-  // it was when the request was scheduled.
   const editorStateRef = useRef(state);
   editorStateRef.current = state;
 
-  // Ticket 04: live reconciliation. The session the server created for the
-  // linked revision, the blur-commit state machine, notices, filters, the
-  // keep step and announcements. The editor owns the form values; the hook
-  // only reads them at commit time and writes them back on Use Quotation.
   const [compareSource, setCompareSource] = useState<ReconciliationSourceValues | null>(null);
-  // Ticket 05: source lines for line matching; loaded with the scalars.
   const [compareLines, setCompareLines] = useState<PurchaseOrderSourceLineDTO[] | null>(null);
   const railQuoteComparison = useMemo(
     () => quoteComparisonFor(state, compareSource, compareLines, activeCurrency),
@@ -3395,10 +3113,6 @@ export function PurchaseOrderEditorPage({
   const [sessionBannerError, setSessionBannerError] = useState<string | null>(null);
   const focusedFieldRef = useRef<HeaderFieldKey | null>(null);
   const focusedLineRef = useRef<{ clientKey: string; field: LineField } | null>(null);
-  // U8: validation readiness uses the same rules as the payload builder
-  // (no new requiredness): named per-field blockers with focus targets.
-  // Defined early so the shell gate and blocked activation can name every
-  // validation blocker alongside every session blocker.
   const validationBlockers = useMemo(
     () => listValidationBlockers(state, activeCurrency),
     [state, activeCurrency]
@@ -3523,8 +3237,6 @@ export function PurchaseOrderEditorPage({
       blocker.target === "field" &&
       blocker.key === finalSaveBlockers[0]?.key
     ) {
-      // W8's helper scrolls and focuses the first [data-invalid-field] in
-      // document order; it returns its name when one was focused.
       const focused = focusFirstInvalidField();
       if (focused !== null) return;
     }
@@ -3562,11 +3274,6 @@ export function PurchaseOrderEditorPage({
     },
   }));
 
-  // An extra purchase-order line is the user's own entry: the inline editor
-  // offers no ghost for it, so keeping it is the recorded default. Unknown
-  // references stay unresolved (the match control is the only fix) and keep
-  // blocking Final Save; a plain extra line is acknowledged once and stays
-  // acknowledged in the session.
   useEffect(() => {
     if (correcting || state.sourceState !== "live") return;
     for (const item of reconciliation.items) {
@@ -3581,12 +3288,7 @@ export function PurchaseOrderEditorPage({
     }
   }, [correcting, state.sourceState, reconciliation.items, reconciliation.acknowledgeExtra]);
 
-  // Loads the exact source once per persisted live record: the commit handler
-  // compares against it, never against typed input. Transient drafts have no
-  // server row to review, so nothing loads until the first persist.
   useEffect(() => {
-    // The practice tutorial never reads a server source: the fixture is the
-    // exact revision, and its review is already in memory.
     if (tutorial && tutorialReview !== null) {
       setCompareSource({
         paymentTerms: tutorialReview.Source.PaymentTerms,
@@ -3602,9 +3304,6 @@ export function PurchaseOrderEditorPage({
     }
     if (loadedSourceForRef.current === state.orderId) return;
     let cancelled = false;
-    // The binding throws synchronously with no Wails runtime (plain-browser
-    // dev, partial harness mocks); the async wrapper turns that into a
-    // rejection the catch below absorbs.
     void (async () => {
       try {
         const loaded = await GetPurchaseOrderReview(state.orderId);
@@ -3626,11 +3325,6 @@ export function PurchaseOrderEditorPage({
     };
   }, [state.orderId, state.sourceState, tutorial, tutorialReview]);
 
-  /**
-   * Wave 2 of #473: carry the working copy into the correction flow at the
-   * version the server named. Nothing is written here; the reason panel appears
-   * and the next Save correction submits against `version`.
-   */
   const beginSavedCorrection = (version: number) => {
     dispatch({ type: "versionAdopted", version });
     setSavedCorrection(true);
@@ -3641,14 +3335,6 @@ export function PurchaseOrderEditorPage({
     setView("entry");
   };
 
-  /**
-   * Ticket 04: a draft save persists the session with the row version the
-   * draft save just produced (R-04). A session failure never fails the draft
-   * save: the record is stored, the banner names the sync problem, and the
-   * next save retries with the same items. A session save that bumps the row
-   * version is adopted, so the next submit names the version the server now
-   * holds rather than the draft-save one (round-2 N3).
-   */
   const adoptSessionVersion = (
     orderId: number,
     draftVersion: number,
@@ -3675,11 +3361,6 @@ export function PurchaseOrderEditorPage({
     onSaved(savedOrder, corrected);
   };
 
-  /**
-   * The answer to a draft write that met a saved record. The earlier warning's
-   * actor and time are kept when there is one; a bare po_not_draft has only the
-   * version, because the server validated it before its state rule refused.
-   */
   const savedRecordAnswer = (version: number): PurchaseOrderConflictDTO => ({
     CurrentState: "saved",
     CurrentVersion: version,
@@ -3688,18 +3369,10 @@ export function PurchaseOrderEditorPage({
     UpdatedAt: conflict?.UpdatedAt ?? "",
   });
 
-  // The dirty flag is lifted, not duplicated: the editor still owns the
-  // baseline comparison, and App only consumes the answer so it can ask
-  // before a tab navigation unmounts this component's reducer state.
   useEffect(() => {
     onDirtyChange?.(isPurchaseOrderDirty(state));
   }, [state, onDirtyChange]);
 
-  // Ticket 02: the shell action-bar bridge. The report depends only on
-  // primitives; the callbacks ride a ref updated every render, so a fresh
-  // function identity never retriggers the report and App state never
-  // ping-pongs. Entry view only: the confirmation view keeps its own buttons
-  // and reports null so the shell bar stands down.
   const shellDirty = isPurchaseOrderDirty(state);
   const shellSourceLess = state.sourceState !== "live";
   const shellActionsRef = useRef<{
@@ -3708,12 +3381,6 @@ export function PurchaseOrderEditorPage({
     blockedActivate: () => void;
   } | null>(null);
 
-  // U8: a blocked Final Save never saves. It names every validation and
-  // session blocker (no silent slicing after the third), announces them
-  // assertively, and focuses the first blocker so its error becomes visible.
-  // Validation blockers focus their field; a remaining quotation decision
-  // focuses the first ghost (or the line-match control for an unknown
-  // reference), because the inline editor is the only place to resolve it.
   const focusValidationBlocker = useCallback((fieldLabel: string) => {
     const target = document.querySelector<HTMLElement>(
       `[aria-label="${fieldLabel.replace(/"/g, "")}"]`
@@ -3804,23 +3471,9 @@ export function PurchaseOrderEditorPage({
     };
   }, [actionsInShell, onShellActions]);
 
-  /**
-   * Persists the transient row the first time an action needs an id (Save
-   * draft or PDF upload). The created id is adopted immediately, so
-   * a failed attach or update retries against the same row instead of creating
-   * a second one.
-   */
   type PersistedDraft = { id: number; version: number };
   const persisting = useRef<Promise<PersistedDraft> | null>(null);
-  // Retained after a write so a trigger that arrives after the create resolves
-  // but before React renders the `created` action still sees the row as the
-  // server now stands.
   const persistedRef = useRef<PersistedDraft | null>(null);
-  /**
-   * #584: every successful write advances the retained version, so the next
-   * write names the row as the server now stands. The retained version never
-   * moves backwards (a session save may already have adopted a newer one).
-   */
   const retainPersistedVersion = (order: { ID: number; Version: number }) => {
     persistedRef.current = {
       id: order.ID,
@@ -3834,8 +3487,6 @@ export function PurchaseOrderEditorPage({
   const ensurePersisted = async (): Promise<PersistedDraft> => {
     const current = editorStateRef.current;
     if (current.orderId > 0) {
-      // The editor state is the newer truth after an ordinary save: the
-      // retained version must follow it or the next pre-save conflicts.
       const existing = {
         id: current.orderId,
         version: latestPersistedVersion(
@@ -3876,17 +3527,6 @@ export function PurchaseOrderEditorPage({
     }
   };
 
-  /**
-   * #493: one persistence of the working copy, shared by Save, the
-   * upload's id resolver and the draft link. It creates the row once and then
-   * writes the entered values with a single Update, so a concurrent Save and
-   * upload produce one create and one successful update -- never a second row
-   * or a version conflict. The retained version advances after the update, so a
-   * failed attach retries at the latest version. The notification is delivered
-   * once even when two callers await the same save: a Save and an upload never
-   * notify twice. The upload itself passes `false`, so its save cannot remount
-   * the editor and discard a failed attach's error.
-   */
   type WorkingCopyOutcome =
     | { kind: "saved"; order: PurchaseOrderDTO }
     | { kind: "conflict"; conflict: PurchaseOrderConflictDTO }
@@ -3898,9 +3538,6 @@ export function PurchaseOrderEditorPage({
   } | null>(null);
 
   const persistWorkingCopy = async (notifySaved: boolean): Promise<WorkingCopyOutcome> => {
-    // Validate the working copy before creating anything. An incomplete
-    // transient draft must not leave a blank stored row behind just because an
-    // upload or Link was clicked; the same rule Save follows.
     const preflight = buildPurchaseOrderUpdate(editorStateRef.current, activeCurrency);
     if (preflight.input === null) {
       return { kind: "error", message: preflight.error ?? "The draft is incomplete." };
@@ -3929,8 +3566,6 @@ export function PurchaseOrderEditorPage({
         );
         const outcome = writeOutcome(answer);
         if (outcome.kind === "saved") {
-          // Advance the retained version: an attach retry after a failed
-          // upload must write against the row as it now stands.
           retainPersistedVersion(outcome.order);
           dispatch({ type: "saveSucceeded", order: outcome.order, currency: activeCurrency });
           return { kind: "saved", order: outcome.order };
@@ -3959,7 +3594,6 @@ export function PurchaseOrderEditorPage({
     return outcome;
   };
 
-  /** Links the selector's confirmed exact pair and loads the inline source. */
   async function startDraftLink(
     target: { quotationId: number; revisionNumber: number },
     chosenTax?: "keep" | "source"
@@ -3968,9 +3602,6 @@ export function PurchaseOrderEditorPage({
     setLinkError(null);
     let sourceCurrency: string | null = null;
     try {
-      // The review and the link compare the stored values, so an unsaved edit
-      // must be saved first or the review would describe values the link does
-      // not keep. This path does not add a second "draft saved" toast.
       const persistence = await persistWorkingCopy(false);
       if (persistence.kind === "conflict") {
         throw new Error(draftLinkConflictWarning(persistence.conflict));
@@ -4028,10 +3659,6 @@ export function PurchaseOrderEditorPage({
       }
       const taxChoice: PurchaseOrderDraftTaxChoice =
         chosenTax ?? taxDecision ?? "keep";
-      // The inline model links immediately. The quotation becomes the source
-      // of truth for available values, but nothing is adopted: every current
-      // PO value is kept and every missing/extra line is acknowledged. The
-      // editor's blue/green fields and quotation ghosts take over from here.
       const linkedState: PurchaseOrderEditorState = {
         ...editorStateRef.current,
         orderId: persistence.order.ID,
@@ -4121,8 +3748,6 @@ export function PurchaseOrderEditorPage({
     }
   }
 
-  // App confirms the shared selector's exact pair; the editor owns persistence
-  // and the review because it owns the working copy.
   const handledLinkTarget = useRef<object | null>(null);
   useEffect(() => {
     if (pendingLinkTarget === null) return;
@@ -4130,8 +3755,6 @@ export function PurchaseOrderEditorPage({
     handledLinkTarget.current = pendingLinkTarget;
     onLinkTargetHandled?.();
     void startDraftLink(pendingLinkTarget);
-    // The target object is the trigger; the callbacks read current values.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingLinkTarget]);
 
   const save = async (expectedVersion: number, overwrite: boolean) => {
@@ -4146,18 +3769,12 @@ export function PurchaseOrderEditorPage({
         return;
       }
     }
-    // Validate before creating anything: an invalid form must not leave an
-    // empty row behind.
     const preview = buildPurchaseOrderUpdate(state, activeCurrency);
     if (preview.input === null) {
       dispatch({ type: "saveFailed", error: preview.error ?? "The draft is incomplete." });
       return;
     }
     dispatch({ type: "saveStarted" });
-    // The first Save of a transient draft goes through the same shared
-    // persistence an upload uses. A concurrent Save + upload therefore makes
-    // one create and one successful update, rather than two writes racing on
-    // the same version or a second row.
     if (!correcting && !overwrite && expectedVersion < 1) {
       try {
         const outcome = await persistWorkingCopy(true);
@@ -4184,9 +3801,6 @@ export function PurchaseOrderEditorPage({
       return;
     }
     try {
-      // Save and upload share one in-flight create. A Save whose
-      // create is still running and a file choice made at the same time must
-      // await the same row, never create a second one.
       let working = editorStateRef.current;
       if (!correcting) {
         const persisted = await ensurePersisted();
@@ -4232,8 +3846,6 @@ export function PurchaseOrderEditorPage({
         return;
       }
       if (outcome.kind === "savedRecord") {
-        // The record is saved: a draft write cannot replace it. Keep the work
-        // and offer the correction transition rather than a dead end.
         dispatch({ type: "saveConflict" });
         setPendingWrite("save");
         setConflict(savedRecordAnswer(expectedVersion));
@@ -4253,9 +3865,6 @@ export function PurchaseOrderEditorPage({
       onTutorialAction?.();
       return;
     }
-    // Contract section 7: commit the focused input first, before readiness.
-    // The inline editor records a differing field as a deliberate keep, so
-    // the commit resolves the session item instead of leaving it undecided.
     if (focusedLineRef.current !== null) {
       const target = focusedLineRef.current;
       focusedLineRef.current = null;
@@ -4275,9 +3884,6 @@ export function PurchaseOrderEditorPage({
         return;
       }
     }
-    // D4/C8: every integrity blocker runs validation, marks the invalid header
-    // fields, announces them and focuses the first. Advisory reconciliation
-    // differences never appear here. Save draft does not consult this gate.
     const liveValidation = listValidationBlockers(state, activeCurrency);
     const blockers = finalSaveBlockersFor(
       state,
@@ -4295,10 +3901,6 @@ export function PurchaseOrderEditorPage({
     }
     setReviewLoading(true);
     try {
-      // A Final Save without a manual Save Draft must still persist the
-      // working copy and the session BEFORE the source is loaded: the backend
-      // gate reads the persisted session, so unsaved decisions would finalize
-      // against stale items.
       let persisted = { id: state.orderId, version: state.version };
       if (!correcting) {
         const saved = await persistWorkingCopy(false);
@@ -4343,10 +3945,6 @@ export function PurchaseOrderEditorPage({
       });
       setCompareLines(loaded.Source.Lines);
       loadedSourceForRef.current = persisted.id;
-      // The confirmation shows the exact source branch and totals, but the
-      // choices are already visible in the editor: every remaining difference
-      // is the PO's own value, every missing quotation line was left off, and
-      // every extra line was entered deliberately.
       const comparison = comparePurchaseOrder(state, loaded.Source, activeCurrency);
       const implicit = decisionsForCurrentValues(comparison);
       const gate = evaluateReview(
@@ -4394,8 +3992,6 @@ export function PurchaseOrderEditorPage({
     }
   };
 
-  // Ticket 02: keeps the shell callbacks fresh without retriggering the
-  // report effect above. Assigned every render; the effect reads it.
   shellActionsRef.current = { save, startReview, blockedActivate };
 
   const finalSave = async (expectedVersion: number, overwrite: boolean) => {
@@ -4444,10 +4040,6 @@ export function PurchaseOrderEditorPage({
         dispatch({ type: "saveSucceeded", order: outcome.order, currency: activeCurrency });
         retainPersistedVersion(outcome.order);
         setConflict(null);
-        // Round-2 N2: the saved record (and its session) is read-only. Never
-        // attempt a session write after success: the server refuses it and
-        // the UI would show a false sync banner. Just clear any earlier sync
-        // error and report the saved order.
         setSessionBannerError(null);
         onSaved(outcome.order, correcting);
         setReview(null);
@@ -4460,10 +4052,6 @@ export function PurchaseOrderEditorPage({
         return;
       }
       if (outcome.kind === "savedRecord") {
-        // Someone finalized the record while the review was open. The final
-        // save cannot become an overwrite; keep the reviewed working copy and
-        // continue as a correction against the version just submitted, because
-        // the server's version check passed before its state rule refused.
         dispatch({ type: "saveConflict" });
         setPendingWrite("save");
         setConflict(savedRecordAnswer(expectedVersion));
@@ -4498,11 +4086,6 @@ export function PurchaseOrderEditorPage({
       />
     );
 
-  // The final-save confirmation reads the same comparison as the editor:
-  // every remaining difference is the purchase order's own value (using the
-  // quotation value has already removed it), every missing quotation line was
-  // left off deliberately, and every extra line was entered deliberately. The
-  // inline editor has already asked the only questions that need asking.
   const currentComparison =
     review === null
       ? null
@@ -4524,8 +4107,6 @@ export function PurchaseOrderEditorPage({
           { advisory: true }
         );
 
-  // U1: immediate removal keeps review history server-side; focus moves to
-  // the next line's description (or Add extra line) and never falls to body.
   const removeLine = (clientKey: string) => {
     const at = state.lines.findIndex((line) => line.clientKey === clientKey);
     if (at === -1) return;
@@ -4543,9 +4124,6 @@ export function PurchaseOrderEditorPage({
   };
 
   if (view === "confirm" && review !== null && evaluation !== null) {
-    // Build the displayed values from the state the confirmation will submit.
-    // After the pre-save, that state carries the server's row ids and aliases;
-    // a copy built before the save could omit them from the final payload.
     const confirmation = buildPurchaseOrderUpdate(state, activeCurrency);
     if (confirmation.input !== null) {
       return (

@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// TestRevisionCurrencyPersistence pins that the issue currency travels with
-// the immutable revision: a USD draft reads back as USD through the record,
-// the list row and the verification evidence, while a draft that never set
-// one stores as the default. Without the read-back, SignableFromEvidence
-// could not reproduce the signed bytes and exported signatures would stop
-// verifying.
 func TestRevisionCurrencyPersistence(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -71,8 +65,6 @@ func TestRevisionCurrencyPersistence(t *testing.T) {
 		t.Fatalf("list = %#v; want one USD row", list)
 	}
 
-	// A draft that never set a currency stores as the default: every revision
-	// written before the column existed reads back as what it was signed as.
 	legacy, err := database.SaveRevision(ctx, newDraft(""))
 	if err != nil {
 		t.Fatalf("save currency-less revision: %v", err)

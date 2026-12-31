@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,17 +12,6 @@ import {
   writePurchaseOrderSettings,
 } from "./workspaceSettings";
 import { ToastProvider } from "./toast";
-
-// Issue #492: the real App with only the desktop bindings replaced. These
-// cases prove the production wiring -- the profile menu reaches the two
-// settings pages, edits persist per account, a new quotation starts from the
-// defaults while a saved draft keeps its own values, and a newly created PO
-// takes the defaults only where the source revision supplied nothing.
-//
-// What this cannot show: the archive's page size has no visible surface (the
-// server is fixed at 15 rows), so its rule is pinned in poList.test.ts; and
-// Select menus are driven by pointer/keyboard by hand, so the tests set the
-// values through the controls' own callbacks where a Select is involved.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -371,7 +359,6 @@ function menuItem(label: string): HTMLButtonElement {  const found = Array.from(
   return found;
 }
 
-/** A workspace tab in the primary nav, tolerating a drafts badge. */
 function navTab(label: string): HTMLButtonElement {
   const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
   const found = Array.from(nav?.querySelectorAll<HTMLButtonElement>("button") ?? []).find(
@@ -391,8 +378,6 @@ async function openMenuItem(label: string): Promise<void> {
   await flush();
 }
 
-// Issue #494: a workspace's settings entry appears only inside that workspace,
-// so these cases enter it from Home first -- the same path a person takes.
 async function openWorkspaceSettings(
   workspace: "Open Quotation" | "Open Purchase Orders",
   label: string
@@ -457,7 +442,6 @@ function typeInto(
   });
 }
 
-/** The input inside the editor's DetailsPanel field with this label. */
 function detailsInput(label: string): HTMLInputElement {
   const span = Array.from(document.querySelectorAll("span")).find(
     (node) => node.textContent?.trim() === label
@@ -474,9 +458,6 @@ describe("Quotation settings page (issue #492)", () => {
     await renderApp();
     await openQuotationSettingsPage();
 
-    // Its own surface: the shell names it, and it has no workspace tabs.
-    // Ticket 02: the shell Back arrow is "Back" on a settings page -- it
-    // returns to the workspace, never straight Home.
     expect(document.body.textContent).toContain("Quotation settings");
     expect(document.querySelector('nav[aria-label="Primary"]')).toBeNull();
     expect(button("Back")).not.toBeNull();
@@ -488,7 +469,6 @@ describe("Quotation settings page (issue #492)", () => {
       '"validityDays":45'
     );
 
-    // A reload is a fresh App reading the same device store.
     act(() => root.unmount());
     container.remove();
     container = document.createElement("div");
@@ -531,9 +511,6 @@ describe("Quotation settings page (issue #492)", () => {
   });
 
   it("opens settings from a dirty quotation without a discard prompt", async () => {
-    // Ticket 02: a settings round-trip never discards. Opening Quotation
-    // settings from a dirty editor navigates at once, and Back returns to
-    // the same editor with the unsaved values intact.
     await renderApp();
     await act(async () => {
       button("Open Quotation").click();
@@ -597,7 +574,6 @@ describe("Purchase Order settings page (issue #492)", () => {
     expect(textarea("Default payment terms").value).toBe("");
     expect(input("Default received date").value).toBe("");
     expect(input("Default PO list page size").value).toBe("15");
-    // A blank received date means "today"; the page names the effective day.
     expect(document.body.textContent).toContain("Today in WIB is");
     expect(window.localStorage.getItem(purchaseOrderSettingsKey(USER.ID))).toBeNull();
   });
@@ -624,7 +600,6 @@ describe("new drafts take the defaults (issue #492)", () => {
       button("Open Quotation").click();
     });
 
-    // Opening the editor is starting a new draft, before any reset click.
     expect(detailsInput("Validity").value).toBe("45");
     expect(
       document.querySelector<HTMLInputElement>(
@@ -648,7 +623,6 @@ describe("new drafts take the defaults (issue #492)", () => {
     if (subjectField === null) throw new Error("subject field not found");
     expect(subjectField.value).toBe("Turbine overhaul");
 
-    // The applied default is not work: leaving a fresh editor does not ask.
     await act(async () => {
       button("Back to Home").click();
     });
@@ -664,7 +638,6 @@ describe("new drafts take the defaults (issue #492)", () => {
     if (reopened === null) throw new Error("subject field not found again");
     typeInto(reopened, "Turbine overhaul, revised");
 
-    // The first real edit is unsaved work, so the same navigation asks.
     await act(async () => {
       button("Back to Home").click();
     });
@@ -721,8 +694,6 @@ describe("new drafts take the defaults (issue #492)", () => {
   });
 
   it("an existing draft keeps the values it was saved with", async () => {
-    // No default subject here: a non-empty subject would make the freshly
-    // opened editor dirty and the Drafts tab would correctly ask first.
     writeQuotationSettings(window.localStorage, USER.ID, {
       ...DEFAULT_QUOTATION_SETTINGS,
       validityDays: 45,
@@ -818,10 +789,6 @@ describe("new drafts take the defaults (issue #492)", () => {
   });
 });
 
-// rc3 C1: the Editor tab opens the full blank editor immediately and creates
-// nothing until Save draft or a link. These drive the real top-level App to
-// pin that path, and the leave guard still works on a stored draft opened
-// from the Drafts list.
 describe("PO editor opens blank-first (rc3 C1)", () => {
   it("the Editor tab opens the blank editor and creates nothing on an untouched visit", async () => {
     await renderApp();
@@ -840,8 +807,6 @@ describe("PO editor opens blank-first (rc3 C1)", () => {
     expect(document.body.textContent).toContain("Not linked");
     expect(button("Link quotation")).not.toBeNull();
 
-    // The list's New purchase order button opens the same blank editor, not a
-    // selector or an entry card, and creates no row.
     await act(async () => {
       navTab("Drafts").click();
     });
@@ -928,4 +893,3 @@ describe("PO editor opens blank-first (rc3 C1)", () => {
     expect(discardPrompt()).toBeNull();
   });
 });
-

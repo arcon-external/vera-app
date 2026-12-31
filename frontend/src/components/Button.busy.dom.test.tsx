@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,11 +7,6 @@ import { PurchaseOrderConflictPrompt } from "./PurchaseOrderConflictPrompt";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { SessionRenewBanner } from "./SessionRenewBanner";
 import { Button, SaveRow } from "./ui";
-
-// #743: the control whose own request is in flight carries aria-busy="true"
-// (the cursor map shows `progress` on it); a control blocked meanwhile stays
-// plainly disabled (`not-allowed`) and never carries aria-busy. One test per
-// family of trigger.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;

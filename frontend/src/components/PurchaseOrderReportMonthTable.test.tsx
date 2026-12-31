@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -14,13 +13,6 @@ import {
 } from "../poReportFixtures";
 import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderMonthReadout } from "../poReportComparison";
-
-// Issue #641 correction F1: the estimate's base + low/high tuple was one
-// non-wrapping string inside a two-column grid. At a real 360px viewport that
-// cell is ~118px wide while the tuple needs 328px, so the card's overflow hid
-// the low/high evidence. These are structural guards, not a jsdom layout
-// claim: each exact amount stays tabular and nowrap, while the tuple gets its
-// own full-width cell and explicit Low/High boundaries that may wrap.
 
 const IDR: CurrencyInfo = {
   code: "IDR",
@@ -245,7 +237,6 @@ describe("comparison card reuses the same vertical table (issue #642)", () => {
     expect(
       document.querySelector("[data-month-card]")?.getAttribute("data-month-active")
     ).toBe("true");
-    // The card is a piece of a comparison, not a second browser chrome.
     expect(document.querySelector("[data-month-browser]")).toBeNull();
     expect(document.querySelector('[data-month-nav="previous"]')).toBeNull();
     expect(document.querySelector("[data-month-evidence='estimated']")).not.toBeNull();

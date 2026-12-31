@@ -1,13 +1,5 @@
 package api
 
-// Guards for the label endpoints (issue #339).
-//
-// The routes follow the same split as the units: every signed-in role reads
-// the wording, because it prints on customer documents and the preview that
-// renders it has to read it; only an admin replaces it. The save is a full
-// replacement validated server-side, so a client cannot smuggle markup into a
-// document.
-
 import (
 	"context"
 	"net/http"
@@ -28,9 +20,6 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 	if !ok || len(entries) != len(labels.LabelDefaults()) {
 		t.Fatalf("get carried %v; want the whole label set", got["labels"])
 	}
-	// Every entry carries the effective value, the built-in default, and the
-	// server's own rules: the frontend never hard-codes the document's wording
-	// or a second copy of the validation caps.
 	for _, raw := range entries {
 		entry, ok := raw.(map[string]any)
 		if !ok {
@@ -54,8 +43,6 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 	if value := labelValue(t, updated, "docTitle"); value != "PROPOSAL" {
 		t.Errorf("docTitle = %v; want PROPOSAL", value)
 	}
-	// The default rides along, so the editor can show what a cleared field
-	// falls back to.
 	if def := labelDefault(t, updated, "docTitle"); def != "QUOTATION" {
 		t.Errorf("docTitle default = %v; want QUOTATION", def)
 	}
@@ -66,7 +53,6 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 		t.Errorf("subject = %v; want the built-in default", value)
 	}
 
-	// A full replacement is a replacement: a label left out loses its override.
 	code, replaced := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/labels",
 		`{"labels":[{"key":"subject","value":"Scope"}]}`)
 	if code != http.StatusOK {
@@ -79,7 +65,6 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 		t.Errorf("subject = %v; want Scope", value)
 	}
 
-	// An empty value clears the label back to the built-in.
 	code, cleared := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/labels",
 		`{"labels":[{"key":"subject","value":""}]}`)
 	if code != http.StatusOK {
@@ -89,9 +74,6 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 		t.Errorf("subject = %v after clearing; want the built-in default", value)
 	}
 
-	// The stored wording is what the quotation renders from: the store hands
-	// the effective set to Prepare, and the HTML template and the native
-	// renderer read it off the seam.
 	if code, _ := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/labels",
 		`{"labels":[{"key":"docTitle","value":"ESTIMATE"}]}`); code != http.StatusOK {
 		t.Fatalf("put estimate = %d; want 200", code)
@@ -131,9 +113,6 @@ func TestCompanyLabelsValidation(t *testing.T) {
 		}
 	}
 
-	// An entry with no value is a clear: the wire treats empty and absent the
-	// same way, which is what lets the editor restore a built-in by blanking a
-	// field.
 	if code, cleared := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/labels",
 		`{"labels":[{"key":"docTitle"}]}`); code != http.StatusOK {
 		t.Errorf("a valueless entry = %d (%v); want 200", code, cleared)
@@ -146,8 +125,6 @@ func TestCompanyLabelsAreAdminOnly(t *testing.T) {
 	server, _, token := adminTestSetup(t, "vera_api_company_labels_auth")
 
 	staffToken := staffLogin(t, server, "vera_api_company_labels_auth")
-	// Every signed-in role reads the wording: it prints on customer documents,
-	// so hiding it would break the previews the editors render.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/company/labels", ""); code != http.StatusOK {
 		t.Errorf("staff get = %d; want 200", code)
 	}
@@ -161,7 +138,6 @@ func TestCompanyLabelsAreAdminOnly(t *testing.T) {
 	if code, _ := doAdminRequest(t, server, "", http.MethodGet, "/v1/company/labels", ""); code != http.StatusUnauthorized {
 		t.Errorf("anon get = %d; want 401", code)
 	}
-	// The refused write must have changed nothing.
 	code, got := doAdminRequest(t, server, token, http.MethodGet, "/v1/company/labels", "")
 	if code != http.StatusOK {
 		t.Fatalf("get = %d; want 200", code)
@@ -171,8 +147,6 @@ func TestCompanyLabelsAreAdminOnly(t *testing.T) {
 	}
 }
 
-// labelValue and labelDefault read one entry out of the served label array, so
-// a failure names the label rather than the whole response.
 func labelValue(t *testing.T, response map[string]any, key string) string {
 	t.Helper()
 	entry := findLabel(t, response, key)

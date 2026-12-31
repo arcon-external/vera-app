@@ -12,15 +12,6 @@ import (
 	chromedprenderer "vera-app/backend/render/chromedp"
 )
 
-// The mock harness generates a mixed three-state document (state B package, a
-// plain line, a state-C package, detail bullets under parts) through the REAL
-// customer pipeline: Prepare prices it and the shipping template executes it.
-// Both engines render it -- the browser engine and the native engine -- so the
-// two outputs can be compared side by side while the native sub-row drawing is
-// being fitted. The native render goes through render.Active, which is the
-// engine production actually exports with.
-//
-// Run with VERA_VISUAL_ARTIFACT_DIR set; the normal suite does nothing.
 func TestWriteSubItemRenderArtifact(t *testing.T) {
 	dir := os.Getenv("VERA_VISUAL_ARTIFACT_DIR")
 	if dir == "" {

@@ -1,10 +1,6 @@
 import type { FeaturesTutorialWorkspace } from "../featuresTutorial";
 import { Button, Card, SectionHeading } from "./ui";
 
-// Issue #595: the replay control on each workspace settings page. It is a
-// per-account preference, so the card is available to staff and admins alike;
-// it never changes the workspace defaults beside it.
-
 const COPY: Record<
   FeaturesTutorialWorkspace,
   { title: string; body: string }

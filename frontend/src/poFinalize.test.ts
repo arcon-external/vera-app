@@ -22,10 +22,6 @@ import {
 import { planDraftLink, type PurchaseOrderDraftLinkPreviewDTO } from "./poDraftLink";
 import { buildSourceRepairInput } from "./poRepair";
 
-// Issue #471: the final-save review's pure decisions. These tests hold the
-// matching rules, the explicit choice model, the recalculated totals, the
-// monetary explanation and the payload contract the server validates.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -150,8 +146,6 @@ const SOURCE: PurchaseOrderSourceDTO = {
   PrintedGrandTotalMinor: 24500,
 };
 
-// The judge's monetary case in miniature: the quotation printed 200 minor
-// units (one line, 1 x 200) and the customer's order adds a 50 freight line.
 const SOURCE_PRINTED_200: PurchaseOrderSourceDTO = {
   ...SOURCE,
   Lines: [
@@ -273,8 +267,6 @@ describe("purchase order matching", () => {
       "Line 1 names quotation line 99, which does not exist"
     );
 
-    // An acknowledgement records the decision but never clears the unknown
-    // reference: Final Save stays blocked until the match is corrected.
     const acknowledged = evaluateReview(state, SOURCE, USD, {}, [], [1]);
     expect(acknowledged.canContinue).toBe(false);
     expect(acknowledged.blockers.join("\n")).toContain(
@@ -375,8 +367,6 @@ describe("purchase order matching", () => {
       })
     );
     const comparison = comparePurchaseOrder(state, SOURCE, USD);
-    // The only plausible candidate is source line 1, and line 1 of the PO
-    // already claims it. A suggestion must never point at a claimed line.
     expect(comparison.suggestions).toEqual([]);
     expect(comparison.duplicateLineNumbers).toEqual([]);
     expect(comparison.extraLineNumbers).toEqual([2]);
@@ -456,7 +446,6 @@ describe("difference choices", () => {
     const applied = applyReviewChoices(state, SOURCE, comparison, decisions, USD);
     expect(applied.header.paymentTerms).toBe("45 days");
     expect(applied.lines[0].quantity).toBe("2");
-    // The unit price kept its explicit PO choice, so it stays at 110.
     expect(applied.lines[0].unitPrice).toBe("$110.00");
     const totals = calculatePurchaseOrder(applied, USD).totals;
     expect(totals?.grandTotalMinor).toBe(26500);
@@ -493,9 +482,6 @@ describe("difference choices", () => {
 
     const decisions: POReviewDecisions = { "header:paymentTerms": "po" };
     const resolved = evaluateReview(state, SOURCE, USD, decisions, ["1"], [1, 3]);
-    // The acknowledgements resolved their lines. The purchase order keeps its
-    // own total (24600 against the printed 24500); an accepted extra line is
-    // not a gap to be reversed.
     expect(resolved.blockers).toEqual([]);
     expect(resolved.canContinue).toBe(true);
     expect(resolved.totals?.grandTotalMinor).toBe(24600);
@@ -507,9 +493,6 @@ describe("difference choices", () => {
     expect(unacknowledged.canContinue).toBe(false);
     expect(unacknowledged.blockers.join("\n")).toContain("Line 2 has no quotation match");
 
-    // The judge's case: printed 200, an acknowledged extra line of 50, and no
-    // whole-order stage to reverse. The save proceeds and the purchase order's
-    // total is 250.
     const evaluation = evaluateReview(state, SOURCE_PRINTED_200, USD, {}, [], [2]);
     expect(evaluation.blockers).toEqual([]);
     expect(evaluation.canContinue).toBe(true);
@@ -562,8 +545,6 @@ describe("final-save payload", () => {
     );
     expect(result.error).toBeNull();
     expect(result.input).not.toBeNull();
-    // #628: the category is declared on the payload type, not merely carried
-    // by the spread that builds it from the update input.
     const input: PurchaseOrderFinalizeInput = result.input!;
     expect(input.BusinessCategory).toBe("OTHERS");
     expect(result.input?.PONumber).toBe("PO-471");
@@ -603,8 +584,6 @@ describe("final-save payload", () => {
       true
     );
     expect(result.input).toBeNull();
-    // #628: the refusal is shared with a saved-record correction, so it names
-    // the field without claiming the Final Save flow is the only one.
     expect(result.error).toBe(
       "Business category is required to save a purchase order."
     );
@@ -683,9 +662,6 @@ describe("final-save payload", () => {
     expect(on.input?.AssignConfirmationNumber).toBe(true);
   });
 
-  // Issue #581/#579: the draft preference only pre-fills the final checkbox.
-  // The finalize payload carries the checkbox answer alone, because the server
-  // derives the stored request from it.
   it("does not carry the draft confirmation request into the finalize payload", () => {
     const result = buildFinalizeInput(
       stateFrom(order({ ConfirmationRequested: true })),
@@ -789,7 +765,6 @@ describe("source tax triple (F5)", () => {
     expect(withTriple.TaxZone).toBe("FTZ");
     expect(withTriple.TaxType).toBe("Goods");
     expect(withTriple.ServiceCategory).toBe("");
-    // The triple is context only: matching ignores it.
     const state = stateFrom(order({}));
     const comparison = comparePurchaseOrder(state, withTriple, USD);
     expect(comparison.differences.map((entry) => entry.key)).not.toContain("link:taxBasis");
@@ -805,7 +780,6 @@ describe("source tax triple (F5)", () => {
     expect(() => comparePurchaseOrder(state, legacy, USD)).not.toThrow();
   });
 });
-
 
 describe("inline decisions", () => {
   it("keeps every current value and acknowledges every omission and extra", () => {
@@ -829,10 +803,6 @@ describe("inline decisions", () => {
   });
 });
 
-// Issue #654: aggregates are presentation over the same priced rows, so every
-// save path that already reuses buildPurchaseOrderUpdate must carry the
-// headers and the membership unchanged, and a review choice must not disturb
-// which aggregate a row belongs to.
 function groupedReviewOrder(): PurchaseOrderDTO {
   const base = order();
   return order({

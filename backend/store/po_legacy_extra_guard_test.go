@@ -9,15 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #648: #655 added the extra line kind. A client that predates it sends
-// no line kind, which the store reads as the compatibility value quotation, so
-// a legacy save over a record that carries an extra line would silently move
-// the pass-through amount out of Extra Expense and into Uncosted. The same 409
-// that protects an aggregate line must protect the extra line, and an explicit
-// kind -- extra or quotation -- stays the newer client's decision.
-
-// assertLegacyExtraBucket proves the pass-through amount is still reported as
-// extra expense rather than unknown cost at the moment the caller names.
 func assertLegacyExtraBucket(t *testing.T, database *Store, ctx context.Context, step string) {
 	t.Helper()
 	report := mustReport(t, database, ctx,
@@ -28,12 +19,6 @@ func assertLegacyExtraBucket(t *testing.T, database *Store, ctx context.Context,
 	}
 }
 
-// TestPurchaseOrderCorrectionRefusesALegacyKindOverAnExtraLine is the red proof:
-// a saved record with an extra line, corrected by a client that sends no line
-// kind, is refused with the typed outdated-client error, names the line, and
-// leaves the record and the report exactly as they were. The same payload with
-// the explicit kind saves, so the guard refuses the absent kind rather than the
-// extra line.
 func TestPurchaseOrderCorrectionRefusesALegacyKindOverAnExtraLine(t *testing.T) {
 	database := openTestSchema(t, "vera_po_648_legacy_extra")
 	ctx := poContext(t, database)
@@ -77,7 +62,6 @@ func TestPurchaseOrderCorrectionRefusesALegacyKindOverAnExtraLine(t *testing.T) 
 	}
 	assertLegacyExtraBucket(t, database, ctx, "after the refused legacy correction")
 
-	// The same lines with the explicit kind save normally.
 	explicit := correctionFromSavedOrder(unchanged, user, "the updated client keeps the extra")
 	corrected, err := database.CorrectPurchaseOrder(ctx, explicit)
 	if err != nil {
@@ -88,8 +72,6 @@ func TestPurchaseOrderCorrectionRefusesALegacyKindOverAnExtraLine(t *testing.T) 
 	}
 	assertLegacyExtraBucket(t, database, ctx, "after the explicit extra correction")
 
-	// An explicit quotation on a stored extra is the newer client deliberately
-	// reclassifying the line, so it is allowed: only an absent kind is refused.
 	reclassified := correctionFromSavedOrder(corrected, user, "the newer client reclassifies the extra")
 	reclassified.Items[1].LineKind = PurchaseOrderLineKindQuotation
 	moved, err := database.CorrectPurchaseOrder(ctx, reclassified)
@@ -101,10 +83,6 @@ func TestPurchaseOrderCorrectionRefusesALegacyKindOverAnExtraLine(t *testing.T) 
 	}
 }
 
-// TestPurchaseOrderDraftSaveRefusesALegacyKindOverAnExtraLine proves the shared
-// line writer is the seam every save path crosses: the draft save is refused
-// too, with the ids present and with them absent (the older editor may send
-// neither), while the same lines with their kind keep saving.
 func TestPurchaseOrderDraftSaveRefusesALegacyKindOverAnExtraLine(t *testing.T) {
 	fixture := newAggregateSaveFixture(t, "vera_po_648_legacy_extra_draft")
 
@@ -142,8 +120,6 @@ func TestPurchaseOrderDraftSaveRefusesALegacyKindOverAnExtraLine(t *testing.T) {
 		t.Errorf("stored kind of the extra line after the refusal = %q; want extra", kinds[4])
 	}
 
-	// An older editor may also drop every id. The line identity is then the
-	// entered values, so the same guard must still see the stored extra.
 	anonymous := append([]PurchaseOrderItem{}, withExtra.Items...)
 	for index := range anonymous {
 		anonymous[index].LineKind = ""
@@ -156,7 +132,6 @@ func TestPurchaseOrderDraftSaveRefusesALegacyKindOverAnExtraLine(t *testing.T) {
 		t.Fatalf("identity-less legacy draft save = %v; want ErrPurchaseOrderClientOutdated", err)
 	}
 
-	// The same payload with the explicit kind saves and keeps the extra.
 	explicit := append([]PurchaseOrderItem{}, withExtra.Items...)
 	current, err := fixture.database.GetPurchaseOrder(fixture.ctx, withExtra.ID)
 	if err != nil {
