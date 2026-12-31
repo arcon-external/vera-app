@@ -2,9 +2,11 @@ package report
 
 import (
 	"bytes"
+	"embed"
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
 
 	"github.com/gpdf-dev/gpdf/document"
 	"github.com/gpdf-dev/gpdf/document/render"
@@ -119,17 +121,75 @@ type faces struct {
 	bold        *font.TrueTypeFont
 	regularData []byte
 	boldData    []byte
+	widths      map[widthKey]float64
 }
 
+type widthKey struct {
+	text string
+	size float64
+	bold bool
+}
+
+type fontData struct {
+	regular []byte
+	bold    []byte
+}
+
+const fontDataCacheMax = 4
+
+var fontDataCache = struct {
+	sync.RWMutex
+	entries map[embed.FS]*fontData
+}{entries: map[embed.FS]*fontData{}}
+
 func loadFaces(fonts fs.FS) (*faces, error) {
+	regularData, boldData, err := loadFontData(fonts)
+	if err != nil {
+		return nil, err
+	}
+	return parseFaces(regularData, boldData)
+}
+
+func loadFontData(fonts fs.FS) ([]byte, []byte, error) {
+	if embedded, ok := fonts.(embed.FS); ok {
+		fontDataCache.RLock()
+		cached := fontDataCache.entries[embedded]
+		fontDataCache.RUnlock()
+		if cached != nil {
+			return cached.regular, cached.bold, nil
+		}
+		regularData, boldData, err := readFontData(embedded)
+		if err != nil {
+			return nil, nil, err
+		}
+		fontDataCache.Lock()
+		if existing := fontDataCache.entries[embedded]; existing != nil {
+			fontDataCache.Unlock()
+			return existing.regular, existing.bold, nil
+		}
+		if len(fontDataCache.entries) >= fontDataCacheMax {
+			fontDataCache.entries = map[embed.FS]*fontData{}
+		}
+		fontDataCache.entries[embedded] = &fontData{regular: regularData, bold: boldData}
+		fontDataCache.Unlock()
+		return regularData, boldData, nil
+	}
+	return readFontData(fonts)
+}
+
+func readFontData(fonts fs.FS) ([]byte, []byte, error) {
 	regularData, err := fs.ReadFile(fonts, RegularFont)
 	if err != nil {
-		return nil, fmt.Errorf("load regular face %q: %w", RegularFont, err)
+		return nil, nil, fmt.Errorf("load regular face %q: %w", RegularFont, err)
 	}
 	boldData, err := fs.ReadFile(fonts, BoldFont)
 	if err != nil {
-		return nil, fmt.Errorf("load bold face %q: %w", BoldFont, err)
+		return nil, nil, fmt.Errorf("load bold face %q: %w", BoldFont, err)
 	}
+	return regularData, boldData, nil
+}
+
+func parseFaces(regularData, boldData []byte) (*faces, error) {
 	regular, err := font.ParseTrueType(regularData)
 	if err != nil {
 		return nil, fmt.Errorf("parse regular face: %w", err)
@@ -138,15 +198,30 @@ func loadFaces(fonts fs.FS) (*faces, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse bold face: %w", err)
 	}
-	return &faces{regular: regular, bold: bold, regularData: regularData, boldData: boldData}, nil
+	return &faces{
+		regular:     regular,
+		bold:        bold,
+		regularData: regularData,
+		boldData:    boldData,
+		widths:      make(map[widthKey]float64),
+	}, nil
 }
 
 func (f *faces) width(text string, size float64, bold bool) float64 {
+	key := widthKey{text: text, size: size, bold: bold}
+	if cached, ok := f.widths[key]; ok {
+		return cached
+	}
 	face := f.regular
 	if bold {
 		face = f.bold
 	}
-	return font.MeasureString(face, text, size)
+	measured := font.MeasureString(face, text, size)
+	if len(f.widths) >= 8192 {
+		f.widths = make(map[widthKey]float64)
+	}
+	f.widths[key] = measured
+	return measured
 }
 
 func (f *faces) wrap(text string, size, maxWidth float64, bold bool) []string {

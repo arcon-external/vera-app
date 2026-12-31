@@ -151,9 +151,15 @@ const SOURCE_LINES: PurchaseOrderSourceLineDTO[] = Array.from(
   })
 );
 
-function Harness() {
+function Harness({
+  order = ORDER,
+  sourceLines = SOURCE_LINES,
+}: {
+  order?: PurchaseOrderDTO;
+  sourceLines?: PurchaseOrderSourceLineDTO[];
+} = {}) {
   const [state, dispatch] = useReducer(purchaseOrderEditorReducer, undefined, () =>
-    initialPurchaseOrderEditorState(ORDER, IDR)
+    initialPurchaseOrderEditorState(order, IDR)
   );
   return (
     <PurchaseOrderEditorView
@@ -162,7 +168,7 @@ function Harness() {
       currency={IDR}
       uomOptions={UOMS}
       incotermOptions={INCOTERMS}
-      quoteLines={SOURCE_LINES}
+      quoteLines={sourceLines}
       onSave={() => undefined}
       onCancel={() => undefined}
       onFinalSave={() => undefined}
@@ -225,5 +231,65 @@ describe("PO editor performance", () => {
     ).toBeGreaterThanOrEqual(1);
     expect(rowRendersPerToggle).toBeLessThanOrEqual(2);
     expect(wallAverage).toBeLessThan(500);
+  });
+
+  it("a blur auto-match among 200 lines re-renders only the changed row", () => {
+    const blurOrder: PurchaseOrderDTO = {
+      ...ORDER,
+      Items: ORDER.Items.map((item, index) => {
+        if (index === 0) {
+          return {
+            ...item,
+            Description: "Target item",
+            QuotationItemNo: null,
+            LineKind: "extra",
+          };
+        }
+        if (index === ORDER.Items.length - 1) {
+          return {
+            ...item,
+            QuotationItemNo: null,
+            LineKind: "extra",
+          };
+        }
+        return item;
+      }),
+    };
+    const blurSource: PurchaseOrderSourceLineDTO[] = SOURCE_LINES.map(
+      (line, index) =>
+        index === SOURCE_LINES.length - 1
+          ? { ...line, Description: "Target item" }
+          : line
+    );
+    act(() => root.render(<Harness order={blurOrder} sourceLines={blurSource} />));
+    for (let warm = 0; warm < 2; warm++) {
+      const warmLine = host.querySelector<HTMLInputElement>(
+        `[aria-label="Description for line ${warm + 2}"]`
+      );
+      if (warmLine === null) throw new Error("warm line missing");
+      act(() => {
+        warmLine.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      });
+    }
+    const target = host.querySelector<HTMLInputElement>(
+      '[aria-label="Description for line 1"]'
+    );
+    if (target === null) throw new Error("target line missing");
+    rowRenders.count = 0;
+    rowRenders.active = true;
+    try {
+      act(() => {
+        target.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      });
+    } finally {
+      rowRenders.active = false;
+    }
+    expect(
+      host.querySelector(
+        '[data-item-key="0"] [data-line-match="matched"]'
+      )
+    ).not.toBeNull();
+    expect(rowRenders.count).toBeGreaterThanOrEqual(1);
+    expect(rowRenders.count).toBeLessThanOrEqual(2);
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorItem } from "./components/ItemEditor";
-import { useDeleteNotice } from "./components/LineSelectionBar";
+import { useDeleteNotice } from "./useDeleteNotice";
 import type { SelectionRowActions } from "./components/RowActions";
 import {
   clearSelection,
@@ -144,3 +144,5 @@ export function useQuotationLineSelection(
     dismissNotice: dismiss,
   };
 }
+
+export type QuotationLineSelection = ReturnType<typeof useQuotationLineSelection>;

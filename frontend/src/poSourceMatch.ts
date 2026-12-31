@@ -262,7 +262,7 @@ function diceSimilarity(a: string[], b: string[]): number {
   return (2 * shared) / (a.length + b.length);
 }
 
-interface LeafInfo {
+export interface LeafInfo {
   leaf: SourceLeaf;
   normalizedDescription: string;
   normalizedUom: string;
@@ -280,9 +280,44 @@ const EXACT_SCORE = 1;
 const DESCRIPTION_SCORE = 0.9;
 const SIMILAR_THRESHOLD = 0.75;
 
-export function matchLines(
+export interface PreparedSourceLeaves {
+  leafInfos: LeafInfo[];
+  exact: Map<string, LeafInfo[]>;
+  byDescription: Map<string, LeafInfo[]>;
+}
+
+function exactMatchKey(description: string, uom: string): string {
+  return `${description}\u0000${uom}`;
+}
+
+export function prepareSourceLeaves(leaves: SourceLeaf[]): PreparedSourceLeaves {
+  const leafInfos: LeafInfo[] = [];
+  const exact = new Map<string, LeafInfo[]>();
+  const byDescription = new Map<string, LeafInfo[]>();
+  for (const leaf of leaves) {
+    const normalizedDescription = normalizeText(leaf.description);
+    const normalizedUom = normalizeText(leaf.uom);
+    const info: LeafInfo = {
+      leaf,
+      normalizedDescription,
+      normalizedUom,
+      tokens: tokenize(normalizedDescription),
+    };
+    leafInfos.push(info);
+    const key = exactMatchKey(normalizedDescription, normalizedUom);
+    const exactList = exact.get(key);
+    if (exactList === undefined) exact.set(key, [info]);
+    else exactList.push(info);
+    const descriptionList = byDescription.get(normalizedDescription);
+    if (descriptionList === undefined) byDescription.set(normalizedDescription, [info]);
+    else descriptionList.push(info);
+  }
+  return { leafInfos, exact, byDescription };
+}
+
+export function matchLinesPrepared(
   lines: PurchaseOrderLine[],
-  leaves: SourceLeaf[],
+  prepared: PreparedSourceLeaves,
   options?: { onlyClientKeys?: ReadonlySet<string> }
 ): MatchResult {
   const assignments = new Map<string, string>();
@@ -292,17 +327,6 @@ export function matchLines(
 
   const only = options?.onlyClientKeys;
   const { claimed } = claimedRefs(lines);
-  const leafInfos: LeafInfo[] = [];
-  for (const leaf of leaves) {
-    if (claimed.has(leaf.ref)) continue;
-    const normalizedDescription = normalizeText(leaf.description);
-    leafInfos.push({
-      leaf,
-      normalizedDescription,
-      normalizedUom: normalizeText(leaf.uom),
-      tokens: tokenize(normalizedDescription),
-    });
-  }
 
   const eligibleLines: LineInfo[] = [];
   for (const line of lines) {
@@ -323,13 +347,15 @@ export function matchLines(
   const exactByLine = new Map<string, SourceLeaf[]>();
   const exactLineKeysByLeaf = new Map<string, string[]>();
   for (const info of eligibleLines) {
-    const matches = leafInfos
-      .filter(
-        (candidate) =>
-          candidate.normalizedDescription === info.normalizedDescription &&
-          candidate.normalizedUom === info.normalizedUom
-      )
-      .map((candidate) => candidate.leaf);
+    const candidates = prepared.exact.get(
+      exactMatchKey(info.normalizedDescription, info.normalizedUom)
+    );
+    if (candidates === undefined) continue;
+    const matches: SourceLeaf[] = [];
+    for (const candidate of candidates) {
+      if (claimed.has(candidate.leaf.ref)) continue;
+      matches.push(candidate.leaf);
+    }
     if (matches.length === 0) continue;
     exactByLine.set(info.line.clientKey, matches);
     for (const leaf of matches) {
@@ -365,13 +391,17 @@ export function matchLines(
 
   const takenRefs = new Set<string>(assignments.values());
   for (const info of pending) {
-    const available = leafInfos.filter(
-      (candidate) => !takenRefs.has(candidate.leaf.ref)
+    const available = prepared.leafInfos.filter(
+      (candidate) =>
+        !claimed.has(candidate.leaf.ref) && !takenRefs.has(candidate.leaf.ref)
     );
 
-    const descriptionMatches = available.filter(
+    const descriptionCandidates =
+      prepared.byDescription.get(info.normalizedDescription) ?? [];
+    const descriptionMatches = descriptionCandidates.filter(
       (candidate) =>
-        candidate.normalizedDescription === info.normalizedDescription &&
+        !claimed.has(candidate.leaf.ref) &&
+        !takenRefs.has(candidate.leaf.ref) &&
         candidate.normalizedUom !== info.normalizedUom
     );
     if (descriptionMatches.length === 1) {
@@ -419,6 +449,14 @@ export function matchLines(
   }
 
   return { assignments, suggestions, ambiguous, unmatched };
+}
+
+export function matchLines(
+  lines: PurchaseOrderLine[],
+  leaves: SourceLeaf[],
+  options?: { onlyClientKeys?: ReadonlySet<string> }
+): MatchResult {
+  return matchLinesPrepared(lines, prepareSourceLeaves(leaves), options);
 }
 
 export function applyMatches(

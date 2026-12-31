@@ -1,3 +1,5 @@
+import { EXPORT_DIR_KEY } from "../exportDir";
+export { EXPORT_DIR_KEY };
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RowActionsSettings } from "./RowActionsSettings";
 import { ChangePassword, LogoutEverywhere, MyEmailChangeRequests, RequestDeletion, RequestEmailChange, UpdateProfile } from "@backend/backend/AuthAPI";
@@ -84,7 +86,6 @@ import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from ".
 import type { SaveState } from "./ui";
 import type { SignedInUser } from "./LoginPage";
 
-export const EXPORT_DIR_KEY = "vera-export-dir";
 
 const REFRESH_FAILED_NOTICE =
   "Saved, but this device's quotations may keep the old copy until you sign in again.";

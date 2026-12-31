@@ -654,31 +654,45 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export type FulfillmentHighlighter = (
+  text: string
+) => FulfillmentHighlightSegment[];
+
+export function compileFulfillmentHighlighter(
+  search: string
+): FulfillmentHighlighter {
+  const tokens = fulfillmentSearchTokens(search).sort(
+    (left, right) => right.length - left.length
+  );
+  if (tokens.length === 0) {
+    return (text) => (text === "" ? [] : [{ text, highlighted: false }]);
+  }
+  const pattern = new RegExp(tokens.map(escapeRegExp).join("|"), "gi");
+  return (text) => {
+    if (text === "") return [];
+    const segments: FulfillmentHighlightSegment[] = [];
+    let cursor = 0;
+    for (const match of text.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      const matched = match[0];
+      if (matched === "") continue;
+      if (index > cursor) {
+        segments.push({ text: text.slice(cursor, index), highlighted: false });
+      }
+      segments.push({ text: matched, highlighted: true });
+      cursor = index + matched.length;
+    }
+    if (cursor < text.length) {
+      segments.push({ text: text.slice(cursor), highlighted: false });
+    }
+    if (segments.length === 0) return [{ text, highlighted: false }];
+    return segments;
+  };
+}
+
 export function highlightFulfillmentText(
   text: string,
   search: string
 ): FulfillmentHighlightSegment[] {
-  if (text === "") return [];
-  const tokens = fulfillmentSearchTokens(search).sort(
-    (left, right) => right.length - left.length
-  );
-  if (tokens.length === 0) return [{ text, highlighted: false }];
-  const pattern = new RegExp(tokens.map(escapeRegExp).join("|"), "gi");
-  const segments: FulfillmentHighlightSegment[] = [];
-  let cursor = 0;
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index ?? 0;
-    const matched = match[0];
-    if (matched === "") continue;
-    if (index > cursor) {
-      segments.push({ text: text.slice(cursor, index), highlighted: false });
-    }
-    segments.push({ text: matched, highlighted: true });
-    cursor = index + matched.length;
-  }
-  if (cursor < text.length) {
-    segments.push({ text: text.slice(cursor), highlighted: false });
-  }
-  if (segments.length === 0) return [{ text, highlighted: false }];
-  return segments;
+  return compileFulfillmentHighlighter(search)(text);
 }

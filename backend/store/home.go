@@ -2,11 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 var ErrHomeMonthInvalid = errors.New("home month is invalid")
@@ -65,69 +64,64 @@ func (s *Store) GetHomeSummary(ctx context.Context, month string, now time.Time)
 		Currency: "IDR",
 	}
 
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{
-		IsoLevel:   pgx.RepeatableRead,
-		AccessMode: pgx.ReadOnly,
-	})
-	if err != nil {
-		return HomeSummary{}, fmt.Errorf("begin home summary read: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	schema := s.configSchema()
-	if err := tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT COUNT(*) FILTER (WHERE r.revision_number = 0),
-		       COUNT(*) FILTER (WHERE r.revision_number > 0),
-		       COALESCE(SUM(t.marginalized_grand_total)
-		           FILTER (WHERE r.currency = 'IDR'), 0)::bigint
-		FROM %s.quotation_revisions r
-		LEFT JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		WHERE r.created_at >= $1 AND r.created_at < $2`,
-		schema, schema), monthStart, monthEnd).Scan(
+	var dailyRaw []byte
+	if err := pool.QueryRow(ctx, fmt.Sprintf(`
+		WITH month_revs AS (
+			SELECT r.revision_number, r.created_at, r.currency,
+			       t.marginalized_grand_total
+			FROM %[1]s.quotation_revisions r
+			LEFT JOIN %[1]s.quotation_revision_totals t ON t.revision_id = r.id
+			WHERE r.created_at >= $1 AND r.created_at < $2
+		),
+		daily AS (
+			SELECT (created_at AT TIME ZONE 'Asia/Jakarta')::date AS day,
+			       COUNT(*) AS count
+			FROM month_revs
+			GROUP BY 1
+		)
+		SELECT
+			(SELECT COUNT(*) FILTER (WHERE revision_number = 0) FROM month_revs),
+			(SELECT COUNT(*) FILTER (WHERE revision_number > 0) FROM month_revs),
+			(SELECT COALESCE(SUM(marginalized_grand_total)
+			                 FILTER (WHERE currency = 'IDR'), 0)::bigint
+			 FROM month_revs),
+			COALESCE((
+				SELECT jsonb_agg(jsonb_build_object(
+					'day', EXTRACT(DAY FROM day)::int,
+					'count', count
+				) ORDER BY day)
+				FROM daily
+			), '[]'::jsonb),
+			(SELECT COUNT(*)
+			 FROM %[1]s.purchase_orders po
+			 WHERE po.org_id = $3
+			   AND po.state = 'saved'
+			   AND po.received_date >= $4::date
+			   AND po.received_date < $5::date)`,
+		schema),
+		monthStart, monthEnd, org.ID,
+		monthStart.Format(time.DateOnly), monthEnd.Format(time.DateOnly),
+	).Scan(
 		&summary.QuotationsIssued,
 		&summary.QuotationsRevised,
 		&summary.QuotedAmountMinor,
+		&dailyRaw,
+		&summary.PurchaseOrdersReceived,
 	); err != nil {
-		return HomeSummary{}, fmt.Errorf("read home summary quotation totals: %w", err)
+		return HomeSummary{}, fmt.Errorf("read home summary: %w", err)
 	}
 
-	rows, err := tx.Query(ctx, fmt.Sprintf(`
-		SELECT (r.created_at AT TIME ZONE 'Asia/Jakarta')::date, COUNT(*)
-		FROM %s.quotation_revisions r
-		WHERE r.created_at >= $1 AND r.created_at < $2
-		GROUP BY 1`, schema), monthStart, monthEnd)
-	if err != nil {
-		return HomeSummary{}, fmt.Errorf("read home summary daily revisions: %w", err)
+	var dailyRows []struct {
+		Day   int `json:"day"`
+		Count int `json:"count"`
 	}
-	dailyCounts := make(map[int]int, 31)
-	for rows.Next() {
-		var day time.Time
-		var count int
-		if err := rows.Scan(&day, &count); err != nil {
-			rows.Close()
-			return HomeSummary{}, fmt.Errorf("scan home summary daily revision: %w", err)
-		}
-		dailyCounts[day.Day()] = count
+	if err := json.Unmarshal(dailyRaw, &dailyRows); err != nil {
+		return HomeSummary{}, fmt.Errorf("decode home summary daily revisions: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return HomeSummary{}, fmt.Errorf("iterate home summary daily revisions: %w", err)
-	}
-	rows.Close()
-
-	if err := tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT COUNT(*)
-		FROM %s.purchase_orders po
-		WHERE po.org_id = $1
-		  AND po.state = 'saved'
-		  AND po.received_date >= $2::date
-		  AND po.received_date < $3::date`, schema),
-		org.ID, monthStart.Format(time.DateOnly), monthEnd.Format(time.DateOnly)).Scan(
-		&summary.PurchaseOrdersReceived); err != nil {
-		return HomeSummary{}, fmt.Errorf("read home summary purchase orders: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return HomeSummary{}, fmt.Errorf("commit home summary read: %w", err)
+	dailyCounts := make(map[int]int, len(dailyRows))
+	for _, row := range dailyRows {
+		dailyCounts[row.Day] = row.Count
 	}
 
 	today := companyToday(now)

@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -28,7 +29,8 @@ import {
   fulfillmentTargetMetBanner,
   fulfillmentValiditySummary,
   groupFulfillmentItems,
-  highlightFulfillmentText,
+  compileFulfillmentHighlighter,
+  type FulfillmentHighlighter,
   normalizePurchaseOrderFulfillmentPage,
   type PurchaseOrderFulfillmentItem,
   type PurchaseOrderFulfillmentPage,
@@ -105,12 +107,12 @@ function validityTone(status: string): string {
 
 function HighlightText({
   text,
-  search,
+  highlight,
 }: {
   text: string;
-  search: string;
+  highlight: FulfillmentHighlighter;
 }) {
-  const segments = highlightFulfillmentText(text, search);
+  const segments = highlight(text);
   return (
     <>
       {segments.map((segment, index) =>
@@ -817,15 +819,15 @@ const FULFILLMENT_TOGGLE_TRACKS =
 const FULFILLMENT_COLUMN_HEAD =
   "text-micro font-medium uppercase tracking-[0.1em] text-ink-500";
 
-function QuotationBlock({
+const QuotationBlock = memo(function QuotationBlock({
   quotation,
   entry,
   asOf,
   isAdmin,
   closurePending,
   expanded,
-  onToggle,
-  search,
+  onToggleQuotation,
+  highlight,
   onCloseQuotation,
   onReopenQuotation,
 }: {
@@ -835,11 +837,12 @@ function QuotationBlock({
   isAdmin: boolean;
   closurePending: boolean;
   expanded: boolean;
-  onToggle: () => void;
-  search: string;
+  onToggleQuotation?: (quotationId: number) => void;
+  highlight: FulfillmentHighlighter;
   onCloseQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
   onReopenQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
 }) {
+  const onToggle = () => onToggleQuotation?.(quotation.quotationId);
   const groups = groupFulfillmentItems(quotation.items);
   const progressSummary = fulfillmentProgressSummary(quotation.items);
   const moneySummary = fulfillmentMoneySummary(quotation.items);
@@ -919,7 +922,7 @@ function QuotationBlock({
           <span className="col-span-5 col-start-1 row-start-1 min-w-0 @min-[70rem]:col-span-1 @min-[70rem]:col-start-1 @min-[70rem]:row-start-1">
             <span className="flex min-w-0 items-center gap-2">
               <span className="tnum tabular-nums truncate text-body font-semibold text-ink-950">
-                <HighlightText text={quotation.quoteNumber} search={search} />
+                <HighlightText text={quotation.quoteNumber} highlight={highlight} />
               </span>
               <span
                 data-fulfillment-status={quotation.status}
@@ -934,7 +937,7 @@ function QuotationBlock({
               className="mt-0.5 block truncate text-small text-ink-600"
               title={quotation.customerName}
             >
-              <HighlightText text={quotation.customerName} search={search} />
+              <HighlightText text={quotation.customerName} highlight={highlight} />
             </span>
           </span>
           <span
@@ -942,7 +945,7 @@ function QuotationBlock({
             title={subject === "" ? undefined : subject}
             className="col-span-6 min-w-0 truncate text-small text-ink-500 @min-[70rem]:col-span-1 @min-[70rem]:col-start-1 @min-[70rem]:row-start-2"
           >
-            <HighlightText text={subject} search={search} />
+            <HighlightText text={subject} highlight={highlight} />
           </span>
           <span
             data-fulfillment-target-summary=""
@@ -1212,7 +1215,7 @@ function QuotationBlock({
       </div>
     </article>
   );
-}
+});
 
 export interface PurchaseOrderFulfillmentCardViewProps {
   page: PurchaseOrderFulfillmentPage | null;
@@ -1309,6 +1312,10 @@ export function PurchaseOrderFulfillmentCardView({
     hasNext: pagerPage < totalPages,
   };
   const appliedSearch = page?.filter.search ?? search ?? searchDraft.trim();
+  const highlight = useMemo(
+    () => compileFulfillmentHighlighter(appliedSearch),
+    [appliedSearch]
+  );
   const appliedStatus = page?.filter.status ?? status;
   const busy = loading && page !== null;
   const clearSearch =
@@ -1529,8 +1536,8 @@ export function PurchaseOrderFulfillmentCardView({
                         closurePendingId === quotation.quotationId
                       }
                       expanded={expandedQuotationIds.has(quotation.quotationId)}
-                      onToggle={() => onToggleQuotation?.(quotation.quotationId)}
-                      search={appliedSearch}
+                      onToggleQuotation={onToggleQuotation}
+                      highlight={highlight}
                       onCloseQuotation={onCloseQuotation}
                       onReopenQuotation={onReopenQuotation}
                     />

@@ -40,15 +40,13 @@ func (s *Store) DefaultOrganization(ctx context.Context) (Organization, error) {
 	if err != nil {
 		return Organization{}, err
 	}
-	org, err := scanOrganization(pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT id, name FROM %s.organizations`, s.configSchema())))
+	var org Organization
+	var count int
+	err = pool.QueryRow(ctx, fmt.Sprintf(
+		`SELECT id, name, COUNT(*) OVER() FROM %s.organizations`, s.configSchema())).
+		Scan(&org.ID, &org.Name, &count)
 	if err != nil {
 		return Organization{}, fmt.Errorf("default organization: %w", err)
-	}
-	var count int
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s.organizations`, s.configSchema())).Scan(&count); err != nil {
-		return Organization{}, fmt.Errorf("count organizations: %w", err)
 	}
 	if count != 1 {
 		return Organization{}, fmt.Errorf("want exactly 1 organization, found %d", count)

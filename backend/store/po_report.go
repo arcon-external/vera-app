@@ -85,8 +85,10 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var totalsRaw, periodsRaw, categoriesRaw, categoryPeriodsRaw, historyRaw, dailyRaw, currenciesRaw []byte
+	var pipelineRaw []byte
 	var hasUnassigned bool
-	if err := tx.QueryRow(ctx, purchaseOrderReportSQL(s.configSchema()),
+	batch := &pgx.Batch{}
+	batch.Queue(purchaseOrderReportSQL(s.configSchema()),
 		org.ID,
 		query.Currency,
 		query.From,
@@ -95,7 +97,11 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 		historyTo.Format(time.DateOnly),
 		query.Bucket,
 		asOf.Format(time.DateOnly),
-	).Scan(
+	)
+	batch.Queue(purchaseOrderPipelineSQL(s.configSchema()),
+		org.ID, query.Currency, asOf.Format(time.DateOnly))
+	results := tx.SendBatch(ctx, batch)
+	if err := results.QueryRow().Scan(
 		&totalsRaw,
 		&periodsRaw,
 		&categoriesRaw,
@@ -105,12 +111,15 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 		&currenciesRaw,
 		&hasUnassigned,
 	); err != nil {
+		_ = results.Close()
 		return PurchaseOrderReportSnapshot{}, fmt.Errorf("read purchase order report: %w", err)
 	}
-	var pipelineRaw []byte
-	if err := tx.QueryRow(ctx, purchaseOrderPipelineSQL(s.configSchema()),
-		org.ID, query.Currency, asOf.Format(time.DateOnly)).Scan(&pipelineRaw); err != nil {
+	if err := results.QueryRow().Scan(&pipelineRaw); err != nil {
+		_ = results.Close()
 		return PurchaseOrderReportSnapshot{}, fmt.Errorf("read purchase order pipeline and variance: %w", err)
+	}
+	if err := results.Close(); err != nil {
+		return PurchaseOrderReportSnapshot{}, fmt.Errorf("finish purchase order report read: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return PurchaseOrderReportSnapshot{}, fmt.Errorf("commit purchase order report read: %w", err)
@@ -834,10 +843,8 @@ WITH latest_revision AS (
     JOIN %[1]s.quotations q ON q.id = r.quotation_id
     ORDER BY r.quotation_id, r.revision_number DESC
 ),
-leaves AS (
-    -- A plain line is one leaf. A package whose parts print with prices is
-    -- its parts, exactly as the customer document and the PO source show it.
-    SELECT lr.quotation_id, i.item_no, NULL::integer AS sub_no,
+leaves_all AS MATERIALIZED (
+    SELECT lr.currency, lr.quotation_id, i.item_no, NULL::integer AS sub_no,
            (i.qty::numeric * 10000) AS quoted_qty_scaled,
            i.marginalized_unit_price::numeric AS quoted_unit_price_minor,
            i.unit_price::numeric AS cost_unit_minor,
@@ -845,13 +852,12 @@ leaves AS (
            ((lr.created_at AT TIME ZONE 'Asia/Jakarta')::date + lr.validity_days < $3::date) AS expired
     FROM latest_revision lr
     JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
-    WHERE lr.currency = $2
-      AND NOT (i.show_sub_prices AND EXISTS (
+    WHERE NOT (i.show_sub_prices AND EXISTS (
         SELECT 1 FROM %[1]s.quotation_revision_sub_items s
         WHERE s.revision_item_id = i.id
     ))
     UNION ALL
-    SELECT lr.quotation_id, i.item_no, s.sub_no,
+    SELECT lr.currency, lr.quotation_id, i.item_no, s.sub_no,
            (s.qty::numeric * 10000),
            s.unit_price::numeric,
            s.unit_cost::numeric,
@@ -860,7 +866,13 @@ leaves AS (
     FROM latest_revision lr
     JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
     JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
-    WHERE lr.currency = $2 AND i.show_sub_prices
+    WHERE i.show_sub_prices
+),
+leaves AS (
+    SELECT quotation_id, item_no, sub_no, quoted_qty_scaled,
+           quoted_unit_price_minor, cost_unit_minor, closed_at, expired
+    FROM leaves_all
+    WHERE currency = $2
 ),
 bought AS (
     -- Bought state is cross-revision: a leaf keyed by item/sub is the same
@@ -996,7 +1008,7 @@ FROM classified
 
 func purchaseOrderReportSQL(schema string) string {
 	return fmt.Sprintf(`
-WITH base_population AS (
+WITH base_population AS NOT MATERIALIZED (
     SELECT po.id, po.received_date, po.business_category,
            po.subtotal_minor, po.discount_minor, po.adjustment_minor,
            po.quotation_id, po.source_revision,
@@ -1099,24 +1111,28 @@ item_metrics AS (
         END AS cost_unit
     ) resolved
 ),
+po_item_totals AS (
+    SELECT po_id,
+           COALESCE(SUM(item_costed), 0) AS costed,
+           COALESCE(SUM(item_extra_expense), 0) AS extra_expense,
+           ROUND(COALESCE(SUM(item_capital_scaled), 0) / 10000) AS capital
+    FROM item_metrics
+    GROUP BY po_id
+),
 po_metrics AS (
     SELECT po.id,
            po.received_date,
            po.business_category,
            po.subtotal_minor::numeric - po.discount_minor + po.adjustment_minor AS amount,
-           COALESCE(SUM(im.item_costed), 0) AS costed,
-           COALESCE(SUM(im.item_extra_expense), 0) AS extra_expense,
-           ROUND(COALESCE(SUM(im.item_capital_scaled), 0) / 10000) AS capital,
+           COALESCE(it.costed, 0) AS costed,
+           COALESCE(it.extra_expense, 0) AS extra_expense,
+           COALESCE(it.capital, 0) AS capital,
            (po.discount_minor <> 0 OR po.adjustment_minor <> 0) AS legacy_adjustment,
            (po.quotation_id IS NULL) AS source_missing,
            po.is_actual,
            po.is_history
     FROM base_population po
-    LEFT JOIN item_metrics im ON im.po_id = po.id
-    GROUP BY po.id, po.received_date, po.business_category,
-             po.subtotal_minor, po.discount_minor, po.adjustment_minor,
-             po.quotation_id, po.source_revision, po.currency,
-             po.is_actual, po.is_history
+    LEFT JOIN po_item_totals it ON it.po_id = po.id
 ),
 actual_rows AS (
     SELECT date_trunc(

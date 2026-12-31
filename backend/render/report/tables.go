@@ -36,11 +36,16 @@ const (
 func (r *reportRenderer) drawTable(title, note string, columns []tableColumn, rows []tableRow, total *tableRow) {
 	c := r.canvas
 	noteLines := r.faces.wrap(note, 7, contentWidth, false)
+	var firstRowLayout *tableRowLayout
 	firstRowHeight := 18.0
 	if len(rows) > 0 {
-		firstRowHeight = r.tableRowHeight(columns, rows[0], false)
+		layout := r.tableRowLayout(columns, rows[0], false)
+		firstRowLayout = &layout
+		firstRowHeight = layout.height
 	} else if total != nil {
-		firstRowHeight = r.tableRowHeight(columns, *total, true)
+		layout := r.tableRowLayout(columns, *total, true)
+		firstRowLayout = &layout
+		firstRowHeight = layout.height
 	}
 	c.ensure(15 + float64(len(noteLines))*9 + 3 + 18 + firstRowHeight)
 	c.text(title, marginX, c.y+10, 9.5, true, r.pal.emphasis)
@@ -53,25 +58,35 @@ func (r *reportRenderer) drawTable(title, note string, columns []tableColumn, ro
 	}
 	c.y += 3
 	r.drawTableHeader(columns)
-	for _, row := range rows {
-		height := r.tableRowHeight(columns, row, false)
-		if c.y+height > contentBot {
+	for index, row := range rows {
+		var layout tableRowLayout
+		if index == 0 && firstRowLayout != nil && len(rows) > 0 {
+			layout = *firstRowLayout
+		} else {
+			layout = r.tableRowLayout(columns, row, false)
+		}
+		if c.y+layout.height > contentBot {
 			c.newPage()
 			c.text(title+" (continued)", marginX, c.y+9, 8.8, true, r.pal.emphasis)
 			c.y += 14
 			r.drawTableHeader(columns)
 		}
-		r.drawTableRow(columns, row, false)
+		r.drawTableRowLayout(columns, row, false, layout)
 	}
 	if total != nil {
-		height := r.tableRowHeight(columns, *total, true)
-		if c.y+height > contentBot {
+		var layout tableRowLayout
+		if len(rows) == 0 && firstRowLayout != nil {
+			layout = *firstRowLayout
+		} else {
+			layout = r.tableRowLayout(columns, *total, true)
+		}
+		if c.y+layout.height > contentBot {
 			c.newPage()
 			c.text(title+" (continued)", marginX, c.y+9, 8.8, true, r.pal.emphasis)
 			c.y += 14
 			r.drawTableHeader(columns)
 		}
-		r.drawTableRow(columns, *total, true)
+		r.drawTableRowLayout(columns, *total, true, layout)
 	}
 	c.y += 14
 }
@@ -92,6 +107,11 @@ func (r *reportRenderer) drawTableHeader(columns []tableColumn) {
 	c.y += 18
 }
 
+type tableRowLayout struct {
+	lines  [][]string
+	height float64
+}
+
 func (r *reportRenderer) tableCellLines(cell string, width float64, bold bool) []string {
 	lines := r.faces.wrapCell(cell, tableBodySize, width-2*tableCellPadX, bold)
 	if len(lines) == 0 {
@@ -100,27 +120,41 @@ func (r *reportRenderer) tableCellLines(cell string, width float64, bold bool) [
 	return lines
 }
 
-func (r *reportRenderer) tableRowHeight(columns []tableColumn, row tableRow, total bool) float64 {
+func (r *reportRenderer) tableRowLayout(columns []tableColumn, row tableRow, total bool) tableRowLayout {
 	bold := row.bold || total
+	lines := make([][]string, len(columns))
 	maxLines := 1
 	for index, column := range columns {
 		cell := ""
 		if index < len(row.cells) {
 			cell = row.cells[index]
 		}
-		if lines := len(r.tableCellLines(cell, column.width, bold)); lines > maxLines {
-			maxLines = lines
+		cellLines := r.tableCellLines(cell, column.width, bold)
+		lines[index] = cellLines
+		if len(cellLines) > maxLines {
+			maxLines = len(cellLines)
 		}
 	}
-	return float64(maxLines)*tableLineHeight + tableCellPadTop + tableCellPadBottom
+	return tableRowLayout{
+		lines:  lines,
+		height: float64(maxLines)*tableLineHeight + tableCellPadTop + tableCellPadBottom,
+	}
+}
+
+func (r *reportRenderer) tableRowHeight(columns []tableColumn, row tableRow, total bool) float64 {
+	return r.tableRowLayout(columns, row, total).height
 }
 
 func (r *reportRenderer) drawTableRow(columns []tableColumn, row tableRow, total bool) {
+	r.drawTableRowLayout(columns, row, total, r.tableRowLayout(columns, row, total))
+}
+
+func (r *reportRenderer) drawTableRowLayout(columns []tableColumn, row tableRow, total bool, layout tableRowLayout) {
 	c := r.canvas
 	if total {
 		c.line(marginX, c.y, marginX+contentWidth, c.y, r.pal.emphasis, 0.8)
 	}
-	height := r.tableRowHeight(columns, row, total)
+	height := layout.height
 	fill := row.fill
 	if total {
 		surface := r.pal.surface
@@ -132,11 +166,7 @@ func (r *reportRenderer) drawTableRow(columns []tableColumn, row tableRow, total
 	x := marginX
 	bold := row.bold || total
 	for index, column := range columns {
-		cell := ""
-		if index < len(row.cells) {
-			cell = row.cells[index]
-		}
-		lines := r.tableCellLines(cell, column.width, bold)
+		lines := layout.lines[index]
 		for lineIndex, line := range lines {
 			baseline := c.y + tableCellPadTop + tableBodySize + float64(lineIndex)*tableLineHeight
 			if column.align == alignRight {

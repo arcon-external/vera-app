@@ -1872,20 +1872,13 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		       poi.gross_minor, poi.discount_minor, poi.net_minor, poi.client_key,
 		       poi.group_key, poi.parent_description, poi.description_lines,
 		       poi.aggregate_group_id, poi.line_kind,
-		       EXISTS (
-		           SELECT 1 FROM %s.purchase_order_allocations a
-		           WHERE a.purchase_order_item_id = poi.id
-		       ) AS has_allocation,
-		       COALESCE((
-		           SELECT a.quoted_unit_price_minor
-		           FROM %s.purchase_order_allocations a
-		           WHERE a.purchase_order_item_id = poi.id
-		           ORDER BY a.id
-		           LIMIT 1
-		       ), 0) AS quoted_unit_price_minor
+		       (a.id IS NOT NULL) AS has_allocation,
+		       COALESCE(a.quoted_unit_price_minor, 0) AS quoted_unit_price_minor
 		FROM %s.purchase_order_items poi
+		LEFT JOIN %s.purchase_order_allocations a
+		  ON a.purchase_order_item_id = poi.id
 		WHERE poi.purchase_order_id = $1
-		ORDER BY poi.line_number`, schema, schema, schema), id)
+		ORDER BY poi.line_number`, schema, schema), id)
 	if err != nil {
 		return PurchaseOrder{}, fmt.Errorf("load purchase order lines: %w", err)
 	}
@@ -1951,44 +1944,72 @@ func attachPurchaseOrderLineBaselines(
 		}
 		return nil
 	}
-	availability, err := getQuotationAvailability(
+	leafRows, hasRevision, err := loadQuotationAvailabilityLeaves(
 		ctx, q, schema, orgID, order.QuotationID, order.SourceRevision)
 	if err != nil {
-		if errors.Is(err, ErrPurchaseOrderSourceNotFound) || errors.Is(err, ErrPOSourceNotFound) {
-			for index := range order.Items {
-				item := &order.Items[index]
-				if !item.hasAllocation {
-					continue
-				}
-				baseline := item.quotedUnitPriceMinor
-				item.QuotedUnitPriceMinor = &baseline
-			}
-			return nil
-		}
 		return fmt.Errorf("load purchase order %d source availability: %w", order.ID, err)
+	}
+	if !hasRevision {
+		for index := range order.Items {
+			item := &order.Items[index]
+			if !item.hasAllocation {
+				continue
+			}
+			baseline := item.quotedUnitPriceMinor
+			item.QuotedUnitPriceMinor = &baseline
+		}
+		return nil
+	}
+	type baselineLeaf struct {
+		quotedQuantity int64
+		quotedPrice    int64
+		bought         int64
+	}
+	leaves := make(map[[2]int]baselineLeaf, len(leafRows))
+	for _, row := range leafRows {
+		if err := validateAvailabilityLeaf(row); err != nil {
+			return fmt.Errorf("load purchase order %d source availability: %w", order.ID, err)
+		}
+		quantity, err := scaledQuantity(row.Qty)
+		if err != nil {
+			return fmt.Errorf("load purchase order %d source availability: %w", order.ID, err)
+		}
+		subNo := 0
+		if row.IsSub {
+			subNo = row.SubNo
+		}
+		leaves[[2]int{row.ItemNo, subNo}] = baselineLeaf{
+			quotedQuantity: quantity,
+			quotedPrice:    row.QuotedPrice,
+			bought:         row.Bought,
+		}
 	}
 	for index := range order.Items {
 		item := &order.Items[index]
 		if item.QuotationItemNo == nil {
 			continue
 		}
-		leaf, ok := availabilityLeaf(availability, *item.QuotationItemNo, item.QuotationSubNo)
+		subNo := 0
+		if item.QuotationSubNo != nil {
+			subNo = *item.QuotationSubNo
+		}
+		leaf, ok := leaves[[2]int{*item.QuotationItemNo, subNo}]
 		if !ok {
 			continue
 		}
-		baseline := leaf.QuotedUnitPriceMinor
+		baseline := leaf.quotedPrice
 		if item.hasAllocation {
 			baseline = item.quotedUnitPriceMinor
 		}
 		item.QuotedUnitPriceMinor = &baseline
-		otherBought := leaf.BoughtQuantityScaled
+		otherBought := leaf.bought
 		if order.State == PurchaseOrderStateSaved && item.hasAllocation {
 			otherBought -= item.QuantityScaled
 		}
 		if otherBought < 0 {
 			otherBought = 0
 		}
-		remaining := leaf.QuotedQuantityScaled - otherBought
+		remaining := leaf.quotedQuantity - otherBought
 		if remaining < 0 {
 			remaining = 0
 		}

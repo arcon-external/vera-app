@@ -199,35 +199,40 @@ func (s *Store) ListDraftsPage(ctx context.Context, userID int64, query ListQuer
 	where := " WHERE user_id = $1" + searchClause
 	schema := s.configSchema()
 
-	var total int
-	if err := pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM "+schema+".quotation_drafts"+where, args...).
-		Scan(&total); err != nil {
-		return DraftListPage{}, fmt.Errorf("count drafts: %w", err)
-	}
-
+	pageArgs := append(append([]any(nil), args...), pageSize, offset)
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
-		SELECT id, label, subject, customer_name, item_count, updated_at
+		SELECT id, label, subject, customer_name, item_count, updated_at,
+		       COUNT(*) OVER() AS total_count
 		FROM %s.quotation_drafts%s
 		ORDER BY updated_at DESC, id DESC
 		LIMIT $%d OFFSET $%d`, schema, where, len(args)+1, len(args)+2),
-		append(args, pageSize, offset)...)
+		pageArgs...)
 	if err != nil {
 		return DraftListPage{}, fmt.Errorf("list drafts page: %w", err)
 	}
 	defer rows.Close()
 
+	var total int
 	drafts := make([]DraftSummary, 0, pageSize)
 	for rows.Next() {
 		var draft DraftSummary
+		var rowTotal int
 		if err := rows.Scan(&draft.ID, &draft.Label, &draft.Subject,
-			&draft.CustomerName, &draft.ItemCount, &draft.UpdatedAt); err != nil {
+			&draft.CustomerName, &draft.ItemCount, &draft.UpdatedAt, &rowTotal); err != nil {
 			return DraftListPage{}, fmt.Errorf("scan draft summary page: %w", err)
 		}
+		total = rowTotal
 		drafts = append(drafts, draft)
 	}
 	if err := rows.Err(); err != nil {
 		return DraftListPage{}, fmt.Errorf("iterate draft summaries page: %w", err)
+	}
+	if len(drafts) == 0 && offset > 0 {
+		if err := pool.QueryRow(ctx,
+			"SELECT COUNT(*) FROM "+schema+".quotation_drafts"+where, args...).
+			Scan(&total); err != nil {
+			return DraftListPage{}, fmt.Errorf("count drafts: %w", err)
+		}
 	}
 	return DraftListPage{
 		Drafts:     drafts,

@@ -82,7 +82,8 @@ import {
   isLegacyLine,
   lineFromLeaf,
   lineRef,
-  matchLines,
+  matchLinesPrepared,
+  prepareSourceLeaves,
   matchPickerOptions,
   sourceLeaves,
   unknownRefs,
@@ -126,7 +127,7 @@ import {
 import { PurchaseOrderDocumentPanel } from "./PurchaseOrderDocumentPanel";
 import { PurchaseOrderSourceCard } from "./PurchaseOrderSourceCard";
 import { PurchaseOrderConflictPrompt } from "./PurchaseOrderConflictPrompt";
-import { emitFeaturesTutorialAdvance } from "./FeaturesTutorial";
+import { emitFeaturesTutorialAdvance } from "../tutorialAnchors";
 import {
   QUOTE_BAR_CHOICE_REVEAL,
   QUOTE_BAR_RESOLVED_EVENT,
@@ -151,7 +152,6 @@ import {
   removeGroup,
   splitPlainLine,
 } from "../purchaseOrderLines";
-import { Dialog } from "./Dialog";
 import { Select } from "./Select";
 import {
   SERVICE_CATEGORY_OPTIONS,
@@ -168,7 +168,8 @@ import {
   fieldClass,
 } from "./ui";
 import { FinalSaveButton } from "./FinalSaveButton";
-import { LineDeleteNotice, useDeleteNotice } from "./LineSelectionBar";
+import { LineDeleteNotice } from "./LineSelectionBar";
+import { useDeleteNotice } from "../useDeleteNotice";
 import { useSelectionKeys } from "../useSelectionKeys";
 import type {
   HeaderFieldKey,
@@ -387,46 +388,7 @@ export interface POEditorShellActions {
   onBlockedActivate: () => void;
 }
 
-export function PurchaseOrderDiscardPrompt({
-  onKeepEditing,
-  onDiscard,
-  returnFocus,
-  description = "The draft was saved earlier. Changes since then will be lost.",
-}: {
-  onKeepEditing: () => void;
-  onDiscard: () => void;
-  returnFocus?: HTMLElement | null;
-  description?: string;
-}) {
-  return (
-    <Dialog
-      size="md"
-      title="Discard unsaved changes?"
-      ariaLabel="Discard unsaved changes?"
-      description={description}
-      returnFocus={returnFocus}
-      onCancel={onKeepEditing}
-      actions={
-        <>
-          <Button
-            aria-label="Keep editing"
-            data-autofocus
-            onClick={onKeepEditing}
-          >
-            Keep editing
-          </Button>
-          <Button
-            variant="dangerSolid"
-            aria-label="Discard changes"
-            onClick={onDiscard}
-          >
-            Discard changes
-          </Button>
-        </>
-      }
-    />
-  );
-}
+export { PurchaseOrderDiscardPrompt } from "./PurchaseOrderDiscardPrompt";
 
 function withoutSourceBasis(input: PurchaseOrderUpdateInput): Record<string, unknown> {
   const { Currency, TaxZone, TaxType, ServiceCategory, ...rest } = input;
@@ -670,7 +632,7 @@ export function PurchaseOrderEditorView({
     currencyOptions.find((option) => option.code === state.currency) ?? currency;
   const calculation = useMemo(
     () => calculatePurchaseOrder(state, activeCurrency),
-    [state, activeCurrency]
+    [state.lines, state.ppnBps, activeCurrency]
   );
 
   const groups = useMemo(() => groupPurchaseOrderLines(state.lines), [state.lines]);
@@ -694,6 +656,7 @@ export function PurchaseOrderEditorView({
     () => sourceLeaves(quoteLines ?? [], availability),
     [quoteLines, availability]
   );
+  const preparedLeaves = useMemo(() => prepareSourceLeaves(leaves), [leaves]);
   const [hiddenRefs, setHiddenRefs] = useState<Set<string>>(() => new Set());
   const ghostGroups = useMemo(
     () => buildGhostGroups(leaves, state.lines, hiddenRefs),
@@ -800,8 +763,7 @@ export function PurchaseOrderEditorView({
     if (autoMatchToken === autoMatchHandledRef.current) return;
     autoMatchHandledRef.current = autoMatchToken;
     if (state.sourceState !== "live" || quoteLines === null) return;
-    const matchLeaves = sourceLeaves(quoteLines, availability);
-    const result = matchLines(state.lines, matchLeaves);
+    const result = matchLinesPrepared(state.lines, preparedLeaves);
     if (result.suggestions.size > 0 || result.ambiguous.size > 0) {
       setMatchHints((current) => {
         const next = { ...current };
@@ -830,13 +792,21 @@ export function PurchaseOrderEditorView({
     }
     const matchedLines = applyMatches(
       state.lines,
-      matchLeaves,
+      leaves,
       result.assignments,
       "auto"
     );
     dispatch({ type: "linesReplaced", lines: matchedLines });
     setAutoMatchNotice({ count: result.assignments.size, snapshots });
-  }, [autoMatchToken, state.lines, state.sourceState, quoteLines, availability, dispatch]);
+  }, [
+    autoMatchToken,
+    state.lines,
+    state.sourceState,
+    quoteLines,
+    leaves,
+    preparedLeaves,
+    dispatch,
+  ]);
 
   const [blurredFields, setBlurredFields] = useState<Set<string>>(() => new Set());
   const [collapsedAggregateKeys, setCollapsedAggregateKeys] = useState<Set<string>>(
@@ -1270,8 +1240,19 @@ export function PurchaseOrderEditorView({
     });
   };
 
-  const varianceTextsFor = (line: PurchaseOrderLine): string[] =>
-    purchaseOrderVarianceBadges(
+  const varianceCacheRef = useRef<{
+    currency: CurrencyInfo;
+    values: WeakMap<PurchaseOrderLine, string[]>;
+  } | null>(null);
+  const varianceTextsFor = (line: PurchaseOrderLine): string[] => {
+    let cache = varianceCacheRef.current;
+    if (cache === null || cache.currency !== activeCurrency) {
+      cache = { currency: activeCurrency, values: new WeakMap() };
+      varianceCacheRef.current = cache;
+    }
+    const cached = cache.values.get(line);
+    if (cached !== undefined) return cached;
+    const values = purchaseOrderVarianceBadges(
       {
         quantityScaled: parseQuantityScaled(line.quantity) ?? 0,
         unitPriceMinor: parseUnitPriceMinor(activeCurrency, line.unitPrice),
@@ -1280,6 +1261,9 @@ export function PurchaseOrderEditorView({
       },
       activeCurrency
     ).map((badge) => badge.label);
+    cache.values.set(line, values);
+    return values;
+  };
 
   const intrinsicLineFieldError = (
     line: PurchaseOrderLine,
@@ -1326,37 +1310,37 @@ export function PurchaseOrderEditorView({
   const itemToneFor = (item: EditorItem): "error" | "warning" | "matched" | undefined => {
     const group = groupByKey.get(item.key);
     if (group === undefined || group.lines.length === 0) return undefined;
-    const rowError = group.lines.some((line) => {
-      if (isLegacyLine(line)) return false;
+    let rowError = false;
+    let warning = false;
+    let allMatched = true;
+    for (const line of group.lines) {
+      const legacy = isLegacyLine(line);
       const ref = lineRef(line);
-      if (ref === null) return false;
-      if (unknownByLineKey.has(line.key)) return true;
-      const duplicates = claims.duplicates.get(ref);
-      if (duplicates !== undefined && duplicates.length > 1) return true;
-      return (
-        lineFieldError(line, "description") !== null ||
-        lineFieldError(line, "quantity") !== null ||
-        lineFieldError(line, "unitPrice") !== null
-      );
-    });
-    if (rowError) return "error";
-    const warning = group.lines.some(
-      (line) =>
-        isLegacyLine(line) ||
-        lineRef(line) === null ||
-        varianceTextsFor(line).length > 0
-    );
-    if (warning) return "warning";
-    if (
-      group.lines.every(
-        (line) =>
-          lineRef(line) !== null &&
-          !isLegacyLine(line) &&
-          varianceTextsFor(line).length === 0
-      )
-    ) {
-      return "matched";
+      if (!rowError && !legacy && ref !== null) {
+        if (unknownByLineKey.has(line.key)) {
+          rowError = true;
+        } else {
+          const duplicates = claims.duplicates.get(ref);
+          if (duplicates !== undefined && duplicates.length > 1) {
+            rowError = true;
+          } else if (
+            lineFieldError(line, "description") !== null ||
+            lineFieldError(line, "quantity") !== null ||
+            lineFieldError(line, "unitPrice") !== null
+          ) {
+            rowError = true;
+          }
+        }
+      }
+      const hasVariance = varianceTextsFor(line).length > 0;
+      if (legacy || ref === null || hasVariance) {
+        warning = true;
+        allMatched = false;
+      }
     }
+    if (rowError) return "error";
+    if (warning) return "warning";
+    if (allMatched) return "matched";
     return undefined;
   };
 
@@ -1426,14 +1410,17 @@ export function PurchaseOrderEditorView({
     const items = editorItems.map((item, index) => {
       const group = groups[index];
       if (group === undefined) return item;
-      const blurSig = group.lines
-        .map(
-          (line) =>
-            `${line.key}:${blurredFields.has(`${line.key}:description`) ? 1 : 0}${
-              blurredFields.has(`${line.key}:quantity`) ? 1 : 0
-            }${blurredFields.has(`${line.key}:unitPrice`) ? 1 : 0}`
-        )
-        .join(",");
+      const blurSig =
+        blurredFields.size === 0
+          ? ""
+          : group.lines
+              .map(
+                (line) =>
+                  `${line.key}:${blurredFields.has(`${line.key}:description`) ? 1 : 0}${
+                    blurredFields.has(`${line.key}:quantity`) ? 1 : 0
+                  }${blurredFields.has(`${line.key}:unitPrice`) ? 1 : 0}`
+              )
+              .join(",");
       const hintRefs = group.lines.map(
         (line) => matchHints[line.clientKey] as unknown
       );
@@ -1603,7 +1590,15 @@ export function PurchaseOrderEditorView({
 
   const runBlurAutoMatch = (line: PurchaseOrderLine) => {
     if (quoteLines === null || leaves.length === 0) return;
-    const result = matchLines(state.lines, leaves, {
+    if (
+      lineRef(line) !== null ||
+      isLegacyLine(line) ||
+      line.matchOrigin === "manual"
+    ) {
+      clearMatchHint(line.clientKey);
+      return;
+    }
+    const result = matchLinesPrepared(state.lines, preparedLeaves, {
       onlyClientKeys: new Set([line.clientKey]),
     });
     if (result.assignments.has(line.clientKey)) {
@@ -1863,7 +1858,10 @@ export function PurchaseOrderEditorView({
     }
     const line = subId !== undefined ? lineForKey(subId) : lineForKey(itemKey);
     if (line === undefined) return;
-    if (field === "description" || field === "quantity" || field === "unitPrice" || field === "uom") {
+    if (
+      (field === "description" || field === "quantity" || field === "unitPrice") &&
+      intrinsicLineFieldError(line, field) !== null
+    ) {
       markFieldBlurred(line.key, field);
     }
     onCommitLine?.(line.clientKey, field);
@@ -2669,7 +2667,19 @@ export function PurchaseOrderEditorView({
       </>
     ),
     [
-      state,
+      state.currency,
+      state.customerName,
+      state.error,
+      state.header,
+      state.orderId,
+      state.quoteNumber,
+      state.serviceCategory,
+      state.sourceRevision,
+      state.sourceState,
+      state.taxCategory,
+      state.taxType,
+      state.taxZone,
+      state.version,
       dispatch,
       activeCurrency,
       currencyOptions,
@@ -2705,7 +2715,11 @@ export function PurchaseOrderEditorView({
       ),
     [
       sourcePanelInRail,
-      state,
+      state.customerName,
+      state.lines,
+      state.quoteNumber,
+      state.sourceRevision,
+      state.sourceState,
       quoteComparison,
       correcting,
       onLinkQuotation,
@@ -2778,7 +2792,12 @@ export function PurchaseOrderEditorView({
       totalsInRail,
       calculation,
       activeCurrency,
-      state,
+      state.error,
+      state.ppnBps,
+      state.printedTotals,
+      state.printedTotalsKnown,
+      state.saving,
+      state.sourceRevision,
       actionsInShell,
       finalSaveBlockers,
       dirty,

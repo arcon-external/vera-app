@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type QuotationAvailabilityItem struct {
@@ -97,24 +98,53 @@ func getQuotationAvailabilityAt(
 	revision int16,
 	now time.Time,
 ) (QuotationAvailability, error) {
-	var latestRevision int16
+	var latestRevision, revisionNumber, discountPercent, revValidityDays pgtype.Int2
 	var closedAt *time.Time
 	var closedReason, closedByName string
+	var revisionID pgtype.Int8
+	var revIssuedAt pgtype.Timestamptz
+	var savedCount, draftCount int
 	err := q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT r.revision_number,
-		       q.closed_at, q.closed_reason, COALESCE(cb.display_name, '')
-		FROM %s.quotations q
-		LEFT JOIN %s.users cb ON cb.id = q.closed_by
+		SELECT latest.revision_number,
+		       r.id, r.revision_number, r.discount_percent,
+		       r.created_at, r.validity_days,
+		       q.closed_at, q.closed_reason, COALESCE(cb.display_name, ''),
+		       (SELECT COUNT(*)
+		        FROM %[1]s.purchase_orders po
+		        WHERE po.org_id = $3 AND po.quotation_id = q.id
+		          AND po.state = 'saved'),
+		       (SELECT COUNT(*)
+		        FROM %[1]s.purchase_orders po
+		        WHERE po.org_id = $3 AND po.quotation_id = q.id
+		          AND po.state = 'draft')
+		FROM %[1]s.quotations q
 		JOIN LATERAL (
 			SELECT revision_number
-			FROM %s.quotation_revisions
+			FROM %[1]s.quotation_revisions
 			WHERE quotation_id = q.id
 			ORDER BY revision_number DESC
 			LIMIT 1
-		) r ON TRUE
-		WHERE q.id = $1`, schema, schema, schema), quotationID).Scan(
+		) latest ON TRUE
+		LEFT JOIN %[1]s.quotation_revisions r
+		  ON r.quotation_id = q.id
+		 AND r.revision_number = CASE
+		     WHEN $2::smallint < 0 THEN latest.revision_number
+		     ELSE $2::smallint
+		 END
+		LEFT JOIN %[1]s.users cb ON cb.id = q.closed_by
+		WHERE q.id = $1`, schema), quotationID, revision, orgID).Scan(
 		&latestRevision,
-		&closedAt, &closedReason, &closedByName)
+		&revisionID,
+		&revisionNumber,
+		&discountPercent,
+		&revIssuedAt,
+		&revValidityDays,
+		&closedAt,
+		&closedReason,
+		&closedByName,
+		&savedCount,
+		&draftCount,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return QuotationAvailability{}, ErrPOSourceNotFound
 	}
@@ -122,127 +152,260 @@ func getQuotationAvailabilityAt(
 		return QuotationAvailability{}, fmt.Errorf(
 			"read quotation %d latest revision: %w", quotationID, err)
 	}
-	if revision < 0 {
-		revision = latestRevision
-	}
-
-	var revisionID int64
-	var revisionNumber, discountPercent, revValidityDays int16
-	var revIssuedAt time.Time
-	err = q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT r.id, r.revision_number, r.discount_percent, r.created_at, r.validity_days
-		FROM %s.quotation_revisions r
-		WHERE r.quotation_id = $1 AND r.revision_number = $2`, schema),
-		quotationID, revision).Scan(
-		&revisionID, &revisionNumber, &discountPercent, &revIssuedAt, &revValidityDays)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if !revisionID.Valid {
 		return QuotationAvailability{}, ErrPurchaseOrderSourceNotFound
 	}
-	if err != nil {
-		return QuotationAvailability{}, fmt.Errorf(
-			"read quotation %d availability revision: %w", quotationID, err)
+	if revision < 0 {
+		revision = latestRevision.Int16
 	}
 
-	lines, err := loadPurchaseOrderSourceLines(ctx, q, schema, revisionID)
+	leafRows, hasRevision, err := loadQuotationAvailabilityLeaves(
+		ctx, q, schema, orgID, quotationID, revision)
 	if err != nil {
 		return QuotationAvailability{}, err
 	}
-
-	type leafKey struct {
-		itemNo int
-		subNo  int
-	}
-	type quantityPair struct {
-		bought int64
-		draft  int64
-	}
-	quantities := map[leafKey]quantityPair{}
-	rows, err := q.Query(ctx, fmt.Sprintf(`
-		SELECT a.quotation_item_no, COALESCE(a.quotation_sub_no, 0),
-		       COALESCE(SUM(a.quantity_scaled) FILTER (WHERE po.state = 'saved'), 0),
-		       COALESCE(SUM(a.quantity_scaled) FILTER (WHERE po.state = 'draft'), 0)
-		FROM %s.purchase_order_allocations a
-		JOIN %s.purchase_orders po ON po.id = a.purchase_order_id
-		WHERE a.org_id = $1 AND a.quotation_id = $2
-		GROUP BY a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)`, schema, schema),
-		orgID, quotationID)
-	if err != nil {
-		return QuotationAvailability{}, fmt.Errorf(
-			"read quotation %d bought quantities: %w", quotationID, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key leafKey
-		var pair quantityPair
-		if err := rows.Scan(&key.itemNo, &key.subNo, &pair.bought, &pair.draft); err != nil {
-			return QuotationAvailability{}, fmt.Errorf("scan quotation %d bought quantity: %w", quotationID, err)
-		}
-		quantities[key] = pair
-	}
-	if err := rows.Err(); err != nil {
-		return QuotationAvailability{}, fmt.Errorf(
-			"iterate quotation %d bought quantities: %w", quotationID, err)
+	if !hasRevision {
+		return QuotationAvailability{}, ErrPurchaseOrderSourceNotFound
 	}
 
-	validUntil, expired := quotationExpiryAt(revIssuedAt, revValidityDays, now)
+	validUntil, expired := quotationExpiryAt(revIssuedAt.Time, revValidityDays.Int16, now)
 	availability := QuotationAvailability{
 		QuotationID:          quotationID,
-		RevisionNumber:       revisionNumber,
-		LatestRevision:       latestRevision,
-		LegacyHeaderDiscount: discountPercent > 0,
+		RevisionNumber:       revisionNumber.Int16,
+		LatestRevision:       latestRevision.Int16,
+		LegacyHeaderDiscount: discountPercent.Int16 > 0,
 		Closed:               closedAt != nil,
 		ClosedAt:             closedAt,
 		ClosedReason:         closedReason,
 		ClosedByName:         closedByName,
 		ValidUntil:           &validUntil,
 		ExpiredUnclosed:      expired && closedAt == nil,
-		Items:                make([]QuotationAvailabilityItem, 0, len(lines)),
+		Items:                make([]QuotationAvailabilityItem, 0, len(leafRows)),
+		SavedPOCount:         savedCount,
+		DraftPOCount:         draftCount,
 	}
-	availability.AllBought = len(lines) > 0
-	for _, line := range lines {
-		subNo := 0
-		if line.QuotationSubNo != nil {
-			subNo = *line.QuotationSubNo
+	availability.AllBought = len(leafRows) > 0
+	for _, row := range leafRows {
+		if err := validateAvailabilityLeaf(row); err != nil {
+			return QuotationAvailability{}, err
 		}
-		pair := quantities[leafKey{itemNo: line.QuotationItemNo, subNo: subNo}]
-		remaining := line.QuantityScaled - pair.bought
+		quantity, err := scaledQuantity(row.Qty)
+		if err != nil {
+			return QuotationAvailability{}, err
+		}
+		var subNo *int
+		var description string
+		var descriptionLines []string
+		var parentDescription string
+		var groupKey string
+		label := fmt.Sprintf("%d", row.ItemNo)
+		if row.IsSub {
+			value := row.SubNo
+			subNo = &value
+			label = fmt.Sprintf("%d.%d", row.ItemNo, row.SubNo)
+			description = row.SubDescription
+			descriptionLines = append([]string(nil), row.DescriptionLines...)
+			parentDescription, _ = splitPurchaseOrderDescription(row.ItemDescription)
+			groupKey = fmt.Sprintf("q:%d", row.ItemNo)
+		} else {
+			description, descriptionLines = splitPurchaseOrderDescription(row.ItemDescription)
+		}
+		remaining := quantity - row.Bought
 		overBought := int64(0)
 		if remaining < 0 {
 			overBought = -remaining
 			remaining = 0
 		}
 		availability.Items = append(availability.Items, QuotationAvailabilityItem{
-			QuotationItemNo:          line.QuotationItemNo,
-			QuotationSubNo:           line.QuotationSubNo,
-			Label:                    line.Label(),
-			Description:              line.Description,
-			ParentDescription:        line.ParentDescription,
-			GroupKey:                 line.GroupKey,
-			DescriptionLines:         append([]string(nil), line.DescriptionLines...),
-			UoM:                      line.UoM,
-			QuotedQuantityScaled:     line.QuantityScaled,
-			BoughtQuantityScaled:     pair.bought,
-			DraftQuantityScaled:      pair.draft,
+			QuotationItemNo:          row.ItemNo,
+			QuotationSubNo:           subNo,
+			Label:                    label,
+			Description:              description,
+			ParentDescription:        parentDescription,
+			GroupKey:                 groupKey,
+			DescriptionLines:         descriptionLines,
+			UoM:                      row.Uom,
+			QuotedQuantityScaled:     quantity,
+			BoughtQuantityScaled:     row.Bought,
+			DraftQuantityScaled:      row.Draft,
 			RemainingQuantityScaled:  remaining,
 			OverBoughtQuantityScaled: overBought,
-			QuotedUnitPriceMinor:     line.QuotedUnitPriceMinor,
+			QuotedUnitPriceMinor:     row.QuotedPrice,
 		})
 		if remaining > 0 {
 			availability.AllBought = false
 		}
 	}
-
-	if err := q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT COUNT(*) FILTER (WHERE state = 'saved'),
-		       COUNT(*) FILTER (WHERE state = 'draft')
-		FROM %s.purchase_orders
-		WHERE org_id = $1 AND quotation_id = $2`, schema),
-		orgID, quotationID).Scan(
-		&availability.SavedPOCount, &availability.DraftPOCount); err != nil {
-		return QuotationAvailability{}, fmt.Errorf(
-			"count quotation %d purchase orders: %w", quotationID, err)
-	}
 	return availability, nil
+}
+
+type availabilityLeafRow struct {
+	ItemNo           int
+	SubNo            int
+	IsSub            bool
+	ItemDescription  string
+	SubDescription   string
+	Qty              int64
+	Uom              string
+	ListPrice        int64
+	QuotedPrice      int64
+	CostPrice        int64
+	DescriptionLines []string
+	Bought           int64
+	Draft            int64
+}
+
+func validateAvailabilityLeaf(row availabilityLeafRow) error {
+	if row.IsSub {
+		if err := checkSourceUnitPrice(row.ListPrice); err != nil {
+			return fmt.Errorf("source sub-item %d: %w", row.SubNo, err)
+		}
+		if err := checkSourceUnitPrice(row.QuotedPrice); err != nil {
+			return fmt.Errorf("source sub-item %d discounted price: %w", row.SubNo, err)
+		}
+		if err := checkSourceUnitPrice(row.CostPrice); err != nil {
+			return fmt.Errorf("source sub-item %d cost: %w", row.SubNo, err)
+		}
+		return nil
+	}
+	if err := checkSourceUnitPrice(row.ListPrice); err != nil {
+		return fmt.Errorf("source item %d: %w", row.ItemNo, err)
+	}
+	if err := checkSourceUnitPrice(row.QuotedPrice); err != nil {
+		return fmt.Errorf("source item %d discounted price: %w", row.ItemNo, err)
+	}
+	if err := checkSourceUnitPrice(row.CostPrice); err != nil {
+		return fmt.Errorf("source item %d cost: %w", row.ItemNo, err)
+	}
+	return nil
+}
+
+func loadQuotationAvailabilityLeaves(
+	ctx context.Context,
+	q purchaseOrderQuerier,
+	schema, orgID string,
+	quotationID int64,
+	revision int16,
+) ([]availabilityLeafRow, bool, error) {
+	rows, err := q.Query(ctx, fmt.Sprintf(`
+		WITH revision AS (
+			SELECT id
+			FROM %[1]s.quotation_revisions
+			WHERE quotation_id = $1 AND revision_number = $2
+		),
+		leaves AS (
+			SELECT i.item_no, NULL::integer AS sub_no, FALSE AS is_sub,
+			       i.description AS item_description, NULL::text AS sub_description,
+			       i.qty, i.uom, i.list_unit_price AS list_price,
+			       i.marginalized_unit_price AS quoted_price,
+			       i.unit_price AS cost_price
+			FROM revision r
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
+			WHERE NOT (i.show_sub_prices AND EXISTS (
+				SELECT 1 FROM %[1]s.quotation_revision_sub_items s
+				WHERE s.revision_item_id = i.id
+			))
+			UNION ALL
+			SELECT i.item_no, s.sub_no, TRUE,
+			       i.description, s.description,
+			       s.qty, s.uom, s.list_unit_price,
+			       s.unit_price, s.unit_cost
+			FROM revision r
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
+			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+			WHERE i.show_sub_prices
+		),
+		details AS (
+			SELECT i.item_no, s.sub_no,
+			       array_agg(ss.description ORDER BY ss.sub_sub_no)
+			           FILTER (WHERE ss.description IS NOT NULL) AS details
+			FROM revision r
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
+			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+			JOIN %[1]s.quotation_revision_sub_sub_items ss
+			  ON ss.revision_sub_item_id = s.id
+			WHERE i.show_sub_prices
+			GROUP BY i.item_no, s.sub_no
+		),
+		bought AS (
+			SELECT a.quotation_item_no,
+			       COALESCE(a.quotation_sub_no, 0) AS sub_no,
+			       COALESCE(SUM(a.quantity_scaled)
+			           FILTER (WHERE po.state = 'saved'), 0)::bigint AS bought,
+			       COALESCE(SUM(a.quantity_scaled)
+			           FILTER (WHERE po.state = 'draft'), 0)::bigint AS draft
+			FROM %[1]s.purchase_order_allocations a
+			JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
+			WHERE a.org_id = $3 AND a.quotation_id = $1
+			GROUP BY a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)
+		)
+		SELECT EXISTS (SELECT 1 FROM revision) AS has_revision,
+		       COALESCE(l.item_no, 0),
+		       COALESCE(l.sub_no, 0),
+		       COALESCE(l.is_sub, FALSE),
+		       COALESCE(l.item_description, ''),
+		       COALESCE(l.sub_description, ''),
+		       COALESCE(l.qty, 0),
+		       COALESCE(l.uom, ''),
+		       COALESCE(l.list_price, 0),
+		       COALESCE(l.quoted_price, 0),
+		       COALESCE(l.cost_price, 0),
+		       COALESCE(d.details, ARRAY[]::text[]),
+		       COALESCE(b.bought, 0),
+		       COALESCE(b.draft, 0)
+		FROM (SELECT 1) AS anchor
+		LEFT JOIN leaves l ON TRUE
+		LEFT JOIN details d
+		  ON d.item_no = l.item_no AND d.sub_no = l.sub_no
+		LEFT JOIN bought b
+		  ON b.quotation_item_no = l.item_no
+		 AND b.sub_no = COALESCE(l.sub_no, 0)
+		ORDER BY l.item_no NULLS FIRST, l.sub_no NULLS FIRST`, schema),
+		quotationID, revision, orgID)
+	if err != nil {
+		return nil, false, fmt.Errorf(
+			"read quotation %d availability leaves: %w", quotationID, err)
+	}
+	defer rows.Close()
+	out := make([]availabilityLeafRow, 0)
+	hasRevision := false
+	for rows.Next() {
+		var row availabilityLeafRow
+		var scanHasRevision bool
+		var details []string
+		if err := rows.Scan(
+			&scanHasRevision,
+			&row.ItemNo,
+			&row.SubNo,
+			&row.IsSub,
+			&row.ItemDescription,
+			&row.SubDescription,
+			&row.Qty,
+			&row.Uom,
+			&row.ListPrice,
+			&row.QuotedPrice,
+			&row.CostPrice,
+			&details,
+			&row.Bought,
+			&row.Draft,
+		); err != nil {
+			return nil, false, fmt.Errorf(
+				"scan quotation %d availability leaf: %w", quotationID, err)
+		}
+		if scanHasRevision {
+			hasRevision = true
+		}
+		if row.ItemNo == 0 {
+			continue
+		}
+		row.DescriptionLines = details
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf(
+			"iterate quotation %d availability leaves: %w", quotationID, err)
+	}
+	return out, hasRevision, nil
 }
 
 func availabilityLeaf(availability QuotationAvailability, itemNo int, subNo *int) (QuotationAvailabilityItem, bool) {

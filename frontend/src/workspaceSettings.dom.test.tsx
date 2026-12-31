@@ -325,6 +325,24 @@ async function flush(): Promise<void> {
   });
 }
 
+async function waitForRoute(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 8000) {
+    await flush();
+    if (document.querySelector("[data-route-loading]") === null) return;
+  }
+  throw new Error("route did not finish loading");
+}
+
+async function waitUntil(check: () => boolean, timeout = 8000): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    await flush();
+    if (check()) return;
+  }
+  throw new Error("condition was not met");
+}
+
 async function renderApp(): Promise<void> {
   await act(async () => {
     root.render(
@@ -375,7 +393,7 @@ async function openMenuItem(label: string): Promise<void> {
   await act(async () => {
     menuItem(label).click();
   });
-  await flush();
+  await waitForRoute();
 }
 
 async function openWorkspaceSettings(
@@ -385,7 +403,7 @@ async function openWorkspaceSettings(
   await act(async () => {
     button(workspace).click();
   });
-  await flush();
+  await waitForRoute();
   await openMenuItem(label);
 }
 
@@ -515,6 +533,7 @@ describe("Quotation settings page (issue #492)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     const subject = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'
     );
@@ -531,7 +550,7 @@ describe("Quotation settings page (issue #492)", () => {
     await act(async () => {
       button("Back").click();
     });
-    await flush();
+    await waitForRoute();
     expect(document.getElementById("quotation-settings-heading")).toBeNull();
     expect(
       document.querySelector<HTMLInputElement>(
@@ -599,6 +618,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
 
     expect(detailsInput("Validity").value).toBe("45");
     expect(
@@ -617,6 +637,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     const subjectField = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'
     );
@@ -626,12 +647,14 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Back to Home").click();
     });
+    await waitForRoute();
     expect(discardPrompt()).toBeNull();
     expect(workspace()).toBe("home");
 
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     const reopened = document.querySelector<HTMLInputElement>(
       'input[placeholder="Supply and installation of electrical and mechanical systems"]'
     );
@@ -676,6 +699,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     await act(async () => {
       buttonWithText("New").click();
     });
@@ -742,10 +766,17 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Open Quotation").click();
     });
+    await waitForRoute();
     await act(async () => {
       navTab("Drafts").click();
     });
-    await flush();
+    await waitForRoute();
+    await waitUntil(
+      () =>
+        Array.from(document.querySelectorAll<HTMLButtonElement>("button")).some(
+          (node) => node.textContent?.trim() === "Saved work"
+        )
+    );
     const row = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
       (node) => node.textContent?.trim() === "Saved work"
     );
@@ -753,7 +784,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       row.click();
     });
-    await flush();
+    await waitForRoute();
 
     expect(detailsInput("Validity").value).toBe("60");
     expect(detailsInput("Payment").value).toBe("20");
@@ -775,7 +806,7 @@ describe("new drafts take the defaults (issue #492)", () => {
     await act(async () => {
       button("Open Purchase Orders").click();
     });
-    await flush();
+    await waitForRoute();
 
     expect(input("Customer PO number").value).toBe("");
     expect(input("Payment terms").value).toBe("50% advance");
@@ -795,7 +826,7 @@ describe("PO editor opens blank-first (rc3 C1)", () => {
     await act(async () => {
       button("Open Purchase Orders").click();
     });
-    await flush();
+    await waitForRoute();
 
     expect(mocks.createBlankPurchaseOrderDraft).not.toHaveBeenCalled();
     expect(mocks.createPurchaseOrderDraft).not.toHaveBeenCalled();
@@ -810,11 +841,12 @@ describe("PO editor opens blank-first (rc3 C1)", () => {
     await act(async () => {
       navTab("Drafts").click();
     });
-    await flush();
+    await waitForRoute();
+    await waitUntil(() => document.querySelector('button[aria-label="New purchase order"]') !== null);
     await act(async () => {
       button("New purchase order").click();
     });
-    await flush();
+    await waitForRoute();
     expect(document.body.textContent).not.toContain("Add Purchase Order from a Quotation");
     expect(
       document.querySelector('input[aria-label="Customer PO number"]')
@@ -854,17 +886,19 @@ describe("PO editor opens blank-first (rc3 C1)", () => {
     await act(async () => {
       button("Open Purchase Orders").click();
     });
-    await flush();
+    await waitForRoute();
     await act(async () => {
       navTab("Drafts").click();
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
+    await waitForRoute();
+    await waitUntil(
+      () =>
+        document.querySelector('button[aria-label="Open purchase order PO-GUARD-655"]') !== null
+    );
     await act(async () => {
       button("Open purchase order PO-GUARD-655").click();
     });
-    await flush();
+    await waitForRoute();
 
     typeInto(input("Customer PO number"), "KEEP-PO-655");
     await flush();

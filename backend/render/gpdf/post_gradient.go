@@ -25,7 +25,6 @@ type gradient struct {
 	h      float64
 	pageH  float64
 	objNum int
-	from   int
 }
 
 var (
@@ -72,70 +71,138 @@ func injectGradients(doc []byte, grads []gradient, page int, sent [3]uint8) ([]b
 		grads[i].objNum = firstPattern + i
 	}
 
-	cursor := 0
-	for i := range grads {
-		if content, err = swapSentinelForPattern(content, cursor, &grads[i], sent); err != nil {
-			return nil, err
-		}
-		cursor = grads[i].from
+	content, err = injectGradientPatterns(content, grads, sent)
+	if err != nil {
+		return nil, err
 	}
 
 	return rebuildPDF(doc, offsets, contentObj, content, firstPattern, grads, page)
 }
 
-func swapSentinelForPattern(content []byte, from int, g *gradient, sent [3]uint8) ([]byte, error) {
+func injectGradientPatterns(content []byte, grads []gradient, sent [3]uint8) ([]byte, error) {
 	sentinelR := float64(sent[0]) / 255
 	sentinelG := float64(sent[1]) / 255
 	sentinelB := float64(sent[2]) / 255
-
-	head := sentinelFillEnd(content, from, sentinelR, sentinelG, sentinelB)
-	if head < 0 {
-		return nil, fmt.Errorf("%w: no sentinel fill %.6f %.6f %.6f in content stream",
-			errNoSentinel, sentinelR, sentinelG, sentinelB)
-	}
-	body := content[head:]
-
-	pat := []byte(fmt.Sprintf("/Pattern cs\n/Pg%d scn\n", g.objNum))
 	var out bytes.Buffer
-	out.Write(content[:head])
-	out.Write(pat)
-	out.Write(body)
-	g.from = head + len(pat)
+	out.Grow(len(content) + len(grads)*32)
+	cursor := 0
+	searchFrom := 0
+	for i := range grads {
+		g := &grads[i]
+		head := sentinelFillEnd(content, searchFrom, sentinelR, sentinelG, sentinelB)
+		if head < 0 {
+			return nil, fmt.Errorf("%w: no sentinel fill %.6f %.6f %.6f in content stream",
+				errNoSentinel, sentinelR, sentinelG, sentinelB)
+		}
+		out.Write(content[cursor:head])
+		fmt.Fprintf(&out, "/Pattern cs\n/Pg%d scn\n", g.objNum)
+		cursor = head
+		searchFrom = head
+	}
+	out.Write(content[cursor:])
 	return out.Bytes(), nil
 }
 
 func sentinelFillEnd(content []byte, from int, r, g, b float64) int {
 	const tol = 5e-4
-	s := string(content)
 	for i := from; ; {
-		j := strings.Index(s[i:], " rg")
+		j := bytes.Index(content[i:], []byte(" rg"))
 		if j < 0 {
 			return -1
 		}
 		j += i
-		line := s[max(0, j-64):j]
-		if f, ok := lastThreeFloats(line); ok &&
-			near(f[0], r, tol) && near(f[1], g, tol) && near(f[2], b, tol) {
-			return j + len(" rg") + 1
+		start := j - 64
+		if start < 0 {
+			start = 0
+		}
+		if j+3 < len(content) && (content[j+3] == '\n' || content[j+3] == '\r') {
+			if f, ok := lastThreeFloats(content[start:j]); ok &&
+				near(f[0], r, tol) && near(f[1], g, tol) && near(f[2], b, tol) {
+				return j + 4
+			}
 		}
 		i = j + 1
 	}
 }
 
-func lastThreeFloats(s string) ([3]float64, bool) {
-	fields := strings.Fields(strings.TrimSpace(s))
-	if len(fields) < 3 {
-		return [3]float64{}, false
+func isFieldSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+}
+
+func lastThreeFloats(s []byte) ([3]float64, bool) {
+	end := len(s)
+	for end > 0 && isFieldSpace(s[end-1]) {
+		end--
 	}
 	var out [3]float64
-	for k := 0; k < 3; k++ {
-		v, err := strconv.ParseFloat(fields[len(fields)-3+k], 64)
-		if err != nil {
+	for k := 2; k >= 0; k-- {
+		if end <= 0 {
+			return [3]float64{}, false
+		}
+		stop := end
+		for end > 0 && !isFieldSpace(s[end-1]) {
+			end--
+		}
+		v, ok := parseFloatToken(s[end:stop])
+		if !ok {
 			return [3]float64{}, false
 		}
 		out[k] = v
+		for end > 0 && isFieldSpace(s[end-1]) {
+			end--
+		}
 	}
 	return out, true
+}
+
+func parseFloatToken(tok []byte) (float64, bool) {
+	if len(tok) == 0 {
+		return 0, false
+	}
+	i := 0
+	negative := false
+	if tok[i] == '-' {
+		negative = true
+		i++
+	} else if tok[i] == '+' {
+		i++
+	}
+	var whole float64
+	digits := 0
+	for i < len(tok) && tok[i] >= '0' && tok[i] <= '9' {
+		whole = whole*10 + float64(tok[i]-'0')
+		digits++
+		i++
+	}
+	var frac float64
+	scale := 1.0
+	if i < len(tok) && tok[i] == '.' {
+		i++
+		for i < len(tok) && tok[i] >= '0' && tok[i] <= '9' {
+			frac = frac*10 + float64(tok[i]-'0')
+			scale *= 10
+			digits++
+			i++
+		}
+	}
+	if digits == 0 {
+		return 0, false
+	}
+	if i != len(tok) {
+		if tok[i] == 'e' || tok[i] == 'E' {
+			v, err := strconv.ParseFloat(string(tok), 64)
+			if err != nil {
+				return 0, false
+			}
+			return v, true
+		}
+		return 0, false
+	}
+	v := whole + frac/scale
+	if negative {
+		v = -v
+	}
+	return v, true
 }
 
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
