@@ -140,7 +140,6 @@ type QuotationData struct {
 	DisplayDiscountAmount     string
 	TaxZone                   string
 	LogoBase64                string
-	SignatureBase64           string
 	FontRegularBase64         string
 	FontBoldBase64            string
 	Date                      string
@@ -525,7 +524,6 @@ func NewQuotationForRequest(database *store.Store, user store.AuthUser, template
 		quotation.Data.HtmlTemplate = templates.Data.HtmlTemplate
 		quotation.Data.CustomCSS = templates.Data.CustomCSS
 		quotation.Data.LogoBase64 = templates.Data.LogoBase64
-		quotation.Data.SignatureBase64 = templates.Data.SignatureBase64
 		quotation.Data.FontRegularBase64 = templates.Data.FontRegularBase64
 		quotation.Data.FontBoldBase64 = templates.Data.FontBoldBase64
 		quotation.cssTemplate = templates.cssTemplate
@@ -895,6 +893,9 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	q.lastInput = input
 	q.prepared = true
 
+	if err := q.updateSnapshotFonts(); err != nil {
+		return err
+	}
 	if err := q.refreshCustomCSS(); err != nil {
 		return err
 	}
@@ -1159,7 +1160,7 @@ func (q *Quotation) termsLines() []string {
 }
 
 func (q *Quotation) build() ([]byte, error) {
-	in, err := q.renderInput()
+	in, err := q.renderInputFor(render.Active.NeedsHTML())
 	if err != nil {
 		return nil, err
 	}
@@ -1167,15 +1168,22 @@ func (q *Quotation) build() ([]byte, error) {
 }
 
 func (q *Quotation) renderInput() (quotation.Input, error) {
+	return q.renderInputFor(true)
+}
+
+func (q *Quotation) renderInputFor(includeHTML bool) (quotation.Input, error) {
 	data := q.displayData()
 
-	var body bytes.Buffer
-	if err := q.Data.HtmlTemplate.Execute(&body, data); err != nil {
-		return quotation.Input{}, fmt.Errorf("execute quotation template: %w", err)
-	}
-
-	if body.Len() == 0 {
-		return quotation.Input{}, fmt.Errorf("template executed but produced empty output")
+	html := ""
+	if includeHTML {
+		var body bytes.Buffer
+		if err := q.Data.HtmlTemplate.Execute(&body, data); err != nil {
+			return quotation.Input{}, fmt.Errorf("execute quotation template: %w", err)
+		}
+		if body.Len() == 0 {
+			return quotation.Input{}, fmt.Errorf("template executed but produced empty output")
+		}
+		html = body.String()
 	}
 
 	logo, err := decodeDataURL(q.Data.LogoBase64)
@@ -1226,7 +1234,7 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 	}
 
 	return quotation.Input{
-		HTML:  body.String(),
+		HTML:  html,
 		Fonts: backAssets,
 
 		Theme: quotation.Theme{

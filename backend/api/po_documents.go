@@ -22,11 +22,15 @@ func (s *Server) uploadPurchaseOrderDocument(context echo.Context) error {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid purchase order id"})
 	}
 	request := context.Request()
-	request.Body = http.MaxBytesReader(context.Response(), request.Body,
-		store.MaxPurchaseOrderDocumentBytes+(1<<20))
-	if err := request.ParseMultipartForm(store.MaxPurchaseOrderDocumentBytes); err != nil {
+	limit := store.MaxPurchaseOrderDocumentBytes + (1 << 20)
+	if request.ContentLength > limit {
+		return purchaseOrderError(context, store.ErrPurchaseOrderDocumentTooLarge)
+	}
+	request.Body = http.MaxBytesReader(context.Response(), request.Body, limit)
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
 		var maxBytes *http.MaxBytesError
 		if errors.As(err, &maxBytes) ||
+			errors.Is(err, echo.ErrStatusRequestEntityTooLarge) ||
 			strings.Contains(strings.ToLower(err.Error()), "request body too large") {
 			return purchaseOrderError(context, store.ErrPurchaseOrderDocumentTooLarge)
 		}

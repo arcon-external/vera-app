@@ -10,7 +10,7 @@ import (
 	"vera-app/backend/render/quotation"
 )
 
-func New() quotation.Named { return &lazy{} }
+func New() *lazy { return &lazy{} }
 
 type lazy struct {
 	err  error
@@ -19,6 +19,13 @@ type lazy struct {
 }
 
 func (*lazy) Name() string { return "gpdf" }
+
+func (*lazy) NeedsHTML() bool { return false }
+
+func SubsetTrueType(data []byte, runes map[rune]bool) ([]byte, error) {
+	sh := parseShaper(data)
+	return subsetFace(data, sh.cmap, runes)
+}
 
 func (l *lazy) Render(_ context.Context, in quotation.Input) ([]byte, error) {
 	l.once.Do(func() {

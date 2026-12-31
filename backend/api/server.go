@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -30,6 +31,8 @@ type Server struct {
 	redeemLimiter  *ipRateLimiter
 	backupDir      string
 	dsn            string
+	gcsMu          sync.Mutex
+	gcsClients     map[string]*gcsClient
 }
 
 func (s *Server) SetSigner(signer *backend.Signer) {
@@ -66,10 +69,15 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 		verifyLimiter:  newIPRateLimiter(30, time.Minute),
 		previewLimiter: newIPRateLimiter(previewsPerMinute, time.Minute),
 		loginLimiter:   newIPRateLimiter(loginAttemptsPerMinute, time.Minute),
-		redeemLimiter:  newIPRateLimiter(redeemAttemptsPerMinute, time.Minute)}
+		redeemLimiter:  newIPRateLimiter(redeemAttemptsPerMinute, time.Minute),
+		gcsClients:     make(map[string]*gcsClient)}
 	server.echo.HideBanner = true
 	server.echo.HidePort = true
 	server.echo.Renderer = &verifyRenderer{}
+	server.echo.Use(echoMiddleware.BodyLimitWithConfig(echoMiddleware.BodyLimitConfig{
+		Limit:   "8MiB",
+		Skipper: skipDefaultBodyLimit,
+	}))
 	server.echo.GET("/healthz", server.healthz)
 	server.echo.HEAD("/healthz", server.healthz)
 	server.echo.GET("/health", server.healthz)
@@ -177,6 +185,18 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	s.echo.ServeHTTP(writer, request)
+}
+
+func skipDefaultBodyLimit(context echo.Context) bool {
+	request := context.Request()
+	if request.Method != http.MethodPost {
+		return false
+	}
+	path := request.URL.Path
+	if path == "/verify" || path == "/v1/admin/backup/restore" {
+		return true
+	}
+	return strings.HasPrefix(path, "/v1/purchase-orders/") && strings.HasSuffix(path, "/document")
 }
 
 func (s *Server) healthz(context echo.Context) error {

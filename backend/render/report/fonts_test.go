@@ -47,9 +47,9 @@ func TestLoadFacesReadsDirFSSameSizeRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read medium font: %v", err)
 	}
-	regular, err := os.ReadFile("../../assets/inter-regular.ttf")
+	alt, err := os.ReadFile("../../assets/inter-italic.ttf")
 	if err != nil {
-		t.Fatalf("read regular font: %v", err)
+		t.Fatalf("read italic font: %v", err)
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, RegularFont), medium, 0o644); err != nil {
@@ -71,7 +71,7 @@ func TestLoadFacesReadsDirFSSameSizeRewrite(t *testing.T) {
 		t.Fatalf("first bold data does not match the initial font bytes")
 	}
 	rewritten := make([]byte, len(medium))
-	copy(rewritten, regular)
+	copy(rewritten, alt)
 	if err := os.WriteFile(boldPath, rewritten, 0o644); err != nil {
 		t.Fatalf("rewrite bold font: %v", err)
 	}

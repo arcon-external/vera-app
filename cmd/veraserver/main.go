@@ -109,6 +109,7 @@ func runWith(args []string, getenv func(string) string,
 		Addr:              addr,
 		Handler:           server,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	stopped := make(chan error, 1)
