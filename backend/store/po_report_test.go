@@ -387,8 +387,10 @@ func TestPurchaseOrderReportKeepsDeletedSourceCostFromAllocation(t *testing.T) {
 		t.Fatalf("delete quotation record: %v", err)
 	}
 
+	year := saved.ReceivedDate.Year()
 	report := mustReport(t, database, ctx,
-		reportQuery("2026-01-01", "2027-01-01", poreport.BucketYear, poreport.CategoryAll, "USD"))
+		reportQuery(fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1),
+			poreport.BucketYear, poreport.CategoryAll, "USD"))
 	if report.Totals.PoCount != 1 || report.Totals.AmountMinor != saved.GrandTotalMinor {
 		t.Fatalf("deleted-source report = %+v; want one PO worth %d",
 			report.Totals, saved.GrandTotalMinor)

@@ -253,8 +253,10 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 		t.Fatalf("strict read = %q with %d lines; want the stored identity", read.PONumber, len(read.Items))
 	}
 
+	year := saved.ReceivedDate.Year()
 	report := mustReport(t, strict, ctx,
-		reportQuery("2026-01-01", "2027-01-01", poreport.BucketMonth, poreport.CategoryAll, "IDR"))
+		reportQuery(fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1),
+			poreport.BucketMonth, poreport.CategoryAll, "IDR"))
 	if report.Totals.AmountMinor != 715 {
 		t.Errorf("amount = %d; want the discounted 675 + free 40 = 715", report.Totals.AmountMinor)
 	}

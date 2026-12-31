@@ -285,6 +285,7 @@ beforeEach(() => {
   });
   mocks.getPurchaseOrderReport.mockImplementation(async (query: unknown) => {
     const report = purchaseOrderReportFixture();
+    report.asOf = todayWIB();
     report.filter = { ...(query as typeof report.filter) };
     return report;
   });
