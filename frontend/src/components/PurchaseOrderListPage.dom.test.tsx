@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,13 +5,6 @@ import { PurchaseOrderListPage } from "./PurchaseOrderListPage";
 import { PurchaseOrderListView } from "./PurchaseOrderListPage";
 import { initialPOListState } from "../poList";
 import type { POListQuery } from "../poList";
-
-// Issue #481: the archive's Source missing filter is a real request, not a
-// disabled promise. This suite drives the real page with the Wails binding
-// replaced at its module boundary and asserts the query the server receives:
-// "any" on first load, "only"/"exclude" when the Source control changes, and
-// back to "any" when the filters reset. The SSR suite owns the markup; this one
-// owns the decision that reaches the binding.
 
 const { listMock, previewMock, challengeMock, confirmMock } = vi.hoisted(() => ({
   listMock: vi.fn<(query: POListQuery) => Promise<unknown>>(),
@@ -63,7 +55,6 @@ function click(element: Element): void {
   });
 }
 
-/** rc5 (#733): the filters live behind the Filters button; open it first. */
 function openFilters(): void {
   const trigger = document.querySelector<HTMLButtonElement>(
     'button[aria-controls="po-list-filters"]'
@@ -85,8 +76,6 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
-    // jsdom does not implement scrolling; Select only keeps its highlighted
-    // option in view.
     Element.prototype.scrollIntoView = () => undefined;
     listMock.mockReset();
     listMock.mockResolvedValue(page());
@@ -109,10 +98,8 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     await flush();
     expect(listMock).toHaveBeenCalledTimes(1);
     expect(listMock.mock.calls[0][0].SourceMissing).toBe("any");
-    // Issue #492: every query states the list's page size; the default is 15.
     expect(listMock.mock.calls[0][0].PageSize).toBe(15);
 
-    // The control is enabled and opens the three real modes.
     openFilters();
     expect(document.getElementById("po-list-filters")?.hidden).toBe(false);
     click(button("Source"));
@@ -135,7 +122,6 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     expect(listMock.mock.calls[1][0].SourceMissing).toBe("only");
     expect(container.textContent).toContain("1 filter active");
 
-    // Exclude is the other real predicate, and the count still reads one.
     click(button("Source"));
     const exclude = Array.from(
       document.querySelectorAll<HTMLElement>('[role="option"]')
@@ -146,7 +132,6 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
     expect(listMock.mock.calls[2][0].SourceMissing).toBe("exclude");
     expect(container.textContent).toContain("1 filter active");
 
-    // Clear filters clears the source predicate with the rest of the filters.
     click(buttonWithText("Clear filters"));
     await flush();
     expect(listMock.mock.calls[3][0].SourceMissing).toBe("any");
@@ -187,8 +172,6 @@ describe("PurchaseOrderListPage source-missing filter (issue #481)", () => {
   });
 
   it("sends the remembered page size, and the answer's size stays authoritative", async () => {
-    // A real server echoes the requested size. One request proves the page
-    // sends the remembered size and adopts the answer's size without re-asking.
     listMock.mockResolvedValue(page({ PageSize: 25 }));
     await act(async () => {
       root.render(
@@ -317,8 +300,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     });
     expect(viewContainer.textContent).toContain("Facility Management");
     expect(viewContainer.textContent).toContain("Unassigned");
-    // A code this build does not know is shown as stored, never folded into
-    // Unassigned.
     expect(viewContainer.textContent).toContain("LEGACY_CODE");
     expect(viewContainer.textContent).not.toContain("FAB");
   });
@@ -333,7 +314,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onOpen).toHaveBeenCalledWith(7);
 
-    // The row body is not a click target: clicking it opens nothing.
     const article = document.querySelector("article");
     if (article === null) throw new Error("no docket card rendered");
     click(article);
@@ -343,7 +323,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
   it("keeps Delete in a separate menu with keyboard close and focus return", async () => {
     const onDelete = vi.fn();
     await renderView({ onDelete });
-    // No Delete beside Open: the only delete control lives behind ⋯.
     expect(
       document.querySelector('button[aria-label^="Delete purchase order"]')
     ).toBeNull();
@@ -354,7 +333,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     click(item);
     expect(onDelete).toHaveBeenCalledTimes(1);
 
-    // Escape closes the menu and returns focus to the trigger.
     click(trigger);
     expect(
       document.querySelector('button[aria-label="Delete purchase order PO-1"]')
@@ -369,7 +347,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     ).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    // Outside pointer closes it too.
     click(trigger);
     act(() => {
       document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
@@ -404,7 +381,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(
       button("Open purchase order PO-1").hasAttribute("disabled")
     ).toBe(true);
-    // The other row stays usable while one opens.
     expect(button("Open purchase order PO-2").textContent).toBe("Open");
     expect(button("Open purchase order PO-2").hasAttribute("disabled")).toBe(
       false
@@ -440,7 +416,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById("po-list-filters")?.hidden).toBe(false);
 
-    // The search is the field's, never a chip.
     expect(
       document.querySelector('button[aria-label="Remove ACME filter"]')
     ).toBeNull();
@@ -450,7 +425,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
       patch: { customerIds: [] },
     });
 
-    // Clear filters keeps the search text.
     dispatch.mockClear();
     click(buttonWithText("Clear filters"));
     expect(dispatch).toHaveBeenCalledTimes(1);
@@ -471,10 +445,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
   });
 });
 
-// Issue #645: the report workspace needs a success signal for a confirmed,
-// permanent deletion. The list page already owns the dialog, so the callback is
-// decided here -- and only for a record whose deletion changes report evidence
-// (a saved PO). A draft, a cancel and a failed confirmation must stay silent.
 describe("deletion success callback (issue #645)", () => {
   let root: Root;
   let container: HTMLDivElement;
@@ -669,8 +639,6 @@ describe("deletion success callback (issue #645)", () => {
     listMock.mockResolvedValue(
       page({ PurchaseOrders: [savedRow({ State: "draft" })] })
     );
-    // The server's confirmed preview is the authority: a genuinely draft
-    // record stays silent even when the list row was captured as a draft.
     previewMock.mockResolvedValue(deletionPreview({ State: "draft" }));
     const onDeleted = vi.fn();
     await renderList({ mode: "drafts", onDeleted });
@@ -686,9 +654,6 @@ describe("deletion success callback (issue #645)", () => {
     listMock.mockResolvedValue(
       page({ PurchaseOrders: [savedRow({ State: "draft" })] })
     );
-    // Another user finalized the draft between the list read and the
-    // confirmation. The list row still says draft; the server's preview says
-    // saved, so the deletion is report evidence and must invalidate.
     previewMock.mockResolvedValue(deletionPreview({ State: "saved" }));
     const onDeleted = vi.fn();
     await renderList({ mode: "drafts", onDeleted });

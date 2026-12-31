@@ -8,11 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #467: the desktop reaches the selector through these bindings. The API
-// integration suite proves the server behaviour; these tests prove the desktop
-// wrapper sends the promised query and maps the answer without dropping a
-// field the modal renders.
-
 func TestListPOSourceQuotationsMapsPageAndQuery(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/v1/po-sources" {
@@ -164,9 +159,6 @@ func TestPOSourceBindingsRequireSignIn(t *testing.T) {
 	}
 }
 
-// Issue #499: the archived detail page's occupancy read. The binding sends no
-// revision -- occupancy belongs to the Quotation -- and maps both the one
-// active record (draft or saved) and the free answer without inventing one.
 func TestGetPOSourceOccupancyMapsTheActiveRecordAndFreeAnswer(t *testing.T) {
 	answers := []apicontract.POSourceOccupancyResponse{
 		{QuotationID: 12, ActivePO: &apicontract.POSourceActivePORow{ID: 7, State: "saved"}},
@@ -203,10 +195,6 @@ func TestGetPOSourceOccupancyMapsTheActiveRecordAndFreeAnswer(t *testing.T) {
 	}
 }
 
-// Issue #656: every selector read carries the same closure and expiry answer.
-// The desktop wrapper is the only transport between the modal and the server,
-// so a field dropped here is a badge (or a disabled Create PO) that never
-// appears even though the server sent it.
 func TestPOSourceReadsMapClosureAndExpiry(t *testing.T) {
 	closedAt := "2026-11-20T03:04:05Z"
 	validUntil := "2026-12-01"

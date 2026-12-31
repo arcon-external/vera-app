@@ -1,27 +1,4 @@
 #!/bin/bash
-# Release check: does the changelog name every fix/feat commit in a tag range?
-#
-# The release checklist (docs/agents/release.md) writes the changelog before the
-# tag. The What's New modal ships that section, so a fix that shipped without a
-# note is a fix staff never hear about. Reading the commits by hand is how that
-# happens: a merged branch is easy to forget, and a subject is easy to skim.
-#
-# So this script:
-#   - reads the fix/feat subjects in the range with `git log --format=%s`;
-#   - extracts each commit's issue references (#NNN) and, when it has none, uses
-#     its subject as the identifier;
-#   - matches those against the release section of the changelog: the section
-#     named by the range's end tag, or the first section when the end is not
-#     tagged (the release being prepared);
-#   - fails when a fix/feat commit is not named, printing each missing
-#     reference (or subject), and passes when every one is.
-#
-# It never writes: --check and --dry-run are the same read, accepted so the
-# checklist and announce-release.sh's vocabulary agree.
-#
-# Usage: scripts/release-check.sh [--range REV..REV] [--changelog PATH]
-#                                 [--json] [--check|--dry-run]
-# Needs: git; jq only for --json
 set -euo pipefail
 
 CHANGELOG="CHANGELOG.md"
@@ -123,8 +100,6 @@ SECTION_FILE="$WORKDIR/section.md"
 ENTRIES_JSONL="$WORKDIR/entries.jsonl"
 : > "$ENTRIES_JSONL"
 
-# first_section prints the first `## [name]` heading's name, without a leading
-# `v`, so the pending release can be selected before its tag exists.
 first_section() {
   awk '
     /^## \[/ {
@@ -138,8 +113,6 @@ first_section() {
   ' "$CHANGELOG"
 }
 
-# extract_section writes the body of `## [VERSION]` (or `## [vVERSION]`) to
-# SECTION_FILE and exits 3 when the changelog has no such section.
 extract_section() {
   awk -v ver="$1" '
     /^## \[/ {
@@ -181,7 +154,6 @@ missing_count=0
 missing_lines=()
 
 while IFS= read -r subject; do
-  # Only fix/feat subjects are release notes; chore/docs/test/merge are not.
   if ! [[ "$subject" =~ ^(fix|feat)(\([^\)]*\))?!?:[[:space:]]+(.*)$ ]]; then
     continue
   fi
@@ -195,16 +167,12 @@ while IFS= read -r subject; do
 
   matched=false
   for ref in "${refs[@]}"; do
-    # Match the reference as a token: #562 must not be satisfied by #5620.
     num="${ref#\#}"
     if grep -Eq "#${num}([^0-9]|$)" "$SECTION_FILE"; then
       matched=true
       break
     fi
   done
-  # A commit with no issue reference is identified by its subject. The
-  # comparison ignores case, whitespace runs and markdown emphasis, so
-  # `fix: repair the export button` matches `**Repair the export button.**`.
   if [ "$matched" = false ]; then
     needle=$(printf '%s' "$desc" | tr '[:upper:]' '[:lower:]' | tr -d '*' | tr -s '[:space:]' ' ')
     needle="${needle# }"

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,11 +11,6 @@ import {
   PurchaseOrderReportsView,
   type PurchaseOrderReportsViewProps,
 } from "./PurchaseOrderReportsPage";
-
-// v0.24.0-rc3 shell: the Reports page is a Performance | Fulfillment tab
-// workspace. Performance is a vertical stack of separate cards in one order;
-// Fulfillment is its own panel. The chart is mocked only to observe the prop it
-// receives; every other piece is the real presentational view.
 
 const { chartProps } = vi.hoisted(() => ({
   chartProps: vi.fn(),
@@ -187,7 +181,6 @@ describe("Reports shell (v0.24.0-rc3)", () => {
     expect(panel("fulfillment").hidden).toBe(false);
     expect(panel("fulfillment").textContent).toContain("Fulfillment body");
 
-    // Arrow keys move and activate the adjacent tab.
     await act(async () => {
       tab("Fulfillment").dispatchEvent(
         new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
@@ -207,7 +200,6 @@ describe("Reports shell (v0.24.0-rc3)", () => {
     expect(tab("Fulfillment").getAttribute("aria-selected")).toBe("true");
     expect(panel("fulfillment").hidden).toBe(false);
 
-    // A re-render with new filter/report props keeps the selected tab.
     await act(async () => {
       root.render(
         <PurchaseOrderReportsView

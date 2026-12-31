@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,12 +6,6 @@ import { HOME_DATA_ADMIN, HOME_DATA_EMPTY, HOME_DATA_MANY_OFFERS, HOME_DATA_STAF
 import { createHomeSource } from "../../homeSource";
 import type { HomeData } from "../../useHomeData";
 import { purchaseOrderReportMonthFixture } from "../../poReportFixtures";
-
-// Issue #741 phase 2. The connected home is rendered against the real binding
-// modules with every function replaced by a spy, so "staff make no admin call"
-// is proven at the transport the app really uses -- not at a hand-written fake
-// source that could simply omit the call. Every AdminAPI export is a spy, and
-// the admin-only report reads are spies too.
 
 const quotation = vi.hoisted(() => ({
   ListDraftsPage: vi.fn(),
@@ -193,7 +186,6 @@ describe("HomeDashboard access (issue #741)", () => {
     }
     expect(quotation.GetPurchaseOrderReport).not.toHaveBeenCalled();
     expect(quotation.GetPurchaseOrderFulfillment).not.toHaveBeenCalled();
-    // The staff month card comes from the session-only summary.
     expect(quotation.GetHomeSummary).toHaveBeenCalledWith("2026-12");
     expect(container.textContent).toContain("Rp250.000.000");
     expect(container.textContent).toContain("quoted in 3 new and 1 revised quotations");
@@ -210,7 +202,6 @@ describe("HomeDashboard access (issue #741)", () => {
       currency: "IDR",
     });
     expect(quotation.GetHomeSummary).not.toHaveBeenCalled();
-    // Percentages go through the reports' formatter.
     expect(container.textContent).toContain("12 saved · margin 25.00%");
     expect(container.textContent).toContain("Rp190.000.000");
   });
@@ -256,8 +247,6 @@ describe("HomePage routes every action (issue #741)", () => {
     act(() => button("Re-issue quotation 1506260019, PT McDermott Indonesia").click());
     act(() => button("Create a purchase order from quotation 1503260097, PT Schneider Electric Manufacturing Batam").click());
     act(() => button("Final Save purchase order draft 4500218837, PT Infineon Technologies Batam").click());
-    // Issue #748: three quotation drafts collapse into one group row on page 2;
-    // Review opens the drafts list.
     act(() => button("Next page of Next up").click());
     act(() => button("Review: 3 quotation drafts in progress").click());
     expect(nav.onViewDrafts).toHaveBeenCalledTimes(1);
@@ -297,7 +286,6 @@ describe("HomePage routes every action (issue #741)", () => {
     expect(container.querySelector('nav[aria-label="Next up pages"] [aria-live]')?.textContent).toBe("1–5 of 12");
     act(() => button("Next page of Next up").click());
     expect(kinds()).toHaveLength(5);
-    // Chip: one workspace, plain rank order.
     act(() => container.querySelector<HTMLButtonElement>('[data-next-up-filter="po"]')!.click());
     expect(kinds()).toEqual(Array(5).fill("create-po"));
   });
@@ -350,7 +338,6 @@ describe("HomePage routes every action (issue #741)", () => {
       expect(range()).toBe("4–6 of 6");
       listHeight = 76 * 4;
       act(() => callbacks.forEach((cb) => cb()));
-      // Row 4 (the first on screen) stays on screen: it is now the last row of page 1 of 2.
       expect(range()).toBe("1–4 of 6");
       expect(container.querySelectorAll("[data-next-up]").length).toBe(4);
       listHeight = 76 * 8;

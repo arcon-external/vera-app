@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,10 +5,6 @@ import { PurchaseOrderConflictPrompt } from "./PurchaseOrderConflictPrompt";
 import { PurchaseOrderDiscardPrompt } from "./PurchaseOrderEditor";
 import { PurchaseOrderDocumentPanelView } from "./PurchaseOrderDocumentPanel";
 import { QuotationCloseDialog } from "./QuotationCloseDialog";
-
-// #731: the five confirmations share one shell, so they share one contract:
-// right-aligned footer, the safe action first and focused, the destructive
-// primary filled, Escape = the safe choice.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;

@@ -2,13 +2,6 @@ import { useState } from "react";
 import type { CurrencyInfo } from "../format";
 import { formatMoney } from "../format";
 
-// U6: derived totals check. Read-only evidence, never a decision item and
-// never a target. Compares every applicable stage (subtotal, discount, PPN,
-// grand total) so offsetting stage differences cannot read Matched. The
-// whole-PO discount is retired (#573), so the PO side is always zero and a
-// printed discount still shows as a difference. Differences are evidence in
-// neutral ink, never danger red, and never block Final Save.
-
 export interface TotalsStageFigures {
   subtotalMinor: number;
   discountMinor: number;
@@ -24,11 +17,8 @@ export interface TotalsPrintedFigures {
 }
 
 export interface TotalsStripProps {
-  /** The PO's own calculated stages, or null while any input is invalid. */
   calculated: TotalsStageFigures | null;
-  /** The printed source stages, or null when no live source is linked. */
   printed: TotalsPrintedFigures | null;
-  /** First differing input, or the R-09 fallback. Null while pending. */
   reason: string | null;
   currency: CurrencyInfo;
 }
@@ -69,8 +59,6 @@ export function ReconciliationTotalsStrip(props: TotalsStripProps) {
       : status === "different"
         ? "text-ink-700"
         : "text-ink-500";
-  // A stage row appears only when it applies: either side non-zero or the
-  // stages differ. Grand total always shows. Adjustment is PO-only context.
   const rows: { key: string; label: string; po: number | null; printed: number | null; strong?: boolean }[] = [
     { key: "subtotal", label: "Subtotal", po: calculated?.subtotalMinor ?? null, printed: printed?.subtotalMinor ?? null },
     { key: "discount", label: "Discount", po: calculated?.discountMinor ?? null, printed: printed?.discountMinor ?? null },

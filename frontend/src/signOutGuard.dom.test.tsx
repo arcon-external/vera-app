@@ -1,16 +1,9 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { markFeaturesTutorialComplete } from "./featuresTutorial";
 import { ToastProvider } from "./toast";
-
-// Issue #491 follow-up: the profile menu's Sign out used to call handleSignOut
-// directly, bypassing the leave guard, so a dirty Quotation or Company edit was
-// discarded with no prompt. This suite renders the real App with only the
-// desktop bindings replaced, so the assertion is the production wiring rather
-// than a re-implementation of it.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -133,10 +126,6 @@ let root: Root;
 
 beforeEach(() => {
   window.localStorage.clear();
-  // These flows do not test the Features Tutorial. It auto-opens 450ms after
-  // a workspace is shown to an account that has not seen it; on a loaded
-  // machine that real timer can fire mid-flow and cover the controls, so the
-  // account starts with both tours seen.
   markFeaturesTutorialComplete(window.localStorage, 1, "quotation");
   markFeaturesTutorialComplete(window.localStorage, 1, "purchase-order");
   for (const mock of Object.values(mocks)) mock.mockClear();
@@ -183,7 +172,6 @@ function prompt(): HTMLElement | null {
   );
 }
 
-/** A tab in the shell's primary navigation (issue #494: the only Admin nav). */
 function navTab(label: string): HTMLButtonElement {
   const nav = document.querySelector<HTMLElement>('nav[aria-label="Primary"]');
   const found = Array.from(
@@ -193,10 +181,6 @@ function navTab(label: string): HTMLButtonElement {
   return found;
 }
 
-/**
- * Opens a stored draft through the Drafts list. #655 retired the source-less
- * Editor-tab form, so PO work in this suite starts from an existing record.
- */
 async function openStoredDraft(): Promise<void> {
   mocks.listPurchaseOrders.mockResolvedValue({
     PurchaseOrders: [
@@ -338,7 +322,6 @@ describe("Sign out is guarded (issue #491 follow-up)", () => {
     expect(prompt()).not.toBeNull();
     expect(signInButton()).toBeNull();
 
-    // Keep editing cancels the sign-out and keeps the work.
     await act(async () => {
       button("Keep editing").click();
     });
@@ -350,7 +333,6 @@ describe("Sign out is guarded (issue #491 follow-up)", () => {
       )?.value
     ).toBe("Unsaved quotation work");
 
-    // Discard clears the dirty state and signs out.
     await openMenuAndSignOut();
     await act(async () => {
       button("Discard changes").click();
@@ -364,8 +346,6 @@ describe("Sign out is guarded (issue #491 follow-up)", () => {
   it("asks before discarding dirty Company work", async () => {
     await renderApp();
 
-    // Home -> Admin Dashboard -> Company (issue #494: the Admin workspace is
-    // reached from Home; its sections are the shell's primary tabs).
     await act(async () => {
       button("Open Admin Dashboard").click();
     });

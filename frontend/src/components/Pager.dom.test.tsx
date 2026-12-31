@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +10,6 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  // jsdom has no layout, so the Select menu's scrollIntoView does not exist.
   Element.prototype.scrollIntoView = vi.fn();
   container = document.createElement("div");
   document.body.appendChild(container);

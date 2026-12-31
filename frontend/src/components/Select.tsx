@@ -18,7 +18,7 @@ interface SelectProps {
   errorId?: string;
 }
 
-const MENU_MAX_HEIGHT = 256; // matches max-h-64
+const MENU_MAX_HEIGHT = 256;
 const MENU_GAP = 4;
 const VIEWPORT_MARGIN = 12;
 
@@ -145,7 +145,6 @@ export function Select({
     };
   }, [open, close, calcPos]);
 
-  // Keep the highlighted option visible while navigating with the keyboard.
   useEffect(() => {
     if (!open) return;
     const node = menuRef.current?.querySelector<HTMLElement>(

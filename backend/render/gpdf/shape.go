@@ -1,25 +1,5 @@
 package gpdf
 
-// Glyph shaping.
-//
-// Measuring a line by summing raw advance widths is wrong for a proportional
-// font, and wrong enough to matter here: Inter kerns about two percent of a
-// typical quotation line and substitutes the fi/ffi/ffl ligatures, which are
-// narrower than the letters they replace. Both shrink the line, so an unkerned
-// measurement wraps earlier than the browser does, and the two renderers then
-// disagree about which word starts a line — which cascades into row heights and
-// therefore into pagination.
-//
-// Inter carries no legacy `kern` table; the pair adjustments live in GPOS and
-// the ligatures in GSUB, so both are read from the font program itself. Only the
-// features the browser applies by default are read: `kern` and `liga`.
-//
-// This is a shaper for measurement and placement, not a general text engine.
-// It does no bidirectional reordering, no mark positioning and no contextual
-// substitution, because the document is left-to-right Latin text set from
-// prepared strings. A document that needed any of those would need HarfBuzz.
-
-// shaper turns a string into positioned glyphs for one font program.
 type shaper struct {
 	cmap        map[rune]int
 	hmtx        map[int]uint16
@@ -30,15 +10,11 @@ type shaper struct {
 	numHMetrics int
 }
 
-// ligature is one GSUB ligature: the glyphs it replaces after the first, and the
-// glyph it becomes.
 type ligature struct {
 	components []int
 	glyph      int
 }
 
-// glyphRun is one shaped glyph: its id, its x offset from the pen position, and
-// its advance.
 type glyphRun struct {
 	text    string
 	gid     int
@@ -46,10 +22,6 @@ type glyphRun struct {
 	advance float64
 }
 
-// parseShaper reads cmap, hmtx, GPOS kerning and GSUB ligatures from a font
-// program. A table it cannot make sense of is skipped rather than fatal: the
-// worst outcome of a missing kern table is a line that wraps a word early, and
-// a quotation must still print.
 func parseShaper(d []byte) *shaper {
 	s := &shaper{
 		cmap:        map[rune]int{},
@@ -87,7 +59,6 @@ func parseShaper(d []byte) *shaper {
 	return s
 }
 
-// tableDir maps each table's tag to its offset and length.
 func tableDir(d []byte) map[string][2]int {
 	out := map[string][2]int{}
 	if len(d) < 12 {
@@ -106,16 +77,7 @@ func tableDir(d []byte) map[string][2]int {
 	return out
 }
 
-// featureLookupIndices returns the lookup indices the named features turn on.
-//
-// Both FeatureList and LookupList are read straight from the layout table rather
-// than through the ScriptList, because the feature this needs -- liga -- is on by
-// default in every script the document uses, and the script list exists to say
-// which lookups apply to which language system. Reading it and unioning the
-// languages would be more code and would reach the same answer for Latin text.
 func featureLookupIndices(d []byte, base int, wanted map[string]bool) []uint16 {
-	// Layout-table header: majorVersion, minorVersion, ScriptList, FeatureList,
-	// LookupList. FeatureList is the third offset, at +6.
 	featOff := base + int(be16(d[base+6:base+8]))
 	if featOff+2 > len(d) {
 		return nil
@@ -131,8 +93,6 @@ func featureLookupIndices(d []byte, base int, wanted map[string]bool) []uint16 {
 		if !wanted[string(d[rec:rec+4])] {
 			continue
 		}
-		// The record's offset is relative to the FeatureList, and points at a
-		// table of { lookupCount, lookupIndices[] }.
 		tbl := featOff + int(be16(d[rec+4:rec+6]))
 		if tbl+2 > len(d) {
 			continue
@@ -149,9 +109,7 @@ func featureLookupIndices(d []byte, base int, wanted map[string]bool) []uint16 {
 	return out
 }
 
-// lookupSubtables resolves a lookup index to its subtable offsets.
 func lookupSubtables(d []byte, base int, idx uint16) []int {
-	// LookupList is { lookupCount, Offset16 lookupOffsets[] }.
 	listOff := base + int(be16(d[base+8:base+10]))
 	if listOff+2 > len(d) {
 		return nil
@@ -176,8 +134,6 @@ func lookupSubtables(d []byte, base int, idx uint16) []int {
 	return out
 }
 
-// lookupType reports a lookup's type, following an Extension lookup to the type
-// it wraps.
 func lookupType(d []byte, base int, idx uint16) int {
 	listOff := base + int(be16(d[base+8:base+10]))
 	p := listOff + 2 + 2*int(idx)
@@ -189,7 +145,7 @@ func lookupType(d []byte, base int, idx uint16) int {
 		return 0
 	}
 	lt := int(be16(d[tbl : tbl+2]))
-	if lt != 7 { // 7 = Extension
+	if lt != 7 {
 		return lt
 	}
 	subs := lookupSubtables(d, base, idx)
@@ -199,10 +155,9 @@ func lookupType(d []byte, base int, idx uint16) int {
 	return int(be16(d[subs[0]+2 : subs[0]+4]))
 }
 
-// readKerning fills pairs from the GPOS `kern` feature's pair-position lookups.
 func readKerning(d []byte, base int, out map[[2]int]int) {
 	for _, li := range featureLookupIndices(d, base, map[string]bool{"kern": true}) {
-		if lookupType(d, base, li) != 2 { // 2 = PairPos
+		if lookupType(d, base, li) != 2 {
 			continue
 		}
 		for _, sub := range lookupSubtables(d, base, li) {
@@ -269,10 +224,9 @@ func readPairPos(d []byte, sub int, out map[[2]int]int) {
 	}
 }
 
-// readLigatures fills the ligature map from the GSUB `liga` feature.
 func readLigatures(d []byte, base int, out map[int][]ligature) {
 	for _, li := range featureLookupIndices(d, base, map[string]bool{"liga": true}) {
-		if lookupType(d, base, li) != 4 { // 4 = LigatureSubst
+		if lookupType(d, base, li) != 4 {
 			continue
 		}
 		for _, sub := range lookupSubtables(d, base, li) {
@@ -312,7 +266,6 @@ func readLigatureSubst(d []byte, sub int, out map[int][]ligature) {
 			})
 		}
 	}
-	// Longest match wins, so the substitution loop can take the first hit.
 	for gid, ligs := range out {
 		for i := 1; i < len(ligs); i++ {
 			for j := i; j > 0 && len(ligs[j].components) > len(ligs[j-1].components); j-- {
@@ -323,7 +276,6 @@ func readLigatureSubst(d []byte, sub int, out map[int][]ligature) {
 	}
 }
 
-// readGlyphList reads a glyph array: a count followed by that many glyph ids.
 func readGlyphList(d []byte, p int) []int {
 	if p+2 > len(d) {
 		return nil
@@ -340,7 +292,6 @@ func readGlyphList(d []byte, p int) []int {
 	return out
 }
 
-// coverage reads a Coverage table into glyph -> coverage index.
 func coverage(d []byte, p int) map[int]int {
 	if p+4 > len(d) {
 		return nil
@@ -374,7 +325,6 @@ func coverage(d []byte, p int) map[int]int {
 	return out
 }
 
-// classDef reads a ClassDef table into glyph -> class.
 func classDef(d []byte, p int) map[int]int {
 	if p+4 > len(d) {
 		return nil
@@ -409,8 +359,6 @@ func classDef(d []byte, p int) map[int]int {
 	return out
 }
 
-// matchLigature returns the longest ligature starting at gids[i], and how many
-// glyphs it consumes including its own.
 func (s *shaper) matchLigature(gids []int, i int) (ligature, int, bool) {
 	ligs, ok := s.ligatures[gids[i]]
 	if !ok {
@@ -435,7 +383,6 @@ func (s *shaper) matchLigature(gids []int, i int) (ligature, int, bool) {
 	return ligature{}, 0, false
 }
 
-// advance returns a glyph's advance in font units.
 func (s *shaper) advance(gid int) float64 {
 	if s == nil {
 		return 0
@@ -451,7 +398,6 @@ func (s *shaper) advance(gid int) float64 {
 	return 0
 }
 
-// Shape lays out s into positioned glyphs at sizePt.
 func (s *shaper) Shape(text string, sizePt float64) []glyphRun {
 	if s == nil || s.upem == 0 || text == "" {
 		return nil
@@ -465,9 +411,6 @@ func (s *shaper) Shape(text string, sizePt float64) []glyphRun {
 			gids[i] = s.fallbackGID
 		}
 	}
-	// Ligature substitution first, longest match at each position, then kerning
-	// over what survives. That order is the one a shaper uses, and it matters:
-	// kerning is defined between the glyphs that are actually drawn.
 	out := make([]glyphRun, 0, len(runes))
 	src := make([]string, 0, len(runes))
 	i := 0
@@ -496,7 +439,6 @@ func (s *shaper) Shape(text string, sizePt float64) []glyphRun {
 	return out
 }
 
-// ShapeWidth is the shaped advance of a string, in points.
 func (s *shaper) ShapeWidth(text string, sizePt float64) float64 {
 	gs := s.Shape(text, sizePt)
 	if len(gs) == 0 {
@@ -513,11 +455,6 @@ func joinRunes(rs []rune) string {
 	return string(b)
 }
 
-// advanceTable returns gid -> per-mille advance, for the /W precision repair.
-//
-// The values are read back out of the same font program gpdf embeds, so the /W
-// array a rasteriser measures against is the font's own metric rather than a
-// truncated copy of it. See post_widths.go for why that matters.
 func (s *shaper) advanceTable() map[int]float64 {
 	if s == nil || s.upem == 0 {
 		return nil

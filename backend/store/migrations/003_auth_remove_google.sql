@@ -1,10 +1,5 @@
--- Repair migration for databases that applied 002_auth.sql before Google
--- sign-in support was removed (per director decision). Fresh installs never
--- need this: 002 already creates the password-only schema. Every statement
--- is idempotent.
 ALTER TABLE {{schema}}.users DROP COLUMN IF EXISTS google_sub;
 
--- Drop the old either/or CHECK if it exists (auto-named by Postgres).
 DO $$
 DECLARE
     constraint_name TEXT;
@@ -20,5 +15,4 @@ BEGIN
 END
 $$;
 
--- Email/password is now the only login method, so a hash is mandatory.
 ALTER TABLE {{schema}}.users ALTER COLUMN password_hash SET NOT NULL;

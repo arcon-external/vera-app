@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,11 +8,6 @@ import {
   type PurchaseOrderDTO,
 } from "../purchaseOrder";
 import { PurchaseOrderDifferenceReviewView } from "./PurchaseOrderFinalize";
-
-// Issue #582: the two-sided review is presentation-only, so these tests hold
-// the seam that matters: the existing callbacks still fire, the chosen side is
-// the only one marked "Will be used", the other stays readable, and a recorded
-// acknowledgement becomes a chip. No comparison or payload code is involved.
 
 const USD: CurrencyInfo = {
   code: "USD",
@@ -207,7 +201,6 @@ describe("two-sided difference review (#582)", () => {
     expect(side("quotation").textContent).toContain("45 days");
     expect(side("po").getAttribute("data-selected")).toBe("false");
     expect(side("po").textContent).not.toContain("Will be used");
-    // The losing side stays readable, not hidden.
     expect(side("po").textContent).toContain("30 days");
   });
 
@@ -224,8 +217,6 @@ describe("two-sided difference review (#582)", () => {
     expect(poSide).not.toBeNull();
     expect(quotationSide?.tagName).toBe("BUTTON");
     expect(poSide?.tagName).toBe("BUTTON");
-    // The selected side keeps the ring and "Will be used" and has no action
-    // affordance; the unselected side offers one, and both remain clickable.
     expect(quotationSide?.getAttribute("aria-pressed")).toBe("true");
     expect(quotationSide?.textContent).toContain("Will be used");
     expect(quotationSide?.textContent).not.toContain("Use this value");
@@ -265,11 +256,8 @@ describe("two-sided difference review (#582)", () => {
     );
     expect(poValue).not.toBeNull();
     expect(quotationValue).not.toBeNull();
-    // Money never wraps; free text is covered by the next test.
     expect(poValue?.className).toContain("whitespace-nowrap");
     expect(quotationValue?.className).toContain("whitespace-nowrap");
-    // The changed value is stronger than the chip alone: the quotation side
-    // carries the accent and both sides are emphasised over body copy.
     expect(quotationValue?.className).toContain("text-accent-800");
     expect(quotationValue?.className).toContain("font-semibold");
     expect(poValue?.className).toContain("font-semibold");

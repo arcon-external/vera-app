@@ -1,17 +1,3 @@
-// Issue #492: per-user, device-local defaults for the Quotation and Purchase
-// Order surfaces.
-//
-// The settings are a preference, not company data: they live in this device's
-// localStorage, are keyed by the signed-in account, and are read only when
-// something consumes them. Nothing here is a quotation or PO field on the
-// server, so a corrupt record can always fall back to the built-in defaults
-// without losing stored work.
-//
-// The module is deliberately React-free: the two settings pages render from
-// these values, and App applies them when a new draft starts. `Storage` is
-// injected rather than reached for, so the node suite drives every rule without
-// a DOM.
-
 import {
   MAX_PAYMENT_TERMS_LENGTH,
   validDateField,
@@ -19,21 +5,13 @@ import {
 } from "./purchaseOrder";
 import { PO_LIST_MAX_PAGE_SIZE, PO_LIST_MIN_PAGE_SIZE } from "./poList";
 
-/** The record shape version. A mismatch reads as "no settings yet". */
 export const WORKSPACE_SETTINGS_VERSION = 1;
 
-/** Quotation validity/payment are uint8 on the server (1..255). */
 export const MIN_QUOTATION_DAYS = 1;
 export const MAX_QUOTATION_DAYS = 255;
 
-/** The editor's subject field is free text; the preference is bounded. */
 export const MAX_SUBJECT_LENGTH = 200;
 
-/**
- * The list-page preference bounds, aliased from the list API's own range so a
- * saved size is always requestable. The archive server is paged, and the
- * response's effective PageSize replaces the preference after each load.
- */
 export const MIN_PO_LIST_PAGE_SIZE = PO_LIST_MIN_PAGE_SIZE;
 export const MAX_PO_LIST_PAGE_SIZE = PO_LIST_MAX_PAGE_SIZE;
 
@@ -41,7 +19,6 @@ export type SettingsTaxZone = "FTZ" | "NonFTZ";
 export type SettingsTaxType = "Goods" | "Services";
 export type SettingsServiceCategory = "" | "Construction" | "NonConstruction";
 
-/** Quotation defaults applied when a new quotation starts. */
 export interface QuotationSettings {
   validityDays: number;
   paymentTermDays: number;
@@ -51,11 +28,9 @@ export interface QuotationSettings {
   subject: string;
 }
 
-/** PO defaults. Values the source revision supplies always win. */
 export interface PurchaseOrderSettings {
   paymentTerms: string;
   incoterms: string;
-  /** "" means "today in WIB", decided when a draft starts. */
   receivedDate: string;
   listPageSize: number;
 }
@@ -65,7 +40,6 @@ export interface WorkspaceSettings {
   purchaseOrder: PurchaseOrderSettings;
 }
 
-/** The behaviour before any preference existed: the editor's own defaults. */
 export const DEFAULT_QUOTATION_SETTINGS: QuotationSettings = {
   validityDays: 30,
   paymentTermDays: 90,
@@ -75,11 +49,6 @@ export const DEFAULT_QUOTATION_SETTINGS: QuotationSettings = {
   subject: "",
 };
 
-/**
- * The PO defaults. Payment terms stay empty because the source quotation
- * normally seeds them; EXW is the quotation's own default Incoterm, and a blank
- * received date means today in WIB.
- */
 export const DEFAULT_PURCHASE_ORDER_SETTINGS: PurchaseOrderSettings = {
   paymentTerms: "",
   incoterms: "EXW",
@@ -92,7 +61,6 @@ export const DEFAULT_WORKSPACE_SETTINGS: WorkspaceSettings = {
   purchaseOrder: DEFAULT_PURCHASE_ORDER_SETTINGS,
 };
 
-/** The four options the Quotation editor offers, as settings accept them. */
 export const SETTINGS_INCOTERMS = [
   "EXW",
   "FCA",
@@ -107,19 +75,16 @@ export const SETTINGS_INCOTERMS = [
   "DDP",
 ] as const;
 
-/** The slice of `Storage` this module needs. */
 export interface SettingsStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
 }
 
-/** One account's Quotation preference. */
 export function quotationSettingsKey(userId: number): string {
   return `vera-quotation-settings:${userId}`;
 }
 
-/** One account's Purchase Order preference. */
 export function purchaseOrderSettingsKey(userId: number): string {
   return `vera-po-settings:${userId}`;
 }
@@ -163,10 +128,6 @@ function sanitizeQuotation(value: unknown): QuotationSettings {
     raw.taxType === "Services" ? "Services" : "Goods";
   const taxZone: SettingsTaxZone =
     raw.taxZone === "NonFTZ" ? "NonFTZ" : "FTZ";
-  // Goods carries no service category, mirroring the editor's rule, and
-  // Services always carries one because the server refuses a service without a
-  // category. An unreadable category therefore lands on Non-construction rather
-  // than storing a default every new quotation would fail to Prepare.
   const serviceCategory: SettingsServiceCategory =
     taxType === "Services"
       ? raw.serviceCategory === "Construction"
@@ -225,7 +186,6 @@ function sanitizePurchaseOrder(value: unknown): PurchaseOrderSettings {
   };
 }
 
-/** One section's value, or the built-in default for anything unreadable. */
 function readSection<T>(
   storage: SettingsStorage,
   key: string,
@@ -260,11 +220,6 @@ function storageForUser(
   return { storage, userId };
 }
 
-/**
- * The effective settings for one account. Signed out (or with no storage)
- * answers the built-in defaults without reading anything; keep saved values
- * across sign-out is the caller's business, and the records stay in place.
- */
 export function readWorkspaceSettings(
   storage: SettingsStorage | null,
   userId: number | null
@@ -298,15 +253,11 @@ function writeSection<T>(
   if (target === null) return;
   const record: StoredRecord<T> = {
     version: WORKSPACE_SETTINGS_VERSION,
-    // Sanitize on the way in as well, so an out-of-range value never reaches
-    // the device even if a caller skipped the page's own guard.
     settings: sanitize(settings),
   };
   try {
     target.storage.setItem(key(target.userId), JSON.stringify(record));
   } catch {
-    // A full or unavailable store must not break the page. The next read
-    // answers the previous value, so the UI stays truthful.
   }
 }
 
@@ -342,12 +293,9 @@ function clearSection(
   try {
     target.storage.removeItem(key(target.userId));
   } catch {
-    // Nothing to recover from: the overlay still reads back if the remove
-    // failed, which is the safe direction.
   }
 }
 
-/** Removes one account's Quotation overlay; the page then shows the defaults. */
 export function clearQuotationSettings(
   storage: SettingsStorage | null,
   userId: number | null
@@ -355,7 +303,6 @@ export function clearQuotationSettings(
   clearSection(storage, userId, quotationSettingsKey);
 }
 
-/** Removes one account's PO overlay; the page then shows the defaults. */
 export function clearPurchaseOrderSettings(
   storage: SettingsStorage | null,
   userId: number | null
@@ -363,7 +310,6 @@ export function clearPurchaseOrderSettings(
   clearSection(storage, userId, purchaseOrderSettingsKey);
 }
 
-/** The Quotation editor's field names, with the default service category rule. */
 export interface QuotationDefaults {
   subject: string;
   validity: number;
@@ -373,7 +319,6 @@ export interface QuotationDefaults {
   serviceCategory: string;
 }
 
-/** Applies the saved Quotation defaults to a brand-new draft. */
 export function quotationDefaultsFromSettings(
   settings: QuotationSettings
 ): QuotationDefaults {
@@ -388,7 +333,6 @@ export function quotationDefaultsFromSettings(
   };
 }
 
-/** The calendar date in WIB (UTC+7, no DST) as YYYY-MM-DD. */
 export function todayWIB(now: Date = new Date()): string {
   const wib = new Date(now.getTime() + 7 * 60 * 60 * 1000);
   const year = wib.getUTCFullYear();
@@ -400,29 +344,12 @@ export function todayWIB(now: Date = new Date()): string {
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 86_400_000;
 
-/**
- * Milliseconds from `now` until the next 00:00:00.000 in WIB (UTC+7, no DST).
- *
- * The reports workspace arms one wake-up from this, so the answer is always at
- * least one millisecond: exactly at midnight it waits a full day instead of
- * returning 0 and re-arming a timer that spins. WIB has no daylight saving, so
- * a shifted modulo is exact and never consults the machine's local zone.
- */
 export function msUntilNextWIBMidnight(now: Date = new Date()): number {
   const shifted = now.getTime() + WIB_OFFSET_MS;
   const elapsed = ((shifted % DAY_MS) + DAY_MS) % DAY_MS;
   return elapsed === 0 ? DAY_MS : DAY_MS - elapsed;
 }
 
-/**
- * Fills a newly created PO draft from the saved defaults, without ever
- * replacing a value the quotation revision supplied.
- *
- * The source revision carries the customer, currency, tax basis, payment terms,
- * Incoterms and lines; only a blank payment term/Incoterm (a quotation issued
- * with neither) is filled, and the received date -- which is a PO fact, not a
- * quotation one -- falls back to today in WIB when the preference is blank.
- */
 export function applyPurchaseOrderDefaults(
   order: PurchaseOrderDTO,
   settings: PurchaseOrderSettings,

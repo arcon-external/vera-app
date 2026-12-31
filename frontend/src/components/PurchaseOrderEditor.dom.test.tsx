@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,28 +11,11 @@ import {
   PurchaseOrderEditorPage,
 } from "./PurchaseOrderEditor";
 
-// Issue #468, wave 2: the tab-navigation loss the Judge reproduced. The editor
-// owns its reducer state, so leaving the PO page unmounts it; the guard must
-// ask before that happens, and Keep editing must leave the typed value alive.
-//
-// Wave 3: the Judge found two dialogs and no modal behaviour. Cancel used to
-// open the editor's inline panel while a tab opened App's overlay, so both
-// could stand at once. There is now one pending discard decision and one
-// dialog; this suite holds that line.
-//
-// This is the runtime regression the SSR suite cannot reach. The harness is
-// App's own composition: AppShell + the editor + the shared leave-guard hook
-// and the shared discard prompt. App supplies only the one-line wiring this
-// harness copies.
-
 const { documentStateMock, attachMock } = vi.hoisted(() => ({
   documentStateMock: vi.fn(),
   attachMock: vi.fn(),
 }));
 
-// The editor page mounts the document panel, which reads the one optional
-// customer PO PDF through the desktop binding (#472). This suite is about tab
-// navigation and manual entry, so the read defaults to an attached document.
 vi.mock("@backend/backend/Quotation", () => ({
   GetPurchaseOrderDocumentState: (...args: unknown[]) => documentStateMock(...args),
   AttachPurchaseOrderDocument: (...args: unknown[]) => attachMock(...args),
@@ -277,7 +259,6 @@ describe("PO tab navigation leaves unsaved edits (issue #468)", () => {
 
     click(button("Back to Home"));
     expect(prompt()).not.toBeNull();
-    // Still on the PO page: the editor is mounted underneath the prompt.
     expect(document.querySelector('[data-testid="page-home"]')).toBeNull();
 
     click(button("Keep editing"));
@@ -331,8 +312,6 @@ describe("PO discard is one modal decision (issue #468, wave 3)", () => {
     expect(shell?.getAttribute("aria-hidden")).toBe("true");
     expect(shell?.hasAttribute("inert")).toBe(true);
 
-    // A tab click while the Cancel confirmation stands must replace the
-    // pending action, never stack a second dialog.
     click(tab("Archive"));
     expect(dialogCount()).toBe(1);
     expect(prompt()?.contains(document.activeElement)).toBe(true);
@@ -442,7 +421,6 @@ describe("PO business category (#628)", () => {
     act(() => root.render(<Workspace />));
     await flush();
 
-    // #749: a blocked click only opens the checklist; its item is the jump.
     click(button("Final Save"));
     const item = Array.from(
       document.querySelectorAll<HTMLButtonElement>(
@@ -452,14 +430,11 @@ describe("PO business category (#628)", () => {
     if (item === undefined) throw new Error("no category checklist item");
     click(item);
 
-    // The field itself carries the message once the jump marks it.
     expect(document.body.textContent).toContain(
       "Choose a business category before Final Save."
     );
-    // Still the editor, still editable: no review opened and no save happened.
     expect(inputValue("Customer PO number")).toBe("PO-1");
     expect(document.querySelector('[aria-label="Business category"]')).not.toBeNull();
-    // rc3 C8: the invalid shared Select is marked and focused.
     expect(
       document.querySelector('[data-invalid-field="Business category"]')
     ).not.toBeNull();
@@ -472,13 +447,11 @@ describe("PO editor opens on manual entry (issue #505)", () => {
     act(() => root.render(<Workspace />));
     await flush();
 
-    // Manual entry is the only way in: the header and first line are editable.
     expect(inputValue("Customer PO number")).toBe("PO-1");
     expect(inputValue("Payment terms")).toBe("45 days");
     expect(inputValue("Ship-to code")).toBe("SHIP-1");
     expect(inputValue("Description for line 1")).toBe("Widget");
 
-    // The customer PO PDF panel is still there, without an extraction action.
     expect(document.body.textContent).toContain("Customer PO.pdf");
     expect(
       document.querySelector('button[aria-label="Extract and compare"]')

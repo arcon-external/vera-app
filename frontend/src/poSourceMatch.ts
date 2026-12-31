@@ -1,11 +1,3 @@
-// rc3: quotation-reference matching for purchase order lines.
-//
-// A PO line's identity against a quotation revision is its reference
-// `(itemNo, subNo)` -- never its price, quantity or description. This module
-// is pure: it derives the leaf model from the frozen source lines, finds the
-// leaves still unclaimed (ghosts), matches typed lines to leaves, and applies
-// or clears a match without ever rewriting staff's typed values.
-
 import type { PurchaseOrderSourceLineDTO } from "./poFinalize";
 import type { POSourceAvailability } from "./poSelector";
 import {
@@ -31,12 +23,10 @@ export interface SourceLeaf {
   descriptionLines: string[];
 }
 
-/** The canonical reference for a quotation leaf: "3" plain, "3.1" sub-item. */
 export function leafRef(itemNo: number, subNo: number | null | undefined): string {
   return subNo === null || subNo === undefined ? String(itemNo) : `${itemNo}.${subNo}`;
 }
 
-/** The quotation reference a PO line carries, or null when unlinked. */
 export function lineRef(
   line: Pick<PurchaseOrderLine, "quotationItemNo" | "quotationSubNo">
 ): string | null {
@@ -46,12 +36,6 @@ export function lineRef(
   return leafRef(line.quotationItemNo, line.quotationSubNo ?? null);
 }
 
-/**
- * One leaf per frozen source line. The availability read, when present, is
- * authoritative for the remaining quantity and the row-discounted baseline;
- * without it remaining stays null ("no availability read") so the leaf is
- * offerable with its quoted quantity.
- */
 export function sourceLeaves(
   lines: PurchaseOrderSourceLineDTO[],
   availability?: POSourceAvailability | null
@@ -88,7 +72,6 @@ export function sourceLeaves(
   });
 }
 
-/** A loaded row of kind "quotation" with both refs null is the legacy shape. */
 export function isLegacyLine(line: PurchaseOrderLine): boolean {
   return (
     line.persistedId !== undefined &&
@@ -99,7 +82,6 @@ export function isLegacyLine(line: PurchaseOrderLine): boolean {
   );
 }
 
-/** Refs claimed by lines; a ref claimed by 2+ lines is reported in duplicates. */
 export function claimedRefs(lines: PurchaseOrderLine[]): {
   claimed: Set<string>;
   duplicates: Map<string, number[]>;
@@ -121,7 +103,6 @@ export function claimedRefs(lines: PurchaseOrderLine[]): {
   return { claimed, duplicates };
 }
 
-/** Refs on lines that are not leaves of this revision, mapped by line key. */
 export function unknownRefs(
   lines: PurchaseOrderLine[],
   leaves: SourceLeaf[]
@@ -143,11 +124,6 @@ export interface GhostGroup {
   split: boolean;
 }
 
-/**
- * Unclaimed leaves with remaining > 0 (or null availability), grouped by
- * quotation item in quotation order. `hidden` holds refs dismissed this
- * session. A zero-remaining leaf is never offered.
- */
 export function ghostGroups(
   leaves: SourceLeaf[],
   lines: PurchaseOrderLine[],
@@ -208,10 +184,6 @@ export function ghostGroups(
   return groups;
 }
 
-/**
- * One PO line materialized from a leaf: quantity = remaining (or quoted when
- * null), price = quoted baseline, kind "quotation", refs set.
- */
 export function lineFromLeaf(
   leaf: SourceLeaf,
   currency: CurrencyInfo,
@@ -254,9 +226,6 @@ export interface MatchResult {
   unmatched: string[];
 }
 
-/**
- * NFKC, lower-case, collapse whitespace, trim, strip trailing ".,;:".
- */
 function normalizeText(value: string): string {
   return value
     .normalize("NFKC")
@@ -272,7 +241,6 @@ function tokenize(normalized: string): string[] {
   return normalized.split(" ").sort();
 }
 
-/** Multiset word-token Dice similarity on two sorted token arrays. */
 function diceSimilarity(a: string[], b: string[]): number {
   if (a.length === 0 || b.length === 0) return 0;
   let i = 0;
@@ -312,11 +280,6 @@ const EXACT_SCORE = 1;
 const DESCRIPTION_SCORE = 0.9;
 const SIMILAR_THRESHOLD = 0.75;
 
-/**
- * Pure matcher over unlinked, non-legacy, non-manual lines. Exact
- * description + UoM matches assign only when unique in both directions;
- * description-only and Dice-similar matches are suggestions, never applied.
- */
 export function matchLines(
   lines: PurchaseOrderLine[],
   leaves: SourceLeaf[],
@@ -357,7 +320,6 @@ export function matchLines(
     });
   }
 
-  // Exact description + UoM matches, resolved for ambiguity both ways.
   const exactByLine = new Map<string, SourceLeaf[]>();
   const exactLineKeysByLeaf = new Map<string, string[]>();
   for (const info of eligibleLines) {
@@ -459,10 +421,6 @@ export function matchLines(
   return { assignments, suggestions, ambiguous, unmatched };
 }
 
-/**
- * Applies refs to lines, keeping the staff's description/quantity/price/UoM.
- * Unknown refs or client keys leave the line unchanged.
- */
 export function applyMatches(
   lines: PurchaseOrderLine[],
   leaves: SourceLeaf[],
@@ -494,9 +452,6 @@ export function applyMatches(
   });
 }
 
-/**
- * Turns a line back into an explicit extra line. Typed values are untouched.
- */
 export function clearMatch(line: PurchaseOrderLine): PurchaseOrderLine {
   return {
     ...line,
@@ -511,10 +466,6 @@ export function clearMatch(line: PurchaseOrderLine): PurchaseOrderLine {
   };
 }
 
-/**
- * Options for the per-line match picker: every leaf, with the 1-based display
- * line number already claiming it (the current line's own claim excluded).
- */
 export function matchPickerOptions(
   leaves: SourceLeaf[],
   lines: PurchaseOrderLine[],

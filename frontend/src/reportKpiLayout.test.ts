@@ -15,20 +15,6 @@ import {
   reportKpiCellWidth,
 } from "./poReportPage";
 
-// Issue #630 review: the KPI strip must show the complete money figure at
-// 360, 390 and 1280, including JavaScript's largest exact amount and a
-// trailing-symbol currency. A class-name assertion cannot prove that, so this
-// guard measures the widest formatted strings against the real cell widths at
-// the named breakpoints. The glyph budget is deliberately conservative:
-// Inter/digits average below 0.56em per character, so a string that passes
-// here has room in the browser as well. The assembled screenshots are the
-// visual half of the same evidence.
-//
-// The maximum-percentage candidate below is synthetic width evidence only: the
-// assembled max fixture carries the honest 0.00% of a near-zero margin against
-// capital near MAX_SAFE_INTEGER. A synthetic figure may be used to measure the
-// cell, never to stand in for a server calculation.
-
 const MAX = Number.MAX_SAFE_INTEGER;
 const MAX_GLYPH_EM = 0.56;
 
@@ -117,7 +103,6 @@ describe("Reports KPI width guard (issue #630)", () => {
     ]);
     expect(reportKpiCellWidth(360, 1)).toBe(280);
     expect(reportKpiCellWidth(390, 1)).toBe(310);
-    // gap-0 with per-cell horizontal padding at sm and above.
     expect(reportKpiCellWidth(1280, 5)).toBeCloseTo(211.2, 1);
     expect(reportKpiCellWidth(1024, 3)).toBeCloseTo(282.7, 1);
     expect(reportKpiCellWidth(640, 2)).toBe(256);

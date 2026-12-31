@@ -2,25 +2,6 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TabBar, tabAfterKey, tabId, tabPanelId, type TabItem } from "./TabBar";
 
-// The suite runs in node with no DOM (see vitest.config.ts), so the component
-// is rendered to a string and asserted on as markup -- enough to catch a TabBar
-// that throws during render or drops the tab roles the styles hang off.
-//
-// There is deliberately no `className` prop on TabBar: the top-level Settings
-// bar and the Company sub-tabs must look identical, and a per-caller class
-// override is how two tab bars drift apart. If a future caller needs extra
-// classes, that is the moment to add the prop -- not before.
-//
-// The keyboard is pinned in two parts, and the split is stated rather than
-// glossed: WHAT is pinned here is the output markup -- the roving tabindex
-// (one tab stop, on the active tab) -- and the navigation decision itself,
-// `tabAfterKey`, which is a pure function of (items, active, key) so node can
-// run it. What is NOT pinned: that React actually attaches onKeyDown to the
-// tablist, that focus() lands on the right node when a key moves the
-// selection, and that the browser suppresses arrow-key scrolling. Those need
-// a DOM and stay hand-driven -- confirmed by tabbing into the Settings tab
-// bars and pressing the arrows/Home/End in the running app.
-
 const ITEMS: TabItem[] = [
   { id: "general", label: "General" },
   { id: "company", label: "Company" },
@@ -39,7 +20,6 @@ function render(props?: Partial<Parameters<typeof TabBar>[0]>): string {
   );
 }
 
-/** Splits the rendered output into one string per <button> element. */
 function buttons(html: string): string[] {
   return html.split("<button").slice(1);
 }
@@ -53,7 +33,6 @@ describe("TabBar", () => {
 
   it("renders one tab per item with its label", () => {
     const html = render();
-    // role="tablist" must not be counted: match the closing quote.
     expect(html.split('role="tab"').length - 1).toBe(ITEMS.length);
     for (const item of ITEMS) {
       expect(html).toContain(`>${item.label}</button>`);
@@ -112,9 +91,6 @@ describe("TabBar", () => {
   });
 
   it("keeps the exact wrapper class with nothing appended", () => {
-    // The wrapper class is fixed by design so both tab bars stay identical.
-    // Any caller-supplied extra class would show up here -- the assertion is
-    // exact on purpose, so re-introducing a className passthrough fails loudly.
     const base = "inline-flex rounded-lg border border-rule bg-paper-muted p-0.5";
     expect(render()).toContain(`class="${base}"`);
     expect(render({ idPrefix: "company" })).toContain(`class="${base}"`);
@@ -127,9 +103,6 @@ describe("TabBar", () => {
 });
 
 describe("TabBar roving tabindex (WAI-ARIA tabs pattern)", () => {
-  // The tablist is one tab stop, not one per tab: Tab moves focus in, the
-  // arrows move within. Losing the tabIndex turns every tab into its own
-  // stop, which is what these pins catch.
   it("gives exactly one tab stop, and it is the active tab", () => {
     const html = render();
     expect(html.split('tabindex="0"').length - 1).toBe(1);
@@ -154,8 +127,6 @@ describe("TabBar roving tabindex (WAI-ARIA tabs pattern)", () => {
   });
 
   it("keeps the single tab stop when idPrefix is set, wiring intact (both call sites)", () => {
-    // The Company sub-tabs are the same component with idPrefix set: identical
-    // roving tabindex, and the id/aria-controls/role wiring untouched.
     const html = render({ idPrefix: "company" });
     expect(html.split('tabindex="0"').length - 1).toBe(1);
     expect(html.split('tabindex="-1"').length - 1).toBe(ITEMS.length - 1);
@@ -168,8 +139,6 @@ describe("TabBar roving tabindex (WAI-ARIA tabs pattern)", () => {
   });
 
   it("parks the tab stop on the first tab when active matches no item", () => {
-    // A caller whose active id is gone (a filtered-away tab, a stale state)
-    // must not strand the bar with zero tab stops -- keyboard unreachable.
     const html = render({ active: "does-not-exist" });
     expect(html.split('tabindex="0"').length - 1).toBe(1);
     expect(html.split('tabindex="-1"').length - 1).toBe(ITEMS.length - 1);
@@ -179,8 +148,6 @@ describe("TabBar roving tabindex (WAI-ARIA tabs pattern)", () => {
 });
 
 describe("tabAfterKey", () => {
-  // The navigation the tablist's key handler performs, as a pure function.
-  // Arrows wrap (first -> last, last -> first); Home/End jump to the ends.
   it("moves left and right with wrapping", () => {
     expect(tabAfterKey(ITEMS, "general", "ArrowRight")).toBe("company");
     expect(tabAfterKey(ITEMS, "company", "ArrowRight")).toBe("backups");

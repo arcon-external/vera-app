@@ -3,11 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { ReactNode } from "react";
 import { PurchaseOrderReportComparisonGrid } from "./PurchaseOrderReportComparisonGrid";
 
-// Issue #642: the comparison grid is presentation only. Its one job is the
-// responsive column count and the odd-final-card span, so the suite renders
-// supplied card content verbatim and checks the wrapper geometry. It cannot see
-// a resolved 1024px media query; the classes are the browser-facing evidence.
-
 function grid(children: ReactNode): string {
   return renderToStaticMarkup(
     <PurchaseOrderReportComparisonGrid>{children}</PurchaseOrderReportComparisonGrid>

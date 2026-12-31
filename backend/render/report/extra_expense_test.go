@@ -6,15 +6,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #655: an extra line is a pass-through expense. The PDF prints the
-// coverage sentence against the non-extra amount and names the Extra Expense
-// bucket with the figures the Reports screen shows on the same fixture: a March
-// quoted line (5 x 10.000, cost 6.000) beside a freight extra (2 x 500.000),
-// and an April record whose only line is an extra.
-
-// extraExpenseMetrics builds one row from its amount split. Every ratio is
-// derived with the server's own arithmetic; the extra is never costed and the
-// coverage denominator is the non-extra amount.
 func extraExpenseMetrics(poCount, amount, uncosted, capital, extra int64) poreport.Metrics {
 	costed := amount - uncosted - extra
 	margin := costed - capital
@@ -79,12 +70,10 @@ func mixedAndExtraOnlyReport() poreport.Report {
 func TestExtraExpenseRangePrintsNonExtraCoverageAndItsOwnBucket(t *testing.T) {
 	text := renderPageText(t, mixedAndExtraOnlyReport())
 	requireText(t, text,
-		// The same figures the Reports screen shows for this fixture.
 		"PO AMOUNT",
 		"Rp2.050.000",
 		"PO MARGIN",
 		"Rp20.000",
-		// 50.000 / (2.050.000 - 2.000.000), never 50.000 / 2.050.000.
 		"Costed Rp50.000 of Rp50.000 (100.00%) of the non-extra amount",
 		"Extra expense Rp2.000.000",
 		"pass-through",

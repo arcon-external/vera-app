@@ -1,14 +1,5 @@
 import { Children, isValidElement, type JSX, type ReactNode } from "react";
 
-// Issue #642: the individual-comparison grid.
-//
-// It is presentation only. Callers supply cards in canonical selection order;
-// this module never sorts, sums or reads report data. One column below the
-// existing `lg` breakpoint and two above. Every card fills its row's shared
-// height (`items-stretch`), so paired cards line up without forcing separate
-// rows to match each other. An odd final card keeps its own column width; it
-// never spans both columns.
-
 export function PurchaseOrderReportComparisonGrid({
   children,
 }: {

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,13 +8,6 @@ import type { PurchaseOrderReviewDTO } from "./poFinalize";
 import { ToastProvider } from "./toast";
 import type { HomeAwaiting, HomeDraft, HomePODraft } from "./home";
 import { quietHomeSource } from "./components/home/homeFixtures";
-
-// Issue #741 (verbs): the home emits one action per Next up row, a dock tile
-// per workspace and three "view all" links. HomePage.dom.test.tsx proves the
-// page emits the right action; this suite proves what the real App does with
-// each one. The App is rendered whole, with only the desktop bindings and the
-// home's data source replaced, and every assertion is a destination: which
-// workspace and tab is on screen and which binding was called with which id.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -131,8 +123,6 @@ const PROFILE = {
   CanonicalUoM: "Lot",
 };
 
-// ── The home's data: one row of every verb ──────────────────────────────────
-
 const DRAFT: HomeDraft = {
   id: 412,
   label: "Draft 1",
@@ -142,7 +132,6 @@ const DRAFT: HomeDraft = {
   itemCount: 14,
 };
 
-// Blocked: no category. Fix.
 const FIX_PO: HomePODraft = {
   id: 88,
   poNumber: "PO-FIX-88",
@@ -153,7 +142,6 @@ const FIX_PO: HomePODraft = {
   sourceState: "live",
 };
 
-// Nothing left to fix. Final Save.
 const READY_PO: HomePODraft = {
   id: 91,
   poNumber: "PO-READY-91",
@@ -178,7 +166,6 @@ const awaiting = (row: Partial<HomeAwaiting> & Pick<HomeAwaiting, "id" | "quoteN
   ...row,
 });
 
-// Lapsed: Re-issue. Four days left: Create PO at its latest revision (3).
 const LAPSED = awaiting({ id: 301, quoteNumber: "1506260019", validUntil: "2026-12-18", expiredUnclosed: true });
 const OPEN = awaiting({ id: 318, quoteNumber: "1503260097", latestRevision: 3 });
 
@@ -190,8 +177,6 @@ function homeSource(): unknown {
     awaiting: async () => ({ rows: [LAPSED, OPEN], total: 2 }),
   };
 }
-
-// ── Stored records the App opens ────────────────────────────────────────────
 
 function purchaseOrder(overrides: Partial<PurchaseOrderDTO> = {}): PurchaseOrderDTO {
   return {
@@ -347,8 +332,6 @@ function archivedQuotation() {
   };
 }
 
-// ── Harness ─────────────────────────────────────────────────────────────────
-
 let container: HTMLDivElement;
 let root: Root;
 
@@ -375,8 +358,6 @@ beforeEach(() => {
   );
   mocks.updateDraft.mockImplementation(async (...args: unknown[]) => {
     const input = args[0] as { ID: number; ExpectedVersion: number };
-    // The saved row is the one that was opened: the blank row for 41, the
-    // linked PO for every other id.
     const base =
       input.ID === 41
         ? { ID: 41, QuoteNumber: "", PONumber: "", QuotationID: 0, SourceRevision: 0, CustomerID: 0 }
@@ -435,7 +416,6 @@ function workspace(): string | null {
   return document.querySelector<HTMLElement>("[data-app-shell]")?.getAttribute("data-workspace") ?? null;
 }
 
-/** The primary nav tab that is the current page, or null off a workspace. */
 function activeTab(): string | null {
   const current = document.querySelector<HTMLElement>('nav[aria-label="Primary"] [aria-current="page"]');
   return current === null ? null : (current.textContent ?? "").trim().replace(/\d+$/, "").trim();
@@ -445,12 +425,6 @@ function poNumberField(): string | null {
   return document.querySelector<HTMLInputElement>('input[aria-label="Customer PO number"]')?.value ?? null;
 }
 
-/**
- * The Final Save step is on screen: the review's "Continue final save", or the
- * confirmation's own "Final save" when the review has nothing to decide and the
- * editor goes straight to it. The editor's shell button is capital-S "Final
- * Save" and is not this.
- */
 function reviewStepOpen(): boolean {
   return (
     document.querySelector('button[aria-label="Continue final save"], button[aria-label="Final save"]') !== null
@@ -492,7 +466,6 @@ describe("home actions land on the right screen (#741)", () => {
     await click("Re-issue quotation 1506260019, PT McDermott Indonesia");
 
     expect(mocks.getQuotation).toHaveBeenCalledWith(301);
-    // The quotation arrives at revision 02, so the editor is for revision 03.
     expect(mocks.setRevisionContext).toHaveBeenCalledWith("1506260019", 3);
     expect(workspace()).toBe("quotation");
     expect(activeTab()).toBe("Editor");
@@ -505,8 +478,6 @@ describe("home actions land on the right screen (#741)", () => {
 
     expect(workspace()).toBe("purchase-order");
     expect(activeTab()).toBe("Editor");
-    // The editor creates its blank row once and previews the link to exactly
-    // the (quotation, latest revision) pair the row carried.
     expect(mocks.createBlank).toHaveBeenCalledTimes(1);
     expect(mocks.previewLink).toHaveBeenCalledWith(41, 318, 3);
   });
@@ -518,8 +489,6 @@ describe("home actions land on the right screen (#741)", () => {
 
     expect(mocks.getPurchaseOrder).toHaveBeenCalledWith(91);
     expect(workspace()).toBe("purchase-order");
-    // The review step is on screen once the editor had mounted the draft, and
-    // it is that PO's review.
     expect(reviewStepOpen()).toBe(true);
     expect(document.body.textContent).toContain("PO-READY-91");
   });

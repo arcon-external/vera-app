@@ -30,9 +30,6 @@ import {
 import type { ReportFilterState } from "./poReportPage";
 import type { PurchaseOrderReportData } from "./poReport";
 
-// The shared cross-language formatting contract (#630/#632). The Go PDF
-// renderer reads the same file, so a sign or separator change cannot land on
-// one surface only.
 interface ReportFormatFixture {
   money: Array<{ name: string; code: string; minor: number; expected: string }>;
   bps: Array<{ name: string; value: number | null; expected: string }>;
@@ -78,12 +75,6 @@ const FORMAT_CURRENCIES: Record<string, CurrencyInfo> = {
     symbolSpaced: true,
   },
 };
-
-// Issue #630: the pure half of the global Reports workspace. The screen's
-// honesty rests on these decisions, so they are pinned without React:
-// inclusive UI dates become an exclusive API `to`, presets are real calendar
-// ranges, percentages render exactly from basis points (null is unknown, never
-// 0%), and a filter never silently loses Unassigned or the current currency.
 
 function filters(overrides: Partial<ReportFilterState> = {}): ReportFilterState {
   return {
@@ -141,9 +132,6 @@ describe("report filter catalogue", () => {
       value: "UNASSIGNED",
       label: "Unassigned",
     });
-    // A selected Unassigned stays visible even while the previous snapshot
-    // says the population does not contain one, so the trigger never reads
-    // blank during a fetch.
     expect(categoryFilterOptions(false, "UNASSIGNED").at(-1)).toEqual({
       value: "UNASSIGNED",
       label: "Unassigned",
@@ -373,8 +361,6 @@ describe("report labels and exact percentages", () => {
 
 describe("the normalized report is the only shape the page reads", () => {
   it("accepts a report fixture without touching generated wire fields", () => {
-    // Compile-time guard: this module imports the normalized contract, not
-    // poreport.Report. The runtime assertion pins the filter key it exposes.
     const report = {
       filter: {
         from: "2026-01-01",

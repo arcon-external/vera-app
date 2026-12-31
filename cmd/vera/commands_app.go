@@ -7,8 +7,6 @@ import (
 	"vera-app/backend/render"
 )
 
-// appCommands are about the installation itself rather than the data: which
-// version this is, and what the server says the current release is.
 func appCommands() []*command {
 	return []*command{
 		versionCommand(),
@@ -17,11 +15,6 @@ func appCommands() []*command {
 	}
 }
 
-// versionCommand prints the build's version.
-//
-// backend.AppVersion is the same value the desktop stamps into its installer and
-// the updater compares against, so this answers "what am I running" with the
-// number the release pipeline uses rather than a private one.
 func versionCommand() *command {
 	return &command{
 		name:    "version",
@@ -31,10 +24,6 @@ func versionCommand() *command {
 			if err := a.requireArgs(0, "no arguments"); err != nil {
 				return err
 			}
-			// The renderer is reported alongside the version because the two
-			// move independently: the same version number can be built with
-			// either engine, and "which one is in this binary?" is the first
-			// question when a document comes out wrong.
 			if err := a.emitJSON(map[string]any{
 				"version":  backend.AppVersion,
 				"renderer": render.Active.Name(),
@@ -47,8 +36,6 @@ func versionCommand() *command {
 	}
 }
 
-// updatesCommand asks the public release endpoint, the same one the desktop's
-// update banner reads. It needs no session: update checks run before sign-in.
 func updatesCommand() *command {
 	return commandGroup("updates", "What the server says the current release is.",
 		&command{
@@ -59,30 +46,10 @@ func updatesCommand() *command {
 				if err := a.requireArgs(0, "no arguments"); err != nil {
 					return err
 				}
-				// The desktop checks for updates before anyone signs in, so
-				// this route takes no session.
 				client, err := a.anonClient()
 				if err != nil {
 					return err
 				}
-				// The release contract is backend's: this decodes the same
-				// struct the desktop does, so a renamed key cannot break one
-				// reader and leave the other parsing a release that no longer
-				// exists (the #437 shape pin covers the announce script, not a
-				// second private copy of these keys in here).
-				//
-				// The transport stays the CLI's own. Its StatusError is what
-				// exitCodeFor turns into the documented exit codes, and the
-				// shared decode flattens a status to prose: a 429 routed
-				// through it would lose both its exit code and the server's
-				// message.
-				//
-				// The static manifest the desktop falls back to is
-				// deliberately absent: this command answers "what does the
-				// server I was pointed at say", and a bucket is not that
-				// server. An operator who cannot reach the API retries, or
-				// reads the desktop's notice, which has the fallback for
-				// exactly that outage.
 				var latest backend.ServerRelease
 				if err := client.Get("/v1/app/latest", &latest); err != nil {
 					return err
@@ -141,8 +108,6 @@ func changelogCommand() *command {
 	}
 }
 
-// configCommands read and write the settings file. The session file is separate
-// on purpose -- one is shareable, the other is a credential.
 func configCommands() []*command {
 	var setJSON bool
 	var setAPI string
@@ -160,18 +125,13 @@ func configCommands() []*command {
 					return err
 				}
 				e := map[string]any{
-					"api":       a.apiBase(),
-					"configApi": cfg.API,
-					// Named for what it is: the saved preference, not the
-					// --json flag this very invocation may be using.
+					"api":               a.apiBase(),
+					"configApi":         cfg.API,
 					"defaultJsonOutput": cfg.JSON,
 					"hasSession":        false,
 					"sessionFile":       "",
 				}
 				if session := a.loadSession(); session != nil {
-					// The token itself never appears here: it is a credential,
-					// and `config show` is the kind of command someone pastes
-					// into a bug report.
 					e["hasSession"] = session.Token != ""
 					e["sessionEmail"] = session.Email
 					e["sessionAPI"] = session.API
@@ -203,8 +163,6 @@ func configCommands() []*command {
 			summary: "Set the default API address, or the default output mode.",
 			usage:   "vera config set [--default-api URL] [--json-output]",
 			flags: func(fs *flag.FlagSet) {
-				// Not --api: that global flag already means "talk to this
-				// server now", and a command cannot redefine it.
 				fs.StringVar(&setAPI, "default-api", "", "API base URL to use when none is given")
 				fs.BoolVar(&setJSON, "json-output", false, "make --json the default for this machine")
 			},

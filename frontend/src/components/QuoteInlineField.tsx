@@ -34,15 +34,8 @@ function QuoteBar({
   offerBothChoices = false,
 }: {
   quote: InlineQuoteValue;
-  /** Issue #604: marks the bar and its action row for the PO tour. */
   tutorialAnchor?: string;
-  /** Reports either action so the tutorial choice step can resolve. */
   onResolved?: () => void;
-  /**
-   * Issue #604: the tour teaches both sides, so the alternative is offered
-   * alongside the primary action while the guide holds the bar open. Real use
-   * keeps the single next action it has always shown.
-   */
   offerBothChoices?: boolean;
 }) {
   const using = quote.mode === "used";
@@ -158,16 +151,9 @@ export function InlineQuoteField({
   onFocus?: () => void;
   onBlur?: () => void;
   dataTutorial?: string;
-  /**
-   * Issue #604: the tutorial shows the bar without pointing at the field, so
-   * the bar is open here while the input keeps its normal, unfocused look.
-   */
   forcedOpen?: boolean;
-  /** Marks the bar and its action row when a tutorial step points at them. */
   quoteBarTutorialAnchor?: string;
-  /** Shows the second side of the choice while the tour holds the bar open. */
   offerBothChoices?: boolean;
-  /** Called after either bar action; only a tutorial choice passes it. */
   onQuoteResolved?: () => void;
 }) {
   const [focused, setFocused] = useState(false);

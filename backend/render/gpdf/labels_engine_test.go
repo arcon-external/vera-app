@@ -1,13 +1,5 @@
 package gpdf
 
-// Guards for the effective wording (issue #339).
-//
-// The engine used to bake every one of these strings. Now it reads them off the
-// seam, and these tests are what prove it: a reworded label that reached the
-// browser and not this engine would be a document that changed on one side
-// only, which is the failure the label set exists to end. They need no browser
-// and no PDF text extractor -- they read the layout's own runs.
-
 import (
 	"strings"
 	"testing"
@@ -17,7 +9,6 @@ import (
 	"vera-app/backend/labels"
 )
 
-// everyRun collects every text run the layout draws, across all pages.
 func everyRun(e *Engine, in Input) []string {
 	var out []string
 	for _, pg := range e.layout(in) {
@@ -30,9 +21,6 @@ func everyRun(e *Engine, in Input) []string {
 	return out
 }
 
-// rewordedInput is the default document with every label the engine prints
-// changed, so a baked string left anywhere shows up as a want that never
-// appears.
 func rewordedInput(t *testing.T) Input {
 	in := sampleInput()
 	set := labels.DefaultLabels()
@@ -66,11 +54,7 @@ func rewordedInput(t *testing.T) Input {
 	in.Terms = set.Terms(labels.TermsValues{
 		PaymentTerm: 90, Validity: 30, LeadTime: "60 Days", Incoterm: "FOB",
 	})
-	// The closing travels beside the labels on the engine's input, exactly as
-	// the renderer maps it, so it is set from the same set.
 	in.Closing = set.Closing
-	// A discount row, a PPN row and a QR, so both conditional labels and both
-	// verification captions are drawn rather than short-circuited.
 	in.DiscountAmount = 1000
 	in.DiscountPercent = "5"
 	in.PpnAmount = 76592203
@@ -78,8 +62,6 @@ func rewordedInput(t *testing.T) Input {
 	return in
 }
 
-// qrPNG is a real QR code, so the verification block takes its exported branch
-// and the two captions are drawn.
 func qrPNG(t *testing.T) []byte {
 	t.Helper()
 	png, err := qrcode.Encode("https://verify.example.invalid/v/2e51f59464af4b00", qrcode.Medium, 256)
@@ -89,9 +71,6 @@ func qrPNG(t *testing.T) []byte {
 	return png
 }
 
-// TestEnginePrintsTheEffectiveLabels is the pin: every label the native
-// renderer prints comes from the seam, and the values it prints are the ones
-// the company chose.
 func TestEnginePrintsTheEffectiveLabels(t *testing.T) {
 	e := testEngine(t)
 	runs := everyRun(e, rewordedInput(t))
@@ -114,10 +93,6 @@ func TestEnginePrintsTheEffectiveLabels(t *testing.T) {
 		}
 	}
 
-	// And none of the built-ins survives as a drawn run. The comparison is
-	// exact per run rather than a substring scan, because a reworded value can
-	// legitimately contain a built-in's letters ("Total Payable" contains
-	// "Total") -- what must not survive is the built-in string being drawn.
 	for _, unwanted := range []string{
 		"QUOTATION", "Quotation to", "Terms and Conditions", "Quotation No.",
 		"Issue Date", "Valid Until", "Revision", "Subject", "No.", "Description",
@@ -136,8 +111,6 @@ func TestEnginePrintsTheEffectiveLabels(t *testing.T) {
 	}
 }
 
-// containsRun reports whether any single drawn run equals want exactly. A
-// wrapped string is drawn as several runs, so it is checked whole and per line.
 func containsRun(runs []string, want string) bool {
 	for _, r := range runs {
 		if r == want {
@@ -147,9 +120,6 @@ func containsRun(runs []string, want string) bool {
 	return false
 }
 
-// TestEngineFallsBackToTheDefaults proves the empty-field rule holds in the
-// renderer too: a seam that arrived with no labels (an old caller, a zero
-// value) prints the built-in document rather than a blank one.
 func TestEngineFallsBackToTheDefaults(t *testing.T) {
 	e := testEngine(t)
 	in := sampleInput()
@@ -163,9 +133,6 @@ func TestEngineFallsBackToTheDefaults(t *testing.T) {
 	}
 }
 
-// TestEngineColumnHeadersFollowTheLabels pins the table head specifically: it
-// is the one place the labels compose with live data (the currency code), and
-// the header row is where a baked string would be least visible.
 func TestEngineColumnHeadersFollowTheLabels(t *testing.T) {
 	e := testEngine(t)
 	in := sampleInput()
@@ -183,10 +150,6 @@ func TestEngineColumnHeadersFollowTheLabels(t *testing.T) {
 	}
 }
 
-// TestEyebrowRuleFollowsTheTitle is the geometry half of a reworded title. The
-// browser fills the eyebrow's row with a rule that starts after the label, so
-// the rule has to move when the label does -- a fixed offset would leave it
-// crossing a longer title or floating far from a shorter one.
 func TestEyebrowRuleFollowsTheTitle(t *testing.T) {
 	e := testEngine(t)
 	base := sampleInput()
@@ -201,7 +164,6 @@ func TestEyebrowRuleFollowsTheTitle(t *testing.T) {
 				if !ok || b.fill == "" || b.h != px(1) {
 					continue
 				}
-				// The eyebrow rule is the 1px-filled box on the eyebrow's row.
 				if b.y < e.derive(in).eyebrowTop || b.y > e.derive(in).eyebrowTop+px(19) {
 					continue
 				}
@@ -222,26 +184,16 @@ func TestEyebrowRuleFollowsTheTitle(t *testing.T) {
 		t.Errorf("a shorter title did not pull the rule left: default %.2f, shorter %.2f", defaultX, shorterX)
 	}
 
-	// The default title must keep the rule exactly where the browser measured
-	// it, so a document nobody reworded is byte-identical: the constant is the
-	// browser's own measurement of these nine letters, and this is what stops
-	// the engine's own (different) measurement from moving the default rule.
 	if got, want := defaultX, baseLabelRuleX(e); got != want {
 		t.Errorf("the default title's rule sits at %.2f; want %.2f (the browser's measurement)", got, want)
 	}
 }
 
-// baseLabelRuleX is the rule position the default document draws: the engine's
-// own page metrics plus the pinned browser constant.
 func baseLabelRuleX(e *Engine) float64 {
 	m := e.derive(sampleInput())
 	return m.innerX + eyebrowLabelW + px(12)
 }
 
-// TestSubjectLabelWrapsLikeTheBrowser pins the subject strip's height when a
-// company types a long label: the browser wraps the label inside its fixed
-// 110px track and grows the strip, and this engine has to agree or a reworded
-// label moves the table down on one renderer only.
 func TestSubjectLabelWrapsLikeTheBrowser(t *testing.T) {
 	e := testEngine(t)
 	short := sampleInput()
@@ -255,14 +207,12 @@ func TestSubjectLabelWrapsLikeTheBrowser(t *testing.T) {
 		t.Errorf("a long subject label did not grow the strip: short %.2fpt, long %.2fpt", shortH, tallH)
 	}
 
-	// The label's own lines must be drawn, not clipped to one run.
 	runs := everyRun(e, tall)
 	if !containsRun(runs, "Description of") || !containsRun(runs, "the Works") {
 		t.Errorf("the subject label did not wrap into drawn lines; it drew:\n%s",
 			strings.Join(runs, "\n"))
 	}
 
-	// The default label is one line and must not change the default geometry.
 	def := sampleInput()
 	if got := e.derive(def).subjectH; got != shortH {
 		t.Errorf("the default subject label changed the strip height: %.2f vs %.2f", got, shortH)

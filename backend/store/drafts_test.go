@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-// draftTestUser creates a throwaway account for the draft ownership tests.
-// Drafts never log in, so any non-empty hash will do.
 func draftTestUser(t *testing.T, database *Store, email string) AuthUser {
 	t.Helper()
 	user, err := database.CreateUser(context.Background(), email, "Draft Tester", "hash", "staff")
@@ -22,8 +20,6 @@ func draftTestUser(t *testing.T, database *Store, email string) AuthUser {
 	return user
 }
 
-// deleteTestUser removes a throwaway account. DeleteUser refuses an active
-// user, so the deactivation the real flow does has to happen first.
 func deleteTestUser(t *testing.T, database *Store, userID int64) {
 	t.Helper()
 	ctx := context.Background()
@@ -44,7 +40,6 @@ func draftTestStore(t *testing.T) *Store {
 	}
 	database := openTestSchema(t, "vera_test_drafts")
 	t.Cleanup(database.Close)
-	// A warm database from a previous run would collide on the user emails.
 	for _, email := range []string{"draft-a@example.com", "draft-b@example.com", "draft-admin@example.com"} {
 		if existing, err := database.GetUserByEmail(context.Background(), email); err == nil {
 			deleteTestUser(t, database, existing.ID)
@@ -53,9 +48,6 @@ func draftTestStore(t *testing.T) *Store {
 	return database
 }
 
-// TestDraftsArePrivateToTheirOwner is the test that matters: ownership is the
-// entire access model, and it has to hold in SQL rather than wherever a
-// handler happened to remember to check.
 func TestDraftsArePrivateToTheirOwner(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
@@ -105,8 +97,6 @@ func TestDraftsArePrivateToTheirOwner(t *testing.T) {
 	})
 
 	t.Run("an admin has no more reach than anyone else", func(t *testing.T) {
-		// Promotion is asserted through the user row rather than a role
-		// parameter: the point is that no role exists in the SQL at all.
 		admin, err := database.CreateUser(ctx, "draft-admin@example.com", "Admin", "hash", "admin")
 		if err != nil {
 			t.Fatalf("create admin: %v", err)
@@ -142,7 +132,6 @@ func TestDraftsArePrivateToTheirOwner(t *testing.T) {
 	})
 }
 
-// TestDraftSaveUpdatesInPlace: pressing save twice must not leave two drafts.
 func TestDraftSaveUpdatesInPlace(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
@@ -177,9 +166,6 @@ func TestDraftSaveUpdatesInPlace(t *testing.T) {
 	}
 }
 
-// TestDraftsStoreUnvalidatedState: a draft is a scratchpad. Half-typed,
-// unbalanced, unpriceable state must survive a save/load round trip untouched,
-// because being unable to save is the one thing a draft cannot do.
 func TestDraftsStoreUnvalidatedState(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
@@ -194,8 +180,6 @@ func TestDraftsStoreUnvalidatedState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get draft: %v", err)
 	}
-	// JSONB reorders keys and normalises whitespace, so the guarantee is that
-	// the editor state comes back identical, not that the bytes do.
 	var stored, wanted map[string]any
 	if err := json.Unmarshal(loaded.Payload, &stored); err != nil {
 		t.Fatalf("decode stored payload %s: %v", loaded.Payload, err)
@@ -211,24 +195,11 @@ func TestDraftsStoreUnvalidatedState(t *testing.T) {
 	}
 }
 
-// TestDraftAcceptsAClientByCode pins what a draft's client reference means.
-//
-// The value is the client's CODE -- the same number the editor's dropdown holds
-// and the same one Prepare resolves through GetCustomerByCode. It used to be
-// checked against customers.id, so a client whose code and id did not coincide
-// was refused with "that client is no longer in the directory" while it sat in
-// the dropdown in front of the user.
-//
-// The seeded directory carries codes 2..6 against ids 1..5, so its last code is
-// exactly that case: valid as a code, absent as an id. This test fails against
-// the id lookup, which is the point of it.
 func TestDraftAcceptsAClientByCode(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
-	// The store's own schema: a clone carries the migrated tables in "public",
-	// not in the name this test asked for.
 	schema := database.configSchema()
 	var code int64
 	if err := database.pool.QueryRow(ctx, `
@@ -251,18 +222,12 @@ func TestDraftRejectsUnknownClient(t *testing.T) {
 	database := draftTestStore(t)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
-	// A code with the shape the directory uses (1-99) that no client holds. The
-	// column is a SMALLINT, so an obviously-impossible number like 987654 fails
-	// to encode before the check is reached and the test would pass for the
-	// wrong reason.
 	if _, err := database.CreateDraft(ctx, owner.ID, "", "", "Ghost", int64Pointer(99),
 		0, "IDR", json.RawMessage(`{}`)); !errors.Is(err, ErrDraftCustomerUnknown) {
 		t.Fatalf("create draft with unknown client = %v; want ErrDraftCustomerUnknown", err)
 	}
 }
 
-// TestDraftsDieWithTheAccount: a deleted account must not leave a recoverable
-// copy of work that was never exported.
 func TestDraftsDieWithTheAccount(t *testing.T) {
 	ctx := context.Background()
 	database := draftTestStore(t)

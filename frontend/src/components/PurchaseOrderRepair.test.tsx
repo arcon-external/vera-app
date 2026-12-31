@@ -19,25 +19,10 @@ import {
   PurchaseOrderSourceChange,
 } from "./PurchaseOrderRepair";
 
-// Issue #475: the source-repair surface, rendered without a DOM. The pure suite
-// owns the reason and payload rules; these tests prove the markup states what
-// the ticket requires: the action exists only for an admin on a saved record,
-// the review repeats the #471 choices against the new source, the reason is
-// required before the save can run, and a customer move after assignment is
-// shown as refused rather than silently attempted.
-//
-// What this cannot prove: typing, clicking, the actual binding call, focus and
-// keyboard behaviour. The DOM suite covers the first three; the rest stays
-// hand-driven.
-
-// renderToString separates adjacent text expressions with comment nodes;
-// asserting on a normalized copy reads the sentence React will paint.
 function plain(html: string): string {
   return html.replaceAll("<!-- -->", "");
 }
 
-// A phrase across an inline element (a labelled summary line) only reads as one
-// sentence once the tags are gone.
 function text(html: string): string {
   return html
     .replace(/<[^>]+>/g, "")
@@ -331,11 +316,9 @@ describe("PurchaseOrderDifferenceReviewView in repair mode (issue #475)", () => 
     expect(html).toContain("Payment terms");
     expect(html).toContain("Use PO entry for Payment terms");
     expect(html).toContain("Use Quotation for Payment terms");
-    // No automatic choice is pressed for the admin.
     expect(html).not.toContain('aria-pressed="true"');
     expect(html).toContain("Continue to repair");
     expect(html).toContain("Back without repairing");
-    // The no-PDF finalization confirmation belongs to a final save, not here.
     expect(html).not.toContain("The final confirmation after this review");
   });
 });
@@ -350,7 +333,6 @@ describe("PurchaseOrderRepairConfirmationView (issue #475)", () => {
     expect(html).toContain("Reason for repairing the source link");
     expect(html).toContain("A source repair needs a reason.");
     expect(html).toContain("Repair source link");
-    // The Save button is disabled: React prints the attribute.
     const saveButton = html
       .split("<button")
       .find((fragment) => fragment.includes("Repair source link"));

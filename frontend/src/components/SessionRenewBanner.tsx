@@ -1,22 +1,13 @@
 import { Button, StatusBanner } from "./ui";
 
-/**
- * Ticket #536: the "Stay signed in" window. The banner appears once the
- * session's idle deadline is within ten minutes, and its one action asks the
- * server to slide that deadline. It is never modal: a quotation tool must not
- * stand between the user and their deadline.
- */
 export function SessionRenewBanner({
   minutesLeft,
   busy,
   error,
   onRenew,
 }: {
-  /** Whole minutes until the idle deadline, rounded up. */
   minutesLeft: number;
-  /** True while the renewal request is in flight. */
   busy: boolean;
-  /** The last operational failure, shown without ending the session. */
   error: string | null;
   onRenew: () => void;
 }) {

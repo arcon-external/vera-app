@@ -1,16 +1,5 @@
 package main
 
-// scripts/dependabot-status.sh is the release checklist's read of Dependabot:
-// the open alerts and the open Dependabot pull requests, before a tag. The
-// script is bash, so it is proved the way announce-release.sh is proved --
-// run for real against a fake `gh` in a temp PATH that serves fixture JSON.
-//
-// The fake is a `gh` that answers exactly the two queries the script makes and
-// logs every call. That is enough to pin the contract the release doc and a
-// human both rely on: which API path is read, that `--json` emits one parseable
-// document, that the empty case says `Dependabot: 0 open` rather than nothing,
-// and that a failed read names itself instead of printing an empty list.
-
 import (
 	"encoding/json"
 	"errors"
@@ -24,8 +13,6 @@ import (
 	"testing"
 )
 
-// Two pages, because `gh api --paginate` prints each page as its own JSON
-// array and the script has to merge them. One page would never exercise that.
 const dependabotAlertsPageOne = `[
   {
     "number": 3,
@@ -70,10 +57,6 @@ const dependabotPullRequestsFixture = `[
   }
 ]`
 
-// stubDependabotGH is the fake `gh`. It logs the call, then answers the alerts
-// endpoint with the fixture file and `pr list` with the PR fixture. Every other
-// call is a failure, so a script that starts querying something else cannot
-// pass by accident.
 const stubDependabotGH = `#!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "${STUB_LOG:?}"
@@ -93,9 +76,6 @@ printf 'stub gh: unsupported call: %s\n' "$*" >&2
 exit 1
 `
 
-// dependabotStatus mirrors the --json document. It is declared here, not shared
-// with the script, so a rename on either side fails the test rather than both
-// sides agreeing on a new name.
 type dependabotAlert struct {
 	Number       int    `json:"number"`
 	Severity     string `json:"severity"`
@@ -131,15 +111,11 @@ type dependabotStatus struct {
 type dependabotStub struct {
 	alerts       string
 	pullRequests string
-	// alertsExit makes the alerts query fail with this status and message.
-	alertsExit  int
-	alertsError string
-	// hideGH leaves `gh` off the PATH, so the script's dependency guard runs.
-	hideGH bool
+	alertsExit   int
+	alertsError  string
+	hideGH       bool
 }
 
-// runDependabotStatus runs the real script against the fake gh and returns its
-// stdout, stderr, exit status and every call the fake saw.
 func runDependabotStatus(t *testing.T, stub dependabotStub, args ...string) (string, string, int, []string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -167,8 +143,6 @@ func runDependabotStatus(t *testing.T, stub dependabotStub, args ...string) (str
 			t.Fatalf("write the gh stub: %v", err)
 		}
 	}
-	// hideGH gets the stub dir alone: the real gh must not be reachable, or the
-	// dependency guard would find it and the test would prove nothing.
 	pathValue := stubDir
 	if !stub.hideGH {
 		pathValue += string(os.PathListSeparator) + os.Getenv("PATH")
@@ -255,9 +229,6 @@ func TestDependabotStatusReportsAlertsAndPullRequests(t *testing.T) {
 		t.Errorf("--json reported\n%+v\nwant\n%+v", got, want)
 	}
 
-	// The read is the contract: this API path, and a Dependabot-authored,
-	// open PR list asked for as JSON. Not the whole argument string, so a
-	// harmless flag addition does not break the test.
 	alertCall := findCall(calls, "repos/acme/vera-app/dependabot/alerts?state=open")
 	if alertCall == "" {
 		t.Errorf("no alert read at repos/acme/vera-app/dependabot/alerts?state=open; calls were:\n%s", strings.Join(calls, "\n"))
@@ -272,9 +243,6 @@ func TestDependabotStatusReportsAlertsAndPullRequests(t *testing.T) {
 		}
 	}
 
-	// The human read is what goes into the release issue: a count line, then
-	// one row per item, with the unpatched alert saying so rather than showing
-	// an empty column.
 	human, stderr, code, _ := runDependabotStatus(t, stub)
 	if code != 0 {
 		t.Fatalf("the human read exited %d; stderr:\n%s", code, stderr)
@@ -314,8 +282,6 @@ func TestDependabotStatusEmptySaysZero(t *testing.T) {
 	if got.Alerts.Count != 0 || got.PullRequests.Count != 0 {
 		t.Errorf("empty read reported %d alerts and %d PRs; want 0 and 0", got.Alerts.Count, got.PullRequests.Count)
 	}
-	// `null` would make a consumer's `.items | length` differ from jq's and is
-	// a different contract from an empty list.
 	if got.Alerts.Items == nil {
 		t.Error("alerts.items is null; an empty read must report []")
 	}
@@ -327,7 +293,6 @@ func TestDependabotStatusEmptySaysZero(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("the human read exited %d; stderr:\n%s", code, stderr)
 	}
-	// The literal AGENTS.md §11 asks a PR body to carry when nothing is open.
 	for _, want := range []string{"Dependabot: 0 open", "Dependabot pull requests: 0 open"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("the empty human read is missing %q; output:\n%s", want, human)

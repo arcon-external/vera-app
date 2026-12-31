@@ -12,62 +12,20 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #474: the optional customer-system confirmation number.
-//
-// A confirmation number is a reference staff submit manually to the customer's
-// system. Vera stores and copies it; it never submits anything. The value is
-// null until staff explicitly ask for it, at which point it is allocated from
-// an independent customer-year counter in the same transaction that saves the
-// Purchase Order. Once issued it is immutable, and a deleted record's number is
-// never reissued.
-//
-// # Format and bound
-//
-// "23" replaces the quotation's "15"; the customer code, two-digit assignment
-// year (WIB, company_date.go) and four-digit sequence follow the approved
-// quotation numbering contract. The first number of a customer-year cycle is
-// 0001. At 8000 the allocation reports a warning while numbers keep issuing;
-// past 9999 the sequence widens to five digits instead of wrapping, and at
-// POConfirmationSequenceMax the allocator refuses rather than reissuing.
-//
-// # Counter independence
-//
-// The counter key lives in the same sequence_counters table under its own
-// "po-confirmation:" namespace. Quotation issuance and PO confirmation numbers
-// therefore never consume each other, and each new January starts a fresh
-// customer cycle.
 const (
-	// POConfirmationWarnAt is the customer-year sequence at which allocation
-	// starts reporting a warning. It is the quotation threshold: there is one
-	// numbering policy, reused rather than re-invented.
-	POConfirmationWarnAt = SequenceWarnAt
-	// POConfirmationSequenceMax is the defense-only hard cap. Reaching it is
-	// implausible; past 9999 the number widens to five digits, and at the cap
-	// allocation refuses instead of wrapping.
+	POConfirmationWarnAt      = SequenceWarnAt
 	POConfirmationSequenceMax = SequenceMax
 )
 
 var (
-	// ErrPOConfirmationExhausted means one customer-year cycle reached
-	// POConfirmationSequenceMax. It is a refusal, never a wrap or a reissue.
 	ErrPOConfirmationExhausted = errors.New("purchase order confirmation sequence is exhausted")
-	// ErrPurchaseOrderNotSaved refuses a later assignment on a draft. A
-	// confirmation number belongs to a finalized record; assigning one to a
-	// draft would put an issued identifier on entry that is still changing.
-	ErrPurchaseOrderNotSaved = errors.New("purchase order is not saved")
+	ErrPurchaseOrderNotSaved   = errors.New("purchase order is not saved")
 )
 
-// POConfirmationSequenceKey builds the counter key for one customer-year
-// confirmation cycle, e.g. po-confirmation:default:02:26. It shares the
-// tenancy slot and the two-digit year with quotation numbering but no counter:
-// the namespaces are disjoint.
 func POConfirmationSequenceKey(customerCode, yy int) string {
 	return fmt.Sprintf("po-confirmation:%s:%02d:%02d", sequenceTenant, customerCode, yy)
 }
 
-// poAssignmentYY reports the two-digit assignment year in the company's WIB
-// date context. It is the assignment date's year, not the received date's:
-// the parent specification separates the two (stories 34 and 65).
 func poAssignmentYY(now time.Time) int {
 	return companyToday(now).Year() % 100
 }
@@ -82,14 +40,6 @@ func checkPOConfirmationScope(customerCode, yy int) error {
 	return nil
 }
 
-// nextPOConfirmationSequenceTx allocates one sequence atomically. The INSERT
-// seeds a new cycle at 2 and returns 1; the conflict arm increments under the
-// row lock Postgres takes for the update. A refused allocation (the cycle is
-// at POConfirmationSequenceMax) returns ErrPOConfirmationExhausted and writes
-// nothing.
-//
-// Because this runs inside the caller's transaction, a save that fails after
-// allocation rolls the increment back: a refused attempt leaves no gap.
 func nextPOConfirmationSequenceTx(ctx context.Context, tx pgx.Tx, schema string, customerCode, yy int) (sequence int64, warn bool, err error) {
 	if err := checkPOConfirmationScope(customerCode, yy); err != nil {
 		return 0, false, err
@@ -112,13 +62,6 @@ func nextPOConfirmationSequenceTx(ctx context.Context, tx pgx.Tx, schema string,
 	return sequence, sequence >= POConfirmationWarnAt, nil
 }
 
-// allocatePurchaseOrderConfirmationTx assigns the number inside the caller's
-// transaction. It locks the record first, returns without consuming anything
-// when a number already exists (idempotence), refuses a draft, and writes the
-// identifier and its provenance together.
-//
-// The caller owns the transaction: the allocation, the final save and the
-// number's row update commit or roll back as one unit.
 func allocatePurchaseOrderConfirmationTx(ctx context.Context, tx pgx.Tx, schema, orgID string,
 	orderID, assignedBy int64, now time.Time) error {
 	var state string
@@ -136,8 +79,6 @@ func allocatePurchaseOrderConfirmationTx(ctx context.Context, tx pgx.Tx, schema,
 		return fmt.Errorf("lock purchase order %d for confirmation: %w", orderID, err)
 	}
 	if existing.Valid {
-		// Already issued. Returning the stored value unchanged is the
-		// idempotent answer; nothing new is allocated.
 		return nil
 	}
 	if state != PurchaseOrderStateSaved {
@@ -182,16 +123,10 @@ func allocatePurchaseOrderConfirmationTx(ctx context.Context, tx pgx.Tx, schema,
 	return nil
 }
 
-// AssignPurchaseOrderConfirmationNumber issues the optional reference on an
-// already-saved record. It is idempotent: an already-assigned record returns
-// its existing number and consumes nothing. A draft is refused.
 func (s *Store) AssignPurchaseOrderConfirmationNumber(ctx context.Context, id, assignedBy int64) (PurchaseOrder, error) {
 	return s.assignPurchaseOrderConfirmation(ctx, id, assignedBy, time.Now())
 }
 
-// assignPurchaseOrderConfirmation is the clock-explicit form used by tests to
-// prove the customer-year separation. Production callers go through
-// AssignPurchaseOrderConfirmationNumber.
 func (s *Store) assignPurchaseOrderConfirmation(ctx context.Context, id, assignedBy int64, now time.Time) (PurchaseOrder, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {

@@ -2,41 +2,33 @@ package backend
 
 import "fmt"
 
-// Tax zones for quotation pricing.
 const (
 	TaxZoneFTZ    = "FTZ"
 	TaxZoneNonFTZ = "NonFTZ"
 )
 
-// Tax types: a quotation is either goods-only or services (services alone
-// or combined with goods inside).
 const (
 	TaxTypeGoods    = "Goods"
 	TaxTypeServices = "Services"
 )
 
-// Service categories for Services quotations, in any zone.
 const (
 	ServiceCategoryNonConstruction = "NonConstruction"
 	ServiceCategoryConstruction    = "Construction"
 )
 
-// Legacy per-quotation categories, superseded by TaxType + ServiceCategory.
-// They remain for reading old revisions and for mixed-version rollouts.
 const (
 	TaxCategorySupplyOnly                = "SupplyOnly"
 	TaxCategorySupplyInstall             = "SupplyInstall"
 	TaxCategorySupplyInstallConstruction = "SupplyInstallConstruction"
 )
 
-// Rate constants in basis points.
 const (
-	ppnRateBps               = 1100 // 11% PPN on non-FTZ goods (customer-facing)
-	servicesNonConstrRateBps = 200  // 2% PPh23 on non-construction services (internal only)
-	servicesConstrRateBps    = 175  // 1.75% PPh23 on construction services (internal only)
+	ppnRateBps               = 1100
+	servicesNonConstrRateBps = 200
+	servicesConstrRateBps    = 175
 )
 
-// taxLabels maps tax selections to human-readable labels.
 var taxLabels = map[string]string{
 	"GoodsFTZ":                "Goods - FTZ (0%)",
 	"GoodsNonFTZ":             "Goods - PPN 11%",
@@ -44,13 +36,9 @@ var taxLabels = map[string]string{
 	"ServicesConstruction":    "Services - Construction 1.75% PPh23",
 }
 
-// resolveTax resolves a zone/type/category triple into two rates: ppnBps
-// (added to the customer document; only non-FTZ goods) and servicesBps
-// (internal only; never rendered for customers).
 func resolveTax(zone, taxType, serviceCategory string) (ppnBps, servicesBps uint16, label string, err error) {
 	switch zone {
 	case TaxZoneFTZ, TaxZoneNonFTZ:
-		// Valid zone; continue below.
 	default:
 		return 0, 0, "", fmt.Errorf("invalid tax zone: %q", zone)
 	}
@@ -77,8 +65,6 @@ func resolveTax(zone, taxType, serviceCategory string) (ppnBps, servicesBps uint
 	}
 }
 
-// legacyTaxCategoryToNew maps pre-type-model categories forward so old
-// desktop builds and stored revisions keep working during rollouts.
 func legacyTaxCategoryToNew(category string) (taxType, serviceCategory string, ok bool) {
 	switch category {
 	case TaxCategorySupplyOnly:
@@ -92,10 +78,6 @@ func legacyTaxCategoryToNew(category string) (taxType, serviceCategory string, o
 	}
 }
 
-// taxRateFor resolves the legacy single-rate API. It is retained for
-// existing callers; new code uses resolveTax. Exactly one of the PPN and
-// services rates is ever nonzero, so their sum preserves the old meaning
-// of "the rate".
 func taxRateFor(zone, category string) (uint16, string, error) {
 	if zone == TaxZoneFTZ {
 		if category == "" {
@@ -114,8 +96,6 @@ func taxRateFor(zone, category string) (uint16, string, error) {
 	return ppnBps + servicesBps, label, nil
 }
 
-// calcTax computes a tax amount on a grand total using integer math. bps is
-// in basis points (e.g. 200 = 2%). Fractions truncate.
 func calcTax(grandTotal uint64, bps uint16) uint64 {
 	return grandTotal * uint64(bps) / 10000
 }

@@ -1,10 +1,3 @@
-// rc3 (#718): the quotation items not yet on this purchase order, one card per
-// quotation item, offering only unclaimed leaves. Identity is the quotation
-// reference; a negotiated price or quantity on a line never re-opens a ghost.
-//
-// FROZEN INTERFACE — implemented by ticket 718-ghost-panel; wired by
-// 718-editor-integration. Do not change the props without the lead.
-
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { BarMoveButtons } from "./LineSelectionBar";
 import { formatMoney, type CurrencyInfo } from "../format";
@@ -329,20 +322,14 @@ function SplitGhostCard({
 }
 
 export interface PurchaseOrderGhostPanelProps {
-  /** Unclaimed, offerable leaves grouped by quotation item (`ghostGroups`). */
   groups: GhostGroup[];
   currency: CurrencyInfo;
-  /** Selection keys are `ghost:<ref>`; this set holds the bare refs. */
   selectedRefs: ReadonlySet<string>;
   onSelect: (ref: string, gesture: SelectionGesture) => void;
-  /** Adds one leaf, a whole quotation item, or everything shown. */
   onAdd: (refs: string[]) => void;
-  /** Hides for this editing session only (nothing is recorded). */
   onHide: (refs: string[]) => void;
   tutorial?: boolean;
-  /** Hidden refs that are still unclaimed, offerable leaves. */
   hiddenCount?: number;
-  /** Restores every hidden leaf for this editing session. */
   onShowHidden?: () => void;
 }
 
@@ -439,27 +426,16 @@ export function PurchaseOrderGhostPanel(props: PurchaseOrderGhostPanelProps) {
 }
 
 export interface PurchaseOrderSelectionBarProps {
-  /** Selected display lines plus selected ghosts. */
   count: number;
-  /** #747: what is selected, e.g. "1 line · 2 sub-items"; the count otherwise. */
   summary?: string;
-  /** Aggregate needs two or more selected items. */
   canAggregate: boolean;
-  /** #747: why Aggregate is disabled when it is not the item count. */
   aggregateDisabledReason?: string;
-  /** How many selected lines are matched to quotation items (Delete confirms then). */
   matchedCount: number;
-  /** Selected ghosts among `count` (Delete hides them). */
   ghostCount: number;
   onAggregate: () => void;
   onDelete: () => void;
   onClear: () => void;
-  /**
-   * #740: the editor's Delete key calls this ref, so the key opens the same
-   * confirm (or deletes) exactly as the Delete button does.
-   */
   deleteRequestRef?: MutableRefObject<(() => void) | null>;
-  /** #746: move a contiguous same-parent block one place. */
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   canMoveUp?: boolean;

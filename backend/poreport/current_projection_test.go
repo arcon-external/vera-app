@@ -29,9 +29,6 @@ func hd(date string, poCount, amount, costed, capital int64) HistoryDay {
 	}
 }
 
-// elapsedDays is one PO and 100 more amount each day, with capital at 10% of
-// amount. Ten days have an average of 550 and daily quartiles of 225 and 775,
-// so every assertion below has a distinct value.
 func elapsedDays(year, month, count int) []HistoryDay {
 	days := make([]HistoryDay, 0, count)
 	for day := 1; day <= count; day++ {
@@ -123,7 +120,6 @@ func TestProjectCurrentDayBandUsesMinMaxUnderFourObservations(t *testing.T) {
 		t.Errorf("dailyBand(3) = %d/%d; want min-max 100/500", low, high)
 	}
 
-	// Four observations switch to the interpolated quartiles.
 	low, high, err = dailyBand([]int64{100, 200, 300, 400}, 250)
 	if err != nil {
 		t.Fatalf("dailyBand(4) error = %v", err)
@@ -136,8 +132,6 @@ func TestProjectCurrentDayBandUsesMinMaxUnderFourObservations(t *testing.T) {
 func TestProjectCurrentUsesWIBToday(t *testing.T) {
 	t.Parallel()
 
-	// 2026-12-04 20:00 UTC is 2026-12-05 03:00 in WIB. The current month is
-	// therefore December, not November, and five days have elapsed.
 	projection := ProjectCurrent(nil, elapsedDays(2026, 12, 10),
 		Query{From: "2026-12-01", To: "2027-01-01", Bucket: BucketDay, Category: CategoryAll, Currency: "IDR"},
 		time.Date(2026, 12, 4, 20, 0, 0, 0, time.UTC), false, false)
@@ -217,7 +211,6 @@ func TestProjectCurrentDayGuardsElapsedDaysAndPurchaseOrders(t *testing.T) {
 		})
 	}
 
-	// The fifth day and the third order are what make it available.
 	days := append(tenElapsedDays()[:3], hd("2026-11-04", 0, 0, 0, 0), hd("2026-11-05", 0, 0, 0, 0))
 	projection := ProjectCurrent(nil, days, dayQuery(), at(2026, 11, 5), false, false)
 	if projection.Status != ProjectionStatusAvailable {
@@ -437,9 +430,6 @@ func TestProjectCurrentSuppressesIncompleteCost(t *testing.T) {
 	}
 }
 
-// TestProjectCurrentDayTreatsAnExtraExpenseDayAsFullyCosted is the day-mode
-// counterpart of the history gate: a day whose amount includes a pass-through
-// extra has no missing cost, so it must not suppress the forecast.
 func TestProjectCurrentDayTreatsAnExtraExpenseDayAsFullyCosted(t *testing.T) {
 	t.Parallel()
 
@@ -456,8 +446,6 @@ func TestProjectCurrentDayTreatsAnExtraExpenseDayAsFullyCosted(t *testing.T) {
 		t.Errorf("buckets = %d; want the 20 remaining days", len(projection.Buckets))
 	}
 
-	// The same amount with no extra kind is genuinely uncosted revenue and keeps
-	// the guard working.
 	unpriced := tenElapsedDays()
 	unpriced[4].AmountMinor += 1_000_000
 	blocked := ProjectCurrent(nil, unpriced, dayQuery(), at(2026, 11, 10), false, false)

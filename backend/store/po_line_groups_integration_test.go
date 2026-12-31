@@ -7,12 +7,6 @@ import (
 	"time"
 )
 
-// Issue #573: a PO line can carry a split-line group and description lines.
-// These tests drive the real store against a disposable schema: the fields
-// round-trip through a draft save and a reload, the caps refuse an oversized
-// payload, and the flat pricing shape is unchanged (the grouped rows still sum
-// as ordinary lines).
-
 func groupDraftUpdate(draft PurchaseOrder, user AuthUser, items []PurchaseOrderItem) PurchaseOrderUpdate {
 	return PurchaseOrderUpdate{
 		ID:              draft.ID,
@@ -91,7 +85,6 @@ func TestPurchaseOrderLineGroupsRoundTrip(t *testing.T) {
 	if strings.Join(loaded.Items[2].DescriptionLines, "|") != "Batam delivery" {
 		t.Errorf("plain row description lines = %v", loaded.Items[2].DescriptionLines)
 	}
-	// Grouping is presentation only: the flat rows still sum as ordinary lines.
 	if loaded.SubtotalMinor != 26500000 {
 		t.Errorf("subtotal = %d; want 26500000", loaded.SubtotalMinor)
 	}

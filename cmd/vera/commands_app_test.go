@@ -11,13 +11,6 @@ import (
 	"vera-app/backend"
 )
 
-// releaseContract is the wire shape of /v1/app/latest, written out as literal
-// keys on purpose. The backend owns the struct that parses it; this test owns
-// the bytes the server serves. A json tag renamed on either side alone makes
-// the two disagree, and the CLI test below fails -- which is the whole point:
-// before #443 the CLI kept its own private copy of these keys, and a rename
-// broke the server's readers while leaving the CLI parsing a release that no
-// longer existed.
 func releaseContract() map[string]any {
 	return map[string]any{
 		"latest":       "v9.9.9",
@@ -31,8 +24,6 @@ func releaseContract() map[string]any {
 	}
 }
 
-// releaseServer serves the release contract and records nothing: the CLI is
-// the only reader under test here.
 func releaseServer(t *testing.T, payload map[string]any) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +37,6 @@ func releaseServer(t *testing.T, payload map[string]any) *httptest.Server {
 	}))
 }
 
-// updatesCheckJSON runs `vera updates check --json` and decodes the CLI's
-// machine-readable output, which is the shape a script reads.
 func updatesCheckJSON(t *testing.T, apiBase string) (int, struct {
 	Current      string            `json:"current"`
 	Latest       string            `json:"latest"`
@@ -75,10 +64,6 @@ func updatesCheckJSON(t *testing.T, apiBase string) (int, struct {
 	return code, got
 }
 
-// TestUpdatesCheckPrintsTheReleaseContract pins what `updates check` reports
-// against the bytes the server served. A key the CLI parses with the wrong
-// name -- its own private struct again, or a renamed tag on the shared type --
-// prints as an empty field here rather than as a plausible value.
 func TestUpdatesCheckPrintsTheReleaseContract(t *testing.T) {
 	isolate(t)
 	payload := releaseContract()
@@ -105,9 +90,6 @@ func TestUpdatesCheckPrintsTheReleaseContract(t *testing.T) {
 		t.Errorf("upToDate = %v; want %v", got.UpToDate, want)
 	}
 
-	// The human output is the same numbers a person reads, so it is pinned
-	// here too: the JSON is emitted from the values the table prints, and a
-	// divergence between the two is the bug this says out loud.
 	code, stdout, stderr := runCLI(t, "updates", "check", "--api", server.URL)
 	if code != exitOK {
 		t.Fatalf("updates check exited %d; want 0 (stderr %q)", code, stderr)
@@ -126,8 +108,6 @@ func TestUpdatesCheckPrintsTheReleaseContract(t *testing.T) {
 			t.Errorf("the human output is missing %q:\n%s", want, stdout)
 		}
 	}
-	// "dev" never matches a release tag, and neither build is the other's
-	// equal unless AppVersion happens to be stamped to the served latest.
 	if backend.AppVersion == "v9.9.9" {
 		if !strings.Contains(stdout, "Up to date.") {
 			t.Errorf("the build equals the served latest but the output says otherwise:\n%s", stdout)
@@ -137,11 +117,6 @@ func TestUpdatesCheckPrintsTheReleaseContract(t *testing.T) {
 	}
 }
 
-// TestUpdatesCheckDecodesTheSharedReleaseType pins the CLI's parsed fields to
-// the shared decode: the same bytes, read through backend's release contract,
-// must be exactly what the CLI reported. A second private struct reintroduced
-// in the CLI -- the #443 defect -- decodes differently from the shared one and
-// shows up here as two views of one response that disagree.
 func TestUpdatesCheckDecodesTheSharedReleaseType(t *testing.T) {
 	isolate(t)
 	server := releaseServer(t, releaseContract())

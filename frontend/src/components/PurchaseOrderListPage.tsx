@@ -42,66 +42,25 @@ import {
   purchaseOrderBusinessCategoryLabel,
 } from "../purchaseOrder";
 
-// Issue #469: the Purchase Order archive. Staff find a PO by its customer
-// number, its source Quotation number, or its customer, then open the exact
-// draft by id through the #468 editor. The server owns filtering, ordering and
-// paging; this page only says which filters, page and page size are current.
-// Issue #492: the page size is the account's saved preference (default 15),
-// and the server's effective PageSize is authoritative after each load.
-//
-// #480 adds the admin-only permanent-deletion entry point. A row whose source
-// Quotation was deleted renders the Source missing badge from #469's contract;
-// the archive's source-missing filter is still #481's surface, so the control
-// stays disabled here.
-
 export interface PurchaseOrderListPageProps {
-  /** Opens the #468 draft editor for one row id. */
   onOpen: (id: number) => void;
-  /** Starts a new PO through the shared source selector. */
   onAdd: () => void;
-  /** Whether the signed-in user may permanently delete a record. */
   isAdmin?: boolean;
-  /**
-   * Issue #491: Drafts and Archive are separate tabs now. The mode pins the
-   * stored state the tab is about; the other filters are unchanged.
-   */
   mode?: POListMode;
-  /**
-   * Issue #492: the account's remembered page size, used for the initial list
-   * state. The server's own page size is authoritative once a page loads.
-   */
   pageSize?: number;
-  /**
-   * Issue #645: a permanent deletion was confirmed. Reports listens for this to
-   * mark its cached evidence stale. Only a saved record changes report
-   * evidence, so a deleted draft stays silent.
-   */
   onDeleted?: () => void;
-  /**
-   * rc4 (#725): the account chose a new rows-per-page. The list returns to
-   * page 1 itself; the caller persists the choice as the workspace preference.
-   */
   onPageSizeChange?: (pageSize: number) => void;
 }
 
 export interface PurchaseOrderListViewProps {
   state: POListState;
   dispatch: (action: POListAction) => void;
-  /**
-   * Opens one row by id. May return a promise the row awaits: while it is
-   * pending the row's Open button reads "Opening…" and is disabled; a
-   * rejection re-enables it and the caller shows the failure.
-   */
   onOpen: (id: number) => void | Promise<unknown>;
   onAdd: () => void;
   onRetry: () => void;
-  /** Pins the stored state to one tab; absent keeps the State control. */
   mode?: POListMode;
-  /** Present only for an admin; absent renders no ⋯ menu column at all. */
   onDelete?: (row: POListRowDTO) => void;
-  /** Called after a rows-per-page change, to remember the choice. */
   onPageSizeChange?: (pageSize: number) => void;
-  /** Static snapshots only: render the Filters panel open. */
   filtersDefaultOpen?: boolean;
 }
 
@@ -113,18 +72,12 @@ const STATE_OPTIONS = [
   { value: "saved", label: "Saved" },
 ];
 
-// #481: the source state is an independent predicate, not a third entry
-// state. The server names the modes "only" and "exclude"; the labels say what
-// the reader sees so neither a Draft nor a Saved record is implied to move.
 const SOURCE_OPTIONS = [
   { value: "any", label: "Any source" },
   { value: "only", label: "Source missing only" },
   { value: "exclude", label: "Source present only" },
 ];
 
-// #628: the archive filter. All is first and is the default; the four codes
-// are the client's reporting vocabulary. Unassigned rows still appear under
-// All, so a pre-category record never disappears from the archive.
 const CATEGORY_OPTIONS = [
   { value: "", label: "All categories" },
   ...PURCHASE_ORDER_BUSINESS_CATEGORY_OPTIONS.filter(
@@ -132,10 +85,6 @@ const CATEGORY_OPTIONS = [
   ),
 ];
 
-/**
- * rc5 (#733): a received-date range for its chip, without repeating what both
- * ends share: "1–30 Sep 2026", "1 Sep–15 Oct 2026", "1 Dec 2026–5 Jan 2027".
- */
 export function formatReceivedRange(from: string, to: string): string {
   const start = formatReceivedDate(from).split(" ");
   const end = formatReceivedDate(to).split(" ");
@@ -155,12 +104,6 @@ function SourceMissingBadge() {
   );
 }
 
-/**
- * Ticket 03: one row's admin menu. The destructive action lives here, never
- * beside Open: one "⋯" trigger, one danger menu item, Escape and outside
- * pointer close it and return focus. Non-admins never render this component
- * (or its table column), not a disabled copy of it.
- */
 function RowMenu({ label, onDelete }: { label: string; onDelete: () => void }) {
   const [open, setOpen] = useState(false);
   const groupRef = useRef<HTMLDivElement>(null);
@@ -247,9 +190,6 @@ export function PurchaseOrderListView({
   const receivedTo = filters.receivedTo.trim();
   const patch = (next: Partial<POListFilters>) =>
     dispatch({ type: "filtersChanged", patch: next });
-  // rc5 (#733): the filter dimensions behind the Filters button. The search
-  // text is never one of them (the field shows it), a date range is one
-  // dimension, and the tab's pinned state is the tab, never a filter.
   const chips: FilterChip[] = [];
   if (pinnedState === null && filters.state !== "") {
     chips.push({
@@ -305,7 +245,6 @@ export function PurchaseOrderListView({
     (filters.sourceMissing !== "any" ? 1 : 0) +
     (filters.customerIds.length > 0 ? 1 : 0);
   const filtersActive = dimensionCount > 0;
-  // Clear filters keeps the search text and the tab's pinned state.
   const clearFilters = () =>
     patch({
       customerIds: [],
@@ -318,7 +257,6 @@ export function PurchaseOrderListView({
   const clearSearch = () => patch({ search: "" });
   const searchRef = useRef<HTMLInputElement>(null);
   const shortcutHint = useSearchShortcut(searchRef);
-  // Highlight only what the rows on screen were searched for.
   const highlight = state.loading ? "" : searchText;
   const status =
     state.loading || state.error !== null
@@ -326,8 +264,6 @@ export function PurchaseOrderListView({
       : `${state.total} ${state.total === 1 ? PO_NOUN.one : PO_NOUN.other}${
           searchText !== "" ? ` match “${searchText}”` : ""
         }`;
-  // One row opening at a time. Set on activation, cleared when the open
-  // settles; a rejection re-enables the button and the caller toasts.
   const [openingId, setOpeningId] = useState<number | null>(null);
   const showAdmin = onDelete !== undefined;
 
@@ -816,13 +752,9 @@ export function PurchaseOrderListPage({
       ? initialPOListState
       : initialPOListStateFor(mode, pageSize)
   );
-  // Every effect run is a new request; the reducer drops an older answer that
-  // lands after a newer one started. `reload` is the explicit retry token.
   const requestSeq = useRef(0);
   const lastSearch = useRef(state.filters.search);
   const [reload, setReload] = useState(0);
-  // #645: the row's stored state is kept with the target because the deletion
-  // callback is a report-freshness signal: a draft is not report evidence.
   const [deletionTarget, setDeletionTarget] = useState<{
     id: number;
     label: string;
@@ -905,11 +837,6 @@ export function PurchaseOrderListPage({
           targetLabel={deletionTarget.label}
           onClose={() => setDeletionTarget(null)}
           onDeleted={(preview) => {
-            // Only a saved record is report evidence: deleting a draft never
-            // changes the reports. The list row's state is captured when
-            // Delete is clicked; the server's confirmed preview is the
-            // authority, because another user may have finalized the draft
-            // before this confirmation (issue #645 NB2).
             const invalidatesReports =
               deletionTarget.state !== "draft" || preview.State !== "draft";
             setDeletionTarget(null);

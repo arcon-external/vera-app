@@ -1,9 +1,3 @@
-// rc3 (#718): the per-line quotation match control: what the line is matched
-// to, the picker that changes it, and the auto-match / suggestion chips.
-//
-// FROZEN INTERFACE — implemented by ticket 718-line-match; wired by
-// 718-editor-integration. Do not change the props without the lead.
-
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MatchCandidate } from "../poSourceMatch";
@@ -21,25 +15,18 @@ export interface LineMatchOption {
   ref: string;
   label: string;
   description: string;
-  /** 1-based display line number of the line that already claims it. */
   claimedByLine: number | null;
 }
 
 export interface PurchaseOrderLineMatchProps {
-  /** "Line 3" or "Sub-item 2 of line 3", for accessible names. */
   lineLabel: string;
   state: LineMatchState;
-  /** Absent when no quotation is linked: the control shows the state only. */
   options?: LineMatchOption[];
-  /** Advisory variance notes, e.g. "Price 5% below quotation". */
   variance?: string[];
   suggestion?: MatchCandidate | null;
   ambiguous?: MatchCandidate[] | null;
-  /** True right after the matcher assigned this line: shows "Matched · Undo". */
   justAutoMatched?: boolean;
-  /** A stored legacy row discount (D6): read-only badge; null hides it. */
   legacyDiscountPercent?: number | null;
-  /** A ref, or null for "Extra line (no quotation match)". */
   onChoose?: (ref: string | null) => void;
   onAcceptSuggestion?: () => void;
   onDismissSuggestion?: () => void;
@@ -50,11 +37,6 @@ const PICKER_WIDTH = 360;
 const PICKER_GAP = 4;
 const PICKER_EDGE = 8;
 
-/**
- * Where the open picker sits (#747): under its trigger, left edges aligned,
- * at least as wide as the trigger; above it when there is no room below.
- * Pure, so the flip is testable.
- */
 export function pickerPlacement(
   trigger: { top: number; bottom: number; left: number; width: number },
   pickerHeight: number,
@@ -248,14 +230,10 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     );
   };
 
-  // The filtered list changes the popover's height, so it is placed again.
   useLayoutEffect(() => {
     if (open) place();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, query, restrictTo]);
 
-  // Focus moves only once the popover is placed: until then it is
-  // visibility:hidden and a browser refuses focus inside a hidden subtree.
   const placed = position !== null;
   useEffect(() => {
     if (!open || !placed) return;
@@ -272,8 +250,6 @@ export function PurchaseOrderLineMatch(props: PurchaseOrderLineMatchProps) {
     const onMouseDown = (event: MouseEvent) => {
       if (!inside(event.target)) closeMenu(false);
     };
-    // Anything that moves the trigger would leave the popover floating in
-    // the wrong place, so it closes (the list's own scroll does not).
     const onMove = (event: Event) => {
       if (event.type === "scroll" && inside(event.target)) return;
       closeMenu(inside(document.activeElement));

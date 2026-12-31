@@ -1,7 +1,3 @@
-// Issue #472: pure decisions for the one optional customer PO PDF. The panel's
-// markup and the final-save payload both read these, so the confirmation rules
-// cannot diverge between what is shown and what is submitted.
-
 import { describe, expect, it } from "vitest";
 import {
   base64ToBytes,
@@ -135,14 +131,6 @@ describe("document size formatting", () => {
   });
 });
 
-// Problem: Wails serializes a Go []byte as base64 text, while the generated
-// TypeScript said number[]; the panel therefore previewed zero bytes. The
-// binding now carries an explicit base64 string, and these helpers are the only
-// encode/decode path the panel uses.
-//
-// The literal below is the exact value a Go test pins:
-// backend/po_documents_http_test.go's TestPurchaseOrderDocumentContentWireShape
-// marshals %PDF-1.7\n and requires "JVBERi0xLjcK".
 describe("base64 binding codec", () => {
   const pdfHeader = new TextEncoder().encode("%PDF-1.7\n");
 

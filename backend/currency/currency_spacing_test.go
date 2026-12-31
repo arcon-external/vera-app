@@ -8,8 +8,6 @@ import (
 	"vera-app/backend/currency"
 )
 
-// The AED defect: a leading code-symbol printed flush ("AED15,000.00")
-// misreads as a single token, so AED leads with one space.
 func TestSpacedLeadingSymbol(t *testing.T) {
 	if got := currency.Decorate("AED", "15,000.00"); got != "AED 15,000.00" {
 		t.Errorf("Decorate(AED) = %q; want %q", got, "AED 15,000.00")
@@ -20,8 +18,6 @@ func TestSpacedLeadingSymbol(t *testing.T) {
 	}
 }
 
-// Trailing symbols stay spaced, exactly as the catalogue has always
-// rendered them.
 func TestSpacedTrailingSymbols(t *testing.T) {
 	cases := []struct{ code, bare, want string }{
 		{"EUR", "1.234,56", "1.234,56 €"},
@@ -34,8 +30,6 @@ func TestSpacedTrailingSymbols(t *testing.T) {
 	}
 }
 
-// Every other entry sits flush: no space anywhere in the decorated total,
-// matching the Rp the documents print today.
 func TestUnspacedSymbolsSitFlush(t *testing.T) {
 	spaced := map[string]bool{"AED": true, "EUR": true, "VND": true}
 	for _, code := range currency.Codes() {
@@ -54,15 +48,10 @@ func TestUnspacedSymbolsSitFlush(t *testing.T) {
 	}
 }
 
-// The bridge shape carries all seven fields per entry, in Codes() order,
-// and agrees with the catalogue lookups field for field.
 func TestCatalogueBridgeShape(t *testing.T) {
 	assertCatalogue(t, currency.Catalogue())
 }
 
-// The bound method serves the same entries Round 2 consumes: all 16, all
-// seven fields, with no server round-trip (it reads the compiled-in
-// catalogue, so it works with a bare AdminAPI).
 func TestGetCurrencyCatalogueBoundMethod(t *testing.T) {
 	assertCatalogue(t, backend.NewAdminAPI().GetCurrencyCatalogue())
 }

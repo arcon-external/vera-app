@@ -16,7 +16,6 @@ func TestCompanyLogoRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_logo")
 
-	// A previous failed run may have left artwork behind; start clean.
 	if _, err := database.SetCompanyLogo(ctx, nil, ""); err != nil {
 		t.Fatalf("clean logo: %v", err)
 	}

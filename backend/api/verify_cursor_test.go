@@ -8,9 +8,6 @@ import (
 	"vera-app/backend/theme"
 )
 
-// TestWritePortalPageForCursorAudit renders the verify portal (lookup form
-// included) to $VERA_PORTAL_HTML_OUT so scripts/cursor-audit.mjs can read its
-// computed cursors in real Chrome. It writes nothing when the variable is unset.
 func TestWritePortalPageForCursorAudit(t *testing.T) {
 	out := os.Getenv("VERA_PORTAL_HTML_OUT")
 	if out == "" {

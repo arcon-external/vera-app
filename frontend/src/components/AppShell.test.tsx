@@ -3,19 +3,6 @@ import { describe, expect, it } from "vitest";
 import { AppShell, profileMenuContext } from "./AppShell";
 import type { AppPage } from "../poLeaveGuard";
 
-// Issue #491: the shell belongs to one workspace at a time. Home is global and
-// has no tabs; inside a workspace the brand names it, the logo is a back arrow,
-// and only that workspace's tabs render.
-//
-// The suite runs in node with no DOM (see vitest.config.ts), so AppShell is
-// rendered to a string and asserted on as markup -- the same house pattern as
-// TabBar.test.tsx. `user` stays null: NotificationBell reads localStorage
-// during render, which node has none of. The profile menu's admin gating is
-// driven in AppShell.dom.test.tsx instead.
-//
-// What this test does NOT prove: that clicking a tab reaches its page, that
-// focus is managed, or that the tab order reads well. Those stay hand-driven.
-
 function renderShell(page: AppPage): string {
   return renderToString(
     <AppShell page={page} onNavigate={() => {}}>
@@ -24,14 +11,10 @@ function renderShell(page: AppPage): string {
   );
 }
 
-/** Splits the rendered output into one string per <button> element. */
 function buttons(html: string): string[] {
   return html.split("<button").slice(1);
 }
 
-/** The <button> chunk for the tab with the given label: the label is the
- *  first thing inside the button (a drafts badge may follow it), so the
- *  chunk whose inner markup starts with the label is the tab itself. */
 function tabChunk(html: string, label: string): string {
   const found = buttons(html).find((chunk) =>
     chunk.slice(chunk.indexOf(">") + 1).startsWith(label)
@@ -40,7 +23,6 @@ function tabChunk(html: string, label: string): string {
   return found;
 }
 
-/** The opening tag of the button carrying the given accessible label. */
 function buttonTagFor(html: string, label: string): string {
   const found = buttons(html).find((chunk) =>
     chunk.slice(0, chunk.indexOf(">")).includes(`aria-label="${label}"`)
@@ -49,14 +31,12 @@ function buttonTagFor(html: string, label: string): string {
   return found.slice(0, found.indexOf(">") + 1);
 }
 
-/** Whether the button's opening tag carries aria-current="page". */
 function isCurrent(chunk: string): boolean {
   return chunk
     .slice(0, chunk.indexOf(">"))
     .includes('aria-current="page"');
 }
 
-/** The nav element, so assertions cannot match a body button. */
 function nav(html: string): string {
   const start = html.indexOf('<nav aria-label="Primary"');
   if (start === -1) throw new Error(`no primary nav in: ${html}`);
@@ -80,8 +60,6 @@ describe("profile menu context (issue #494)", () => {
     expect(profileMenuContext("settings", "purchase-order")).toBe("purchase-order");
     expect(profileMenuContext("quotation-settings", "quotation")).toBe("quotation");
     expect(profileMenuContext("po-settings", "purchase-order")).toBe("purchase-order");
-    // A settings page is always a profile surface: the current page never
-    // becomes its own origin.
     expect(profileMenuContext("quotation-settings", "purchase-order")).toBe(
       "purchase-order"
     );
@@ -106,15 +84,12 @@ describe("AppShell global Home (issue #491)", () => {
 
   it("reads as one Vera | Business Suite group with a literal separator", () => {
     const html = renderShell("home");
-    // Issue #494: the brand is three runs in one vertically centred group,
-    // in reading order, and the divider is a real glyph rather than a border.
     const vera = html.indexOf(">Vera</span>");
     const divider = html.indexOf('aria-hidden="true" class="text-caption leading-none text-ink-300">|</span>');
     const suite = html.indexOf(">Business Suite</span>");
     expect(vera).toBeGreaterThan(-1);
     expect(divider).toBeGreaterThan(vera);
     expect(suite).toBeGreaterThan(divider);
-    // The group centres all three runs on the same cross axis.
     expect(html).toContain(
       'class="flex items-center gap-2 leading-none"'
     );
@@ -133,7 +108,6 @@ describe("AppShell Quotation workspace", () => {
     for (const label of ["Editor", "Drafts", "Archive"]) {
       expect(primary).toContain(`>${label}<`);
     }
-    // Clients and Team moved to the Admin Dashboard.
     expect(primary).not.toContain(">Clients<");
     expect(primary).not.toContain(">Team<");
     expect(isCurrent(tabChunk(html, "Editor"))).toBe(true);
@@ -188,7 +162,6 @@ describe("AppShell Reports workspace (issue #630)", () => {
 
   it("does not leak a PO tab into the Reports workspace", () => {
     const html = renderShell("reports");
-    // The page is independent: its shell has no Editor/Drafts/Archive tabs.
     expect(html).not.toContain(">Editor</button>");
     expect(html).not.toContain(">Drafts</button>");
     expect(html).not.toContain(">Archive</button>");
@@ -204,8 +177,6 @@ describe("AppShell account settings", () => {
   });
 
   it("keeps its title, back arrow and tab-less shape when a workspace context is retained", () => {
-    // Issue #494: the retained origin changes only the profile menu, never the
-    // page title, the back target or the absence of workspace tabs.
     const html = renderToString(
       <AppShell page="settings" settingsOrigin="quotation" onNavigate={() => {}}>
         <div>page body</div>
@@ -223,7 +194,6 @@ describe("AppShell account settings", () => {
 describe("AppShell workspace settings (issue #492)", () => {
   it("names Quotation settings as its own tab-less surface", () => {
     const html = renderShell("quotation-settings");
-    // The shell brand is the page title, not "Account settings".
     expect(html).toContain(">Quotation settings<");
     expect(html).not.toContain(">Account settings<");
     expect(buttonTagFor(html, "Back")).toBeDefined();

@@ -24,12 +24,6 @@ import {
   type PurchaseOrderDTO,
 } from "./purchaseOrder";
 
-// Issue #492: per-user, device-local Quotation and PO defaults. Every case
-// drives the module's public interface -- storage in, effective settings out --
-// so a change of storage key, record shape or validation rule has to keep the
-// same promises. No React is imported here on purpose: the module is pure and
-// the pages consume it.
-
 function memoryStorage(): SettingsStorage & { keys(): string[] } {
   const map = new Map<string, string>();
   return {
@@ -109,7 +103,6 @@ describe("storage round trip", () => {
     };
     writeQuotationSettings(storage, 7, quotation);
     expect(readWorkspaceSettings(storage, 7).quotation).toEqual(quotation);
-    // The PO section was never written and stays at its defaults.
     expect(readWorkspaceSettings(storage, 7).purchaseOrder).toEqual(
       DEFAULT_PURCHASE_ORDER_SETTINGS
     );
@@ -245,8 +238,6 @@ describe("corrupt or invalid storage falls back safely", () => {
         },
       })
     );
-    // The server refuses a service without a category, so an unreadable one
-    // must not become a default every new quotation fails to Prepare.
     expect(readWorkspaceSettings(storage, 7).quotation.serviceCategory).toBe(
       "NonConstruction"
     );
@@ -287,7 +278,6 @@ describe("corrupt or invalid storage falls back safely", () => {
     expect(read.quotation.validityDays).toBe(MAX_QUOTATION_DAYS);
     expect(read.quotation.paymentTermDays).toBe(1);
     expect(read.quotation.subject).toHaveLength(MAX_SUBJECT_LENGTH);
-    // Code points, not UTF-16 units: 500 astral characters are 500, not 1000.
     expect(read.purchaseOrder.paymentTerms).toBe("😀".repeat(MAX_PAYMENT_TERMS_LENGTH));
     expect(read.purchaseOrder.incoterms).toBe("DDP");
     expect(read.purchaseOrder.receivedDate).toBe("2026-10-22");
@@ -330,7 +320,6 @@ describe("quotationDefaultsFromSettings", () => {
 
 describe("todayWIB", () => {
   it("is the calendar day in WIB, not the machine's UTC day", () => {
-    // 18:30 UTC is 01:30 the next day in Jakarta (UTC+7, no DST).
     expect(todayWIB(new Date("2026-10-21T18:30:00Z"))).toBe("2026-10-22");
     expect(todayWIB(new Date("2026-10-21T16:59:59Z"))).toBe("2026-10-21");
   });
@@ -340,7 +329,6 @@ describe("msUntilNextWIBMidnight", () => {
   const DAY_MS = 86_400_000;
 
   it("returns the remaining WIB day at an ordinary hour", () => {
-    // 12:00 UTC is 19:00 WIB, so five hours remain until 00:00 WIB (17:00Z).
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T12:00:00Z"))).toBe(
       5 * 60 * 60 * 1000
     );
@@ -349,7 +337,6 @@ describe("msUntilNextWIBMidnight", () => {
   it("returns 1ms immediately before midnight and a full day at midnight", () => {
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T16:59:59.999Z"))).toBe(1);
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T16:59:59Z"))).toBe(1000);
-    // Exactly 00:00:00 WIB must wait for tomorrow, never re-arm at 0ms.
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T17:00:00Z"))).toBe(
       DAY_MS
     );
@@ -359,11 +346,9 @@ describe("msUntilNextWIBMidnight", () => {
   });
 
   it("uses the WIB date, not the UTC date, around the boundary", () => {
-    // 20:00 UTC on the 19th is already 03:00 WIB on the 20th: 21 hours remain.
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T20:00:00Z"))).toBe(
       21 * 60 * 60 * 1000
     );
-    // 23:00 UTC on the 19th is 06:00 WIB on the 20th: 18 hours remain.
     expect(msUntilNextWIBMidnight(new Date("2026-11-19T23:00:00Z"))).toBe(
       18 * 60 * 60 * 1000
     );

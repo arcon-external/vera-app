@@ -1,11 +1,6 @@
 import { useEffect, useRef } from "react";
 import { isEditableTarget, matchesDeleteSelection } from "./selectionKeys";
 
-/**
- * #740: Esc clears and Delete removes the selected lines, in both editors.
- * Listens on the document only while something is selected, and stays out of
- * the way of typing fields, open menus and dialogs.
- */
 export function useSelectionKeys({
   active,
   onDelete,

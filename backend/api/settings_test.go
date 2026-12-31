@@ -32,8 +32,6 @@ func TestMustChangePasswordBlocksOtherRoutes(t *testing.T) {
 		{http.MethodPatch, "/v1/auth/password"},
 		{http.MethodPost, "/v1/auth/logout-everywhere"},
 	} {
-		// Password without a body returns validation 422, not the gate's 403.
-		// Logout-everywhere revokes the session, so run that last.
 		code, _ := doAdminRequest(t, server, token, tc.method, tc.path, "")
 		if code == http.StatusForbidden || code == http.StatusUnauthorized {
 			t.Errorf("allowed %s %s = %d", tc.method, tc.path, code)
@@ -64,7 +62,6 @@ func TestChangePasswordRequiresCurrent(t *testing.T) {
 	if code != http.StatusUnauthorized || body["code"] != "current_password_incorrect" {
 		t.Fatalf("change with wrong current = %d %v; want coded 401", code, body)
 	}
-	// A wrong current password is a refusal, not a session end.
 	if code, _ := doAdminRequest(t, server, token, http.MethodGet, "/v1/auth/me", ""); code != http.StatusOK {
 		t.Fatalf("session after a wrong current password = %d; want 200", code)
 	}
@@ -79,7 +76,6 @@ func TestChangePasswordRequiresCurrent(t *testing.T) {
 		t.Fatalf("change password = %d; want 200", code)
 	}
 
-	// Old password is dead, new one works.
 	if code, _ := doAdminRequest(t, server, "", http.MethodPost, "/v1/auth/login",
 		`{"email":"api-admin@example.com","password":"test-password"}`); code != http.StatusUnauthorized {
 		t.Fatalf("login with old password = %d; want 401", code)
@@ -88,19 +84,14 @@ func TestChangePasswordRequiresCurrent(t *testing.T) {
 	if code, _ := doAdminRequest(t, server, fresh, http.MethodGet, "/v1/auth/me", ""); code != http.StatusOK {
 		t.Fatalf("login with new password then me = %d; want 200", code)
 	}
-	// The device that changed the password stays signed in.
 	if code, _ := doAdminRequest(t, server, token, http.MethodGet, "/v1/auth/me", ""); code != http.StatusOK {
 		t.Fatalf("the changing session = %d; want 200 after password change", code)
 	}
-	// Every other session is revoked.
 	if code, _ := doAdminRequest(t, server, otherDevice, http.MethodGet, "/v1/auth/me", ""); code != http.StatusUnauthorized {
 		t.Fatalf("other device session = %d; want 401 after password change", code)
 	}
 }
 
-// TestSessionMiddlewareReturnsStableCodes is issue #531's server half: an
-// invalid session is a coded 401, and the desktop can tell expired, revoked,
-// inactive and unknown tokens apart without matching English prose.
 func TestSessionMiddlewareReturnsStableCodes(t *testing.T) {
 	server, database, _ := adminTestSetup(t, "vera_531_session_codes")
 	ctx := context.Background()
@@ -153,9 +144,6 @@ func TestSessionMiddlewareReturnsStableCodes(t *testing.T) {
 	}
 }
 
-// TestSessionMiddlewareOperationalFailureReturns503 keeps a database outage
-// out of the 401 bucket: it is a server failure, not a session end, and the
-// desktop must not sign anyone out for it.
 func TestSessionMiddlewareOperationalFailureReturns503(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_531_session_operational")
 	database.Close()
@@ -185,7 +173,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 	server, _ := testServer(t, "vera_api_settings_delete")
 	token := doLogin(t, server, "api-admin@example.com", "test-password")
 
-	// Staff account to delete: create + redeem like the admin lifecycle test.
 	code, created := doAdminRequest(t, server, token, http.MethodPost, "/v1/admin/users",
 		`{"email":"leaver@example.com","displayName":"Leaver","role":"staff"}`)
 	if code != http.StatusCreated {
@@ -201,7 +188,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 	}
 	staffToken := doLogin(t, server, "leaver@example.com", "leaver-password")
 
-	// Request requires explicit confirmation flag.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodPost, "/v1/auth/deletion-request",
 		`{"confirm":false}`); code != http.StatusUnprocessableEntity {
 		t.Fatalf("unconfirmed request = %d; want 422", code)
@@ -211,7 +197,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 		t.Fatalf("deletion request = %d; want 202", code)
 	}
 
-	// Admin sees the pending request.
 	code, pending := doAdminRequest(t, server, token, http.MethodGet, "/v1/admin/deletion-requests", "")
 	if code != http.StatusOK {
 		t.Fatalf("list requests = %d; want 200", code)
@@ -221,7 +206,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 		t.Fatalf("pending requests = %d; want 1", len(requests))
 	}
 
-	// Approve soft-deletes: record retained, inactive, sessions dead.
 	reqID := int64(requests[0].(map[string]any)["id"].(float64))
 	if code, _ := doAdminRequest(t, server, token, http.MethodPost,
 		"/v1/admin/deletion-requests/"+strconv.Itoa(int(reqID))+"/approve", ""); code != http.StatusOK {
@@ -248,7 +232,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 		t.Error("deleted user still active")
 	}
 
-	// The last admin cannot delete themselves: request succeeds, approval fails.
 	if code, _ := doAdminRequest(t, server, token, http.MethodPost, "/v1/auth/deletion-request",
 		`{"confirm":true}`); code != http.StatusAccepted {
 		t.Fatalf("admin self-request = %d; want 202", code)
@@ -266,7 +249,6 @@ func TestDeletionRequestApproveFlow(t *testing.T) {
 		"/v1/admin/deletion-requests/"+strconv.Itoa(int(selfID))+"/approve", ""); code != http.StatusConflict {
 		t.Fatalf("approve self-delete of last admin = %d; want 409", code)
 	}
-	// And the admin can still work afterwards.
 	if code, _ := doAdminRequest(t, server, token, http.MethodGet, "/v1/auth/me", ""); code != http.StatusOK {
 		t.Fatalf("admin me after refused delete = %d; want 200", code)
 	}
@@ -289,7 +271,6 @@ func TestApproveDeletionSignsOutEverywhere(t *testing.T) {
 		t.Fatalf("approve deletion = %d; want 200", code)
 	}
 
-	// The staff session dies with the approval.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/auth/me", ""); code != http.StatusUnauthorized {
 		t.Errorf("session after approval = %d; want 401", code)
 	}

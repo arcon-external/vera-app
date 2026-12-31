@@ -5,27 +5,16 @@ import (
 	"strings"
 )
 
-// ManifestVersion identifies the fixture set. It is stored beside the run
-// marker so a later version of the seed never mistakes an older set for its
-// own work and silently rebuilds it.
 const ManifestVersion = 1
 
-// Fictional marks every fixture. It is part of every subject, every mock
-// customer name and every document's first line, so nothing seeded here can be
-// mistaken for a real quotation or a customer's purchase order.
 const Fictional = "[MOCK]"
 
-// Manifest is the exact, reviewable inventory #500 asked for: six live mock
-// Quotations, eight mock Purchase Orders, five occupied and one available, plus
-// two synthetic source Quotations that are created and deleted to produce the
-// former-source states. The seed never invents a fixture outside this list.
 type Manifest struct {
 	Quotations       []QuotationSpec
 	PurchaseOrders   []POSpec
 	SyntheticSources []QuotationSpec
 }
 
-// QuotationSpec is one fictional Quotation and the revisions it is issued in.
 type QuotationSpec struct {
 	Key              string
 	Subject          string
@@ -47,17 +36,12 @@ type QuotationSpec struct {
 	Revisions        []QuotationRevisionSpec
 }
 
-// QuotationRevisionSpec is one immutable issued revision. Revision 0 is the
-// first; each later spec is saved as the next revision of the same quotation.
 type QuotationRevisionSpec struct {
 	Subject         string
 	DiscountPercent int16
 	Items           []ItemSpec
 }
 
-// ItemSpec is one quotation line. A line with SubItems is a package: its price
-// is the sum of its priced parts and ShowSubPrices chooses whether the customer
-// sees those parts as priced rows.
 type ItemSpec struct {
 	Description     string
 	UoM             string
@@ -71,8 +55,6 @@ type ItemSpec struct {
 	SubItems        []SubItemSpec
 }
 
-// SubItemSpec is one priced part of a package, with the description-only
-// detail lines beneath it.
 type SubItemSpec struct {
 	Description     string
 	UoM             string
@@ -85,21 +67,18 @@ type SubItemSpec struct {
 	Details         []string
 }
 
-// POSpec is one mock Purchase Order. SourceKey names a live QuotationSpec or a
-// SyntheticSources entry; an empty SourceKey is the never-linked draft.
 type POSpec struct {
 	Key           string
 	Label         string
 	SourceKey     string
-	SourceState   string // live, never, former
-	ExpectedState string // draft, saved
-	Document      string // none, text, mixed
+	SourceState   string
+	ExpectedState string
+	Document      string
 	Differences   bool
 	Correction    bool
 	Confirmation  bool
 }
 
-// State values shared with the store's public vocabulary.
 const (
 	stateDraft = "draft"
 	stateSaved = "saved"
@@ -113,10 +92,6 @@ const (
 	documentMixed = "mixed"
 )
 
-// MockManifest is the approved dataset. Amounts are whole rupiah (IDR has
-// exponent 0); supplier costs, margins and choices are fictional but arithmetically
-// coherent, so the editor and the customer document show the same numbers a
-// staff member would see on a real quotation.
 func MockManifest() Manifest {
 	return Manifest{
 		Quotations: []QuotationSpec{
@@ -579,8 +554,6 @@ func MockManifest() Manifest {
 	}
 }
 
-// Coverage is the acceptance matrix's feature checklist, derived from the
-// manifest rather than maintained as a second list.
 type Coverage struct {
 	FTZGoods                bool
 	NonFTZGoodsWithPPN      bool
@@ -591,7 +564,6 @@ type Coverage struct {
 	MultipleRevisions       bool
 }
 
-// Coverage reports which shapes the six live quotations actually cover.
 func (m Manifest) Coverage() Coverage {
 	var coverage Coverage
 	for _, quotation := range m.Quotations {
@@ -624,8 +596,6 @@ func (m Manifest) Coverage() Coverage {
 	return coverage
 }
 
-// OccupiedQuotations counts the live Quotations a mock PO follows. Available
-// is the rest; the manifest must report five and one.
 func (m Manifest) OccupiedQuotations() (occupied, available int) {
 	used := make(map[string]bool)
 	for _, order := range m.PurchaseOrders {
@@ -643,9 +613,6 @@ func (m Manifest) OccupiedQuotations() (occupied, available int) {
 	return occupied, available
 }
 
-// Validate is the manifest's own guard. It is called before any write, so a
-// drift in the fixture list fails the run instead of producing a half-approved
-// dataset.
 func (m Manifest) Validate() error {
 	if len(m.Quotations) != 6 {
 		return fmt.Errorf("manifest has %d live Quotations; want exactly 6", len(m.Quotations))

@@ -6,27 +6,11 @@ import (
 	"testing"
 )
 
-// TestMarginAmountAcceptsALoss pins the floor on margin_amount.
-//
-// Since migration 020 a row can carry its own discount, and a row discounted
-// below what we paid for it has a negative margin amount -- the honest figure,
-// and the one the editor shows. The column still carried CHECK (>= 0) from 001,
-// so exporting any quotation with such a line failed outright:
-//
-//	new row for relation "quotation_revision_items" violates check
-//	constraint "quotation_revision_items_margin_amount_check"
-//
-// The floor is now -cost, which still catches nonsense (a margin impossibly far
-// below free) while allowing a loss.
 func TestMarginAmountAcceptsALoss(t *testing.T) {
 	database := openTestSchema(t, "vera_test_signed_margin")
 	ctx := context.Background()
-	// The store's own schema: a clone carries the migrated tables in "public".
 	schema := database.configSchema()
 
-	// Seed the parent rows a revision needs: a customer, a quotation, and one
-	// revision. Direct SQL because the constraint is what is under test, not
-	// the draft plumbing above it.
 	var customerID int64
 	if err := database.pool.QueryRow(ctx,
 		`SELECT id FROM `+schema+`.customers ORDER BY id LIMIT 1`).Scan(&customerID); err != nil {
@@ -49,7 +33,6 @@ func TestMarginAmountAcceptsALoss(t *testing.T) {
 		t.Fatalf("insert revision: %v", err)
 	}
 
-	// One line per case: (revision_id, item_no) is unique.
 	nextItemNo := 1
 	insertItem := func(margin int64) error {
 		itemNo := nextItemNo
@@ -64,23 +47,18 @@ func TestMarginAmountAcceptsALoss(t *testing.T) {
 		return err
 	}
 
-	// A loss: sold at 7.500 against a 10.000 cost, so the margin is -2.500.
 	if err := insertItem(-2500); err != nil {
 		t.Fatalf("a line discounted below cost must store its negative margin, got: %v", err)
 	}
-	// A line given away entirely is still a real quotation.
 	if err := insertItem(-10000); err != nil {
 		t.Fatalf("a free line (margin -cost) must store, got: %v", err)
 	}
-	// Below free is not a price at all, and the constraint must still say so.
 	if err := insertItem(-10001); err == nil {
 		t.Fatal("a margin below -cost was accepted; the constraint no longer guards anything")
 	} else if !strings.Contains(err.Error(), "margin_amount_check") {
 		t.Fatalf("rejected for the wrong reason: %v", err)
 	}
 
-	// The same floor on the sub-item table, which spells cost and sell apart and
-	// so needs -unit_cost rather than -unit_price.
 	var itemID int64
 	if err := database.pool.QueryRow(ctx,
 		`SELECT id FROM `+schema+`.quotation_revision_items WHERE revision_id = $1 ORDER BY id LIMIT 1`,

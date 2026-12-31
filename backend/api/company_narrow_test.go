@@ -1,16 +1,5 @@
 package api
 
-// Guards for the narrow company writes (issue #432), the per-tab saves the
-// settings section makes: General, Quotation colours, Portal colours, and the
-// Units list with its canonical unit.
-//
-// What these pin is the scoping. The whole-record PUT /v1/admin/company
-// writes fourteen columns and therefore requires its caller to resend all of
-// them; each narrow route writes only its own, which is what lets a save from
-// one settings tab leave the other tabs' columns exactly as they were. A
-// regressed handler here is a colour or a canonical unit that silently moved
-// because someone saved a name.
-
 import (
 	"context"
 	"net/http"
@@ -20,9 +9,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// storedProfile reads the singleton row, so a narrow save can be checked
-// against what the migration seeded rather than against literals that would
-// drift with the palette.
 func storedProfile(t *testing.T, database *store.Store) store.CompanyProfile {
 	t.Helper()
 	profile, err := database.GetCompanyProfile(context.Background())
@@ -44,10 +30,6 @@ func databaseCompanyUnits(t *testing.T, database *store.Store) []store.CompanyUn
 func TestCompanyGeneralEndpointRoundTrip(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_company_general")
 
-	// Read the seeded row before the save, not after it: comparing the profile
-	// to itself proves nothing, and a handler that wrote a colour column would
-	// still look clean. (Caught by the red proof, which is why this line is
-	// where it is.)
 	seeded := storedProfile(t, database)
 	if seeded.ThemeQDeep == "" || seeded.CanonicalUoM == "" {
 		t.Fatalf("seeded profile carries no theme or canonical: %+v", seeded)
@@ -65,7 +47,6 @@ func TestCompanyGeneralEndpointRoundTrip(t *testing.T) {
 		t.Errorf("currency = %v; want the store's upper-cased catalogue code", updated["currency"])
 	}
 
-	// The columns General does not own are untouched by the save above.
 	after := storedProfile(t, database)
 	if after.ThemeQDeep != seeded.ThemeQDeep || after.ThemePDeep != seeded.ThemePDeep ||
 		after.CanonicalUoM != seeded.CanonicalUoM {
@@ -74,7 +55,6 @@ func TestCompanyGeneralEndpointRoundTrip(t *testing.T) {
 			seeded.CanonicalUoM, after.CanonicalUoM)
 	}
 
-	// Validation is the store's, mapped to 422 the way the settings form shows it.
 	for _, bad := range []string{
 		`{"legalName":"  "}`,
 		`{"legalName":"PT X","email":"not-an-email"}`,
@@ -126,14 +106,11 @@ func TestCompanyThemeEndpointsWriteOnlyTheirColumns(t *testing.T) {
 	if updated["themePDeep"] != "#123456" || updated["themePInk"] != "#456789" {
 		t.Errorf("updated = %v; want the four portal colours written", updated)
 	}
-	// The quotation half keeps what the save above wrote: the two halves are
-	// independent columns, and a portal save must not repaint every quotation.
 	if updated["themeQDeep"] != "#0A1A5C" || updated["themeQInk"] != "#111827" {
 		t.Errorf("quotation theme moved to %s/%s; want #0A1A5C/#111827",
 			updated["themeQDeep"], updated["themeQInk"])
 	}
 
-	// Strict hex, refused naming the field, on both halves.
 	for _, path := range []string{"quotation", "portal"} {
 		for _, bad := range []string{
 			`{"deep":"deep-blue"}`,
@@ -146,15 +123,12 @@ func TestCompanyThemeEndpointsWriteOnlyTheirColumns(t *testing.T) {
 				t.Errorf("put %s theme %s = %d (%v); want 422", path, bad, code, body)
 			}
 		}
-		// An empty field is legal: it means "use the stylesheet default".
 		if code, _ := doAdminRequest(t, server, token, http.MethodPut,
 			"/v1/admin/company/theme/"+path, `{"deep":""}`); code != http.StatusOK {
 			t.Errorf("clearing the %s deep colour = %d; want 200", path, code)
 		}
 	}
 
-	// The staff gate is the same on both halves. The account is the same
-	// either way, so it logs in once.
 	staffToken := staffLogin(t, server, "vera_api_company_theme")
 	for _, path := range []string{"quotation", "portal"} {
 		if code, _ := doAdminRequest(t, server, staffToken, http.MethodPut,
@@ -162,9 +136,6 @@ func TestCompanyThemeEndpointsWriteOnlyTheirColumns(t *testing.T) {
 			t.Errorf("staff put %s theme = %d; want 403", path, code)
 		}
 	}
-	// Two audits per half: the write above and the clear. The four bad-hex
-	// refusals are deliberately absent -- a refused save writes nothing, so
-	// there is nothing to record.
 	for _, action := range []string{"company.quotation-theme.update", "company.portal-theme.update"} {
 		if count, err := database.AuditCount(context.Background(), action); err != nil || count != 2 {
 			t.Errorf("audit %s = %d, %v; want 2, nil", action, count, err)
@@ -175,8 +146,6 @@ func TestCompanyThemeEndpointsWriteOnlyTheirColumns(t *testing.T) {
 func TestCompanyUnitsEndpointMovesTheCanonical(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_company_units")
 
-	// The canonical rides the same PUT as the list and is validated against
-	// the list being written, not the one it replaces.
 	code, body := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/units",
 		`{"units":[{"value":"Pc","label":"piece"},{"value":"EA","label":"each"}],"canonicalUoM":"Pc"}`)
 	if code != http.StatusOK {
@@ -190,7 +159,6 @@ func TestCompanyUnitsEndpointMovesTheCanonical(t *testing.T) {
 		t.Errorf("unit list did not take the new rows")
 	}
 
-	// A canonical the new list does not carry is a 422 naming the unit.
 	if code, body := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/units",
 		`{"units":[{"value":"Lot","label":"Lot"},{"value":"EA","label":"each"}],"canonicalUoM":"m2"}`); code != http.StatusUnprocessableEntity {
 		t.Errorf("off-list canonical = %d (%v); want 422", code, body)
@@ -199,9 +167,6 @@ func TestCompanyUnitsEndpointMovesTheCanonical(t *testing.T) {
 		t.Errorf("error = %q; want it to name the unit it refused", message)
 	}
 
-	// An absent canonical keeps the stored one: an old client that does not
-	// know the field must not be able to move it, and must not be able to
-	// break a save it can still make.
 	if code, body := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/units",
 		`{"units":[{"value":"Pc","label":"piece"},{"value":"EA","label":"each"}]}`); code != http.StatusOK {
 		t.Fatalf("list-only put = %d; want 200 (%v)", code, body)
@@ -210,8 +175,6 @@ func TestCompanyUnitsEndpointMovesTheCanonical(t *testing.T) {
 		t.Errorf("canonical unit = %q after a list-only save; want it kept \"Pc\"", got)
 	}
 
-	// A list that drops the canonical is still refused, with the message that
-	// names the unit that must stay.
 	if code, body := doAdminRequest(t, server, token, http.MethodPut, "/v1/admin/company/units",
 		`{"units":[{"value":"Lot","label":"Lot"}]}`); code != http.StatusUnprocessableEntity {
 		t.Errorf("dropping the canonical = %d (%v); want 422", code, body)
@@ -224,9 +187,6 @@ func TestCompanyUnitsEndpointMovesTheCanonical(t *testing.T) {
 	}
 }
 
-// namesBoth reports whether a refusal message carries both parts: the kind of
-// refusal and the value it objected to. A message that names only one leaves
-// the admin guessing which field to fix.
 func namesBoth(message, kind, value string) bool {
 	return strings.Contains(message, kind) && strings.Contains(message, value)
 }

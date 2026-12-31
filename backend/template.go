@@ -20,9 +20,6 @@ var htmlTemplate embed.FS
 //go:embed template/css/*
 var cssTemplate embed.FS
 
-// BakedInLogo returns the built-in company artwork shipped with the app.
-// Uploaded logos override it per profile; this is the fallback the Settings
-// preview shows when no upload exists.
 func BakedInLogo() ([]byte, error) {
 	logoBytes, err := backAssets.ReadFile("assets/arcon-logo.png")
 	if err != nil {
@@ -63,9 +60,6 @@ func readTemplate(q *Quotation) error {
 	}
 
 	htmlTmpl, err := template.New("quotation").Funcs(template.FuncMap{
-		// The shared price-size rule (issue #398): the same function the
-		// native renderer calls, so both renderers pick the same size for
-		// the same string by construction.
 		"priceSizePx": quotation.PriceSizePx,
 	}).Parse(string(htmlContent))
 	if err != nil {
@@ -75,26 +69,12 @@ func readTemplate(q *Quotation) error {
 	q.Data.FontRegularBase64 = base64.StdEncoding.EncodeToString(fontRegularBytes)
 	q.Data.FontBoldBase64 = base64.StdEncoding.EncodeToString(fontBoldBytes)
 
-	// Build the stylesheet with text/template, not html/template. The stylesheet
-	// lands in a raw-text <style> body, and html/template escapes every
-	// interpolation it cannot place in a CSS context: the embedded base64 fonts
-	// come out as "...&#43;..." instead of "...+...". Because <style> is a
-	// raw-text element the browser never decodes those entities, so the data: URI
-	// is corrupt, the @font-face fails to load, and every quotation silently
-	// falls back to Helvetica -- which is what the preview showed while the
-	// export drew Inter.
-	//
-	// text/template is safe here: every interpolation is either an embedded asset
-	// (the Inter TTFs) or a theme colour already restricted to strict #RRGGBB by
-	// store.isHexColor. Nothing user-supplied reaches this file.
 	cssTmpl, err := texttemplate.New("css").Parse(string(cssContent))
 	if err != nil {
 		return fmt.Errorf("parse css template: %w", err)
 	}
 
 	var cssBuf strings.Builder
-	// The bases are whatever Prepare or the zero value left; resolving here
-	// executes the startup stylesheet against the default palette.
 	q.resolvePalette()
 	if err := cssTmpl.Execute(&cssBuf, q.Data); err != nil {
 		return fmt.Errorf("execute css template: %w", err)

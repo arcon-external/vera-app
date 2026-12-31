@@ -27,12 +27,6 @@ import {
   scaleY,
 } from "./poReportChart";
 
-// Issue #631: the chart's pure decisions. The scale is the shared contract with
-// the Go PDF renderer, pinned by the same fixture both implementations read.
-// Everything else here is geometry derived only from server figures: domains,
-// column positions, line gaps, label thinning and the projection band. No test
-// recomputes a server figure.
-
 interface ScaleFixture {
   algorithm: string;
   tolerance: number;
@@ -159,8 +153,6 @@ function monthReport(count: number): PurchaseOrderReportData {
 
 function sharedReport(): PurchaseOrderReportData {
   const report = normalizePurchaseOrderReport(SHARED_SNAPSHOT.report);
-  // The shared snapshot is a historical 2025 range, so it carries no
-  // current-period ghost; the chart tests use it for actual marks only.
   report.filter.bucket = "year";
   return report;
 }
@@ -304,8 +296,6 @@ describe("report chart model (issue #631)", () => {
     expect(emptyLayout.labels).toEqual([]);
     expect(emptyLayout.categoryLines).toEqual([]);
     expect(buildReportChart(report, []).marginLinesHidden).toBe(false);
-    // The right gutter is reserved for every possible label, so toggling a
-    // line never changes the plot width.
     expect(emptyLayout.plot.width).toBe(layout.plot.width);
     expect(layoutReportChart(both, 960).plot.width).toBe(layout.plot.width);
   });
@@ -325,7 +315,6 @@ describe("report chart model (issue #631)", () => {
     const model = buildReportChart(report, ["FM"]);
     const layout = layoutReportChart(model, 960);
     expect(model.percentScale).not.toBeNull();
-    // Two separate runs: Jan-Mar and May-Nov. A gap is not a segment to zero.
     expect(layout.marginPath?.match(/M/g)).toHaveLength(2);
     expect(layout.marginPoints).toHaveLength(report.periods.length - 2);
     for (const point of layout.marginPoints) {
@@ -339,8 +328,6 @@ describe("report chart model (issue #631)", () => {
     expect(lastBps).not.toBeNull();
     const tenPercent = layout.percentTicks.find((tick) => tick.value === 10);
     if (tenPercent === undefined) throw new Error("expected a 10% tick");
-    // The fixture's latest margin is 10.77%; it must sit by the 10% line, not
-    // 100x higher from reading basis points as percent.
     expect(Math.abs(last.y - tenPercent.y)).toBeLessThan(20);
     expect(layout.categoryLines[0].path?.match(/M/g)).toHaveLength(2);
   });
@@ -454,8 +441,6 @@ describe("report chart model (issue #631)", () => {
       expect(segment.height).toBeGreaterThan(0);
       expect(Number.isFinite(segment.y)).toBe(true);
     }
-    // The stacked amount segment sits above the actual bar: its bottom is the
-    // actual amount's top, so it is a remainder, not a second full bar.
     expect(november.remainder!.amount.y).toBeLessThan(november.amount.y);
     expect(
       november.remainder!.amount.y + november.remainder!.amount.height
@@ -650,8 +635,6 @@ describe("connected projected base line (rc3 A4)", () => {
       6
     );
 
-    // The first projected x is the next day's group centre, never the amount
-    // bar centre inside that group.
     expect(points[1].index).toBe(model.actualCount);
     expect(points[1].x).toBeCloseTo(layout.centers[model.actualCount], 9);
     expect(points[1].x).not.toBeCloseTo(
@@ -718,7 +701,6 @@ describe("connected projected base line (rc3 A4)", () => {
       ),
       6
     );
-    // The remainder whisker pins to the group centre too, never the amount bar.
     expect(layout.remainderWhisker?.x).toBeCloseTo(layout.centers[novemberIndex], 9);
   });
 
@@ -882,13 +864,11 @@ describe("two-panel margin chart (issue #724)", () => {
 
     expect(layout.marginPlot.x).toBe(layout.plot.x);
     expect(layout.marginPlot.width).toBe(layout.plot.width);
-    // The gap holds the margin panel's own title row (issue #724 review).
     expect(layout.marginPlot.y - (layout.plot.y + layout.plot.height)).toBeCloseTo(
       CHART_PANEL_GAP,
       6
     );
     expect(CHART_PANEL_GAP).toBeGreaterThanOrEqual(40);
-    // The chart fills the measured width: no fixed drawing inside a wide card.
     expect(layout.width).toBe(960);
     expect(layoutReportChart(model, 1454).width).toBe(1454);
     expect(layout.plot.height).toBeGreaterThanOrEqual(250);
@@ -910,7 +890,6 @@ describe("two-panel margin chart (issue #724)", () => {
         layout.marginPlot.y + layout.marginPlot.height + 1e-6
       );
     }
-    // Money marks stay in the upper panel.
     for (const column of layout.columns) {
       expect(column.amount.y).toBeGreaterThanOrEqual(layout.plot.y - 1e-6);
       expect(column.amount.y + column.amount.height).toBeLessThanOrEqual(
@@ -921,8 +900,6 @@ describe("two-panel margin chart (issue #724)", () => {
 
   it("scales margin % over complete actual periods only and clamps the in-progress 200% month", () => {
     const report = purchaseOrderReportYearFixture();
-    // Year view reads the current month from currentMonth.actual, so the
-    // partial November figure must be set there too.
     report.currentProjection.currentMonth!.actual.marginBps = 20_000;
     const model = buildReportChart(report, []);
     expect(model.percentScale).not.toBeNull();
@@ -945,8 +922,6 @@ describe("two-panel margin chart (issue #724)", () => {
     expect(partial.clamped).toBe("high");
     expect(partial.y).toBeCloseTo(layout.marginPlot.y, 6);
 
-    // The segment into the partial point is dashed; earlier complete segments
-    // are solid.
     expect(layout.marginPath).not.toBeNull();
     expect(layout.marginPath).not.toContain(
       `${partial.x.toFixed(2)} ${partial.y.toFixed(2)}`
@@ -1008,8 +983,6 @@ describe("two-panel margin chart (issue #724)", () => {
     expect(last.y).toBeCloseTo(layout.marginPlot.y, 6);
     expect(line.dashedPath).not.toBeNull();
     expect(line.path).not.toBeNull();
-    // The latest point is named once, in the right gutter, with its true
-    // value; it is not labelled a second time beside its arrow.
     const end = layout.labels.find((label) => label.code === "FM");
     expect(end?.text).toBe("FM 250%");
     expect(end?.x).toBeGreaterThan(layout.plot.x + layout.plot.width);
@@ -1020,9 +993,6 @@ describe("two-panel margin chart (issue #724)", () => {
 
   it("labels a clamped earlier point beside its arrow, inside the plot", () => {
     const report = purchaseOrderReportYearFixture();
-    // A range that starts mid-month: the first period is partial, so it is
-    // outside the complete-period domain and clamps without being the latest
-    // point (which the gutter names).
     report.periods[0] = { ...report.periods[0], partial: true, marginBps: 25_000 };
     const model = buildReportChart(report, []);
     const layout = layoutReportChart(model, 960);
@@ -1041,8 +1011,6 @@ describe("two-panel margin chart (issue #724)", () => {
 
   it("names every line once in a right gutter, de-overlapped, never over data", () => {
     const report = purchaseOrderReportYearFixture();
-    // All four categories end on the same 25% point at the latest month
-    // (November), so their labels must separate vertically.
     withCategorySeries(report, {
       FM: report.periods.map(() => 2_500),
       FAB: report.periods.map(() => 2_500),
@@ -1069,8 +1037,6 @@ describe("two-panel margin chart (issue #724)", () => {
       expect(label.text).toMatch(
         new RegExp(`^${categoryShortName(label.code!)} 25%$`)
       );
-      // In the gutter: right of every bucket, the divider and the projected
-      // region, and inside the drawing.
       expect(label.anchor).toBe("start");
       expect(label.x).toBeGreaterThan(plotRight);
       expect(label.x + label.text.length * 6.4).toBeLessThanOrEqual(layout.width);

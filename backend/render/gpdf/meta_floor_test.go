@@ -1,29 +1,10 @@
 package gpdf
 
-// Guard for the metadata stack's border-box floor: `.meta-stack` is a flex
-// column whose last child (`.meta-decor`) flexes, and that child carries
-// `border: 1px solid`, so under `box-sizing: border-box` its border-box floor
-// is 2px even at zero height -- the stack is never shorter than the card plus
-// the gap plus those 2px. infoHeight counts all three, mirroring the totals
-// row (see totalsDecorFloor): omitting the floor puts everything below the
-// block 2px high while the browser paints the 2px sliver under the card.
-//
-// Measured in Chrome at the print content width: the browser's metadata row
-// is 131.75px (card 117.75 + 12 gap + 2 floor) against a native infoH that
-// was 130.00px. After the fix the native row is 132.00px; the remaining
-// quarter pixel is the metadata card's own rounding (four 16px line boxes
-// against the browser's four 15.9375px ones), which belongs to the card's
-// contents and not to this stack.
-
 import (
 	"math"
 	"testing"
 )
 
-// TestMetaDecorFloorIsTwoPixels pins the constant itself: the same 2px the
-// totals decoration carries, because the two stacks are the same shape --
-// same gap, same border, same radius (see
-// TestTotalsFillerIsTheMetadataFillersTwin for the shape contract).
 func TestMetaDecorFloorIsTwoPixels(t *testing.T) {
 	if metaDecorFloor != 2*ptPerPx {
 		t.Errorf("metadata decoration floor is %.3fpt, a 1px top and bottom border is %.3fpt",
@@ -35,8 +16,6 @@ func TestMetaDecorFloorIsTwoPixels(t *testing.T) {
 	}
 }
 
-// stackDecorBoxes runs drawInfoRow alone on a fresh page and returns the
-// metadata card box and the decoration box below it.
 func stackDecorBoxes(e *Engine, in Input, m metrics) (card, decor *box, top float64) {
 	p := &page{}
 	e.drawInfoRow(p, in, m)
@@ -47,8 +26,6 @@ func stackDecorBoxes(e *Engine, in Input, m metrics) (card, decor *box, top floa
 		if !ok || b.x != rightX {
 			continue
 		}
-		// b is a fresh copy each iteration (declared in the loop body), so
-		// keeping its address is safe.
 		switch {
 		case b.gradient != nil:
 			decor = &b
@@ -59,10 +36,6 @@ func stackDecorBoxes(e *Engine, in Input, m metrics) (card, decor *box, top floa
 	return card, decor, top
 }
 
-// TestInfoRowCountsTheFloorWhenTheStackDecides pins the stack-deciding state:
-// the fixture's one-line recipient address leaves the recipient card shorter
-// than the metadata stack, so the row is the stack's -- card plus gap plus
-// floor -- and the decoration draws as exactly the floor, closing the row.
 func TestInfoRowCountsTheFloorWhenTheStackDecides(t *testing.T) {
 	e := testEngine(t)
 	in := sampleInput()
@@ -72,17 +45,11 @@ func TestInfoRowCountsTheFloorWhenTheStackDecides(t *testing.T) {
 	if metaH != 88.5 {
 		t.Errorf("metadata card is %.3fpt, its measured height is 88.500pt", metaH)
 	}
-	// The row is the whole stack: card plus gap plus the decoration's
-	// border-box floor. Dropping the floor from infoHeight puts it back at
-	// 97.500pt (130px) against the browser's 131.75px.
 	stack := metaH + metaStackGap + metaDecorFloor
 	if m.infoH != stack {
 		t.Errorf("info row is %.3fpt, the stack is %.3fpt: the row must follow the stack here",
 			m.infoH, stack)
 	}
-	// Exact equality is the precondition: had the recipient card dominated,
-	// the row would exceed the stack and this would fail rather than pass
-	// vacuously.
 	d := m.infoH - metaH - metaStackGap
 	if d != metaDecorFloor {
 		t.Errorf("leftover is %.3fpt, the decoration floor is %.3fpt",
@@ -116,10 +83,6 @@ func TestInfoRowCountsTheFloorWhenTheStackDecides(t *testing.T) {
 		metaH, m.infoH, d)
 }
 
-// TestInfoRowIgnoresTheFloorWhenTheRecipientDominates pins the other deciding
-// state: a two-line recipient address makes the recipient card taller than
-// the stack even with the floor counted, so the row is the card's and the
-// floor changes nothing -- 105.000pt before and after.
 func TestInfoRowIgnoresTheFloorWhenTheRecipientDominates(t *testing.T) {
 	e := testEngine(t)
 	in := sampleInput()

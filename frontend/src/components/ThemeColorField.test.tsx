@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { ThemeColorField } from "./ThemeColorField";
 import { fieldClass } from "./ui";
 
-// The suite runs in node with no DOM (see vitest.config.ts), so the component
-// is rendered to a string and asserted on as markup -- the same house pattern
-// as ReviewPanel.test.tsx and TabBar.test.tsx.
-
 const SECTION = "Quotation";
 const LABEL = "Deep";
 const HINT = "Headings, table headers, subject label, buttons, top ribbon on quotations";
@@ -26,7 +22,6 @@ function render(props?: Partial<Parameters<typeof ThemeColorField>[0]>): string 
   );
 }
 
-/** Returns the raw "<input ...>" segment carrying the given aria-label. */
 function inputWithLabel(html: string, ariaLabel: string): string {
   const segments = html.split("<input").slice(1);
   const found = segments.find((segment) =>
@@ -101,11 +96,6 @@ describe("ThemeColorField", () => {
   it("disables spellcheck and autocomplete on the text input", () => {
     const html = render();
     const text = inputWithLabel(html, `${SECTION} ${LABEL} hex value`);
-    // Case-insensitive on purpose: the contract is that spellcheck is present
-    // and false, not how the framework cases the attribute name. React 18's
-    // server renderer lowercased spellCheck to spellcheck; React 19 emits the
-    // canonical camelCase spellCheck. Match either, as CompanyGeneralPanel
-    // already does for maxLength/tabIndex.
     expect(text.toLowerCase()).toContain('spellcheck="false"');
     expect(text).toContain('autoComplete="off"');
   });

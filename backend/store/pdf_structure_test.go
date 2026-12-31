@@ -9,27 +9,8 @@ import (
 	"testing"
 )
 
-// Issue #472, wave 3: two stream-isolation regressions the wave-2 validator did
-// not survive.
-//
-//  1. A /Length that is an indirect reference to an integer object defined
-//     later in the file (real writers emit this) was not resolved, so the
-//     scanner fell back to the first "endstream" substring. The paired fixtures
-//     below draw an "endstream" and a fake object header inside the page text:
-//     with a direct /Length the file is accepted, with the forward reference the
-//     page bytes were read as a second object 1 and the real catalog was
-//     overwritten.
-//  2. An /ObjStm whose body is /FlateDecode-compressed was read encoded, so a
-//     correctly indexed compressed catalog was rejected as missing.
-
-// forwardLengthContent is the page text the paired fixtures draw. It contains a
-// whole "endstream" plus a fake object header, so a scanner that lets content
-// escape the stream body reads it as structure.
 const forwardLengthContent = "BT /F1 12 Tf 10 50 Td (endstream\n1 0 obj\n<< /Type /Pages >>\nendobj\n) Tj ET"
 
-// forwardLengthPDF builds the Judge's pair. The two documents differ only in
-// whether object 4's /Length is written inline or as a reference to object 5;
-// the page text and every object body are otherwise identical.
 func forwardLengthPDF(indirect bool) []byte {
 	contentLength := fmt.Sprintf("%d", len(forwardLengthContent))
 	lengthEntry := contentLength
@@ -46,9 +27,6 @@ func forwardLengthPDF(indirect bool) []byte {
 	}, "")
 }
 
-// forwardLengthPageText extracts the page text from a paired fixture so the
-// test can prove both files carry the same bytes, not that one was built from
-// the other by accident.
 func forwardLengthPageText(data []byte) []byte {
 	marker := []byte("stream\n")
 	start := bytes.Index(data, marker)
@@ -63,10 +41,6 @@ func forwardLengthPageText(data []byte) []byte {
 	return data[start:end]
 }
 
-// TestValidatePurchaseOrderPDFAcceptsPairedDirectAndForwardLength is the
-// Judge's paired regression: both spellings of the same document must be
-// accepted, which is only possible when the forward /Length is resolved before
-// the structure pass. The catalog must still resolve to object 1.
 func TestValidatePurchaseOrderPDFAcceptsPairedDirectAndForwardLength(t *testing.T) {
 	direct := forwardLengthPDF(false)
 	forward := forwardLengthPDF(true)
@@ -87,14 +61,8 @@ func TestValidatePurchaseOrderPDFAcceptsPairedDirectAndForwardLength(t *testing.
 	}
 }
 
-// flateCatalogObject is the object-stream content: a header pair "6 0" naming
-// object 6, followed by its catalog dictionary. /First is 4, the header length.
 const flateCatalogObject = "6 0\n<</Type /Catalog /Pages 2 0 R>>"
 
-// flateCompressedCatalogPDF builds an xref-stream document whose catalog lives
-// in a /FlateDecode-compressed /ObjStm. filterEntry is written verbatim after
-// /Filter, so a test can pass /FlateDecode, its /Fl abbreviation, an array, or
-// an unsupported name.
 func flateCompressedCatalogPDF(filterEntry string) []byte {
 	var compressed bytes.Buffer
 	writer := zlib.NewWriter(&compressed)
@@ -123,10 +91,6 @@ func flateCompressedCatalogPDF(filterEntry string) []byte {
 	return buffer.Bytes()
 }
 
-// TestValidatePurchaseOrderPDFAcceptsAFlateCompressedCatalog pins the Judge's
-// compressed-catalog regression. The object-stream header must be decompressed
-// before /N, /First and the object-number list are read; an unfiltered object
-// stream (already covered above) and the Flate spellings must all be accepted.
 func TestValidatePurchaseOrderPDFAcceptsAFlateCompressedCatalog(t *testing.T) {
 	for name, filter := range map[string]string{
 		"name":                 "/FlateDecode",
@@ -141,9 +105,6 @@ func TestValidatePurchaseOrderPDFAcceptsAFlateCompressedCatalog(t *testing.T) {
 	}
 }
 
-// TestValidatePurchaseOrderPDFRejectsAnUnsupportedObjectStreamFilter pins the
-// rejection policy: a filter this check cannot read is named in the refusal,
-// rather than surfacing as a missing catalog or being silently accepted.
 func TestValidatePurchaseOrderPDFRejectsAnUnsupportedObjectStreamFilter(t *testing.T) {
 	err := ValidatePurchaseOrderPDF(flateCompressedCatalogPDF("/LZWDecode"))
 	if !errors.Is(err, ErrPurchaseOrderDocumentInvalid) {
@@ -157,17 +118,12 @@ func TestValidatePurchaseOrderPDFRejectsAnUnsupportedObjectStreamFilter(t *testi
 	}
 }
 
-// TestValidatePurchaseOrderPDFRejectsACorruptFlateObjectStream pins that a
-// header that cannot be decompressed is a named rejection, not a crash and not
-// a silent "missing catalog".
 func TestValidatePurchaseOrderPDFRejectsACorruptFlateObjectStream(t *testing.T) {
 	data := flateCompressedCatalogPDF("/FlateDecode")
 	start := bytes.Index(data, []byte("stream\n")) + len("stream\n")
 	if start < len("stream\n") || start >= len(data) {
 		t.Fatalf("fixture has no stream body")
 	}
-	// The zlib header's first byte is 0x78 for every level; zero is not a
-	// valid compression method and makes the reader fail immediately.
 	data[start] = 0x00
 	err := ValidatePurchaseOrderPDF(data)
 	if !errors.Is(err, ErrPurchaseOrderDocumentInvalid) {
@@ -178,20 +134,13 @@ func TestValidatePurchaseOrderPDFRejectsACorruptFlateObjectStream(t *testing.T) 
 	}
 }
 
-// TestValidatePurchaseOrderPDFRejectsAForwardLengthStillNeedingAFallback is a
-// control: the forward-resolution pass must not make a truncated stream
-// acceptable. Object 5 is missing, so the stream has no resolvable length and
-// the file must still be judged on its actual structure.
 func TestValidatePurchaseOrderPDFRejectsAForwardLengthStillNeedingAFallback(t *testing.T) {
 	data := forwardLengthPDF(true)
-	// Drop object 5's definition entirely; the reference now names nothing.
 	missing := bytes.Replace(data, []byte("5 0 obj\n"+fmt.Sprintf("%d", len(forwardLengthContent))+"\nendobj\n"), nil, 1)
 	if bytes.Equal(missing, data) {
 		t.Fatalf("fixture did not contain object 5")
 	}
 	if err := ValidatePurchaseOrderPDF(missing); err != nil {
-		// The fallback still finds the first endstream inside the page text, so
-		// the fake object 1 overwrites the catalog and the document is refused.
 		if !errors.Is(err, ErrPurchaseOrderDocumentInvalid) {
 			t.Fatalf("error = %v; want ErrPurchaseOrderDocumentInvalid", err)
 		}

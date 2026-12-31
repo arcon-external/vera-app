@@ -54,7 +54,6 @@ func TestCalcTax(t *testing.T) {
 		{"2% of 1.000.000", 1000000, 200, 20000},
 		{"11% of 1.000.000", 1000000, 1100, 110000},
 		{"1.75% of 100.000", 100000, 175, 1750},
-		// Integer truncation: 999 x 175 / 10000 = 17 (not 17.48)
 		{"truncates fractional rupiah", 999, 175, 17},
 	}
 
@@ -109,9 +108,6 @@ func TestPrepareTaxValidation(t *testing.T) {
 }
 
 func TestPrepareMarginDiscountTaxChain(t *testing.T) {
-	// Cost 100.000, margin 20% -> sell 120.000; discount 10% cuts only the
-	// price -> grand 108.000; NonFTZ 2% services tax 2.160 -> after-tax 105.840.
-	// Nett reads that after-tax grand against the undiscounted cost: 5.840.
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
 	err := q.Prepare(QuotationInput{

@@ -8,15 +8,11 @@ import (
 	"vera-app/backend/auth"
 )
 
-// mockMixedInput is the mixed document every mock and template test renders:
-// a state-B package whose first part carries detail bullets, a plain line,
-// and a state-C package with a detailed priced part. The numbers are chosen
-// so every sell figure differs from every cost figure in every position.
 func mockMixedInput() QuotationInput {
 	return QuotationInput{
 		CustomerID: 2,
 		Items: []QuotationItemInput{
-			{ // state B: subs priced internally, main carries the values
+			{
 				Description: "Supply & install exhaust fan system at CDA block 2:",
 				UoM:         "Lot",
 				UnitPrice:   31_625_000,
@@ -31,14 +27,13 @@ func mockMixedInput() QuotationInput {
 					{Description: "Electrical wiring and control panel", UoM: "LS", UnitCost: 10_562_500, Qty: 1},
 				},
 			},
-			{ // state A: plain full-value line
+			{
 				Description: "Monthly preventive maintenance for HVAC system at main office building",
 				UoM:         "Month",
 				UnitPrice:   9_180_000,
 				Qty:         12,
 			},
-			{ // state C: parent is a title, every sub priced; one part carries
-				// detail lines numbered X.Y.Z
+			{
 				Description:   "Supply and install aircond automation system at Mesjid Batam 1:",
 				UoM:           "Lot",
 				UnitPrice:     38_136_000,
@@ -63,9 +58,6 @@ func mockMixedInput() QuotationInput {
 	}
 }
 
-// prepareMixedStates and the tests below execute the real customer template
-// over one mixed document: the numbering, the rollup arithmetic and the
-// customer-visible split all come from the same path the export uses.
 func prepareMixedStates(t *testing.T) *Quotation {
 	t.Helper()
 	q := newTestQuotation()
@@ -79,17 +71,10 @@ func prepareMixedStates(t *testing.T) *Quotation {
 	return q
 }
 
-// TestPackageRollupPricesPerSub pins the arithmetic the whole feature rests
-// on: margins apply per sub-item before summing, the parent is the rollup, and
-// the per-unit margin amount keeps its per-unit meaning on the package.
 func TestPackageRollupPricesPerSub(t *testing.T) {
 	q := prepareMixedStates(t)
 
 	exhaust := q.Data.Items[0]
-	// Cost: (2,500,000 x 4) + 11,062,500 + 10,562,500 = 31,625,000.
-	// Sell: 2,500,000 x 1.25 x 4 = 12,500,000; 11,062,500 x 1.5 = 16,593,750
-	// (truncated from 16,593,750.0? 11,062,500 * 150 / 100 = 16,593,750 exactly);
-	// wiring has no margin: 10,562,500. Package sell = 39,656,250.
 	if exhaust.OriginalUnitPrice != 31_625_000 {
 		t.Errorf("package cost = %d, want 31625000", exhaust.OriginalUnitPrice)
 	}
@@ -105,13 +90,10 @@ func TestPackageRollupPricesPerSub(t *testing.T) {
 	if exhaust.UoM != "Lot" {
 		t.Errorf("package UoM = %q, want Lot", exhaust.UoM)
 	}
-	// Per unit, per the line spec: the package's margin amount is per package.
 	if exhaust.MarginAmount != 8_031_250 {
 		t.Errorf("package MarginAmount = %d, want 8031250", exhaust.MarginAmount)
 	}
 
-	// Sub rows carry their own numbers, priced per unit with the same
-	// truncation a stand-alone line would see.
 	subs := exhaust.SubItems
 	if len(subs) != 3 {
 		t.Fatalf("sub count = %d, want 3", len(subs))
@@ -125,14 +107,10 @@ func TestPackageRollupPricesPerSub(t *testing.T) {
 	if subs[1].Total != 16_593_750 {
 		t.Errorf("sub 1.2 total = %d, want 16593750", subs[1].Total)
 	}
-	// An unpriced sub sells for its cost.
 	if subs[2].UnitPrice != 10_562_500 {
 		t.Errorf("sub 1.3 sell unit = %d, want its cost 10562500", subs[2].UnitPrice)
 	}
 
-	// Detail lines are plain bullets and change no money at all: they
-	// describe what a part includes, so the parent rollup above must be
-	// exactly what it was before they existed.
 	lows := subs[0].SubSubItems
 	if len(lows) != 2 {
 		t.Fatalf("sub 1.1 detail count = %d, want 2", len(lows))
@@ -140,14 +118,11 @@ func TestPackageRollupPricesPerSub(t *testing.T) {
 	if lows[0].Description != "Concrete pad and anti-vibration mounting rails" {
 		t.Errorf("detail text drifted: %q", lows[0].Description)
 	}
-	// The C side carries one detail under 3.2, carried through unlabelled.
 	aircond := q.Data.Items[2]
 	if got := len(aircond.SubItems[1].SubSubItems); got != 1 {
 		t.Errorf("state C detail count = %d, want 1", got)
 	}
 
-	// Every package's sub total sums to the parent: the invariant that makes
-	// state B and state C renderings of the same line print identical money.
 	var sum uint64
 	for _, sub := range subs {
 		sum += sub.Total
@@ -157,9 +132,6 @@ func TestPackageRollupPricesPerSub(t *testing.T) {
 	}
 }
 
-// TestPackageTruncatesPerSubNotAtTheSum proves margins truncate per sub-unit,
-// the same place a stand-alone line truncates -- never at the sum, which would
-// let one part's remainder pay for another's.
 func TestPackageTruncatesPerSubNotAtTheSum(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -186,15 +158,11 @@ func TestPackageTruncatesPerSubNotAtTheSum(t *testing.T) {
 	}
 
 	item := q.Data.Items[0]
-	// applyMarkup(333, 50) = 499 (499.5 truncated) per part; selling at the
-	// summed 998, rather than 333*2 + 499.5*2 = 1000 rounded at the end.
 	if item.UnitPrice != 998 {
 		t.Errorf("package sell = %d, want 998 (499 per part: truncation is per sub, never at the sum)", item.UnitPrice)
 	}
 }
 
-// TestPrepareSubItemValidation covers the boundary: what Prepare refuses, and
-// why, in the order the rules exist.
 func TestPrepareSubItemValidation(t *testing.T) {
 	base := func(mod func(*QuotationItemInput)) QuotationInput {
 		item := QuotationItemInput{

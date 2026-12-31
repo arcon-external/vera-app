@@ -28,8 +28,6 @@ func run(args []string) error {
 	return runWith(args, os.Getenv, store.Open, 10, 3*time.Second)
 }
 
-// defaultAPIAddr is Cloud Run's contract: the bare production entrypoint binds
-// every interface on :8080. scripts/dev-api.sh overrides it to loopback.
 const defaultAPIAddr = ":8080"
 
 func serverAddr(getenv func(string) string) string {
@@ -39,8 +37,6 @@ func serverAddr(getenv func(string) string) string {
 	return defaultAPIAddr
 }
 
-// parseServerFlags accepts only the flags the server owns. The local guard is
-// opt-in so Cloud Run's bare invocation keeps its existing behaviour.
 func parseServerFlags(args []string) (bool, error) {
 	flags := flag.NewFlagSet("veraserver", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -55,9 +51,6 @@ func parseServerFlags(args []string) (bool, error) {
 	return *localDevelopment, nil
 }
 
-// runWith keeps the startup sequence testable without a database. Only
-// --local-development gates the local target policy; a bare production launch
-// behaves exactly as before.
 func runWith(args []string, getenv func(string) string,
 	open func(context.Context, store.Config) (*store.Store, error),
 	maxAttempts int, retryDelay time.Duration) error {
@@ -76,22 +69,15 @@ func runWith(args []string, getenv func(string) string,
 		return err
 	}
 	if localDevelopment {
-		// Before any network, migration, or bootstrap: a copied production
-		// environment must be refused here, not discovered by opening it.
 		if err := store.RequireLocalDevelopmentTarget(config); err != nil {
 			return err
 		}
 	}
-	// Neon sleeps after 5 idle minutes; the first connection attempt of a
-	// cold deploy may catch it waking. Retry briefly so sleepy databases
-	// don't fail rollouts, then fail fast for real outages.
 	database, err := openStoreWithRetry(ctx, config, maxAttempts, retryDelay, open)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-	// Session rows remain for 30 days after their expiry or revocation for audit.
-	// Cleanup is best-effort: an outage must not prevent the API from starting.
 	cleanStaleSessions(ctx, database)
 	go cleanupSessionsDaily(ctx, database)
 
@@ -113,9 +99,6 @@ func runWith(args []string, getenv func(string) string,
 	server := api.NewServer(database, auth.NewService(database), templates)
 	server.SetDSN(config.DSN)
 
-	// Signing is required: without it documents cannot be verified, so a
-	// misconfigured deploy must fail here rather than print unverifiable
-	// quotations. The key arrives through the environment only.
 	signer, err := backend.LoadSignerFromEnvironment(ctx, database)
 	if err != nil {
 		return fmt.Errorf("signing setup failed: %w", err)
@@ -165,8 +148,6 @@ func cleanupSessionsDaily(ctx context.Context, database *store.Store) {
 	}
 }
 
-// ensureBootstrap creates the first admin from environment configuration when
-// no users exist. It is a no-op once any user exists.
 func ensureBootstrap(ctx context.Context, database *store.Store, email, displayName, password string) error {
 	count, err := database.CountUsers(ctx)
 	if err != nil {

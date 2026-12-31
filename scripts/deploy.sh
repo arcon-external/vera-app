@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# Deploy a veraserver image to 3studio-server by commit SHA.
-#
-# Usage: scripts/deploy.sh <full-commit-sha> [--dry-run]
-#
-# Prerequisites (operator machine):
-#   - docker logged in to ghcr.io with PULL access to the org package, e.g.:
-#       echo "$CR_PAT" | docker login ghcr.io -u USERNAME --password-stdin
-#     (a classic PAT with read:packages, or a fine-grained PAT granted the
-#     package; the gh CLI token is not sufficient for private org packages)
-#   - passwordless SSH to the server (VERA_SSH_HOST, default below)
-#
-# What it does:
-#   1. Verifies the image exists in ghcr.io (never deploys an unpushed SHA).
-#   2. Points the server compose file at the exact image digest.
-#   3. Recreates the container, waits for health.
-#   4. Probes /healthz and one authenticated route (expects 401 = app booted,
-#      not just TCP accepting).
-#   5. Prints expected vs running digest; any mismatch exits non-zero.
-#
-# Rollback: re-run with the previous SHA from `git log` or `gh run list`.
 set -euo pipefail
 
 SHA="${1:-}"

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,11 +5,6 @@ import { ArchivePage } from "./ArchivePage";
 import { DraftsPage } from "./DraftsPage";
 import { ToastProvider } from "../toast";
 import { listPageSizeKey } from "../listPageSize";
-
-// rc4 (#725): the quotation Archive and Drafts load one server page at a time
-// with a debounced search and a remembered page size. The bindings are replaced
-// at their module boundary; the pages, the shared hook, search field and pager
-// are production code.
 
 const m = vi.hoisted(() => ({
   archive: vi.fn(),

@@ -12,11 +12,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #725: the quotation archive's HTTP contract stays byte-shape
-// compatible without paging parameters, gains page/pageSize/total/totalPages
-// beside the rows when any of page, page_size or search is named, and refuses
-// malformed values with a 400 and a stable code.
-
 func seedListPageQuotation(
 	t *testing.T, server *Server, code int16, customerName, subject string,
 ) store.QuotationRecord {
@@ -160,7 +155,6 @@ func TestQuotationListPagedShapeAndPagination(t *testing.T) {
 			beyond["total"], beyond["totalPages"])
 	}
 
-	// Any single parameter opens the paged shape and defaults the rest.
 	code, bySearch := doJSON(t, server, http.MethodGet, "/v1/quotations?search=Page", token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("search alone = %d; want 200 (%v)", code, bySearch)
@@ -248,7 +242,6 @@ func TestQuotationListSearchAndValidation(t *testing.T) {
 		})
 	}
 
-	// The boundaries themselves are accepted.
 	for _, query := range []string{
 		"page=1&page_size=1",
 		"page=1&page_size=100",

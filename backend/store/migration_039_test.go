@@ -8,12 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Issue #496 migration compatibility. The migration is applied to a schema
-// that already holds pre-039 rows, exactly as a developer's or staff member's
-// database does: the backfill must fill the new tax triple from the frozen
-// source, must NOT move the optimistic-concurrency version (035's UPDATE
-// trigger would otherwise bump every row), and must leave a former-source row
-// alone. The three row shapes are then checked directly against the schema.
 func TestMigration039BackfillsBasisWithoutBumpingExistingVersions(t *testing.T) {
 	dsn := testDSN(t)
 	schema := "vera_po_migration_039"
@@ -170,8 +164,6 @@ func TestMigration039BackfillsBasisWithoutBumpingExistingVersions(t *testing.T) 
 		t.Error("seed revision was not stored")
 	}
 
-	// 035's snapshot identities are nullable after 039, so a never-linked
-	// overwrite can keep SQL NULL rather than a fabricated zero.
 	var nullable int
 	if err := pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM information_schema.columns
@@ -185,7 +177,6 @@ func TestMigration039BackfillsBasisWithoutBumpingExistingVersions(t *testing.T) 
 		t.Errorf("correction identity columns nullable = %d; want all three", nullable)
 	}
 
-	// The third shape exists only for a draft.
 	var neverID int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_orders (

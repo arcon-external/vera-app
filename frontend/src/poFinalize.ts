@@ -1,18 +1,3 @@
-// Issue #471: the final-save review, as pure decisions.
-//
-// The editor holds the entered values; the server holds the exact source
-// revision. Everything between them -- matching by reference, naming every
-// differing value, applying an explicit "Use Quotation" choice, showing the
-// resulting totals and deciding whether the save may proceed -- is pure and
-// tested here.
-//
-// None of this recalculates money differently from #470: applying a quotation
-// value writes the source's own value into the editor, and the resulting
-// totals come from the same calculatePurchaseOrder the entry screen uses. The
-// saved total is the purchase order's own calculation -- the quotation's
-// printed grand total is reference evidence, never a target that any value must
-// be reversed to reach.
-
 import { formatMoney, type CurrencyInfo } from "./format";
 import {
   finalSaveNeedsConfirmation,
@@ -38,7 +23,6 @@ import {
 } from "./purchaseOrder";
 import { sourceLineRef } from "./poReconciliation.lines";
 
-/** One customer-facing line of the frozen source revision. */
 export interface PurchaseOrderSourceLineDTO {
   QuotationItemNo: number;
   QuotationSubNo?: number | null;
@@ -47,17 +31,13 @@ export interface PurchaseOrderSourceLineDTO {
   UoM: string;
   QuantityScaled: number;
   UnitPriceMinor: number;
-  /** The row-discounted quotation baseline (#653). Older servers omit it. */
   QuotedUnitPriceMinor?: number;
   DiscountEnabled: boolean;
   DiscountPercent: number;
-  /** The split item's title, empty for a plain line. */
   ParentDescription?: string;
-  /** The line's sub-sub description lines. */
   DescriptionLines?: string[];
 }
 
-/** The exact revision a final save is compared against. */
 export interface PurchaseOrderSourceDTO {
   QuotationID: number;
   RevisionNumber: number;
@@ -67,12 +47,6 @@ export interface PurchaseOrderSourceDTO {
   Currency: string;
   PaymentTerms: string;
   Incoterms: string;
-  /**
-   * F5: the source triple, matching the regenerated Wails fields
-   * (TaxZone/TaxType/ServiceCategory; HTTP taxZone/taxType/serviceCategory).
-   * Optional for older servers: absence is honest, never a fabricated tax
-   * choice, and link:taxBasis stays the protected source of truth.
-   */
   TaxZone?: string;
   TaxType?: string;
   ServiceCategory?: string;
@@ -84,7 +58,6 @@ export interface PurchaseOrderSourceDTO {
   PrintedGrandTotalMinor: number;
 }
 
-/** The server's review response: the record, its source, and the document branch. */
 export interface PurchaseOrderReviewDTO {
   Order: PurchaseOrderDTO;
   Source: PurchaseOrderSourceDTO;
@@ -93,7 +66,6 @@ export interface PurchaseOrderReviewDTO {
 
 export type POReviewChoice = "po" | "quotation";
 
-/** Difference keys are stable: the server validates decisions by them. */
 export type POReviewDecisions = Record<string, POReviewChoice | undefined>;
 
 export interface POMatchedLine {
@@ -123,7 +95,6 @@ export interface POComparison {
   duplicateLineNumbers: number[];
   differences: PODifference[];
   suggestions: POMatchSuggestion[];
-  /** Inputs that cannot be compared yet, named for the field. */
   blocking: string[];
 }
 
@@ -140,7 +111,6 @@ function labelOf(line: PurchaseOrderLine): string | null {
     : `${line.quotationItemNo}.${line.quotationSubNo}`;
 }
 
-/** The stable review label of one source line: "3" or "3.1". */
 export function sourceLabel(line: PurchaseOrderSourceLineDTO): string {
   return line.LineLabel !== ""
     ? line.LineLabel
@@ -158,11 +128,6 @@ function normalizedText(value: string): string {
   return value.trim().toLocaleLowerCase();
 }
 
-/**
- * Suggests a source line for one unmatched PO line. The suggestion is a hint,
- * never a decision: an exact description, or the same price with the same unit
- * and quantity, scores high enough to offer; a shared price alone does not.
- */
 export function suggestSourceLine(
   line: PurchaseOrderLine,
   candidates: PurchaseOrderSourceLineDTO[],
@@ -205,12 +170,6 @@ export function suggestSourceLine(
   return best;
 }
 
-/**
- * Matches PO lines to the source by the stored item/sub reference, never by
- * position. A line with no reference, or one whose reference the revision does
- * not carry, is extra; a source line no line claims is missing; two lines
- * claiming one source line are a duplicate match.
- */
 export function comparePurchaseOrder(
   state: PurchaseOrderEditorState,
   source: PurchaseOrderSourceDTO,
@@ -330,14 +289,6 @@ export function comparePurchaseOrder(
   };
 }
 
-/**
- * The choices the inline editor makes implicitly. Every remaining difference
- * is the purchase order's own value (the green "using quotation value" state
- * has already removed that difference), every missing quotation line was left
- * off deliberately, and every extra line was entered deliberately. The final
- * save only needs these derived lists; nothing in the UI asks the user to
- * restate a choice the field already shows.
- */
 export interface CurrentValueDecisions {
   decisions: POReviewDecisions;
   acknowledgedMissing: string[];
@@ -358,10 +309,6 @@ export function decisionsForCurrentValues(
   };
 }
 
-/**
- * Applies every "Use Quotation" choice to the entered values. A "Use PO entry"
- * choice changes nothing: the entered value is what the PO will store.
- */
 export function applyReviewChoices(
   state: PurchaseOrderEditorState,
   source: PurchaseOrderSourceDTO,
@@ -428,24 +375,12 @@ export interface POReviewEvaluation {
   acknowledgedExtra: number[];
   totals: ReturnType<typeof calculatePurchaseOrder>["totals"];
   calculationError: string | null;
-  /**
-   * Printed grand total minus the applied calculated total. This is reference
-   * information only: the saved grand total belongs to the purchase order, so
-   * any value here is allowed and never blocks the save.
-   */
   printedDifferenceMinor: number | null;
   blockers: string[];
   canContinue: boolean;
 }
 
 export interface POReviewPolicy {
-  /**
-   * D4: when true, missing/extra/difference/tax-basis observations are
-   * advisory evidence only. Duplicate matches, unknown references, invalid
-   * values, currency mismatches and a calculation refusal still block.
-   * Repair callers leave this false so their explicit review page stays
-   * strict.
-   */
   advisory?: boolean;
 }
 
@@ -495,8 +430,6 @@ export function evaluateReview(
           ? null
           : sourceLineRef(line.quotationItemNo, line.quotationSubNo);
     if (reference !== null && !sourceRefs.has(reference)) {
-      // R-02: an unknown reference must be corrected; acknowledgement alone
-      // cannot clear it, so the acknowledgement list is never consulted here.
       blockers.push(
         `Line ${lineNumber} names quotation line ${reference}, which does not exist. Correct the match to finalize.`
       );
@@ -510,9 +443,6 @@ export function evaluateReview(
   const applied = applyReviewChoices(state, source, comparison, decisions, currency);
   const appliedComparison = comparePurchaseOrder(applied, source, currency);
   for (const difference of appliedComparison.differences) {
-    // An undecided difference already has its blocker. This second pass only
-    // catches a "Use Quotation" choice that failed to apply, which would
-    // otherwise send the server a value the client claimed to have replaced.
     if (decisions[difference.key] === "quotation") {
       blockers.push(`${difference.label} chose the quotation but still differs.`);
     }
@@ -525,9 +455,6 @@ export function evaluateReview(
       source.PrintedGrandTotalMinor - calculation.totals.grandTotalMinor;
   }
   if (calculation.error !== null) {
-    // A calculation refusal always blocks: an unparseable field, an adjustment
-    // without its reason, or a negative total. The last one still has totals to
-    // show beside its error, so this is checked separately from `totals`.
     blockers.push(calculation.error);
   }
 
@@ -559,10 +486,8 @@ export interface PurchaseOrderFinalizeInput {
   Incoterms: string;
   PaymentTerms: string;
   AdjustmentReason: string;
-  /** The #628 reporting category; a saved record always names one. */
   BusinessCategory: PurchaseOrderBusinessCategory;
   Items: PurchaseOrderItemInput[];
-  /** #654: the aggregate headers; an empty array is the deliberate ungroup. */
   AggregateGroups: PurchaseOrderAggregateGroupInput[];
   Decisions: Array<{ Key: string; Choice: POReviewChoice }>;
   AcknowledgedMissing: string[];
@@ -570,21 +495,11 @@ export interface PurchaseOrderFinalizeInput {
   DiscountPercent: number;
   AdjustmentMinor: number;
   DocumentConfirmed: boolean;
-  /** Whether this save should allocate the optional confirmation number. */
   AssignConfirmationNumber: boolean;
-  /** The version the editor loaded (#473); a stale one is a named conflict. */
   ExpectedVersion: number;
-  /** Set only after the Overwrite choice; keeps the replaced draft. */
   Overwrite: boolean;
 }
 
-/**
- * Builds the final-save payload. It refuses exactly what the server refuses:
- * the minimum identity, the review's explicit decisions, the line
- * acknowledgements and the no-PDF confirmation while that branch applies. The
- * saved total is the purchase order's own calculation, so no printed-total
- * target appears here.
- */
 export function buildFinalizeInput(
   state: PurchaseOrderEditorState,
   source: PurchaseOrderSourceDTO,
@@ -599,17 +514,12 @@ export function buildFinalizeInput(
   if (state.header.poNumber.trim() === "") {
     return { input: null, error: "A customer PO number is required before the PO can be saved." };
   }
-  // #628: a draft may stay Unassigned; a saved record may not. The editor
-  // gate names the same field, so a draft left open here can still be saved
-  // as a draft and finalised once a category is chosen.
   if (!isPurchaseOrderBusinessCategory(state.header.businessCategory)) {
     return {
       input: null,
       error: "Business category is required to save a purchase order.",
     };
   }
-  // An unknown branch is treated as "none": asking for the confirmation again
-  // is safe, while silently assuming a PDF exists is not.
   const branch = documentState === "attached" ? "attached" : "none";
   if (finalSaveNeedsConfirmation(branch, documentConfirmed)) {
     return {
@@ -636,9 +546,6 @@ export function buildFinalizeInput(
   if (update.input === null) {
     return { input: null, error: update.error ?? "The purchase order is incomplete." };
   }
-  // #579: the draft preference only pre-filled the final checkbox. The final
-  // save carries the checkbox answer and lets the server derive the stored
-  // request from it, so the draft field never travels with this payload.
   const { ConfirmationRequested: _draftConfirmationRequest, ...finalizeFields } = update.input;
   return {
     input: {
@@ -660,12 +567,10 @@ export function buildFinalizeInput(
   };
 }
 
-/** A compact label for one source line, used by the reviewer's match picker. */
 export function sourceLineLabel(line: PurchaseOrderSourceLineDTO): string {
   return `${sourceLabel(line)}: ${line.Description || "(no description)"}`;
 }
 
-/** The editor state a saved record opens in (#471 read-only view). */
 export function isSavedPurchaseOrder(order: PurchaseOrderDTO): boolean {
   return order.State === "saved";
 }

@@ -9,9 +9,6 @@ import (
 	"vera-app/backend/theme"
 )
 
-// TestSetThemeThenEmptyResolvesToDefaults proves the per-field fallback:
-// setting a full theme and then an empty one lands on the defaults, rather
-// than keeping the previous values (the pre-theme sticky behaviour).
 func TestSetThemeThenEmptyResolvesToDefaults(t *testing.T) {
 	e := testEngine(t)
 	e.SetTheme(Theme{Deep: "#0A1A5C", Accent: "#C2410C", Soft: "#FF6B4A", Ink: "#111111"})
@@ -25,9 +22,6 @@ func TestSetThemeThenEmptyResolvesToDefaults(t *testing.T) {
 	}
 }
 
-// TestWithThemeCopiesWithoutMutating proves the copy-on-set contract: the
-// receiver keeps its palette, the copy carries the new one, and an empty
-// copy resolves to the defaults.
 func TestWithThemeCopiesWithoutMutating(t *testing.T) {
 	base := testEngine(t)
 	basePal := base.pal
@@ -48,8 +42,6 @@ func TestWithThemeCopiesWithoutMutating(t *testing.T) {
 	}
 }
 
-// TestNonDefaultThemeChangesNativePDF proves a custom theme reaches the
-// engine's output: nothing currently asserts the palette affects the file.
 func TestNonDefaultThemeChangesNativePDF(t *testing.T) {
 	base := testEngine(t)
 	in := sampleInput()
@@ -71,18 +63,9 @@ func TestNonDefaultThemeChangesNativePDF(t *testing.T) {
 	}
 }
 
-// TestAccentSwapRecoloursOnlyTheAccentFamily renders the same quotation with
-// two accents and asserts the accent family moved while the rest did not.
-// TestAccentMovesDerivedRoles proves the palette partition; this proves the
-// document follows it: every accent-family paint (Accent itself, Edge, Rule,
-// the decoration end) changes, and every other role paints byte-identical
-// counts of the same colour in both layouts.
 func TestAccentSwapRecoloursOnlyTheAccentFamily(t *testing.T) {
 	base := testEngine(t)
 	in := sampleInput()
-	// A wrapping recipient address makes the recipient card taller than the
-	// metadata card, which paints the decoration gradient: without it Decor1
-	// appears nowhere and the test could not see it move.
 	in.RecipientAddress = "Jl.Boulevard Raya Blok A5 No. 8, Panakkukang, Makassar, Sulawesi Selatan, Indonesia 90231, Gedung Annex Lantai 4 Ruang 401"
 	before := theme.DefaultTheme().Resolve()
 	afterTheme := Theme{Deep: theme.DefaultDeep, Accent: "#C2410C", Soft: theme.DefaultSoft, Ink: theme.DefaultInk}
@@ -140,9 +123,6 @@ func TestAccentSwapRecoloursOnlyTheAccentFamily(t *testing.T) {
 	}
 }
 
-// paintCounts tallies every colour the layout paints: box fills and strokes,
-// gradient ramp stops and text-run colours, upper-cased so Ink's lowercase
-// default counts with the rest.
 func paintCounts(pages []*page) map[string]int {
 	out := map[string]int{}
 	add := func(c string) {
@@ -168,10 +148,6 @@ func paintCounts(pages []*page) map[string]int {
 	return out
 }
 
-// TestConcurrentRendersWithDifferentThemes exercises the B4 fix: two renders
-// with different themes run concurrently on copies of one engine. Under
-// -race a shared mutation (the old lazy SetTheme path) fails here; the
-// copy-on-set path is clean.
 func TestConcurrentRendersWithDifferentThemes(t *testing.T) {
 	base := testEngine(t)
 	in := sampleInput()
@@ -204,9 +180,6 @@ func TestConcurrentRendersWithDifferentThemes(t *testing.T) {
 	}
 }
 
-// TestNoPaletteRoleEqualsSentinel proves the chooser's contract for the
-// default palette and for a colliding soft: no resolved role may equal a
-// chosen sentinel, or the post-pass would consume a real fill.
 func TestNoPaletteRoleEqualsSentinel(t *testing.T) {
 	for _, th := range []theme.Theme{
 		theme.DefaultTheme(),
@@ -238,9 +211,6 @@ func TestNoPaletteRoleEqualsSentinel(t *testing.T) {
 	}
 }
 
-// TestCollidingSoftChoosesAFreeSentinel is the B1 regression: Soft F7F2EC
-// resolves Surface to the historic gradient sentinel, so a fixed sentinel
-// corrupts the render. The chooser must skip it, and the render must succeed.
 func TestCollidingSoftChoosesAFreeSentinel(t *testing.T) {
 	pal := theme.Theme{Soft: "#F7F2EC"}.Resolve()
 	if !strings.EqualFold(pal.Surface, "#FEFDFC") {
@@ -264,10 +234,6 @@ func TestCollidingSoftChoosesAFreeSentinel(t *testing.T) {
 	}
 }
 
-// TestSentinelExhaustionFailsLoudly proves the chooser errors instead of
-// silently corrupting when every candidate collides, and that the error names
-// the colliding palette roles with their values, so an admin reading the log
-// can see which of their brand colours is at fault.
 func TestSentinelExhaustionFailsLoudly(t *testing.T) {
 	pal := theme.Palette{
 		Deep: "FF00FF", Accent: "00FFFF", Soft: "7FFF00", Ink: "FF7F00",
@@ -276,7 +242,6 @@ func TestSentinelExhaustionFailsLoudly(t *testing.T) {
 		Rail: "010203", Decor0: "02FF01", Decor1: "FF0202", Page0: "0202FF",
 		Page1: "FF00FF", Paper: "00FFFF", Green: "7FFF00",
 	}
-	// Normalise to #-prefixed form the way Resolve produces.
 	for _, s := range []*string{
 		&pal.Deep, &pal.Accent, &pal.Soft, &pal.Ink, &pal.Surface, &pal.Edge,
 		&pal.Rule, &pal.Secondary, &pal.Emphasis, &pal.SubInk, &pal.SubNo,
@@ -300,8 +265,6 @@ func TestSentinelExhaustionFailsLoudly(t *testing.T) {
 		}
 	}
 
-	// The clip side carries the same contract: exhaust only the clip
-	// candidates and the error must still name the roles.
 	def := theme.DefaultTheme().Resolve()
 	def.Deep, def.Accent, def.Soft, def.Ink = "#010203", "#02FF01", "#FF0202", "#0202FF"
 	_, _, err = chooseSentinels(def)

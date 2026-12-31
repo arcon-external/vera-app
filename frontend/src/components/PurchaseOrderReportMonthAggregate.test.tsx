@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { PurchaseOrderReportMonthAggregate } from "./PurchaseOrderReportMonthAggregate";
@@ -10,10 +9,6 @@ import {
 } from "../poReportFixtures";
 import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderMonthAggregate } from "../poReportComparison";
-
-// Issue #642: the wide All/Aggregate table is server-owned. These are direct
-// structural reads of the caption, cells, Recorded total and separate forecast
-// block; they do not claim a browser layout measurement.
 
 const IDR: CurrencyInfo = {
   code: "IDR",

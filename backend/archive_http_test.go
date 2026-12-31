@@ -16,7 +16,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// stubAPIClient points the package client at a stub server for the test.
 func stubAPIClient(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
 	t.Setenv("VERA_NO_KEYRING", "1")
@@ -141,12 +140,6 @@ func TestGetQuotationMapsDetail(t *testing.T) {
 	}
 }
 
-// TestGetQuotationMapsEntryTerms pins the desktop leg of the copy contract
-// (#485): the entry values the server emits for the revision reach the
-// archived quotation the copy path reads -- the customer code the editor
-// pastes by, the address snapshot, and the revision's own terms. Before the
-// mapping these read as the zero values, which is why the editor opened
-// every revision with no customer and blank terms.
 func TestGetQuotationMapsEntryTerms(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(apicontract.QuotationDetail{
@@ -183,10 +176,6 @@ func TestGetQuotationMapsEntryTerms(t *testing.T) {
 	}
 }
 
-// TestGetQuotationCarriesCurrency pins the revision side of the B4 contract
-// at the desktop mapping: the code the server emits for the revision reaches
-// the archived quotation the editor compares against the live profile before
-// it may be opened for editing.
 func TestGetQuotationCarriesCurrency(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(apicontract.QuotationDetail{
@@ -205,9 +194,6 @@ func TestGetQuotationCarriesCurrency(t *testing.T) {
 	}
 }
 
-// TestGetQuotationWithoutCurrencyReadsDefault covers a revision that predates
-// the column: the server normalises to the default it was signed as, and the
-// mapping keeps that rather than an empty string beside IDR figures.
 func TestGetQuotationWithoutCurrencyReadsDefault(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(apicontract.QuotationDetail{

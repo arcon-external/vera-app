@@ -1,15 +1,3 @@
--- 012_revision_signature: cryptographic verification support.
---
--- Revisions gain a short public identifier plus the Ed25519 signature that
--- covers their canonical field set. The handle identifies one *revision*
--- (two revisions of a quotation are different documents): first 14 hex
--- characters of the quotation UUID plus the revision number in 2 hex digits,
--- so codes are 16 characters, non-enumerable, and never collide across
--- revisions. Old rows backfill and self-heal on first verification.
---
--- signing_keys is a public-key registry: rotations add a row, retired keys
--- stay so old printed codes keep verifying under their original key id.
--- Private keys never live here — they arrive through the environment.
 ALTER TABLE {{schema}}.quotation_revisions
     ADD COLUMN IF NOT EXISTS short_id TEXT;
 
@@ -22,9 +10,6 @@ ALTER TABLE {{schema}}.quotation_revisions
 ALTER TABLE {{schema}}.quotation_revisions
     ADD COLUMN IF NOT EXISTS canonical_sha256 TEXT NOT NULL DEFAULT '';
 
--- The issuer name is part of the signed field set and must reflect who
--- issued the document at the time, not the live company profile: renaming
--- the company later must not invalidate historical signatures.
 ALTER TABLE {{schema}}.quotation_revisions
     ADD COLUMN IF NOT EXISTS issuer_name TEXT NOT NULL DEFAULT '';
 

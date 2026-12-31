@@ -9,11 +9,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #655: the desktop wrapper is the only layer that knows the wire shape.
-// These tests prove it sends each line's kind, maps the server's kind back on
-// every read (record and correction history), and keeps the compatibility
-// meaning of an absent value.
-
 func TestUpdatePurchaseOrderDraftCarriesLineKindAndMapsItBack(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPut || request.URL.Path != "/v1/purchase-orders/7" {
@@ -32,8 +27,6 @@ func TestUpdatePurchaseOrderDraftCarriesLineKindAndMapsItBack(t *testing.T) {
 		if extra["lineKind"] != "extra" || extra["description"] != "Freight surcharge" {
 			t.Errorf("extra payload = %v; want lineKind extra", extra)
 		}
-		// An empty kind is the compatibility quotation: the field is omitted,
-		// not sent as "", so the server's default applies.
 		plain, _ := items[1].(map[string]any)
 		if _, present := plain["lineKind"]; present {
 			t.Errorf("an empty kind was sent on the wire: %v", plain)
@@ -104,9 +97,6 @@ func TestGetPurchaseOrderHistoryMapsTheLineKind(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderLineKindWireNamesAreFrozen pins the two directions: a read
-// always names the kind, and an input omits an empty kind so an older client's
-// payload keeps its exact compatibility meaning.
 func TestPurchaseOrderLineKindWireNamesAreFrozen(t *testing.T) {
 	encoded, err := json.Marshal(apicontract.PurchaseOrderItemRow{LineNumber: 1})
 	if err != nil {
@@ -140,9 +130,6 @@ func TestPurchaseOrderLineKindWireNamesAreFrozen(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderLineKindPacketsCarryNoInternalEconomics is Story 42 at the
-// wire: a record or a correction holding an extra line and an aggregate group
-// must not sprout a cost, margin, variance, PPH or supplier key.
 func TestPurchaseOrderLineKindPacketsCarryNoInternalEconomics(t *testing.T) {
 	groupID := int64(5)
 	packets := map[string]any{

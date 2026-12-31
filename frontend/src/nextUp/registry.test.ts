@@ -3,7 +3,6 @@ import { NEXT_UP_SOURCES } from "./sources";
 import { WORKSPACES } from "./workspaces";
 import type { WorkspaceId } from "../home";
 
-/** Every enabled workspace must have a Next up source. */
 export function unregisteredWorkspaces(
   workspaces: { id: WorkspaceId; enabled: boolean }[],
   sources: { workspace: WorkspaceId }[]

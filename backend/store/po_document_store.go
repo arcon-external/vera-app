@@ -14,16 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #472: storage for the one optional customer PO PDF.
-//
-// The document is versioned evidence. A replace inserts a new row and marks
-// the old one replaced; a removal marks the current row removed. Neither ever
-// rewrites the bytes or a purchase-order field. Reads are always joined to the
-// owning purchase order so an id from another organization is indistinguishable
-// from a missing one.
 const PurchaseOrderDocumentContentType = "application/pdf"
 
-// PurchaseOrderDocumentUpload is one attach-or-replace request.
 type PurchaseOrderDocumentUpload struct {
 	PurchaseOrderID int64
 	Data            []byte
@@ -31,19 +23,12 @@ type PurchaseOrderDocumentUpload struct {
 	UploadedBy      int64
 }
 
-// PurchaseOrderDocumentRemoval is the deliberate-removal request. Confirmed
-// must be true: the API and editor both ask before calling, and the store
-// refuses a caller that omitted the intent rather than treating "no body" as
-// consent.
 type PurchaseOrderDocumentRemoval struct {
 	PurchaseOrderID int64
 	RemovedBy       int64
 	Confirmed       bool
 }
 
-// PurchaseOrderDocument is one stored version. Data is populated on attach and
-// on a content read, and omitted from history listings so a version list does
-// not copy every byte.
 type PurchaseOrderDocument struct {
 	UUID             string
 	OrgID            string
@@ -63,19 +48,11 @@ type PurchaseOrderDocument struct {
 	RemovedBy        *int64
 }
 
-// PurchaseOrderDocumentState is the current document plus the retained
-// correction history, newest first. A record with no upload has a nil Active
-// and an empty Versions slice.
 type PurchaseOrderDocumentState struct {
 	Active   *PurchaseOrderDocument
 	Versions []PurchaseOrderDocument
 }
 
-// AttachPurchaseOrderDocument stores a validated PDF as the next version of
-// the purchase order's document. The purchase-order row is locked for the whole
-// active-pointer swap, so two concurrent replacements cannot both claim the
-// same version or leave two active rows. The old active row is marked replaced
-// inside the same transaction; on any failure it stays active.
 func (s *Store) AttachPurchaseOrderDocument(ctx context.Context, input PurchaseOrderDocumentUpload) (PurchaseOrderDocument, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -157,8 +134,6 @@ func (s *Store) AttachPurchaseOrderDocument(ctx context.Context, input PurchaseO
 	return document, nil
 }
 
-// GetPurchaseOrderDocumentState reads the current document and its retained
-// history inside the caller's organization.
 func (s *Store) GetPurchaseOrderDocumentState(ctx context.Context, purchaseOrderID int64) (PurchaseOrderDocumentState, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -204,15 +179,10 @@ func (s *Store) GetPurchaseOrderDocumentState(ctx context.Context, purchaseOrder
 	return state, nil
 }
 
-// GetActivePurchaseOrderDocument returns the current PDF's bytes and metadata.
 func (s *Store) GetActivePurchaseOrderDocument(ctx context.Context, purchaseOrderID int64) (PurchaseOrderDocument, error) {
 	return s.getPurchaseOrderDocument(ctx, purchaseOrderID, 0)
 }
 
-// GetPurchaseOrderDocumentVersion returns one retained version, including a
-// replaced or removed one. Zero is refused rather than read as "active": the
-// active document has its own method. A missing or foreign-organization
-// version is the same not-found answer.
 func (s *Store) GetPurchaseOrderDocumentVersion(ctx context.Context, purchaseOrderID int64, version int32) (PurchaseOrderDocument, error) {
 	if version < 1 {
 		return PurchaseOrderDocument{}, fmt.Errorf("%w: document version must be positive", ErrPurchaseOrderDocumentInvalid)
@@ -258,10 +228,6 @@ func (s *Store) getPurchaseOrderDocument(ctx context.Context, purchaseOrderID in
 	return document, nil
 }
 
-// RemovePurchaseOrderDocument marks the active document removed. The row keeps
-// its bytes and gains removed_at/removed_by, so the correction history still
-// answers what the customer sent and who removed it. The confirmation is
-// checked before any database work.
 func (s *Store) RemovePurchaseOrderDocument(ctx context.Context, input PurchaseOrderDocumentRemoval) (PurchaseOrderDocument, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -312,9 +278,6 @@ func (s *Store) RemovePurchaseOrderDocument(ctx context.Context, input PurchaseO
 	return document, nil
 }
 
-// lockPurchaseOrderForDocument is the serialization point for attach and
-// remove. It both proves the PO belongs to the organization and holds the row
-// until the active-pointer change commits.
 func lockPurchaseOrderForDocument(ctx context.Context, tx pgx.Tx, schema, orgID string, purchaseOrderID int64) error {
 	var id int64
 	err := tx.QueryRow(ctx, fmt.Sprintf(`
@@ -344,8 +307,6 @@ func requirePurchaseOrderInOrg(ctx context.Context, q purchaseOrderQuerier, sche
 	return nil
 }
 
-// scanPurchaseOrderDocument reads the shared column list. withData selects the
-// content shape; history listings omit the bytea column.
 func scanPurchaseOrderDocument(row pgx.Row, withData bool) (PurchaseOrderDocument, error) {
 	var document PurchaseOrderDocument
 	var replacedAt, removedAt pgtype.Timestamptz
@@ -379,10 +340,6 @@ func scanPurchaseOrderDocument(row pgx.Row, withData bool) (PurchaseOrderDocumen
 	return document, nil
 }
 
-// cleanPurchaseOrderDocumentFilename keeps a display name, never a path. It
-// accepts either separator because the desktop may pass a Windows path, drops
-// control characters that would break a header, and bounds the result to the
-// schema's 255 characters.
 func cleanPurchaseOrderDocumentFilename(raw string) string {
 	normalized := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
 	name := path.Base(normalized)

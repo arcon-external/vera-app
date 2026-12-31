@@ -8,21 +8,6 @@ import (
 	"vera-app/backend/currency"
 )
 
-// TestCatalogueSymbolsAreInTheEmbeddedFaces pins that every rune of every
-// catalogue symbol exists in the two Inter faces the documents actually
-// embed (medium as the regular, bold as the weight). A symbol addition whose
-// glyph is missing would otherwise ship a .notdef box on every total that
-// carries it, in both renderers at once.
-//
-// The faces are parsed with gpdf's own parser — the same code that shapes
-// the native renderer — so coverage here means renderable there, not merely
-// present under some other parser's reading. The bytes come from backAssets,
-// the same embedded filesystem both renderers read, so the test cannot pass
-// against a font the binary does not ship.
-//
-// Only the two loaded faces are guarded: assets/inter-regular.ttf sits on
-// disk (and inside the embed glob) but nothing reads it — template.go and
-// gpdf.go both load medium and bold — so a gap there ships nothing.
 func TestCatalogueSymbolsAreInTheEmbeddedFaces(t *testing.T) {
 	faces := map[string]string{
 		"regular": "assets/inter-medium.ttf",

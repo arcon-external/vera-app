@@ -1,5 +1,3 @@
-// #746: the row actions' pure rules -- the ring's geometry and aim, the hold
-// timing setting and the canonical menu order.
 import { afterEach, describe, expect, it } from "vitest";
 import {
   dragTarget,
@@ -44,14 +42,12 @@ describe("ringLayout", () => {
     expect(layout.labels).toBe(true);
     expect(layout.hub).toEqual({ x: 400, y: 450 });
     expect(layout.slots.map((slot) => slot.id)).toEqual(RING_ORDER);
-    // Move up straight above the hub, Move down straight below it.
     const up = layout.slots[0];
     const down = layout.slots[5];
     expect(Math.round(up.x)).toBe(0);
     expect(up.y).toBeLessThan(0);
     expect(Math.round(down.x)).toBe(0);
     expect(down.y).toBeGreaterThan(0);
-    // Every other slot sits on the open (right) side.
     for (const slot of layout.slots.slice(1, 5)) expect(slot.x).toBeGreaterThan(0);
   });
 
@@ -113,7 +109,6 @@ describe("slotAt", () => {
     expect(at(-18)).toBe("more");
     expect(at(-54)).toBe("remove");
     expect(at(-80)).toBe("moveDown");
-    // Each drawn slot is reachable by aiming straight at it.
     for (const slot of half.slots) expect(slotAt(half, slot.x, slot.y)).toBe(slot.id);
   });
 
@@ -187,7 +182,6 @@ describe("rowMenuItems", () => {
     expect(items[1].disabled).toBe(true);
     expect(items[5].tone).toBe("danger");
     expect(items[5].ariaLabel).toBe("Delete line 2");
-    // Shortcuts are shown beside the actions that have one.
     expect(items[0].shortcut).toBeTruthy();
     expect(items[4].shortcut).toBeUndefined();
   });
@@ -201,7 +195,6 @@ describe("dragTarget (#746)", () => {
     { top: 120, bottom: 160 },
   ];
   it("stays put until the pointer passes a neighbour's middle", () => {
-    // Zero steps: the line would sit on the row itself, and the UI hides it.
     expect(dragTarget(rows, 1, 50)).toEqual({ index: 1, steps: 0, lineY: 60 });
     expect(dragTarget(rows, 1, 99)).toEqual({ index: 1, steps: 0, lineY: 60 });
   });
@@ -214,9 +207,6 @@ describe("dragTarget (#746)", () => {
   });
 });
 
-// ------------------------------------------------- #746 ring design review
-
-// The longest real labels and shortcuts, so every case is the worst case.
 const LABELS: Record<(typeof RING_ORDER)[number], RingLabelText> = {
   moveUp: { text: "Move up", shortcut: "Alt+↑" },
   addChild: { text: "Split into sub-items", shortcut: "Ctrl+⇧+Enter" },
@@ -232,7 +222,6 @@ const VIEWPORTS = [
   { width: 360, height: 740 },
 ];
 
-/** Presses across each viewport: typical spots, every edge, every corner. */
 function presses(view: { width: number; height: number }) {
   const out: { x: number; y: number }[] = [];
   for (const fx of [0, 0.02, 0.05, 0.4, 0.6, 0.95, 0.98, 1]) {
@@ -291,7 +280,6 @@ describe("ring design (#746 review)", () => {
           const b = layout.slots[j];
           expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(need);
         }
-        // And 8px clear of the hub.
         expect(Math.hypot(layout.slots[i].x, layout.slots[i].y)).toBeGreaterThanOrEqual(
           HUB_RADIUS + layout.slotSize / 2 + 8
         );
@@ -333,7 +321,6 @@ describe("ring design (#746 review)", () => {
         expect(overlaps(b, hubBox(layout))).toBe(false);
         layout.slots.forEach((_, index) => expect(overlaps(b, slotBox(layout, index))).toBe(false));
       }
-      // Labels shown together (the labelled half ring) never touch each other.
       if (layout.labels) {
         for (let i = 0; i < boxes.length; i++) {
           for (let j = i + 1; j < boxes.length; j++) {

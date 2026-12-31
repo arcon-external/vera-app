@@ -9,14 +9,6 @@ import (
 	"testing"
 )
 
-// Issue #469: the authenticated HTTP surface of the PO archive. These tests
-// drive the real server and disposable Postgres through public behaviour: the
-// page shape and its page size (#492), the three search fields, the
-// customer/date/state filters, the source-missing predicate, the customer
-// facet, validation and the session gate. The two-organization proof lives at
-// the store seam, where a second organization can exist without breaking the
-// single seeded one.
-
 type poListRow struct {
 	UUID             string `json:"uuid"`
 	State            string `json:"state"`
@@ -57,9 +49,6 @@ func listPurchaseOrders(t *testing.T, server *Server, token, query string) poLis
 	return page
 }
 
-// exportForPOList issues one Quotation for a chosen client code. The archive
-// reads the PO's own customer snapshot, so the code is what makes two customer
-// ids selectable.
 func exportForPOList(t *testing.T, server *Server, token string, customerCode int, subject string) (int64, string) {
 	t.Helper()
 	input := poSourceInput(subject, "Archive item")
@@ -67,8 +56,6 @@ func exportForPOList(t *testing.T, server *Server, token string, customerCode in
 	return exportForSelector(t, server, token, input)
 }
 
-// createPOForAPITest creates one draft with an explicit received date so the
-// date range and ordering are deterministic.
 func createPOForAPITest(t *testing.T, server *Server, token string, quotationID int64, received string) purchaseOrderRow {
 	t.Helper()
 	code, body := createPODraft(t, server, token, quotationID, 0, map[string]any{"receivedDate": received})
@@ -178,8 +165,6 @@ func TestPurchaseOrderListHonoursTheRequestedPageSize(t *testing.T) {
 		})
 	}
 
-	// The second page continues where the first stopped: the offset follows the
-	// requested size, so page 2 at 8 starts at the ninth-newest row.
 	second := listPurchaseOrders(t, server, token, "?page=2&page_size=8")
 	if second.PageSize != 8 || len(second.PurchaseOrders) != 8 {
 		t.Fatalf("page 2 at size 8 = size %d rows %d; want 8/8",
@@ -289,7 +274,6 @@ func TestPurchaseOrderListFiltersByCustomerReceivedRangeAndState(t *testing.T) {
 		})
 	}
 
-	// A page past the end is an empty page, not a 404 or a wrapped page.
 	past := listPurchaseOrders(t, server, token, "?page=99")
 	if len(past.PurchaseOrders) != 0 || past.Page != 99 {
 		t.Errorf("page 99 = %d rows page %d; want an empty page 99", len(past.PurchaseOrders), past.Page)
@@ -304,8 +288,6 @@ func TestPurchaseOrderListCustomerFacetIsOrgWideAndIndependentOfThePage(t *testi
 	betaID, _ := exportForPOList(t, server, token, 3, "Beta")
 	createPOForAPITest(t, server, token, betaID, "2026-02-11")
 
-	// Search narrows the rows but the picker still offers both customers: a
-	// filter that hides the other option would make multi-select unusable.
 	page := listPurchaseOrders(t, server, token, "?search=INFINEON")
 	if len(page.PurchaseOrders) != 1 {
 		t.Fatalf("search rows = %d; want 1", len(page.PurchaseOrders))
@@ -375,11 +357,6 @@ func TestPurchaseOrderListRejectsMalformedFilters(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderListRejectsAnUnrepresentablePage is the regression for a
-// page whose (page-1)*15 offset overflows a signed 64-bit integer. The handler
-// used to accept it and Postgres answered the negative OFFSET with an error,
-// turning malformed input into a 500. 614891469123651722 is
-// floor(MaxInt64/15)+2: one past the largest page with a representable offset.
 func TestPurchaseOrderListRejectsAnUnrepresentablePage(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_list_page_overflow")
 
@@ -390,15 +367,9 @@ func TestPurchaseOrderListRejectsAnUnrepresentablePage(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderListAcceptsTheLargestRepresentablePage pins the other side
-// of that boundary. The guard must reject only the pages whose offset cannot be
-// represented; a page past the end stays an empty page, not a 404 or a clamp.
 func TestPurchaseOrderListAcceptsTheLargestRepresentablePage(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_list_page_boundary")
 
-	// floor(MaxInt64/15)+1. The exact echo is pinned at the store seam, where
-	// the value stays an int64; this body-level helper decodes numbers as
-	// float64 and would round a 19-digit page.
 	const page = 614891469123651721
 	result := listPurchaseOrders(t, server, token, "?page="+strconv.FormatInt(page, 10))
 	if len(result.PurchaseOrders) != 0 {

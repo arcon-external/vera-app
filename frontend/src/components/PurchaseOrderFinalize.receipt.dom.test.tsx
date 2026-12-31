@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -158,7 +157,6 @@ afterEach(() => {
 
 describe("final-save receipt from a recorded session (U2)", () => {
   it("renders session-resolved differences read-only with Change links, no second workbench", async () => {
-    // Keep only line 1 in the working copy so source line 3 is missing.
     const full = initialPurchaseOrderEditorState(ORDER, USD);
     const state = { ...full, lines: full.lines.slice(0, 1) };
     const decisions = {
@@ -197,7 +195,6 @@ describe("final-save receipt from a recorded session (U2)", () => {
       );
     });
 
-    // Resolved differences are receipts: recorded choice shown, no Use buttons.
     expect(document.body.textContent).toContain("PO entry kept in the reconciliation pane.");
     expect(
       document.querySelector('button[aria-label="Use PO entry for Payment terms"]')
@@ -208,26 +205,22 @@ describe("final-save receipt from a recorded session (U2)", () => {
     expect(
       document.querySelector('button[aria-label="Use PO entry for Line 1 unit price"]')
     ).toBeNull();
-    // Change links return to the entry field.
     const changeTerms = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Change Payment terms"]'
     );
     expect(changeTerms).not.toBeNull();
     changeTerms!.click();
     expect(onEditDifference).toHaveBeenCalledWith("header:paymentTerms", "Payment terms");
-    // The recorded omission is shown without a second checkbox.
     expect(document.body.textContent).toContain("omission acknowledged in the pane");
     expect(
       document.querySelector('input[aria-label="Acknowledge omission of quotation line 3"]')
     ).toBeNull();
-    // Line matches are recorded evidence with a Change path, not a Select.
     expect(
       document.querySelector('button[aria-label="Change match for line 1"]')
     ).not.toBeNull();
     expect(
       document.querySelector('button[aria-label="Line 1 quotation match"]')
     ).toBeNull();
-    // The misleading no-choice copy is gone in receipt mode.
     expect(document.body.textContent?.includes("No choice is selected")).toBe(false);
     expect(document.body.textContent).toContain("recorded in the reconciliation pane");
   });
@@ -247,7 +240,6 @@ describe("final-save receipt from a recorded session (U2)", () => {
       ["3"],
       []
     );
-    // Readiness: every difference decided, the omission acknowledged.
     expect(evaluation.blockers).toEqual([]);
     expect(evaluation.canContinue).toBe(true);
     const built = buildFinalizeInput(
@@ -293,7 +285,6 @@ describe("final-save receipt from a recorded session (U2)", () => {
         />
       );
     });
-    // No session: the choice UI remains with no invented receipt.
     expect(
       document.querySelector('button[aria-label="Use PO entry for Payment terms"]')
     ).not.toBeNull();
@@ -335,13 +326,11 @@ describe("final-save receipt from a recorded session (U2)", () => {
       );
     });
 
-    // One coherent receipt sentence; the legacy choice tail cannot append.
     expect(document.body.textContent).toContain(
       "Values that still need review appear below without choices; resolve them in the pane."
     );
     expect(document.body.textContent?.includes("value when you continue")).toBe(false);
     expect(document.body.textContent?.includes("Use PO entry keeps what you entered")).toBe(false);
-    // The line-match intro matches the read-only receipt, not the editor.
     expect(document.body.textContent).toContain("Matches are recorded in the reconciliation pane");
     expect(document.body.textContent?.includes("Correct any match")).toBe(false);
   });
@@ -376,11 +365,9 @@ describe("final-save receipt from a recorded session (U2)", () => {
       );
     });
 
-    // The resolved header stays a receipt row.
     expect(
       document.querySelector('button[aria-label="Use PO entry for Payment terms"]')
     ).toBeNull();
-    // The undecided line difference is read-only with a route back.
     expect(
       document.querySelector('button[aria-label="Use PO entry for Line 1 unit price"]')
     ).toBeNull();
@@ -394,9 +381,6 @@ describe("final-save receipt from a recorded session (U2)", () => {
   });
 
   it("a persisted session with no recorded choices still renders every difference read-only (N4/U2)", async () => {
-    // N4: the session is authoritative (persisted, ID > 0) but carries no
-    // recorded comparison choice or ack — e.g. only link-time tax
-    // provenance. The receipt must not fall back to the choice workbench.
     const full = initialPurchaseOrderEditorState(ORDER, USD);
     const state = { ...full, lines: full.lines.slice(0, 1) };
     await act(async () => {
@@ -426,8 +410,6 @@ describe("final-save receipt from a recorded session (U2)", () => {
       );
     });
 
-    // No second workbench anywhere: no Use buttons, no match select, no
-    // acknowledgement checkboxes.
     expect(
       document.querySelector('button[aria-label="Use PO entry for Line 1 unit price"]')
     ).toBeNull();
@@ -440,12 +422,10 @@ describe("final-save receipt from a recorded session (U2)", () => {
     expect(
       document.querySelector('input[aria-label="Acknowledge omission of quotation line 3"]')
     ).toBeNull();
-    // The unrecorded difference is named with a route back.
     expect(document.body.textContent).toContain("Needs review in the reconciliation pane.");
     expect(
       document.querySelector('button[aria-label="Change Line 1 unit price"]')
     ).not.toBeNull();
-    // Receipt copy, not the legacy choice sentence.
     expect(document.body.textContent).toContain("recorded in the reconciliation pane");
     expect(document.body.textContent?.includes("Choose a side for each difference")).toBe(false);
   });

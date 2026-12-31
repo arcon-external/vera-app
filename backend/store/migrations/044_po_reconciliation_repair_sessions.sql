@@ -1,75 +1,20 @@
--- 044_po_reconciliation_repair_sessions: the one construction window a saved
--- record's reconciliation history may grow through (#502, ticket 06 / #518 B1).
---
--- 041 closed the live writer on a saved record: a read-only session refuses
--- every update, an item cannot be added under a read-only parent or a saved
--- record, and a hand-written UPDATE fails with 23514. That is the guarantee
--- #517 was accepted on and this migration keeps it byte for byte.
---
--- A source repair is the one operation that legitimately *adds* history: it
--- deactivates the previous generation and installs a new terminal one that
--- records what this repair compared and what it decided. 041's item guard makes
--- that impossible through the generic writer, and it must stay impossible:
--- flipping the PO back to draft, disabling a trigger, adding an
--- `allow_saved = true` flag or a session-level GUC would reopen the write path
--- #517 closed.
---
--- So this migration adds a *narrow construction window* and nothing else:
---
---   1. `purchase_order_reconciliation_sessions.repair_correction_id` links a
---      session to the actual repair that created it. One session per repair
---      (partial unique index); null for create/link sessions and for every
---      session written before this migration.
---   2. `purchase_order_source_repairs.reconciliation_seed_xid` is the repair's
---      own transaction id. It is added nullable **without** a default first and
---      only then given `DEFAULT pg_current_xact_id()`, so old repair rows stay
---      NULL and are never retro-linked by guesswork. A stamp can only be
---      satisfied by the transaction that inserted the source-repair row.
---   3. A shared predicate function decides whether a (PO, org, correction,
---      source pair, version, actor) tuple is a genuine repair seed: the saved
---      record's version is the correction's resulting version, the correction
---      is a `source_repair` with a reason, the source-repair satellite names
---      the same new pair, the actor is the correction's actor and is an active
---      admin, and the satellite row was stamped by *this* transaction.
---   4. The session INSERT guard requires that predicate for a session inserted
---      under a saved record or already read-only, and the item INSERT guard
---      requires it (plus actor equality and an already-terminal item) for items
---      added under a read-only session or a saved record.
---
--- Every other refusal is unchanged: item UPDATE/DELETE/retarget, session
--- UPDATE/DELETE, source-pointer clearing, and deactivation-only maintenance.
--- There is no exception for UPDATEs, no post-commit hole (the stamp stops
--- matching when the transaction ends), and no backfill.
---
--- The two foreign keys are deferrable and initially deferred so the existing
--- whole-PO cascade can delete both the correction chain and the session chain
--- in either trigger order, while a direct delete of a linked audit row that
--- outlives its session still fails.
 
--- 1. The repair link on a session.
 ALTER TABLE {{schema}}.purchase_order_reconciliation_sessions
     ADD COLUMN IF NOT EXISTS repair_correction_id BIGINT NULL;
 
--- One installed session per actual repair. NULL is the normal case for every
--- create/link session, so the index is partial.
 CREATE UNIQUE INDEX IF NOT EXISTS purchase_order_reconciliation_repair_idx
     ON {{schema}}.purchase_order_reconciliation_sessions (repair_correction_id)
     WHERE repair_correction_id IS NOT NULL;
 
--- 2. Composite identity for the deferred foreign key to the correction.
 CREATE UNIQUE INDEX IF NOT EXISTS purchase_order_corrections_identity_idx
     ON {{schema}}.purchase_order_corrections (id, org_id, purchase_order_id);
 
--- 3. The repair transaction stamp. Nullable first so existing repair rows keep
--- NULL and no historical row is retro-linked to a transaction it never had.
 ALTER TABLE {{schema}}.purchase_order_source_repairs
     ADD COLUMN IF NOT EXISTS reconciliation_seed_xid xid8 NULL;
 
 ALTER TABLE {{schema}}.purchase_order_source_repairs
     ALTER COLUMN reconciliation_seed_xid SET DEFAULT pg_current_xact_id();
 
--- 4. Deferred foreign keys. MATCH SIMPLE means a NULL repair_correction_id
--- skips both, which is exactly the ordinary create/link session.
 ALTER TABLE {{schema}}.purchase_order_reconciliation_sessions
     DROP CONSTRAINT IF EXISTS purchase_order_reconciliation_repair_correction_fk;
 ALTER TABLE {{schema}}.purchase_order_reconciliation_sessions
@@ -86,10 +31,6 @@ ALTER TABLE {{schema}}.purchase_order_reconciliation_sessions
     REFERENCES {{schema}}.purchase_order_source_repairs (correction_id)
     DEFERRABLE INITIALLY DEFERRED;
 
--- 5. The shared predicate. It answers one question: is this row being written
--- by the repair that is producing this exact saved version, in this exact
--- transaction? It is deliberately strict and returns FALSE (never NULL) so a
--- caller's `IF NOT ...` cannot be silently bypassed.
 CREATE OR REPLACE FUNCTION {{schema}}.purchase_order_reconciliation_repair_seed_ok(
     p_po_id BIGINT,
     p_org_id UUID,
@@ -106,7 +47,7 @@ AS $reconciliation_repair_seed$
 DECLARE
     ok BOOLEAN;
 BEGIN
-    -- A null link, actor or version can never be a genuine seed.
+    
     IF p_correction_id IS NULL OR p_actor_id IS NULL OR p_revision_id IS NULL THEN
         RETURN FALSE;
     END IF;
@@ -129,12 +70,12 @@ BEGIN
           AND c.reason IS NOT NULL AND btrim(c.reason) <> ''
           AND c.actor = p_actor_id
           AND u.role = 'admin' AND u.is_active
-          -- One resulting version, one repair: the session records the version
-          -- the repair actually produced.
+          
+          
           AND c.resulting_version = p_po_version
           AND po.version = p_po_version
-          -- The repair's new pair is the record's current pair and the
-          -- session's pair, and the pointer names that exact live revision.
+          
+          
           AND sr.new_quotation_id = p_quotation_id
           AND sr.new_source_revision = p_revision
           AND po.quotation_id = p_quotation_id
@@ -145,9 +86,9 @@ BEGIN
                 AND r.quotation_id = p_quotation_id
                 AND r.revision_number = p_revision
           )
-          -- The construction window is this transaction and no other. The
-          -- stamp is written by the source-repair INSERT above it; after commit
-          -- it can never equal a later pg_current_xact_id().
+          
+          
+          
           AND sr.reconciliation_seed_xid IS NOT NULL
           AND sr.reconciliation_seed_xid = pg_current_xact_id()
     ) INTO ok;
@@ -159,9 +100,6 @@ BEGIN
 END;
 $reconciliation_repair_seed$;
 
--- 6. Session guard. Everything 041 enforced stays; the INSERT branch gains the
--- repair-seed requirement for a saved/read-only parent, and the UPDATE branch
--- makes the repair link immutable.
 CREATE OR REPLACE FUNCTION {{schema}}.purchase_order_reconciliation_session_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -171,8 +109,8 @@ DECLARE
     parent_saved BOOLEAN;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        -- The source pair must name a real revision, even when the revision
-        -- pointer is NULL (a nullable composite FK skips validation).
+        
+        
         IF NOT EXISTS (
             SELECT 1 FROM {{schema}}.quotation_revisions
             WHERE quotation_id = NEW.source_quotation_id
@@ -182,8 +120,8 @@ BEGIN
                 'source revision %/% does not exist', NEW.source_quotation_id, NEW.source_revision
                 USING ERRCODE = '23514';
         END IF;
-        -- 044: a session born read-only, or attached to a saved record, must be
-        -- the terminal session a genuine repair is installing right now.
+        
+        
         SELECT state = 'saved' INTO parent_saved
         FROM {{schema}}.purchase_orders WHERE id = NEW.purchase_order_id;
         IF NEW.readonly OR COALESCE(parent_saved, FALSE) THEN
@@ -216,8 +154,8 @@ BEGIN
             'source revision %/% does not exist', NEW.source_quotation_id, NEW.source_revision
             USING ERRCODE = '23514';
     END IF;
-    -- 044: the repair link is construction-time evidence and never moves, on
-    -- any row, in any state.
+    
+    
     IF TG_OP = 'UPDATE'
        AND NEW.repair_correction_id IS DISTINCT FROM OLD.repair_correction_id THEN
         RAISE EXCEPTION
@@ -226,8 +164,8 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
     IF TG_OP = 'DELETE' THEN
-        -- Whole-chain PO deletion cascades here after the parent row is
-        -- gone; that is the only delete path that may remove a session.
+        
+        
         SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
         IF NOT FOUND THEN
             RETURN OLD;
@@ -247,10 +185,10 @@ BEGIN
         RETURN OLD;
     END IF;
     IF OLD.readonly THEN
-        -- Two maintenance paths are allowed on a read-only session:
-        --   * source deletion clears the revision pointer (FK maintenance);
-        --   * the session is deactivated so a repair can install a new active
-        --     generation. Content, attribution and po_version stay frozen.
+        
+        
+        
+        
         IF NEW.source_revision_id IS DISTINCT FROM OLD.source_revision_id
            AND NEW.source_revision_id IS NOT NULL THEN
             RAISE EXCEPTION
@@ -285,8 +223,8 @@ BEGIN
     END IF;
     SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
     IF FOUND AND po_state = 'saved' THEN
-        -- Same allowances for sessions of saved records: clear the revision
-        -- pointer only, or deactivate for a repair.
+        
+        
         IF NEW.source_revision_id IS DISTINCT FROM OLD.source_revision_id
            AND NEW.source_revision_id IS NOT NULL THEN
             RAISE EXCEPTION
@@ -331,16 +269,6 @@ CREATE TRIGGER purchase_order_reconciliation_sessions_guard_trigger
     FOR EACH ROW
     EXECUTE FUNCTION {{schema}}.purchase_order_reconciliation_session_guard();
 
-
--- 6b. Canonical item shape. Migration 041's CHECKs pin kind/status/key length
--- only; a terminal seed written by the database itself must also match the
--- frozen contract shapes exactly (docs/po-reconciliation-contract.md section 5):
--- key/field/line-key/reference agreement, typed values, and a history array of
--- the exact HistoryEvent member set. This runs only inside the repair seed, so
--- ordinary draft writes keep their existing validator path.
--- 6c. The two documented value objects a history snapshot may carry: a line
--- discount and a tax basis. Anything else object-shaped is untyped evidence and
--- is refused by the shape guard above.
 CREATE OR REPLACE FUNCTION {{schema}}.purchase_order_reconciliation_value_object_ok(
     p_value JSONB
 )
@@ -388,9 +316,9 @@ DECLARE
     suffix TEXT;
     percent NUMERIC;
 BEGIN
-    -- Fail closed: every comparison below is null-safe, so a missing member,
-    -- a JSON null, a mistyped scalar or an array can never turn a refusal into
-    -- SQL NULL and slip past the caller's IF NOT.
+    
+    
+    
     IF p_status IS DISTINCT FROM 'resolved' OR p_resolution IS NULL OR p_actor_id IS NULL OR p_actor_id < 1 THEN
         RETURN FALSE;
     END IF;
@@ -406,13 +334,13 @@ BEGIN
            OR NOT (event ? 'Kind' AND event ? 'SourceLineRef' AND event ? 'POValue'
                    AND event ? 'SourceValue' AND event ? 'Status'
                    AND event ? 'Resolution' AND event ? 'ActorID' AND event ? 'At')
-           -- Kind is the frozen item-kind enum, never the field id.
+           
            OR (event->>'Kind') IS NULL
            OR (event->>'Kind') NOT IN (
                 'difference', 'missing_line', 'extra_line', 'duplicate_match', 'tax_basis')
            OR jsonb_typeof(event->'SourceLineRef') NOT IN ('string', 'null')
            OR jsonb_typeof(event->'SourceLineRef') IS NULL
-           -- Status and Resolution are the frozen enums.
+           
            OR (event->>'Status') IS NULL
            OR (event->>'Status') NOT IN ('resolved', 'unresolved')
            OR jsonb_typeof(event->'Resolution') IS NULL
@@ -422,13 +350,13 @@ BEGIN
                     'acknowledged_missing', 'acknowledged_extra',
                     'match_corrected', 'line_removed'))
            OR jsonb_typeof(event->'Resolution') NOT IN ('string', 'null')
-           -- ActorID is a positive integer, At is RFC3339 text.
+           
            OR jsonb_typeof(event->'ActorID') IS DISTINCT FROM 'number'
            OR (event->>'ActorID') !~ '^[0-9]+$'
            OR (event->>'ActorID')::numeric <= 0
            OR jsonb_typeof(event->'At') IS DISTINCT FROM 'string'
            OR (event->>'At') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
-           -- Values are typed scalars, null, or one of the two value objects.
+           
            OR jsonb_typeof(event->'POValue') IS NULL
            OR jsonb_typeof(event->'POValue') NOT IN ('string', 'number', 'boolean', 'null', 'object')
            OR jsonb_typeof(event->'SourceValue') IS NULL
@@ -488,8 +416,8 @@ BEGIN
             RETURN FALSE;
         END IF;
         IF p_field IN ('line:description', 'line:uom') THEN
-            -- IS TRUE, not a bare comparison: a SQL-NULL column would otherwise
-            -- make this NULL and the caller's IF NOT would accept the row.
+            
+            
             RETURN (jsonb_typeof(p_po_value) = 'string'
                     AND jsonb_typeof(p_source_value) = 'string') IS TRUE;
         END IF;
@@ -511,9 +439,9 @@ BEGIN
             END IF;
             RETURN TRUE;
         END IF;
-        -- line:discount is exactly {Enabled, Percent}; Percent is a JSON number,
-        -- never a numeric string and never null, so the regex below cannot be
-        -- bypassed through ->>.
+        
+        
+        
         IF jsonb_typeof(p_po_value) IS DISTINCT FROM 'object'
            OR jsonb_typeof(p_source_value) IS DISTINCT FROM 'object' THEN
             RETURN FALSE;
@@ -631,12 +559,6 @@ BEGIN
 END;
 $reconciliation_item_shape$;
 
-
-
--- 7. Item guard. UPDATE/DELETE/retarget refusals stay exactly as 041 wrote
--- them. The INSERT branch keeps its two refusals but opens them for a genuine
--- repair seed, and only for an item that is already terminal and written by the
--- session's own actor.
 CREATE OR REPLACE FUNCTION {{schema}}.purchase_order_reconciliation_item_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -687,20 +609,20 @@ BEGIN
                     NEW.purchase_order_id
                     USING ERRCODE = '23514';
             END IF;
-            -- The seed authorises construction, not authorship or editing.
+            
             IF NEW.actor_id IS DISTINCT FROM session_created_by THEN
                 RAISE EXCEPTION
                     'a repair session may only be seeded by the actor who performed the repair'
                     USING ERRCODE = '23514';
             END IF;
-            -- The generation being constructed must still be the active one; an
-            -- already-retired generation gains nothing.
+            
+            
             IF NOT COALESCE(session_active, FALSE) THEN
                 RAISE EXCEPTION
                     'a repair session must be active while it is being seeded'
                     USING ERRCODE = '23514';
             END IF;
-            -- Canonical item/value/key/history shapes (contract section 5).
+            
             IF NOT {{schema}}.purchase_order_reconciliation_item_shape_ok(
                 NEW.key, NEW.field, NEW.kind, NEW.line_key, NEW.source_line_ref,
                 NEW.po_value, NEW.source_value, NEW.status, NEW.resolution,
@@ -718,8 +640,8 @@ BEGIN
         session_found := FOUND;
         SELECT state INTO po_state FROM {{schema}}.purchase_orders WHERE id = OLD.purchase_order_id;
         po_found := FOUND;
-        -- Cascade from a deleted PO or session arrives after its parent is
-        -- gone; that is the only delete path that may remove an item.
+        
+        
         IF NOT po_found THEN
             RETURN OLD;
         END IF;
@@ -737,8 +659,8 @@ BEGIN
         END IF;
         RETURN OLD;
     END IF;
-    -- An UPDATE can retarget the row at another session/PO. The destination
-    -- must be mutable even when the old parent was.
+    
+    
     SELECT s.readonly INTO session_readonly
     FROM {{schema}}.purchase_order_reconciliation_sessions s WHERE s.id = NEW.session_id;
     IF FOUND AND session_readonly THEN

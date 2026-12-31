@@ -26,9 +26,6 @@ func TestBuildVerificationQREncodesAPNG(t *testing.T) {
 	}
 }
 
-// TestVerificationQRIsDeterministic guards the property the signature and
-// print workflow depend on: the same URL always produces the same image, and
-// a different URL always produces a different one.
 func TestVerificationQRIsDeterministic(t *testing.T) {
 	url := "https://example.test/v/5b3e70e474604500"
 	first, err := BuildVerificationQR(url)

@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// recipientCompanyDraft is a minimal valid revision draft whose customer name
-// is the company the document prints. The snapshot under test is exactly that
-// name: it must travel with the revision rather than being re-read from the
-// live customer row.
 func recipientCompanyDraft(customerName, quoteNumber string, revision int16) RevisionDraft {
 	return RevisionDraft{
 		CustomerCode:     2,
@@ -34,8 +30,6 @@ func recipientCompanyDraft(customerName, quoteNumber string, revision int16) Rev
 	}
 }
 
-// renameTestCustomer renames the seeded client code 2 through the same store
-// path an admin client edit uses. The code stays immutable.
 func renameTestCustomer(t *testing.T, database *Store, name string) {
 	t.Helper()
 	ctx := context.Background()
@@ -55,10 +49,6 @@ func renameTestCustomer(t *testing.T, database *Store, name string) {
 	t.Fatal("seeded client code 2 not found")
 }
 
-// TestCustomerRenameKeepsTheIssuedRecipientCompany is the integrity fix: the
-// name printed and signed on a revision is the name stored on that revision,
-// so renaming the customer afterwards cannot change what the old document
-// says or what its verification code recomputes.
 func TestCustomerRenameKeepsTheIssuedRecipientCompany(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company")
 	ctx := context.Background()
@@ -98,9 +88,6 @@ func TestCustomerRenameKeepsTheIssuedRecipientCompany(t *testing.T) {
 	assertName("after rename", "PT Issued Name")
 }
 
-// TestNewRevisionAfterRenameSnapshotsTheNewCompany proves the snapshot is
-// per revision: the old revision keeps the name it printed, and the revision
-// issued after the rename stores, prints and signs the new one.
 func TestNewRevisionAfterRenameSnapshotsTheNewCompany(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company_revision")
 	ctx := context.Background()
@@ -147,7 +134,6 @@ func TestNewRevisionAfterRenameSnapshotsTheNewCompany(t *testing.T) {
 		t.Errorf("revision 1 evidence company = %q; want the renamed company", newEvidence.RecipientCompany)
 	}
 
-	// The archive row is the latest revision, so it shows the new name.
 	list, err := database.ListQuotations(ctx)
 	if err != nil {
 		t.Fatalf("list quotations: %v", err)
@@ -157,9 +143,6 @@ func TestNewRevisionAfterRenameSnapshotsTheNewCompany(t *testing.T) {
 	}
 }
 
-// TestEmptyRecipientCompanySnapshotFallsBackToLiveCustomer is the migration
-// story: revisions written before the snapshot existed read back empty, and
-// keep their current behaviour by resolving the live customer name.
 func TestEmptyRecipientCompanySnapshotFallsBackToLiveCustomer(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company_legacy")
 	ctx := context.Background()

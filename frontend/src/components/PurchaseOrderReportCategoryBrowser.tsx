@@ -1,13 +1,3 @@
-// Issue #643: the independent By category comparison browser.
-//
-// It is presentation only. Selection, source acquisition and export gating live
-// in `usePOReportCategoryComparison`; this module owns the stable section
-// trigger, the remembered All display control, single/subset card navigation
-// and the four truthful presentations: explicit empty, one full-width card, the
-// shared two-column comparison grid, and the All/Aggregate wide table. Every
-// figure is read from the supplied all-category snapshot; no row is summed and
-// no category is inferred from Performance's own restriction.
-
 import { useEffect, useRef, type JSX, type RefObject } from "react";
 import type { CurrencyInfo } from "../format";
 import { formatMoney } from "../format";
@@ -50,13 +40,6 @@ function scopeLabel(readout: PurchaseOrderCategoryReadout): string {
   ].join(" · ");
 }
 
-/**
- * One selected Business category as a full-width vertical card: its heading
- * above the shared six-metric table, exact tabular money, danger-toned negative
- * margin and an inline uncosted disclosure when the category holds uncosted
- * amount. Category evidence is actual only: there is no ghost or forecast
- * treatment here.
- */
 export function PurchaseOrderReportCategoryCard({
   item,
   readout,
@@ -136,11 +119,6 @@ function totalMetricCells(
   ];
 }
 
-/**
- * The All/Aggregate combined wide table. Rows are every row the all-category
- * snapshot supplied, in supplied order; the footer is that snapshot's own
- * server `totals`, never a sum of the rows.
- */
 export function PurchaseOrderReportCategoryAggregate({
   readout,
   entry,
@@ -290,8 +268,6 @@ export function PurchaseOrderReportCategoryBrowser({
   const aggregateMode = allSelected && layout === "aggregate";
   const showLayoutToggle = ready && allSelected && readout.supplied.length > 0;
   const showNavigation = ready && codes.length > 0 && !aggregateMode;
-  // A single category walks the whole supplied Business order and replaces the
-  // selection; a subset (or All/Individual) only moves focus among the cards.
   const navigationCodes =
     codes.length === 1
       ? readout.supplied.map((item) => item.code)

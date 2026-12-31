@@ -1,9 +1,3 @@
-// @vitest-environment jsdom
-// Issue #643: the independent By category browser's presentational contract.
-// These are structural DOM assertions on the same renderToString output the
-// snapshot harness consumes. Live interaction (picker focus, request counts,
-// export gating) belongs to PurchaseOrderReportsPage.test.tsx.
-
 import { createRef } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
@@ -103,8 +97,6 @@ afterEach(() => {
 describe("category browser — All/Aggregate (issue #643)", () => {
   it("opens with All categories in Aggregate and prints the server total", () => {
     const source = purchaseOrderReportFixture();
-    // A total that deliberately differs from the row sum: the footer must be
-    // the snapshot's own total, never a client sum.
     source.totals = { ...source.totals, amountMinor: 999_000_000 };
     renderBrowser({ readout: readoutFor(null, source) });
 
@@ -158,7 +150,6 @@ describe("category browser — All/Aggregate (issue #643)", () => {
     expect(total?.textContent).toContain("Rp999.000.000");
     expect(total?.textContent).not.toContain("Rp480.000.000");
 
-    // Aggregate has no card target, so it offers no Previous/Next.
     expect(document.querySelector("[data-category-nav]")).toBeNull();
     expect(document.querySelector("[data-category-card]")).toBeNull();
   });
@@ -271,7 +262,6 @@ describe("category browser — single card (issue #643)", () => {
     expect(metric(card as HTMLElement, "PO margin %")?.textContent).toBe(
       "−20.00%"
     );
-    // Single presentation has no grid and no aggregate table.
     expect(document.querySelector("[data-comparison-grid]")).toBeNull();
     expect(document.querySelector("[data-category-aggregate]")).toBeNull();
     expect(document.querySelector("[data-category-nav]")).not.toBeNull();
@@ -547,9 +537,6 @@ describe("category card and aggregate direct exports (issue #643)", () => {
   });
 });
 
-// Issue #645: the category surface must say when its retained snapshot is no
-// longer current, keep the same-scope rows while a re-read is in flight or has
-// failed, and never show old money under a new scope.
 describe("category freshness states (issue #645)", () => {
   it("labels a refreshing snapshot and keeps the same-scope rows", () => {
     const source = purchaseOrderReportFixture();

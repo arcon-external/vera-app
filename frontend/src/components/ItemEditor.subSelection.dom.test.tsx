@@ -1,8 +1,3 @@
-// @vitest-environment jsdom
-// #747: sub-items and sub-sub-items are selectable in both editors, with the
-// same checkbox, alignment and click-anywhere row behaviour as the lines.
-// The harness wires ItemEditor to the real selection tree, so these tests
-// pin the editor's wiring and the tree rules together.
 import { act, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

@@ -8,9 +8,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// setUserEmail changes a user's login email immediately. The flip revokes
-// every session including the current one, so the caller warns the target
-// to sign in again.
 func (s *Server) setUserEmail(context echo.Context) error {
 	id, ok := parseUserID(context)
 	if !ok {
@@ -44,8 +41,6 @@ func (s *Server) setUserEmail(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]string{"email": newEmail, "previousEmail": oldEmail})
 }
 
-// requestEmailChange files a staff email-change request carrying a proposed
-// address. An admin approves or rejects it; nothing flips automatically.
 func (s *Server) requestEmailChange(context echo.Context) error {
 	me := sessionUser(context)
 	var request struct {
@@ -74,8 +69,6 @@ func (s *Server) requestEmailChange(context echo.Context) error {
 	return context.JSON(http.StatusAccepted, map[string]any{"id": record.ID, "status": record.Status})
 }
 
-// myEmailChangeRequests returns the signed-in user's own requests, newest
-// first, including decided ones so staff can follow outcomes.
 func (s *Server) myEmailChangeRequests(context echo.Context) error {
 	me := sessionUser(context)
 	requests, err := s.database.ListUserEmailChangeRequests(context.Request().Context(), me.ID)

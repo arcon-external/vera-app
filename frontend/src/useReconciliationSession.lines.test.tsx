@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
@@ -9,11 +8,6 @@ import {
 import type { ReconciliationSession } from "./poReconciliation";
 import type { PurchaseOrderSourceLineDTO } from "./poFinalize";
 import type { CurrencyInfo } from "./format";
-
-// F2: the hook resolves the first-seen session key for creation, lookup,
-// feedback, prefill and focus, explicitly mapping the editor alias. A kept
-// id-keyed decision survives an unchanged re-blur with history intact; a
-// re-edit back to the source keeps values_now_match without a second notice.
 
 vi.mock("@backend/backend/Quotation", () => ({
   LoadPOReconciliation: vi.fn(),
@@ -112,8 +106,6 @@ function options(
     sourceLines: [SOURCE],
     lines: [
       {
-        // Pre-042 style: the row has an id but no carried alias, so the
-        // editor alias differs from the recorded session key.
         clientKey: "client:fresh-editor-alias",
         persistedId: 501,
         dtoAlias: null,
@@ -141,8 +133,6 @@ function options(
 describe("hook first-seen session key (F2)", () => {
   it("re-blurring an unchanged kept id-keyed value retains resolution and history", async () => {
     let api: ReturnType<typeof useReconciliationSession> | undefined;
-    // Stable across renders: a fresh options object per render would
-    // re-fire the load effect and never settle.
     const stable = options(storedSession(), { description: "Customer label" });
     function Harness() {
       api = useReconciliationSession(stable);

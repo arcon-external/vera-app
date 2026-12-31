@@ -1,8 +1,3 @@
-// @vitest-environment jsdom
-// #747: PO split-line children and their sub-sub-items are selectable, the
-// bar counts both kinds, Aggregate takes top-level lines only, and Delete
-// removes exactly the selected rows through the matched-line confirmation
-// and the shared Undo.
 import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,8 +47,6 @@ function dtoItem(overrides: Partial<PurchaseOrderDTOItem>): PurchaseOrderDTOItem
   };
 }
 
-// Line 1 plain (extra); line 2 split into three matched sub-items, the first
-// carrying two sub-sub-items; line 3 plain (extra).
 const ORDER: PurchaseOrderDTO = {
   PODate: "2026-10-01",
   RequestedDeliveryDate: null,

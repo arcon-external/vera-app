@@ -9,11 +9,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// seedQuotationNoteColumnOnLegacySchema adds migration 046's column to a schema
-// deliberately held at an earlier migration. Those tests seed their fixtures
-// through the current SaveRevision, which writes every current column; without
-// this the old schema rejects the write for a reason unrelated to the
-// migration under test. Applying 046 later is then a no-op for the column.
 func seedQuotationNoteColumnOnLegacySchema(t *testing.T, pool *pgxpool.Pool, schema string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), fmt.Sprintf(
@@ -24,10 +19,6 @@ func seedQuotationNoteColumnOnLegacySchema(t *testing.T, pool *pgxpool.Pool, sch
 	}
 }
 
-// TestQuotationNoteMigration pins migration 046: the note is a NOT NULL column
-// defaulting to empty, capped at 1000 characters. Old rows keep the empty
-// default rather than being backfilled, so their canonical bytes and printed
-// verification codes are unchanged.
 func TestQuotationNoteMigration(t *testing.T) {
 	migrations, err := loadMigrations("vera_test")
 	if err != nil {

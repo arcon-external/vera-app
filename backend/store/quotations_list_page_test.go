@@ -8,13 +8,6 @@ import (
 	"testing"
 )
 
-// Issue #725: the quotation archive gains a paged, searchable read beside the
-// unpaged ListQuotations the desktop already calls. These tests drive the real
-// store against disposable Postgres: the ordering is unchanged, the match is
-// tokenized across the quote number, the latest revision's customer snapshot
-// and its subject only, LIKE wildcards are literal, the bounds refuse rather
-// than clamp, and a page beyond the end keeps the true total.
-
 func listPageQuotation(
 	t *testing.T, database *Store, code int16, customerName, subject string,
 ) QuotationRecord {
@@ -92,7 +85,6 @@ func TestListQuotationsPagePagesAndCounts(t *testing.T) {
 	if len(first.Quotations) != 2 {
 		t.Fatalf("page 1 rows = %d; want 2", len(first.Quotations))
 	}
-	// Paging must not reorder: the unpaged list stays newest quotation first.
 	for index, row := range first.Quotations {
 		if row.ID != unpaged[index].ID {
 			t.Errorf("paged row %d id = %d; want unpaged %d", index, row.ID, unpaged[index].ID)
@@ -146,7 +138,6 @@ func TestListQuotationsPageSearchesLatestRevisionFields(t *testing.T) {
 	bySubject := listPageQuotation(t, database, 2, "PT. Subject Buyer", "Reinforced Gasket Assembly")
 	revised := listPageQuotation(t, database, 3, "PT. Revised Buyer", "Original wording")
 
-	// Revise one quotation: only the latest revision's subject is searchable.
 	revisionDraft := RevisionDraft{
 		QuoteNumber:      revised.QuoteNumber,
 		RevisionNumber:   1,
@@ -224,15 +215,12 @@ func TestListQuotationsPageSearchesLatestRevisionFields(t *testing.T) {
 	expectIDs("gasket assembly", bySubject.ID)
 	expectIDs("  GASKET   reinforced ", bySubject.ID)
 	expectIDs("revised wording", revised.ID)
-	// The older revision's subject is not what the archive displays or searches.
 	expectIDs("original wording")
-	// Tokens are ANDed, and each token may match a different field.
 	expectIDs("subject gasket", bySubject.ID)
 	expectIDs("buyer gasket", bySubject.ID)
 	expectIDs("number buyer", byNumber.ID)
 	expectIDs("gasket number")
 
-	// The total is the matching count, not the page size or all rows.
 	page, err := database.ListQuotationsPage(ctx, ListQuery{
 		Page: 1, PageSize: 1, Search: "buyer",
 	})
@@ -244,7 +232,6 @@ func TestListQuotationsPageSearchesLatestRevisionFields(t *testing.T) {
 			len(page.Quotations), page.Total, page.TotalPages)
 	}
 
-	// A blank or whitespace search means no filter, not a literal empty token.
 	all, err := database.ListQuotationsPage(ctx, ListQuery{Page: 1, PageSize: 25, Search: "   "})
 	if err != nil {
 		t.Fatalf("blank search: %v", err)
@@ -288,9 +275,6 @@ func TestListQuotationsPageEscapesWildcardsAndRefusesInvalidInput(t *testing.T) 
 		t.Errorf("plain search = %+v; want the other row", got)
 	}
 
-	// The store mirrors the PO list's conventions: a missing page (zero) is
-	// the first page and a zero page size keeps the 25-row default, while an
-	// out-of-range size is refused rather than clamped.
 	defaulted, err := database.ListQuotationsPage(ctx, ListQuery{})
 	if err != nil {
 		t.Fatalf("default query: %v", err)
@@ -307,7 +291,6 @@ func TestListQuotationsPageEscapesWildcardsAndRefusesInvalidInput(t *testing.T) 
 		{"page size above bound", ListQuery{Page: 1, PageSize: 101}},
 		{"search over 200 characters", ListQuery{Page: 1, PageSize: 25, Search: strings.Repeat("a", 201)}},
 		{"search over five tokens", ListQuery{Page: 1, PageSize: 25, Search: "one two three four five six"}},
-		// floor(MaxInt64/25)+2: the offset cannot be represented as int64.
 		{"unrepresentable offset", ListQuery{Page: 368934881474191034, PageSize: 25}},
 	}
 	for _, tc := range invalid {
@@ -318,7 +301,6 @@ func TestListQuotationsPageEscapesWildcardsAndRefusesInvalidInput(t *testing.T) 
 		})
 	}
 
-	// The boundaries themselves are accepted.
 	for _, allowed := range []ListQuery{
 		{Page: 1, PageSize: 1},
 		{Page: 1, PageSize: 100},

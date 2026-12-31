@@ -8,16 +8,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #650, acceptance criterion 6: the three production purchase orders
-// carried Rp151.230.000 of revenue with no quotation allocation, so the report
-// could not resolve their cost. This test rebuilds that shape from saved legacy
-// records (no line reference, no allocation row), backfills each through the
-// audited correction path, and pins the exact Actual report the operator saw
-// after the corrections.
-
-// legacyizeSavedPurchaseOrder turns a saved record into the pre-allocation
-// production shape: the customer-facing values stay, but no line names a
-// quotation leaf and no allocation row exists to resolve cost.
 func legacyizeSavedPurchaseOrder(t *testing.T, database *Store, ctx context.Context, orderID int64) {
 	t.Helper()
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
@@ -46,11 +36,6 @@ func legacyizeSavedPurchaseOrder(t *testing.T, database *Store, ctx context.Cont
 	}
 }
 
-// productionAllocationFixture is one of the three purchase orders issue #650
-// found in production: revenue with no quotation allocation, so the report could
-// not resolve its cost. #658's rehearsal seeds the same three shapes against a
-// schema stopped at migration 053, so the two tests share one definition and
-// cannot drift.
 type productionAllocationFixture struct {
 	label          string
 	customerCode   int
@@ -182,7 +167,6 @@ func TestAllocationBackfillReproducesTheThreeProductionPOs(t *testing.T) {
 	if report.Totals.CoverageBps == nil || *report.Totals.CoverageBps != 10000 {
 		t.Errorf("coverage = %v; want 10000 bps", report.Totals.CoverageBps)
 	}
-	// RatioBps rounds half away from zero: 67.830.000 x 10000 / 83.400.000.
 	if report.Totals.MarginBps == nil || *report.Totals.MarginBps != 8133 {
 		t.Errorf("margin bps = %v; want 8133", report.Totals.MarginBps)
 	}

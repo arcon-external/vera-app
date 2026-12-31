@@ -11,69 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #657: the PO Fulfillment drill-down.
-//
-// Fulfillment is a paginated, quotation-first projection over the same facts the
-// report aggregates from: a quotation's latest issued revision supplies the
-// quoted leaves and their row-discounted customer baseline, and cross-revision
-// saved PO allocations supply the bought side. Unlike the report it is never
-// part of the report snapshot: it is paged, so attaching it to every report read
-// would inflate a figure staff did not ask for.
-//
-// # What it covers, and what it cannot
-//
-// Fulfillment covers source-linked quotations. A source-less purchase order (a
-// legacy blank draft) and a purchase order whose quotation was deleted have no
-// quotation row to list under, so they are excluded here. Their realized
-// variance is not lost: the Actual report still counts it through its own
-// aggregate. The difference against Actual is therefore expected, not a bug.
-//
-// # Drafts reserve nothing
-//
-// Only saved purchase orders buy quantity. A draft is advisory and contributes
-// neither a bought quantity nor a contribution row; extras on a draft are not
-// listed either, because a draft's amount is not an actual expense yet.
-//
-// # Status precedence
-//
-// A quotation's status is derived, never stored: closed > all_bought >
-// expired_unclosed > open. Closure wins because the remainder is already Closed
-// Loss; a fully bought quotation is never "expired" because it has no open
-// remainder to lapse. Expiry is the latest issued revision's issue date plus its
-// validity days, compared with the company's WIB calendar day; the last valid
-// day itself is still valid. A newer revision resets the clock.
-//
-// # Removed leaves
-//
-// Bought state spans revisions. A leaf bought on an earlier revision and removed
-// from the latest one is still listed with Removed set, its frozen realized
-// revenue and price variance, and zero quoted, unsold and over-bought quantity.
-// It can therefore never be mistaken for a false over-buy.
-//
-// # Aggregate groups and extras
-//
-// An aggregate header is presentation only, so fulfilment decomposes its
-// children and puts the group's title on each child; the header is never a row
-// of its own. An extra expense line is listed separately in ExtraExpenses and
-// never enters quoted, bought, unsold or over-bought. An extra inside an
-// aggregate carries the same group title.
-//
-// # Exact money
-//
-// Every amount crosses JSON, so every figure is bounded by poreport.CheckExact.
-// No supplier unit cost is exposed: only realized margin, which the report
-// already publishes as an aggregate. Per-leaf capital is rounded once per leaf;
-// the report rounds once per purchase order, so a per-leaf breakdown can differ
-// from the report's total by a minor unit without either being wrong.
-
-// ReportPurchaseOrderFulfillment reads one filtered page of the fulfillment
-// drill-down. now is the caller's clock: the store resolves the company's WIB
-// calendar day from it once so status and ValidUntil cannot disagree with the
-// report's as-of date.
-//
-// Filters run before pagination, and the page rows and the total come from one
-// REPEATABLE READ snapshot, so a page can never pair a count with rows from a
-// later transaction. Rows are ordered newest issue first, then by quotation id.
 func (s *Store) ReportPurchaseOrderFulfillment(
 	ctx context.Context, query poreport.FulfillmentQuery, now time.Time,
 ) (poreport.FulfillmentPage, error) {
@@ -108,9 +45,6 @@ func (s *Store) ReportPurchaseOrderFulfillment(
 		searchTokens = append(searchTokens, escapeLike(token))
 	}
 
-	// The count and the page must read the same quotation population, so they
-	// share one snapshot. The heavy leaf/bought expansion is evaluated once per
-	// statement; the two statements are cheap beside it.
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
@@ -142,8 +76,6 @@ SELECT COUNT(*) FROM filtered`, filterArgs...).Scan(&total); err != nil {
 		page.TotalPages++
 	}
 	if page.TotalPages < 1 {
-		// One empty page, not "page 1 of 0": the screen keeps working pagination
-		// controls while its empty state is shown.
 		page.TotalPages = 1
 	}
 	if total == 0 || offset >= int64(total) {
@@ -195,7 +127,6 @@ LIMIT $6 OFFSET $7`, append(filterArgs, query.PageSize, offset)...)
 	return page, nil
 }
 
-// fulfillmentQuotationRow is one page row before its item detail is attached.
 type fulfillmentQuotationRow struct {
 	QuotationID    int64
 	QuoteNumber    string
@@ -208,15 +139,12 @@ type fulfillmentQuotationRow struct {
 	Status         string
 }
 
-// fulfillmentLeafKey identifies one priced leaf across revisions.
 type fulfillmentLeafKey struct {
 	QuotationID int64
 	ItemNo      int
 	SubNo       int
 }
 
-// fulfillmentItemRow is one leaf's quoted and bought aggregate. The quoted side
-// is nil exactly for a bought leaf removed by a later revision.
 type fulfillmentItemRow struct {
 	QuotationID          int64
 	ItemNo               int
@@ -233,9 +161,6 @@ type fulfillmentItemRow struct {
 	Removed              bool
 }
 
-// fulfillmentContributionRow is one saved PO line's allocation to one leaf. Its
-// group title and line description are read here so a removed leaf can still be
-// described and a grouped child can name its aggregate.
 type fulfillmentContributionRow struct {
 	QuotationID             int64
 	ItemNo                  int
@@ -249,7 +174,6 @@ type fulfillmentContributionRow struct {
 	Description             string
 }
 
-// fulfillmentExtraRow is one explicit extra expense line on a saved PO.
 type fulfillmentExtraRow struct {
 	QuotationID     int64
 	PurchaseOrderID int64
@@ -262,8 +186,6 @@ type fulfillmentExtraRow struct {
 	GroupTitle      string
 }
 
-// fillPurchaseOrderFulfillment attaches contributions, leaves and extras to the
-// page rows. All reads share the caller's snapshot.
 func (s *Store) fillPurchaseOrderFulfillment(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -400,9 +322,6 @@ func (s *Store) fillPurchaseOrderFulfillment(
 	return nil
 }
 
-// buildFulfillmentItem derives one leaf's figures from its quoted side and its
-// cross-revision bought aggregate. A removed leaf keeps only the realized side;
-// every remainder is zero by construction.
 func buildFulfillmentItem(
 	row fulfillmentItemRow,
 	key fulfillmentLeafKey,
@@ -529,8 +448,6 @@ func fulfillmentLabel(itemNo, subNo int) string {
 	return fmt.Sprintf("%d.%d", itemNo, subNo)
 }
 
-// fulfillmentMulDiv rounds a scaled quantity times a unit price to minor units,
-// half away from zero, exactly as the report's SQL ROUND does.
 func fulfillmentMulDiv(left, right, denominator int64) (int64, error) {
 	return poMulDiv(left, right, denominator, true)
 }
@@ -542,23 +459,6 @@ func checkFulfillmentExact(field string, value int64) error {
 	return nil
 }
 
-// purchaseOrderFulfillmentFilterSQL is the shared status/filter CTE. The same
-// text feeds the count and the page, so filtering before pagination is
-// structural rather than a promise. Parameters are:
-//
-//	$1 org id, $2 currency, $3 status ('all' or one state),
-//	$4 escaped search tokens (text[]), $5 as-of company date.
-//
-// Search is tokenized AND across fields: every token must match at least one
-// of the quotation number, customer snapshot, latest revision subject, a leaf
-// description of that latest revision, or a saved PO number in this org and
-// currency. The leaf expansion matches the report's exactly, so a package whose
-// priced children print is searched through its children and not its hidden
-// parent line. Every field is a correlated EXISTS inside one NOT EXISTS over
-// unnest($4): tokens, items and POs never join the candidate set, so a match
-// cannot multiply quotation rows. Extra expense and removed-leaf descriptions
-// are not searchable here; only the latest revision's leaves and saved PO
-// numbers are.
 func purchaseOrderFulfillmentFilterSQL(schema string) string {
 	return fmt.Sprintf(`
 WITH latest_revision AS (
@@ -693,9 +593,6 @@ filtered AS (
 `, schema)
 }
 
-// purchaseOrderFulfillmentItemsSQL reads each leaf's quoted side and its
-// cross-revision bought aggregate. A bought leaf absent from the latest revision
-// survives the FULL OUTER JOIN with nil quoted columns and Removed set.
 func purchaseOrderFulfillmentItemsSQL(schema string) string {
 	return fmt.Sprintf(`
 WITH latest_revision AS (
@@ -768,9 +665,6 @@ ORDER BY quotation_id, item_no, sub_no
 `, schema)
 }
 
-// purchaseOrderFulfillmentContributionsSQL lists the saved PO lines behind each
-// leaf. The group title and the line description ride along because a removed
-// leaf has no latest quotation row to read them from.
 func purchaseOrderFulfillmentContributionsSQL(schema string) string {
 	return fmt.Sprintf(`
 SELECT a.quotation_id, a.quotation_item_no,
@@ -789,9 +683,6 @@ ORDER BY po.received_date, po.id, poi.line_number
 `, schema)
 }
 
-// purchaseOrderFulfillmentExtrasSQL lists explicit extra expense lines
-// separately from every quantity. A draft extra is not an actual expense yet, so
-// only saved records are read.
 func purchaseOrderFulfillmentExtrasSQL(schema string) string {
 	return fmt.Sprintf(`
 SELECT po.quotation_id, po.id, po.po_number, poi.line_number,

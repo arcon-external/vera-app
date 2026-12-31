@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,8 +89,6 @@ function nextButton(): HTMLButtonElement {
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = () => undefined;
-  // Deterministic across real and fake timers: a frame is a timer, so a test
-  // that advances timers also runs the measurement frame.
   window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
     window.setTimeout(
       () => callback(performance.now()),
@@ -222,14 +219,9 @@ describe("FeaturesTutorial", () => {
       await vi.advanceTimersByTimeAsync(300);
     });
 
-    // A read-only step announces itself: the heading takes focus after the
-    // step settles.
     expect(document.activeElement?.id).toBe("features-tutorial-title");
 
     act(() => nextButton().click());
-    // The entering step is interactive. Wait only for the swap, then focus
-    // the field the user is about to use — before the guide's 30 ms focus
-    // timer would fire.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(130);
     });
@@ -242,12 +234,8 @@ describe("FeaturesTutorial", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60);
     });
-    // An interactive step must not steal focus from the field the user is
-    // typing in or about to click.
     expect(document.activeElement).toBe(field);
 
-    // The guide moves on; the final read-only step takes focus again. Two
-    // timer advances let React commit the swap before the focus timer runs.
     act(() =>
       document
         .querySelector<HTMLButtonElement>('[data-tutorial="first"]')
@@ -320,7 +308,6 @@ describe("FeaturesTutorial", () => {
     act(() => root.render(<Harness onClose={onClose} steps={ghostSteps} />));
     await flush();
 
-    // The intro is read-only: it explains the ghost before asking for a choice.
     expect(document.querySelector("[data-tutorial-beacon]")).toBeNull();
     act(() => nextButton().click());
     await flush();
@@ -329,7 +316,6 @@ describe("FeaturesTutorial", () => {
       document.querySelector('[data-tutorial-beacon="choose"]')?.textContent
     ).toContain("Choose");
 
-    // A different tutorial event must not resolve this step.
     act(() => emitFeaturesTutorialAdvance("po-quote-resolved"));
     await flush();
     expect(document.body.textContent).toContain("Accept or ignore");
@@ -452,7 +438,6 @@ describe("FeaturesTutorial", () => {
     expect(motionPhase()).toBe("idle");
 
     act(() => nextButton().click());
-    // Leaving: the old step is still on screen and the page has not moved.
     expect(motionPhase()).toBe("leaving");
     expect(document.body.textContent).toContain("First body");
     expect(onNavigate).not.toHaveBeenCalled();
@@ -466,7 +451,6 @@ describe("FeaturesTutorial", () => {
     expect(motionPhase()).toBe("leaving");
     expect(onNavigate).not.toHaveBeenCalled();
 
-    // The page change happens behind the veil, with the old step gone.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30);
     });
@@ -476,7 +460,6 @@ describe("FeaturesTutorial", () => {
     ).not.toBeNull();
     expect(motionPhase()).toBe("leaving");
 
-    // Entering waits for the target to be measured, not just for the timer.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
@@ -542,7 +525,6 @@ describe("FeaturesTutorial", () => {
       "[data-tutorial-beacon-ring]"
     );
     expect(ring).not.toBeNull();
-    // The ring wraps the control with its padding outside the rectangle.
     expect(Number.parseFloat(ring?.style.top ?? "NaN")).toBe(193);
     expect(Number.parseFloat(ring?.style.height ?? "NaN")).toBe(54);
 
@@ -550,10 +532,8 @@ describe("FeaturesTutorial", () => {
       "[data-tutorial-beacon-pill]"
     );
     expect(pill).not.toBeNull();
-    // Above the target: 200 - 10 gap - 26 pill height, so it never covers it.
     expect(Number.parseFloat(pill?.style.top ?? "NaN")).toBe(164);
 
-    // The next step is read-only: no cue, because there is nothing to press.
     act(() => target.click());
     await flush();
     expect(document.body.textContent).toContain("Read only.");
@@ -563,8 +543,6 @@ describe("FeaturesTutorial", () => {
   it("ignores pointer events until the entering phase settles", async () => {
     vi.useFakeTimers();
     act(() => root.render(<Harness onClose={vi.fn()} />));
-    // The step starts in its entering phase, still fading and settling into
-    // place. A click aimed at the target must not land on the guide instead.
     expect(motionPhase()).toBe("entering");
     const tooltip = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(tooltip).not.toBeNull();
@@ -574,7 +552,6 @@ describe("FeaturesTutorial", () => {
       await vi.advanceTimersByTimeAsync(300);
     });
     expect(motionPhase()).toBe("idle");
-    // Buttons are usable again once the guide has settled.
     expect(
       document.querySelector<HTMLElement>('[role="dialog"]')?.style
         .pointerEvents
@@ -632,8 +609,6 @@ describe("FeaturesTutorial", () => {
         document.querySelector("[data-tutorial-beacon-pulse]")
       ).toBeNull();
 
-      // The motion phases still run: fade out, swap, fade in. Separate timer
-      // advances give React a chance to flush the step effect in between.
       act(() => nextButton().click());
       expect(motionPhase()).toBe("leaving");
       await act(async () => {
@@ -682,8 +657,6 @@ describe("FeaturesTutorial", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    // The spotlight moved in place; no paper flash between two steps that are
-    // already on the same page.
     expect(document.querySelector("[data-features-tutorial-veil]")).toBeNull();
     expect(document.body.textContent).toContain("Second body");
     expect(motionPhase()).not.toBe("leaving");
@@ -800,8 +773,6 @@ describe("FeaturesTutorial", () => {
     await flush();
     expect(document.body.textContent).toContain("Pick a row");
 
-    // The step's action fulfilled it: the surface must stay open for the next
-    // micro-step, so the leave action is not run.
     act(() => {
       document
         .querySelector<HTMLButtonElement>('[data-tutorial="first"]')
@@ -811,8 +782,6 @@ describe("FeaturesTutorial", () => {
     expect(document.body.textContent).toContain("Done");
     expect(onAction).not.toHaveBeenCalledWith("close-surface");
 
-    // Back from the fulfilled step runs the *current* step's leave action,
-    // which the Done step does not have.
     act(() => {
       document
         .querySelector<HTMLButtonElement>('button[aria-label="Previous step"]')
@@ -822,12 +791,10 @@ describe("FeaturesTutorial", () => {
     expect(document.body.textContent).toContain("Pick a row");
     expect(onAction).not.toHaveBeenCalledWith("close-surface");
 
-    // Next skips the step without its action: that is an unfulfilled exit.
     act(() => nextButton().click());
     await flush();
     expect(onAction).toHaveBeenCalledWith("close-surface");
 
-    // Back from a step that owns the surface closes it too.
     act(() => {
       document
         .querySelector<HTMLButtonElement>('button[aria-label="Previous step"]')
@@ -881,8 +848,6 @@ describe("FeaturesTutorial", () => {
     await flush();
     expect(document.body.textContent).toContain("Deep body.");
 
-    // The default Back would land on Middle; backTo skips the micro-steps
-    // that belong to a surface the step just closed.
     act(() => {
       document
         .querySelector<HTMLButtonElement>('button[aria-label="Previous step"]')
@@ -909,8 +874,6 @@ describe("FeaturesTutorial", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2700);
     });
-    // The timeout is what marks the target missing; without a faked clock this
-    // test would only prove the re-measure, not the re-acquire.
     expect(performance.now() - startedAt).toBeGreaterThan(2500);
     expect(document.querySelector("[data-tutorial-spotlight]")).toBeNull();
     expect(document.querySelector("[data-tutorial-beacon]")).toBeNull();

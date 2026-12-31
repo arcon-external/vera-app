@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -63,8 +62,6 @@ describe("parseLeadTimeSegment", () => {
   });
 
   it("strips non-digits instead of refusing the input", () => {
-    // One guard site covers typing, paste and autofill alike: "60 days"
-    // pasted from a spreadsheet still lands as 60.
     expect(parseLeadTimeSegment("60 days")).toBe(60);
     expect(parseLeadTimeSegment("-5")).toBe(5);
   });
@@ -72,7 +69,6 @@ describe("parseLeadTimeSegment", () => {
   it("clamps to the uint8 range the server decodes", () => {
     expect(parseLeadTimeSegment("255")).toBe(255);
     expect(parseLeadTimeSegment("999")).toBe(255);
-    // Three digits are kept, then clamped: a longer figure keeps its head.
     expect(parseLeadTimeSegment("1234")).toBe(123);
     expect(parseLeadTimeSegment("9999")).toBe(255);
   });
@@ -80,8 +76,6 @@ describe("parseLeadTimeSegment", () => {
 
 describe("formatLeadTimeSegment", () => {
   it("stores 0 but displays empty over a zero placeholder", () => {
-    // The 0 is a sentinel for "unstated", not a duration: an untouched field
-    // must never read as zero (the formatMoneyInput convention).
     expect(formatLeadTimeSegment(0)).toBe("");
     expect(formatLeadTimeSegment(60)).toBe("60");
   });
@@ -90,8 +84,6 @@ describe("formatLeadTimeSegment", () => {
 describe("DetailsPanel row-only pricing (issue #652)", () => {
   it("offers no whole-order discount input, even for a stored legacy value", () => {
     const html = render({ ...DETAILS, discountPercent: 10 });
-    // The retired control is gone; the only discount inputs in the editor are
-    // the per-line ones inside ItemEditor, not this panel.
     expect(html).not.toMatch(/aria-label="[^"]*quotation[^"]*discount/i);
     expect(html).not.toContain("Whole-order discount");
     expect(html).not.toContain("Quotation discount");
@@ -124,14 +116,10 @@ describe("DetailsPanel lead time", () => {
   it("shows empty fields with a zero placeholder when unstated", () => {
     const html = render();
     expect(html).toContain('placeholder="0"');
-    // React renders an empty-string value as value="".
     expect(html.match(/aria-label="Lead time \w+"[^>]*value=""/g)).toHaveLength(4);
   });
 
   it("shows the entered figures and never a composed sentence", () => {
-    // The sentence ("2 Years, 10 Months, 4 Weeks, and 5 Days") is composed
-    // once in Go and consumed from the DTO: composing it here would let the
-    // editor disagree with the quotation.
     const html = render({
       ...DETAILS,
       leadTimeYears: 2,
@@ -155,7 +143,6 @@ describe("DetailsPanel note editor (#535)", () => {
     expect(html).toContain('role="textbox"');
     expect(html).toContain('aria-multiline="true"');
     expect(html).toContain("Prints under the line items on the customer quotation.");
-    // The toolbar is the supported subset, nothing else.
     for (const label of ["Bold", "Italic", "Bullet list", "Numbered list"]) {
       expect(html).toContain(`aria-label="${label}"`);
     }

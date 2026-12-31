@@ -152,11 +152,6 @@ func (r *reportRenderer) drawActualChartPanel(title string, periods []poreport.P
 
 		r.drawColumn(amountX, barW, float64(period.AmountMinor), zeroY, valueY, pal.amount)
 		if period.UncostedMinor > 0 && period.AmountMinor > 0 {
-			// The hatch covers the uncosted slice between the costed level and
-			// the top of the amount bar. The costed level is the stored
-			// CostedMinor, not amount-uncosted: since #655 the amount also
-			// includes pass-through extra expense, which has no cost and must
-			// not shrink the hatched (unknown-cost) slice.
 			costed := period.CostedMinor
 			if costed < 0 {
 				costed = 0
@@ -182,9 +177,6 @@ func (r *reportRenderer) drawActualChartPanel(title string, periods []poreport.P
 	c.y = plotY + plotH + 20
 }
 
-// drawColumn draws one money column from the zero baseline. A negative value
-// grows downward, which is what lets a discounted-below-cost month read as a
-// loss rather than as a small positive bar.
 func (r *reportRenderer) drawColumn(x, width, value, zeroY float64, valueY func(float64) float64, color rgb) {
 	if value == 0 {
 		return
@@ -260,9 +252,6 @@ func (r *reportRenderer) drawChartPeriodLabels(periods []poreport.Period, plotX,
 	if len(periods) == 0 {
 		return
 	}
-	// A day-bucketed month packs 31 groups into the plot. Printing every date
-	// at five points would overlap; thin the labels and always keep the last
-	// day, which is the boundary a reader looks for.
 	step := 1
 	if groupW < 22 {
 		step = 2
@@ -281,9 +270,6 @@ func (r *reportRenderer) drawChartPeriodLabels(periods []poreport.Period, plotX,
 		drawn = append(drawn, index)
 	}
 	if last := len(periods) - 1; last%step != 0 {
-		// Keep the final label, but drop a previous one that would sit closer
-		// than one step. Without this a 30-day November printed 29 and 30 on
-		// top of each other.
 		if count := len(drawn); count > 0 && last-drawn[count-1] < step {
 			drawn = drawn[:count-1]
 		}
@@ -294,10 +280,6 @@ func (r *reportRenderer) drawChartPeriodLabels(periods []poreport.Period, plotX,
 	}
 }
 
-// currentChartBucket is one column group of the combined current-period
-// chart. An actual bucket carries evidence; a ghost bucket carries a forecast.
-// The current month of a year report carries both: its actual columns and the
-// stacked ghost remainder for the rest of the month.
 type currentChartBucket struct {
 	start     string
 	actual    *poreport.Metrics
@@ -305,10 +287,6 @@ type currentChartBucket struct {
 	remainder *poreport.CurrentMonthProjection
 }
 
-// currentChartBuckets builds the ordered groups the ghost chart draws. It
-// returns false when there is no available current-period forecast or no
-// actual period to anchor it: a ghost with no actuals behind it is not a chart,
-// it is an invented report.
 func currentChartBuckets(snapshot poreport.Report) ([]currentChartBucket, bool) {
 	current := snapshot.CurrentProjection
 	if current.Status != poreport.ProjectionStatusAvailable {
@@ -317,10 +295,6 @@ func currentChartBuckets(snapshot poreport.Report) ([]currentChartBucket, bool) 
 	if current.Mode != poreport.ProjectionModeDay && current.Mode != poreport.ProjectionModeMonth {
 		return nil, false
 	}
-	// The ghost is drawn at the report's own resolution. A day forecast on a
-	// month-bucketed report (or a month forecast on a quarterly one) would mix
-	// two axis meanings, so those reports keep their actual chart and the
-	// summary alone states the forecast.
 	if current.Mode == poreport.ProjectionModeDay && snapshot.Filter.Bucket != poreport.BucketDay {
 		return nil, false
 	}
@@ -374,9 +348,6 @@ func currentChartBuckets(snapshot poreport.Report) ([]currentChartBucket, bool) 
 			item.actual = actual
 		}
 		if ghost := ghostByStart[start]; ghost != nil {
-			// A forecast for a bucket replaces that bucket's zero actual
-			// placeholder. The actual table still carries the placeholder row;
-			// the chart must not draw an empty actual column under a ghost.
 			item.actual = nil
 			item.ghost = ghost
 		}
@@ -453,8 +424,6 @@ func (r *reportRenderer) drawCurrentChartPanel(buckets []currentChartBucket) {
 			actual := *bucket.actual
 			r.drawColumn(amountX, barW, float64(actual.AmountMinor), zeroY, valueY, pal.amount)
 			if actual.UncostedMinor > 0 && actual.AmountMinor > 0 {
-				// See the period chart: the costed level is the stored figure,
-				// because the amount may include pass-through extra expense.
 				costed := actual.CostedMinor
 				if costed < 0 {
 					costed = 0
@@ -511,9 +480,6 @@ func (r *reportRenderer) drawCurrentChartPanel(buckets []currentChartBucket) {
 	c.y = plotY + plotH + 22
 }
 
-// remainderActual is the month-to-date figure a remainder stacks on. The
-// period table already carries it; CurrentMonth.Actual is the fallback for a
-// supplied snapshot whose periods omit the current month.
 func remainderActual(current *poreport.CurrentMonthProjection, actual *poreport.Metrics) poreport.Metrics {
 	if actual != nil {
 		return *actual
@@ -521,9 +487,6 @@ func remainderActual(current *poreport.CurrentMonthProjection, actual *poreport.
 	return current.Actual
 }
 
-// remainderTotals is the stack the current month's ghost is drawn to. It is
-// the only arithmetic the renderer performs on a projection, and it is a
-// direct sum of two supplied figures, never a rebuilt report total.
 func remainderTotals(actual poreport.Metrics, remainder poreport.CurrentProjectionRemainder) (amount, capital, margin int64) {
 	return actual.AmountMinor + remainder.BaseMinor,
 		actual.CapitalMinor + remainder.CapitalMinor,
@@ -579,8 +542,6 @@ func (r *reportRenderer) drawGhostColumn(x, width, from, to float64, valueY func
 	}
 	band := r.pal.band
 	r.canvas.rect(x, top, width, height, &band, nil, 0)
-	// The hatch keeps the series colour, so a ghost amount, capital and margin
-	// are still three different columns rather than one grey block.
 	r.canvas.hatch(x, top, width, height, 2.6, ink, 0.45)
 	edge := r.pal.edge
 	r.canvas.rect(x, top, width, height, nil, &edge, 0.3)
@@ -632,10 +593,6 @@ func maxFloat(values []float64) float64 {
 }
 
 func percentTick(value float64) string {
-	// A chart tick is a visual guide, not a table figure. Compact very large
-	// percentages so an accepted extreme value does not run off the axis; the
-	// exact figure remains in the KPI strip and the projection table. Normal
-	// percentages keep every digit the scale produced.
 	negative := value < 0
 	magnitude := value
 	if negative {
@@ -654,10 +611,6 @@ func percentTick(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64) + "%"
 }
 
-// hatch fills a rectangle with parallel diagonal strokes. gpdf has no clip
-// primitive, so the strokes are computed to their rectangle intersections
-// instead of being clipped afterwards; the uncosted segment is then a real
-// pattern on the page rather than a rectangle in a second colour.
 func (c *canvas) hatch(x, y, width, height, step float64, color rgb, lw float64) {
 	if width <= 0 || height <= 0 || step <= 0 {
 		return

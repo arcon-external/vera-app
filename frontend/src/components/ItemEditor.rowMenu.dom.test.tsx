@@ -1,6 +1,3 @@
-// @vitest-environment jsdom
-// #747: one row-menu vocabulary in both editors, and a menu that renders
-// above everything (a portal), flips upward and closes on Esc/outside/scroll.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -214,9 +211,6 @@ describe.each<Mode>(["quotation", "purchase-order"])("%s row menus", (mode) => {
   });
 
   it("focus lands in the menu once it is placed (a browser cannot focus a hidden menu)", () => {
-    // Real Chrome refuses focus inside a visibility:hidden subtree; jsdom
-    // does not, so model the browser: found in Chrome, where a mouse-opened
-    // menu kept focus on ⋯ and Esc did nothing.
     const realFocus = HTMLElement.prototype.focus;
     vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
       this: HTMLElement,

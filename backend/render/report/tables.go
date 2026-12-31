@@ -25,11 +25,6 @@ type tableRow struct {
 	fill  *rgb
 }
 
-// The body face is deliberately readable: an accepted report may carry a
-// maximum exact amount, so the renderer wraps a cell onto measured lines
-// rather than shrinking it to a 5pt floor that still overflows into the next
-// column. A typical amount fits on one line at 8pt; only the widest accepted
-// values and the longest label take two or more.
 const (
 	tableBodySize      = 8.0
 	tableLineHeight    = 9.8
@@ -38,10 +33,6 @@ const (
 	tableCellPadBottom = 3.0
 )
 
-// drawTable prints a titled table, repeating its header on every page it
-// spans. A 120-period report is the reason this exists: the period rows are
-// never clipped, never reduced to an unreadable font, and never dropped, and a
-// reader on page six still knows what each column means.
 func (r *reportRenderer) drawTable(title, note string, columns []tableColumn, rows []tableRow, total *tableRow) {
 	c := r.canvas
 	noteLines := r.faces.wrap(note, 7, contentWidth, false)
@@ -51,8 +42,6 @@ func (r *reportRenderer) drawTable(title, note string, columns []tableColumn, ro
 	} else if total != nil {
 		firstRowHeight = r.tableRowHeight(columns, *total, true)
 	}
-	// Keep the title, the header and at least one row together. A header
-	// alone at the bottom of a page is not a table.
 	c.ensure(15 + float64(len(noteLines))*9 + 3 + 18 + firstRowHeight)
 	c.text(title, marginX, c.y+10, 9.5, true, r.pal.emphasis)
 	c.y += 15
@@ -111,9 +100,6 @@ func (r *reportRenderer) tableCellLines(cell string, width float64, bold bool) [
 	return lines
 }
 
-// tableRowHeight is measured from the wrapped cell lines, not assumed. A
-// wrapped amount or a 128-character category label therefore pushes the next
-// row down instead of colliding with it.
 func (r *reportRenderer) tableRowHeight(columns []tableColumn, row tableRow, total bool) float64 {
 	bold := row.bold || total
 	maxLines := 1
@@ -165,10 +151,6 @@ func (r *reportRenderer) drawTableRow(columns []tableColumn, row tableRow, total
 	c.y += height
 }
 
-// actualTableColumns is the one definition of the actual-table geometry. The
-// category and period tables share every width and differ only in the first
-// column's label; the width guard reads the same definition, so a column can
-// never be narrowed without the guard seeing the new width.
 func actualTableColumns(labelTitle string) []tableColumn {
 	return []tableColumn{
 		{title: labelTitle, width: 86, align: alignLeft},
@@ -212,13 +194,6 @@ func (r *reportRenderer) drawCategoryTable() {
 	r.drawTable("By business category", note, columns, rows, &total)
 }
 
-// periodTableLimit is the last period start the actual period table may print.
-// A current-period report materializes the whole month or year, including
-// buckets that have not happened yet; those are ghost territory. The screen
-// stops the same table at today (day mode) or at the current month (month
-// mode), and every actual table must print the same rows. Mode none, a
-// historical range and a snapshot without a current projection keep every
-// period.
 func periodTableLimit(snapshot poreport.Report) (time.Time, bool) {
 	current := snapshot.CurrentProjection
 	if current.Mode != poreport.ProjectionModeDay && current.Mode != poreport.ProjectionModeMonth {
@@ -226,8 +201,6 @@ func periodTableLimit(snapshot poreport.Report) (time.Time, bool) {
 	}
 	asOf, err := time.Parse(time.DateOnly, snapshot.AsOf)
 	if err != nil {
-		// ValidateSnapshot requires this date. If an unvalidated snapshot still
-		// reaches the layout, print every supplied period rather than hide rows.
 		return time.Time{}, false
 	}
 	if current.Mode == poreport.ProjectionModeMonth {
@@ -240,9 +213,6 @@ func (r *reportRenderer) periodTableLimit() (time.Time, bool) {
 	return periodTableLimit(r.snapshot)
 }
 
-// periodTablePeriods is the row set the actual period table prints. The chart
-// and the projection summary keep reading the full snapshot: only the table's
-// rows are trimmed, and the totals still come from snapshot.Totals.
 func (r *reportRenderer) periodTablePeriods() []poreport.Period {
 	limit, limited := r.periodTableLimit()
 	if !limited {

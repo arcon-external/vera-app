@@ -12,10 +12,6 @@ import (
 //go:embed changelog.md
 var changelogRaw string
 
-// appRelease mirrors the public update contract. Every field comes from
-// deploy-time environment so a release is a redeploy, not a code change.
-// Empty means unconfigured: clients treat that as "no update info", and the
-// updater never prompts on what it cannot name.
 type appRelease struct {
 	Downloads    map[string]string `json:"downloads"`
 	Latest       string            `json:"latest"`
@@ -23,8 +19,6 @@ type appRelease struct {
 	NotesURL     string            `json:"notesUrl"`
 }
 
-// latestRelease reads the release state from the environment. Values are
-// trimmed; missing keys stay empty rather than inventing defaults.
 func latestRelease() appRelease {
 	downloads := map[string]string{}
 	if windows := strings.TrimSpace(os.Getenv("VERA_APP_DOWNLOAD_WINDOWS")); windows != "" {
@@ -44,17 +38,10 @@ func latestRelease() appRelease {
 	}
 }
 
-// getAppLatest serves the release state to every caller, signed in or not.
-// Public by design (like /healthz): the desktop checks pre-login, and a
-// version endpoint must never be able to sign anyone out.
 func (s *Server) getAppLatest(context echo.Context) error {
 	return context.JSON(http.StatusOK, latestRelease())
 }
 
-// getAppChangelog serves the staff-facing release notes embedded in the
-// server binary. Public like getAppLatest: the What's New modal needs it
-// right after sign-in, offline launches simply skip the modal until the
-// server is reachable again.
 func (s *Server) getAppChangelog(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]string{
 		"changelog": strings.TrimSpace(changelogRaw),

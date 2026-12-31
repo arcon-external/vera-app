@@ -13,52 +13,30 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #468: desktop bindings for a manual Purchase Order draft. Both PO
-// entry paths reach the same authenticated API; these wrappers keep the
-// desktop free of HTTP shape knowledge and give Wails one typed surface.
-
-// PurchaseOrderItemDTO is one entered line. QuantityScaled is an exact count
-// of 1/10000 units; unit prices are minor units of the PO currency. The three
-// money fields are the row's stored calculation, returned rather than
-// recomputed.
 type PurchaseOrderItemDTO struct {
-	QuotationItemNo *int
-	QuotationSubNo  *int
-	// LineKind is quotation or extra (#655). An extra was never on the
-	// quotation and carries no reference; absent on an older server's payload,
-	// which the frontend reads as quotation.
-	LineKind          string
-	ID                int64
-	ClientKey         *string
-	LineNumber        int
-	Description       string
-	QuantityScaled    int64
-	UoM               string
-	UnitPriceMinor    int64
-	DiscountEnabled   bool
-	DiscountPercent   int16
-	GrossMinor        int64
-	DiscountMinor     int64
-	NetMinor          int64
-	GroupKey          string
-	ParentDescription string
-	DescriptionLines  []string
-	// QuotedUnitPriceMinor is the frozen row-discounted quotation baseline for
-	// this line, and RemainingQuantityScaled is the quantity still orderable on
-	// its leaf. Both are workspace-only customer-facing values, never supplier
-	// cost (Story 42).
+	QuotationItemNo         *int
+	QuotationSubNo          *int
+	LineKind                string
+	ID                      int64
+	ClientKey               *string
+	LineNumber              int
+	Description             string
+	QuantityScaled          int64
+	UoM                     string
+	UnitPriceMinor          int64
+	DiscountEnabled         bool
+	DiscountPercent         int16
+	GrossMinor              int64
+	DiscountMinor           int64
+	NetMinor                int64
+	GroupKey                string
+	ParentDescription       string
+	DescriptionLines        []string
 	QuotedUnitPriceMinor    *int64
 	RemainingQuantityScaled *int64
-	// AggregateGroupID names the presentation group this line belongs to; 0
-	// means ungrouped (Wails models carry the zero, while the HTTP row uses
-	// null). The id is internal and not stable across saves.
-	AggregateGroupID int64
+	AggregateGroupID        int64
 }
 
-// PurchaseOrderAggregateGroupDTO is one PO-only presentation group. It groups
-// existing lines on the customer document; the lines remain the priced truth.
-// TotalMinor and DisplayUnitPriceMinor are derived by the server on read, and
-// no group carries cost, margin or variance (Story 42).
 type PurchaseOrderAggregateGroupDTO struct {
 	ID                     int64
 	DisplayOrder           int
@@ -67,41 +45,33 @@ type PurchaseOrderAggregateGroupDTO struct {
 	OrderedUoM             string
 	ShowChildrenToCustomer bool
 	TotalMinor             int64
-	// DisplayUnitPriceMinor is the exact derived unit price, or null when the
-	// division cannot be represented safely. The total stays authoritative.
-	DisplayUnitPriceMinor *int64
+	DisplayUnitPriceMinor  *int64
 }
 
-// PurchaseOrderDTO is a draft or saved PO with its editable header, its
-// explained calculation, and the source document's printed figures. The two
-// sets of totals are deliberately separate: the calculated ones are Vera's
-// arithmetic, the printed ones are evidence.
 type PurchaseOrderDTO struct {
-	PODate                *string
-	RequestedDeliveryDate *string
-	UUID                  string
-	State                 string
-	QuoteNumber           string
-	CustomerName          string
-	BillingAddress        string
-	DeliveryAddress       string
-	ShipToCode            string
-	ContactEmail          string
-	ContactPhone          string
-	PONumber              string
-	ReceivedDate          string
-	Incoterms             string
-	Currency              string
-	TaxZone               string
-	TaxType               string
-	ServiceCategory       string
-	TaxCategory           string
-	AdjustmentReason      string
-	CreatedAt             string
-	UpdatedAt             string
-	Items                 []PurchaseOrderItemDTO
-	// AggregateGroups are the record's aggregate presentation headers, ordered
-	// by display order. Empty on a record with no groups.
+	PODate                 *string
+	RequestedDeliveryDate  *string
+	UUID                   string
+	State                  string
+	QuoteNumber            string
+	CustomerName           string
+	BillingAddress         string
+	DeliveryAddress        string
+	ShipToCode             string
+	ContactEmail           string
+	ContactPhone           string
+	PONumber               string
+	ReceivedDate           string
+	Incoterms              string
+	Currency               string
+	TaxZone                string
+	TaxType                string
+	ServiceCategory        string
+	TaxCategory            string
+	AdjustmentReason       string
+	CreatedAt              string
+	UpdatedAt              string
+	Items                  []PurchaseOrderItemDTO
 	AggregateGroups        []PurchaseOrderAggregateGroupDTO
 	ID                     int64
 	QuotationID            int64
@@ -122,67 +92,42 @@ type PurchaseOrderDTO struct {
 	SavedAt                *string
 	SavedBy                *int64
 	PdfAbsentConfirmed     bool
-	// SourceMissing is true for a never-linked draft and for a record whose
-	// Quotation was deleted. SourceState names which one it is (#496).
-	SourceMissing bool
-	// SourceState is "live", "never" or "former". It is the only presence
-	// signal: the numeric ids stay numeric for old readers and revision 00 is
-	// a real link.
-	SourceState string
-	// PrintedTotalsKnown is false exactly for a never-linked draft, whose
-	// printed source figures do not exist yet.
-	PrintedTotalsKnown bool
-	// The optional customer-system confirmation reference (#474). Null until
-	// assigned, then immutable; ConfirmationWarn follows the stored sequence.
+	SourceMissing          bool
+	SourceState            string
+	PrintedTotalsKnown     bool
 	ConfirmationNumber     *string
 	ConfirmationAssignedAt *string
 	ConfirmationWarn       bool
-	// ConfirmationRequested is the draft's request for a confirmation number
-	// (#581). It allocates nothing and survives save draft/reopen.
-	ConfirmationRequested bool
-	// Version is the optimistic-concurrency revision (#473): the editor sends
-	// the version it loaded, and every write moves it forward.
-	Version int64
+	ConfirmationRequested  bool
+	Version                int64
 
-	// BusinessCategory is the #628 reporting category (FM, FAB, SUPPLY_GEN,
-	// OTHERS). Empty is Unassigned for a draft or a pre-category record.
 	BusinessCategory string
 }
 
-// PurchaseOrderSourceLineDTO is one customer-facing line of the exact source
-// revision. LineLabel is the customer document's number: "3" or "3.1".
 type PurchaseOrderSourceLineDTO struct {
-	QuotationItemNo   int
-	QuotationSubNo    *int
-	LineLabel         string
-	Description       string
-	UoM               string
-	QuantityScaled    int64
-	UnitPriceMinor    int64
-	DiscountEnabled   bool
-	DiscountPercent   int16
-	ParentDescription string
-	DescriptionLines  []string
-	// QuotedUnitPriceMinor is the row-discounted quotation price a negotiated
-	// PO line is compared against. It is never supplier cost.
+	QuotationItemNo      int
+	QuotationSubNo       *int
+	LineLabel            string
+	Description          string
+	UoM                  string
+	QuantityScaled       int64
+	UnitPriceMinor       int64
+	DiscountEnabled      bool
+	DiscountPercent      int16
+	ParentDescription    string
+	DescriptionLines     []string
 	QuotedUnitPriceMinor int64
 }
 
-// PurchaseOrderSourceDTO is the exact revision the final-save review compares
-// against, read fresh on every review.
 type PurchaseOrderSourceDTO struct {
-	QuotationID    int64
-	RevisionNumber int16
-	QuoteNumber    string
-	CustomerID     int64
-	CustomerName   string
-	Currency       string
-	PaymentTerms   string
-	Incoterms      string
-	// TaxZone, TaxType and ServiceCategory are the exact revision's
-	// normalized semantic triple (#502 ticket 05, B4): the link-time tax
-	// evidence the pane shows as read-only context. Normalized through the
-	// legacy TaxCategory resolver, like the recorded link:taxBasis item.
+	QuotationID            int64
+	RevisionNumber         int16
+	QuoteNumber            string
+	CustomerID             int64
+	CustomerName           string
+	Currency               string
+	PaymentTerms           string
+	Incoterms              string
 	TaxZone                string
 	TaxType                string
 	ServiceCategory        string
@@ -194,16 +139,12 @@ type PurchaseOrderSourceDTO struct {
 	PrintedGrandTotalMinor int64
 }
 
-// PurchaseOrderReviewDTO is one record beside its source plus the document
-// branch. DocumentState is "none" until #472 can attach a PDF.
 type PurchaseOrderReviewDTO struct {
 	Order         PurchaseOrderDTO
 	Source        PurchaseOrderSourceDTO
 	DocumentState string
 }
 
-// PurchaseOrderDraftTaxBasisDTO is one side of the draft link's tax decision:
-// the persisted basis and the PPN rate the server derives from it.
 type PurchaseOrderDraftTaxBasisDTO struct {
 	TaxZone         string
 	TaxType         string
@@ -212,8 +153,6 @@ type PurchaseOrderDraftTaxBasisDTO struct {
 	PpnBps          int16
 }
 
-// PurchaseOrderDraftLinkReviewDTO is the same review shape the final save reads
-// plus the tax decision a Staff draft link needs (#497).
 type PurchaseOrderDraftLinkReviewDTO struct {
 	Order             PurchaseOrderDTO
 	Source            PurchaseOrderSourceDTO
@@ -223,10 +162,6 @@ type PurchaseOrderDraftLinkReviewDTO struct {
 	TaxChoiceRequired bool
 }
 
-// PurchaseOrderDraftLinkInput commits one Staff draft link (#497). It carries
-// no editable PO values: the working copy is saved through the ordinary draft
-// save first. TaxChoice is "keep"/"source" and is required only when the two
-// tax bases differ.
 type PurchaseOrderDraftLinkInput struct {
 	ID                   int64
 	ExpectedVersion      int64
@@ -238,8 +173,6 @@ type PurchaseOrderDraftLinkInput struct {
 	TaxChoice            string
 }
 
-// PurchaseOrderDocumentDTO is one stored version of the optional customer PO
-// PDF. It is metadata only; the bytes come from a content call.
 type PurchaseOrderDocumentDTO struct {
 	UUID             string
 	SHA256           string
@@ -257,21 +190,11 @@ type PurchaseOrderDocumentDTO struct {
 	Active           bool
 }
 
-// PurchaseOrderDocumentStateDTO is the active PDF plus retained history,
-// newest first. Document is nil when no PDF is attached.
 type PurchaseOrderDocumentStateDTO struct {
 	Document *PurchaseOrderDocumentDTO
 	Versions []PurchaseOrderDocumentDTO
 }
 
-// PurchaseOrderDocumentContentDTO is the PDF content, base64-encoded, and the
-// headers that identify which version was served.
-//
-// Base64 is explicit rather than an implicit []byte because the two sides
-// disagreed once already: Wails serializes []byte as base64 text, while the
-// generated TypeScript called it number[] and the panel built a zero-length
-// array. A string field makes the representation part of the contract, and
-// frontend/src/purchaseOrderDocument.ts is the only decoder.
 type PurchaseOrderDocumentContentDTO struct {
 	DataBase64  string
 	ContentType string
@@ -280,61 +203,45 @@ type PurchaseOrderDocumentContentDTO struct {
 	Version     int32
 }
 
-// PurchaseOrderDocumentUploadInput attaches or replaces the one customer PO
-// PDF. The editor uses its file picker, reads the file, and sends the bytes
-// base64-encoded; there is no path variant, because the desktop picker never
-// supplied one and a path the panel does not use is a second untested input.
 type PurchaseOrderDocumentUploadInput struct {
 	PurchaseOrderID int64
 	DataBase64      string
 	Filename        string
 }
 
-// PurchaseOrderDecisionInput is one explicit difference choice ("po" or
-// "quotation"). Neither is preselected.
 type PurchaseOrderDecisionInput struct {
 	Key    string
 	Choice string
 }
 
-// PurchaseOrderFinalizeInput carries the same values a draft save replaces plus
-// the review decisions, the explicit line acknowledgements and the document
-// confirmation.
 type PurchaseOrderFinalizeInput struct {
-	ID                    int64
-	BillingAddress        string
-	DeliveryAddress       string
-	ShipToCode            string
-	ContactEmail          string
-	ContactPhone          string
-	PONumber              string
-	PODate                string
-	ReceivedDate          string
-	RequestedDeliveryDate string
-	Incoterms             string
-	PaymentTerms          string
-	BusinessCategory      string
-	AdjustmentReason      string
-	Items                 []PurchaseOrderItemInput
-	// AggregateGroups is the submitted presentation; the final save replaces it
-	// exactly as a draft save does. nil is a legacy caller.
-	AggregateGroups     []PurchaseOrderAggregateGroupInput
-	Decisions           []PurchaseOrderDecisionInput
-	AcknowledgedMissing []string
-	AcknowledgedExtra   []int
-	DiscountPercent     int16
-	AdjustmentMinor     int64
-	ExpectedVersion     int64
-	Overwrite           bool
-	DocumentConfirmed   bool
-	// AssignConfirmationNumber is the final-save checkbox (#474). False leaves
-	// the record unassigned and consumes no sequence. The stored draft request
-	// is derived from this one answer (#579), never carried beside it.
+	ID                       int64
+	BillingAddress           string
+	DeliveryAddress          string
+	ShipToCode               string
+	ContactEmail             string
+	ContactPhone             string
+	PONumber                 string
+	PODate                   string
+	ReceivedDate             string
+	RequestedDeliveryDate    string
+	Incoterms                string
+	PaymentTerms             string
+	BusinessCategory         string
+	AdjustmentReason         string
+	Items                    []PurchaseOrderItemInput
+	AggregateGroups          []PurchaseOrderAggregateGroupInput
+	Decisions                []PurchaseOrderDecisionInput
+	AcknowledgedMissing      []string
+	AcknowledgedExtra        []int
+	DiscountPercent          int16
+	AdjustmentMinor          int64
+	ExpectedVersion          int64
+	Overwrite                bool
+	DocumentConfirmed        bool
 	AssignConfirmationNumber bool
 }
 
-// PurchaseOrderCreateInput is the selector's confirmed pair plus an optional
-// received-date override. An empty date asks the server for today.
 type PurchaseOrderCreateInput struct {
 	ReceivedDate     string
 	Items            []PurchaseOrderCreateItemDTO
@@ -343,16 +250,11 @@ type PurchaseOrderCreateInput struct {
 	BusinessCategory string
 }
 
-// PurchaseOrderCreateItemDTO selects one remaining quotation leaf for a new
-// draft (#651). The server fills the quantity and the row-discounted price.
 type PurchaseOrderCreateItemDTO struct {
 	QuotationItemNo int
 	QuotationSubNo  *int
 }
 
-// PurchaseOrderBlankCreateInput starts a source-less draft (#496). The server
-// seeds the company currency; the tax triple is the user's Quotation default
-// and is editable again on the draft until a quotation is linked.
 type PurchaseOrderBlankCreateInput struct {
 	ReceivedDate     string
 	TaxZone          string
@@ -361,35 +263,24 @@ type PurchaseOrderBlankCreateInput struct {
 	BusinessCategory string
 }
 
-// PurchaseOrderItemInput is one replace-lines entry. Line numbers come from
-// array order; a row discount is a flag plus a 0-100 percentage, mirroring the
-// quotation.
 type PurchaseOrderItemInput struct {
-	QuotationItemNo *int
-	QuotationSubNo  *int
-	// LineKind is quotation or extra (#655). Empty means quotation and is
-	// omitted on the wire, exactly as an older client's payload is.
-	LineKind          string
-	ID                *int64
-	ClientKey         *string
-	Description       string
-	QuantityScaled    int64
-	UoM               string
-	UnitPriceMinor    int64
-	DiscountEnabled   bool
-	DiscountPercent   int16
-	GroupKey          string
-	ParentDescription string
-	DescriptionLines  []string
-	// AggregateGroupIndex is the 1-based position of this line's group in the
-	// update input's AggregateGroups; 0 means ungrouped. It is an input handle
-	// only and never persisted.
+	QuotationItemNo     *int
+	QuotationSubNo      *int
+	LineKind            string
+	ID                  *int64
+	ClientKey           *string
+	Description         string
+	QuantityScaled      int64
+	UoM                 string
+	UnitPriceMinor      int64
+	DiscountEnabled     bool
+	DiscountPercent     int16
+	GroupKey            string
+	ParentDescription   string
+	DescriptionLines    []string
 	AggregateGroupIndex int
 }
 
-// PurchaseOrderAggregateGroupInput is one submitted presentation group. Its
-// position in the update input's AggregateGroups slice is the handle every line
-// references through its group index; the server derives display order.
 type PurchaseOrderAggregateGroupInput struct {
 	Title                  string
 	OrderedQuantityScaled  int64
@@ -397,12 +288,6 @@ type PurchaseOrderAggregateGroupInput struct {
 	ShowChildrenToCustomer bool
 }
 
-// PurchaseOrderUpdateInput replaces the editable draft header, the
-// whole-order discount and adjustment, and every line.
-//
-// ExpectedVersion is mandatory (#473): a save without the version it loaded is
-// refused, never treated as "no check". Overwrite records that the caller chose
-// Overwrite after a version warning, which keeps the replaced draft.
 type PurchaseOrderUpdateInput struct {
 	ID                    int64
 	BillingAddress        string
@@ -417,33 +302,20 @@ type PurchaseOrderUpdateInput struct {
 	Incoterms             string
 	PaymentTerms          string
 	AdjustmentReason      string
-	// ConfirmationRequested is the draft's confirmation-number request (#581).
 	ConfirmationRequested bool
 	Items                 []PurchaseOrderItemInput
-	// AggregateGroups is the submitted presentation. A non-nil slice is always
-	// sent as an array (empty means the record has no groups); nil means the
-	// caller does not model aggregates and is sent as null, which the server
-	// refuses on a grouped record. Never normalize nil into an empty slice.
-	AggregateGroups []PurchaseOrderAggregateGroupInput
-	DiscountPercent int16
-	AdjustmentMinor int64
-	// Currency and the tax triple are editable only while a draft has never
-	// been linked (#496). A linked row keeps its frozen basis.
-	Currency        string
-	TaxZone         string
-	TaxType         string
-	ServiceCategory string
-	// BusinessCategory is the #628 reporting category. A draft may leave it
-	// empty; the final save refuses that. A correction names the new value.
-	BusinessCategory string
-	ExpectedVersion  int64
-	Overwrite        bool
+	AggregateGroups       []PurchaseOrderAggregateGroupInput
+	DiscountPercent       int16
+	AdjustmentMinor       int64
+	Currency              string
+	TaxZone               string
+	TaxType               string
+	ServiceCategory       string
+	BusinessCategory      string
+	ExpectedVersion       int64
+	Overwrite             bool
 }
 
-// PurchaseOrderCorrectionInput replaces a saved record. It carries the same
-// editable values as a draft save plus the reason staff typed, which the server
-// stores in the immutable snapshot. The source link, customer, currency, tax
-// basis, identity and confirmation number have no field here at all.
 type PurchaseOrderCorrectionInput struct {
 	ID                    int64
 	BillingAddress        string
@@ -461,28 +333,19 @@ type PurchaseOrderCorrectionInput struct {
 	AdjustmentReason      string
 	Reason                string
 	Items                 []PurchaseOrderItemInput
-	// AggregateGroups carries the submitted presentation, exactly as an update
-	// save does. nil is a legacy caller and is refused on a grouped record.
-	AggregateGroups []PurchaseOrderAggregateGroupInput
-	DiscountPercent int16
-	AdjustmentMinor int64
-	ExpectedVersion int64
-	Overwrite       bool
+	AggregateGroups       []PurchaseOrderAggregateGroupInput
+	DiscountPercent       int16
+	AdjustmentMinor       int64
+	ExpectedVersion       int64
+	Overwrite             bool
 }
 
-// PurchaseOrderSourceReviewInput asks for a saved record's difference review
-// against a candidate revision (#475). It writes nothing: the admin sees the
-// values that would need a choice before the repair is saved.
 type PurchaseOrderSourceReviewInput struct {
 	ID             int64
 	QuotationID    int64
 	RevisionNumber int16
 }
 
-// PurchaseOrderSourceRepairInput moves a saved record to another issued
-// revision (#475). It carries the same editable values as a correction plus
-// the target pair, the required reason and the #471 difference review. The
-// protected fields still have no entry here at all.
 type PurchaseOrderSourceRepairInput struct {
 	ID                    int64
 	TargetQuotationID     int64
@@ -502,25 +365,20 @@ type PurchaseOrderSourceRepairInput struct {
 	AdjustmentReason      string
 	Reason                string
 	Items                 []PurchaseOrderItemInput
-	// AggregateGroups is the submitted presentation; a repair replaces it with
-	// the rest of the editable values. nil is a legacy caller.
-	AggregateGroups     []PurchaseOrderAggregateGroupInput
-	Decisions           []PurchaseOrderDecisionInput
-	AcknowledgedMissing []string
-	AcknowledgedExtra   []int
-	DiscountPercent     int16
-	AdjustmentMinor     int64
-	ExpectedVersion     int64
+	AggregateGroups       []PurchaseOrderAggregateGroupInput
+	Decisions             []PurchaseOrderDecisionInput
+	AcknowledgedMissing   []string
+	AcknowledgedExtra     []int
+	DiscountPercent       int16
+	AdjustmentMinor       int64
+	ExpectedVersion       int64
 }
 
-// PurchaseOrderSourceRepairDecisionDTO is one recorded difference choice.
 type PurchaseOrderSourceRepairDecisionDTO struct {
 	Key    string
 	Choice string
 }
 
-// PurchaseOrderSourceRepairDTO is the old and new link a repair kept in the
-// history, plus the choices made against the new revision.
 type PurchaseOrderSourceRepairDTO struct {
 	PreviousQuoteNumber    string
 	PreviousCustomerName   string
@@ -535,8 +393,6 @@ type PurchaseOrderSourceRepairDTO struct {
 	NewCustomerID          int64
 }
 
-// PurchaseOrderConflictDTO is the current state a stale save was refused
-// against, passed to the editor as typed data rather than error prose.
 type PurchaseOrderConflictDTO struct {
 	CurrentState   string
 	UpdatedByName  string
@@ -545,57 +401,38 @@ type PurchaseOrderConflictDTO struct {
 	UpdatedBy      int64
 }
 
-// PurchaseOrderWriteResult is the answer to a versioned write. Exactly one side
-// is set: Order when the write succeeded, Conflict when the server refused it
-// because the record moved on, or SavedRecord when the record is already saved
-// or was finalized by the intervening save. SavedRecord is not an error: the
-// caller keeps its working copy and continues through the correction flow,
-// which requires a reason, instead of promising a draft overwrite that the
-// server would refuse. A real failure is still the second return value, so the
-// editor never has to guess from an error string.
 type PurchaseOrderWriteResult struct {
 	Order       *PurchaseOrderDTO
 	Conflict    *PurchaseOrderConflictDTO
 	SavedRecord bool
 }
 
-// PurchaseOrderCorrectionAttachmentDTO is the customer PO PDF version that was
-// active when a snapshot was taken.
 type PurchaseOrderCorrectionAttachmentDTO struct {
 	SHA256   string
 	Filename string
 	Version  int32
 }
 
-// PurchaseOrderCorrectionItemDTO is one line of a retained snapshot.
 type PurchaseOrderCorrectionItemDTO struct {
-	QuotationItemNo *int
-	QuotationSubNo  *int
-	// LineKind is the kind the snapshot line carried (#655); a snapshot taken
-	// before the column existed reads quotation.
-	LineKind          string
-	LineNumber        int
-	Description       string
-	QuantityScaled    int64
-	UoM               string
-	UnitPriceMinor    int64
-	DiscountEnabled   bool
-	DiscountPercent   int16
-	GrossMinor        int64
-	DiscountMinor     int64
-	NetMinor          int64
-	GroupKey          string
-	ParentDescription string
-	DescriptionLines  []string
-	// AggregateGroupOrder is the snapshot group's display order this line
-	// belonged to; 0 means ungrouped. Groups are keyed by order, not id,
-	// because ids change on every save.
+	QuotationItemNo     *int
+	QuotationSubNo      *int
+	LineKind            string
+	LineNumber          int
+	Description         string
+	QuantityScaled      int64
+	UoM                 string
+	UnitPriceMinor      int64
+	DiscountEnabled     bool
+	DiscountPercent     int16
+	GrossMinor          int64
+	DiscountMinor       int64
+	NetMinor            int64
+	GroupKey            string
+	ParentDescription   string
+	DescriptionLines    []string
 	AggregateGroupOrder int
 }
 
-// PurchaseOrderCorrectionGroupDTO is one aggregate header frozen into a
-// retained snapshot. Its total is derived from the snapshot lines, never
-// stored, and it carries no cost, margin or variance.
 type PurchaseOrderCorrectionGroupDTO struct {
 	DisplayOrder           int
 	Title                  string
@@ -604,13 +441,8 @@ type PurchaseOrderCorrectionGroupDTO struct {
 	ShowChildrenToCustomer bool
 }
 
-// PurchaseOrderCorrectionDTO is one immutable snapshot: the values a
-// correction replaced, its reason, actor and time, and the attachment version
-// the record referenced at that moment.
 type PurchaseOrderCorrectionDTO struct {
-	Attachment *PurchaseOrderCorrectionAttachmentDTO
-	// Repair is present only for a source repair (#475): the old and new link
-	// and the admin's choices. Nil for every other history kind.
+	Attachment            *PurchaseOrderCorrectionAttachmentDTO
 	Repair                *PurchaseOrderSourceRepairDTO
 	PODate                *string
 	RequestedDeliveryDate *string
@@ -637,31 +469,25 @@ type PurchaseOrderCorrectionDTO struct {
 	ReceivedDate          string
 	CreatedAt             string
 	Items                 []PurchaseOrderCorrectionItemDTO
-	// Groups are the aggregate headers the snapshot carried, ordered by display
-	// order. Empty on a snapshot taken before #654.
-	Groups           []PurchaseOrderCorrectionGroupDTO
-	ID               int64
-	QuotationID      int64
-	SourceRevision   int16
-	CustomerID       int64
-	PreviousVersion  int64
-	ResultingVersion int64
-	ActorID          int64
-	DiscountPercent  int16
-	SubtotalMinor    int64
-	DiscountMinor    int64
-	PpnBps           int16
-	PpnMinor         int64
-	AdjustmentMinor  int64
-	GrandTotalMinor  int64
+	Groups                []PurchaseOrderCorrectionGroupDTO
+	ID                    int64
+	QuotationID           int64
+	SourceRevision        int16
+	CustomerID            int64
+	PreviousVersion       int64
+	ResultingVersion      int64
+	ActorID               int64
+	DiscountPercent       int16
+	SubtotalMinor         int64
+	DiscountMinor         int64
+	PpnBps                int16
+	PpnMinor              int64
+	AdjustmentMinor       int64
+	GrandTotalMinor       int64
 
-	// BusinessCategory is the category the snapshot carried; empty means
-	// Unassigned.
 	BusinessCategory string
 }
 
-// CreatePurchaseOrderDraft creates the one active PO for a Quotation from the
-// confirmed issued revision.
 func (q *Quotation) CreatePurchaseOrderDraft(input PurchaseOrderCreateInput) (PurchaseOrderDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDTO{}, err
@@ -691,10 +517,6 @@ func (q *Quotation) CreatePurchaseOrderDraft(input PurchaseOrderCreateInput) (Pu
 	return mapPurchaseOrderDTO(response), nil
 }
 
-// CreatePurchaseOrderBlankDraft starts a draft with no source and no Customer
-// (#496). The server supplies the company currency, validates the user's tax
-// defaults, and returns the stored draft. Opening the editor does not call
-// this; the first Save draft or PDF upload does.
 func (q *Quotation) CreatePurchaseOrderBlankDraft(input PurchaseOrderBlankCreateInput) (PurchaseOrderDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDTO{}, err
@@ -716,7 +538,6 @@ func (q *Quotation) CreatePurchaseOrderBlankDraft(input PurchaseOrderBlankCreate
 	return mapPurchaseOrderDTO(response), nil
 }
 
-// GetPurchaseOrder reopens one PO by id.
 func (q *Quotation) GetPurchaseOrder(id int64) (PurchaseOrderDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDTO{}, err
@@ -732,9 +553,6 @@ func (q *Quotation) GetPurchaseOrder(id int64) (PurchaseOrderDTO, error) {
 	return mapPurchaseOrderDTO(response), nil
 }
 
-// UpdatePurchaseOrderDraft replaces the editable draft values. The result is a
-// typed outcome: a stale version comes back as Conflict with no error, so the
-// editor can offer Cancel/Overwrite without parsing a message.
 func (q *Quotation) UpdatePurchaseOrderDraft(input PurchaseOrderUpdateInput) (PurchaseOrderWriteResult, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderWriteResult{}, err
@@ -808,12 +626,6 @@ func stringPointer(value string) *string {
 	return &value
 }
 
-// purchaseOrderAggregateInputs maps the desktop submission to the shared
-// contract. It preserves nil on purpose: nil means "this caller does not model
-// aggregate lines" and must reach the server as null, while an empty slice is
-// the deliberate ungroup and must reach it as []. Normalizing one into the
-// other would either break the deliberate ungroup or make the legacy refusal
-// unreachable.
 func purchaseOrderAggregateInputs(
 	inputs []PurchaseOrderAggregateGroupInput,
 ) []apicontract.PurchaseOrderAggregateGroupInput {
@@ -832,9 +644,6 @@ func purchaseOrderAggregateInputs(
 	return groups
 }
 
-// CorrectPurchaseOrder replaces a saved record. Like a draft save, the version
-// is mandatory and a stale one returns a typed Conflict; unlike it, the reason
-// is required and the server keeps the replaced values.
 func (q *Quotation) CorrectPurchaseOrder(input PurchaseOrderCorrectionInput) (PurchaseOrderWriteResult, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderWriteResult{}, err
@@ -897,9 +706,6 @@ func (q *Quotation) CorrectPurchaseOrder(input PurchaseOrderCorrectionInput) (Pu
 	return purchaseOrderSaved(response), nil
 }
 
-// ReviewPurchaseOrderSource compares a saved record against a candidate
-// revision without writing anything (#475). The response is the same review
-// shape the final save reads, with the candidate as the source.
 func (q *Quotation) ReviewPurchaseOrderSource(input PurchaseOrderSourceReviewInput) (PurchaseOrderReviewDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderReviewDTO{}, err
@@ -920,9 +726,6 @@ func (q *Quotation) ReviewPurchaseOrderSource(input PurchaseOrderSourceReviewInp
 	return mapPurchaseOrderReviewDTO(response), nil
 }
 
-// RepairPurchaseOrderSource moves a saved record to another issued revision
-// (#475). A stale version is a typed Conflict, exactly as a correction's is;
-// every other refusal stays an error so the panel names the server's answer.
 func (q *Quotation) RepairPurchaseOrderSource(input PurchaseOrderSourceRepairInput) (PurchaseOrderWriteResult, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderWriteResult{}, err
@@ -997,8 +800,6 @@ func (q *Quotation) RepairPurchaseOrderSource(input PurchaseOrderSourceRepairInp
 	return purchaseOrderSaved(response), nil
 }
 
-// PreviewPurchaseOrderDraftLink reads a Staff draft-link review (#497). It
-// writes nothing; the store refuses a saved record and a live draft by name.
 func (q *Quotation) PreviewPurchaseOrderDraftLink(id, quotationID int64, revisionNumber int16) (PurchaseOrderDraftLinkReviewDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDraftLinkReviewDTO{}, err
@@ -1019,9 +820,6 @@ func (q *Quotation) PreviewPurchaseOrderDraftLink(id, quotationID int64, revisio
 	return mapPurchaseOrderDraftLinkReviewDTO(response), nil
 }
 
-// LinkPurchaseOrderDraftSource commits one Staff draft link (#497). A stale
-// version is the same typed Conflict a draft save produces; every other
-// refusal stays an error so the panel names the server's answer.
 func (q *Quotation) LinkPurchaseOrderDraftSource(input PurchaseOrderDraftLinkInput) (PurchaseOrderWriteResult, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderWriteResult{}, err
@@ -1054,16 +852,11 @@ func (q *Quotation) LinkPurchaseOrderDraftSource(input PurchaseOrderDraftLinkInp
 	return purchaseOrderSaved(response), nil
 }
 
-// purchaseOrderSaved wraps one successful write.
 func purchaseOrderSaved(row apicontract.PurchaseOrderRow) PurchaseOrderWriteResult {
 	order := mapPurchaseOrderDTO(row)
 	return PurchaseOrderWriteResult{Order: &order}
 }
 
-// purchaseOrderWriteFailure turns a named version conflict into a typed result,
-// a saved-record refusal into the correction-flow answer, and leaves every
-// other failure as an error. The server's message is not parsed: the details
-// come from the response body through apiclient.
 func purchaseOrderWriteFailure(err error) (PurchaseOrderWriteResult, error) {
 	conflict := apiclient.ConflictOf(err)
 	if conflict != nil {
@@ -1075,19 +868,12 @@ func purchaseOrderWriteFailure(err error) (PurchaseOrderWriteResult, error) {
 			UpdatedAt:      conflict.UpdatedAt,
 		}}, nil
 	}
-	// The version check passed and the state rule refused: the record is saved,
-	// so the working copy belongs in a correction, not a draft write. It is a
-	// typed answer rather than an error so the editor keeps every value and
-	// opens the correction flow instead of dead-ending on a message.
 	if apiclient.CodeOf(err) == "po_not_draft" {
 		return PurchaseOrderWriteResult{SavedRecord: true}, nil
 	}
 	return PurchaseOrderWriteResult{}, err
 }
 
-// GetPurchaseOrderHistory reads the immutable snapshots of one record, newest
-// first. It is a read: a missing or deleted record is an error, not an empty
-// success, so the panel never claims a history for a record that is gone.
 func (q *Quotation) GetPurchaseOrderHistory(id int64) ([]PurchaseOrderCorrectionDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return nil, err
@@ -1216,9 +1002,6 @@ func mapPurchaseOrderCorrectionDTO(row apicontract.PurchaseOrderCorrectionRow) P
 	return entry
 }
 
-// purchaseOrderSourceStateOf normalizes the wire state. An older server had
-// only two shapes: a live link or a deleted (former) one, so an absent enum is
-// derived from the fields it did send. A new server always sends the enum.
 func purchaseOrderSourceStateOf(row apicontract.PurchaseOrderRow) string {
 	switch row.SourceState {
 	case "live", "never", "former":
@@ -1335,8 +1118,6 @@ func mapPurchaseOrderDTO(row apicontract.PurchaseOrderRow) PurchaseOrderDTO {
 	return dto
 }
 
-// GetPurchaseOrderReview reads one record beside the exact source revision for
-// the final-save difference review.
 func (q *Quotation) GetPurchaseOrderReview(id int64) (PurchaseOrderReviewDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderReviewDTO{}, err
@@ -1352,8 +1133,6 @@ func (q *Quotation) GetPurchaseOrderReview(id int64) (PurchaseOrderReviewDTO, er
 	return mapPurchaseOrderReviewDTO(response), nil
 }
 
-// FinalizePurchaseOrder is the one-way draft -> saved save. A stale version
-// returns a typed Conflict exactly as a draft save does.
 func (q *Quotation) FinalizePurchaseOrder(input PurchaseOrderFinalizeInput) (PurchaseOrderWriteResult, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderWriteResult{}, err
@@ -1414,11 +1193,10 @@ func (q *Quotation) FinalizePurchaseOrder(input PurchaseOrderFinalizeInput) (Pur
 				ExpectedVersion:       input.ExpectedVersion,
 				Overwrite:             input.Overwrite,
 			},
-			Decisions:           decisions,
-			AcknowledgedMissing: input.AcknowledgedMissing,
-			AcknowledgedExtra:   input.AcknowledgedExtra,
-			DocumentConfirmed:   input.DocumentConfirmed,
-			// #474: the client asks; it never sends a number.
+			Decisions:                decisions,
+			AcknowledgedMissing:      input.AcknowledgedMissing,
+			AcknowledgedExtra:        input.AcknowledgedExtra,
+			DocumentConfirmed:        input.DocumentConfirmed,
 			AssignConfirmationNumber: input.AssignConfirmationNumber,
 		}, &response); err != nil {
 		return purchaseOrderWriteFailure(err)
@@ -1426,9 +1204,6 @@ func (q *Quotation) FinalizePurchaseOrder(input PurchaseOrderFinalizeInput) (Pur
 	return purchaseOrderSaved(response), nil
 }
 
-// AssignPurchaseOrderConfirmationNumber issues the optional customer-system
-// reference on a saved record. It is idempotent: the server returns the
-// existing number when one is already assigned.
 func (q *Quotation) AssignPurchaseOrderConfirmationNumber(id int64) (PurchaseOrderDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDTO{}, err
@@ -1446,10 +1221,6 @@ func (q *Quotation) AssignPurchaseOrderConfirmationNumber(id int64) (PurchaseOrd
 	return mapPurchaseOrderDTO(response), nil
 }
 
-// AttachPurchaseOrderDocument stores the one customer PO PDF as the next
-// version. DataBase64 is the exact file the editor read; the decoded bytes are
-// bounded again here so a hand-built caller cannot push more than the server
-// and schema allow.
 func (q *Quotation) AttachPurchaseOrderDocument(input PurchaseOrderDocumentUploadInput) (PurchaseOrderDocumentDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDocumentDTO{}, err
@@ -1478,8 +1249,6 @@ func (q *Quotation) AttachPurchaseOrderDocument(input PurchaseOrderDocumentUploa
 	return mapPurchaseOrderDocumentDTO(response), nil
 }
 
-// GetPurchaseOrderDocumentState reads the active PDF metadata and its retained
-// versions.
 func (q *Quotation) GetPurchaseOrderDocumentState(id int64) (PurchaseOrderDocumentStateDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDocumentStateDTO{}, err
@@ -1506,14 +1275,11 @@ func (q *Quotation) GetPurchaseOrderDocumentState(id int64) (PurchaseOrderDocume
 	return state, nil
 }
 
-// GetActivePurchaseOrderDocumentContent returns the current PDF bytes.
 func (q *Quotation) GetActivePurchaseOrderDocumentContent(id int64) (PurchaseOrderDocumentContentDTO, error) {
 	return q.getPurchaseOrderDocumentContent(
 		"/v1/purchase-orders/" + strconv.FormatInt(id, 10) + "/document/content")
 }
 
-// GetPurchaseOrderDocumentVersionContent returns one retained version, so a
-// replaced or removed PDF can still be inspected.
 func (q *Quotation) GetPurchaseOrderDocumentVersionContent(id int64, version int32) (PurchaseOrderDocumentContentDTO, error) {
 	if version < 1 {
 		return PurchaseOrderDocumentContentDTO{}, fmt.Errorf("document version must be positive")
@@ -1555,8 +1321,6 @@ func (q *Quotation) getPurchaseOrderDocumentContent(endpoint string) (PurchaseOr
 	return content, nil
 }
 
-// RemovePurchaseOrderDocument removes the current PDF after the caller's
-// explicit confirmation. The removed version stays retrievable.
 func (q *Quotation) RemovePurchaseOrderDocument(id int64, confirmed bool) (PurchaseOrderDocumentDTO, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return PurchaseOrderDocumentDTO{}, err
@@ -1575,17 +1339,11 @@ func (q *Quotation) RemovePurchaseOrderDocument(id int64, confirmed bool) (Purch
 	return mapPurchaseOrderDocumentDTO(response), nil
 }
 
-// decodePurchaseOrderPDFBase64 turns the wire value back into bytes. The bound
-// is applied to the encoded length before decoding, so an oversized string is
-// refused without first materializing its decoded copy.
 func decodePurchaseOrderPDFBase64(encoded string) ([]byte, error) {
 	trimmed := strings.TrimSpace(encoded)
 	if trimmed == "" {
 		return nil, nil
 	}
-	// EncodedLen is the exact text length of a file at the bound, so a longer
-	// string cannot decode to an accepted size. DecodedLen would over-count
-	// the padding and refuse a file of exactly 20 MiB.
 	if int64(len(trimmed)) > int64(base64.StdEncoding.EncodedLen(int(store.MaxPurchaseOrderDocumentBytes))) {
 		return nil, fmt.Errorf("the customer PO PDF is larger than 20 MB")
 	}

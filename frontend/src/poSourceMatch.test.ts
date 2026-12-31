@@ -352,7 +352,6 @@ describe("ghostGroups", () => {
         { itemNo: 2, subNo: null, remaining: 10_000 },
       ])
     );
-    // Null availability is exercised by the second leaf's sibling below.
     const noRead = sourceLeaves([
       dto({ QuotationItemNo: 3, Description: "No read" }),
     ]);
@@ -419,7 +418,6 @@ describe("matchLines", () => {
     const lines = [
       poLine({ clientKey: "client:a", description: "Cable termination and labelling", uom: "Lots" }),
     ];
-    // Exact description with different UoM -> description suggestion wins.
     const exact = matchLines(lines, leaves);
     expect(exact.suggestions.get("client:a")?.reason).toBe("description");
 
@@ -808,7 +806,6 @@ describe("performance", () => {
       })
     );
 
-    // Warm up so JIT compilation is not measured.
     matchLines(lines, leaves);
     ghostGroups(leaves, lines);
 

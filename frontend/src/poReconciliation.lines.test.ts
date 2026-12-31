@@ -19,12 +19,6 @@ import {
 } from "./poReconciliation.lines";
 import type { ReconciliationItem, ReconciliationSession } from "./poReconciliation";
 
-// Ticket 05: the line commit state machine, stable identity, the line-set
-// derivation, removal with retained history, the totals reason and the named
-// Final Save blockers. Every case drives literals from the contract, never
-// recomputed expectations. Money is IDR minor units; the stable key never
-// uses the displayed line number.
-
 const IDR: CurrencyInfo = {
   code: "IDR",
   exponent: 0,
@@ -97,8 +91,6 @@ function commitInput(overrides: Partial<LineCommitInput> = {}): LineCommitInput 
 describe("sessionLineKey (first-seen wins, never the position)", () => {
   it("uses the stored identity when the session already saw the row", () => {
     const identities = [{ Key: "client:aaa", ID: 501 }];
-    // The row later gains an id, but the existing client decision is never
-    // re-keyed to id:<row>.
     expect(
       sessionLineKey(identities, { persistedId: 501, dtoAlias: "client:aaa", clientKey: "client:aaa" })
     ).toBe("client:aaa");
@@ -126,8 +118,6 @@ describe("sessionLineKey (first-seen wins, never the position)", () => {
   });
 
   it("reordering never re-keys a decision", () => {
-    // Same line, swapped display number: identical keys both times. The
-    // value differs from the source so the first commit really creates.
     const first = commitLineField(
       commitInput({ poValue: "3", existingItem: null })
     );
@@ -311,7 +301,6 @@ describe("deriveLineSet", () => {
     expect(claimed.duplicates).toHaveLength(1);
     expect(claimed.duplicates[0]?.lineKeys).toEqual(["client:a", "client:c"]);
 
-    // Correcting the second claim to a free reference dissolves the group.
     const fixed = deriveLineSet(
       [
         { sessionKey: "client:a", lineNumber: 1, quotationItemNo: 1, quotationSubNo: null },
@@ -353,7 +342,6 @@ describe("resolveLineRemoved", () => {
     const resolved = items.find((entry) => entry.Key === kept.Key);
     expect(resolved).toMatchObject({ Status: "resolved", Resolution: "line_removed" });
     expect(resolved?.History).toHaveLength(2);
-    // The surviving line is untouched.
     expect(items.find((entry) => entry.Key === other.Key)).toBe(other);
   });
 });
@@ -540,7 +528,6 @@ describe("reconcileLineSession (declarative line-set sync)", () => {
     const keys = session.Items.map((entry) => entry.Key);
     expect(keys).toContain("source:2:match");
     expect(keys).toContain("line:client:b:match");
-    // The header item is untouched.
     expect(session.Items.find((entry) => entry.Key === base().Key)).toEqual(base());
     const missing = session.Items.find((entry) => entry.Key === "source:2:match");
     expect(missing).toMatchObject({ Kind: "missing_line", Status: "unresolved", SourceLineRef: "2" });
@@ -613,14 +600,11 @@ describe("reconcileLineSession (declarative line-set sync)", () => {
       duplicates: [{ reference: "1", lineKeys: ["client:a", "client:c"] }],
       unknown: [],
     });
-    // Each unresolved claimant item names the blocker; the covered set
-    // entry adds no third blocker.
     expect(blockers).toHaveLength(2);
     for (const blocker of blockers) {
       expect(blocker).toMatchObject({ kind: "unresolved", label: "Duplicate match · Quotation 1" });
     }
 
-    // Correcting the second claim to a free reference resolves the duplicate.
     const fixed = reconcileLineSession({
       session,
       lines: [
@@ -667,7 +651,6 @@ describe("reconcileLineSession (declarative line-set sync)", () => {
       Resolution: "acknowledged_extra",
     });
 
-    // Linking the line to a real source resolves the correction, keeping history.
     const corrected = reconcileLineSession({
       session: acked.session,
       lines: [{ sessionKey: "client:b", displayNumber: 1, quotationItemNo: 1, quotationSubNo: null }],
@@ -683,15 +666,11 @@ describe("reconcileLineSession (declarative line-set sync)", () => {
 
 describe("sessionLineKey across save and reopen (first-seen wins)", () => {
   it("keeps id:<row> after the row gains an adopted alias", () => {
-    // A pre-042 row enters the session at link time as id:5: no alias yet.
     const identities = [{ Key: "id:5", ID: 5, Removed: false }];
     expect(
       sessionLineKey(identities, { persistedId: 5, dtoAlias: null, clientKey: "client:fresh" })
     ).toBe("id:5");
 
-    // The draft save adopts the editor alias onto the row, but the stored
-    // identity does not move: reopen still resolves the same key even though
-    // the DTO now carries the alias.
     expect(
       sessionLineKey(identities, {
         persistedId: 5,
@@ -702,8 +681,6 @@ describe("sessionLineKey across save and reopen (first-seen wins)", () => {
   });
 
   it("keeps the client key after the row gains its id", () => {
-    // An editor-entered line is first seen by its alias; the save assigns
-    // the row id and binds it, without re-keying the decision.
     const identities = [{ Key: "client:n", ID: 109, Removed: false }];
     expect(
       sessionLineKey(identities, {

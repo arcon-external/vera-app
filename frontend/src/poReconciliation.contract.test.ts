@@ -10,9 +10,6 @@ import {
   initialPurchaseOrderEditorState,
 } from "./purchaseOrder";
 
-// Ticket 04 binds the former test-only wire declarations to the production
-// DTOs in ./poReconciliation: these checks pin shape and fixtures, not an
-// as-yet unimplemented commit handler.
 import type {
   ReconciliationHistoryEvent as HistoryEvent,
   ReconciliationItem as Item,
@@ -34,8 +31,6 @@ interface Transition {
   BlocksFinalSave: boolean;
 }
 
-// Each satisfies is exhaustive over its declaration. A TS-only key addition
-// fails tsc; the runtime comparison also catches a fixture-only/Go-only key.
 const shapes = {
   Session: {
     ID: true, PurchaseOrderID: true, SourceQuotationID: true, SourceRevision: true,
@@ -83,12 +78,6 @@ const USD: CurrencyInfo = {
   groupSep: ",", decimalSep: ".", symbolSpaced: false,
 };
 
-/**
- * The whole-PO discount is retired (#573): the shared fixture still carries the
- * key for the Go contract, while this frontend no longer has a comparable
- * field for it. Filtering it here keeps every surviving field pinned without
- * pretending the retired one exists.
- */
 const RETIRED_HEADER_DISCOUNT = "header:discountPercent";
 
 describe("PO reconciliation shared contract (ticket 01)", () => {
@@ -184,8 +173,6 @@ describe("PO reconciliation shared contract (ticket 01)", () => {
       expect(got.extraLineNumbers).toEqual(tc.Want.ExtraLineNumbers);
       expect(got.duplicateLineNumbers).toEqual(tc.Want.DuplicateLineNumbers);
       expect(got.blocking).toEqual([]);
-      // No ComparableKeys is exposed on the current TS result. The
-      // all-fields-differ case below pins its whole observable field set.
       if (tc.Name === "every-current-comparable-field-differs") {
         expect(got.differences.map((difference) => difference.key).sort())
           .toEqual(
@@ -197,10 +184,6 @@ describe("PO reconciliation shared contract (ticket 01)", () => {
     });
   }
 
-  // Every totals case now describes the post-#573 pipeline: row discounts, PPN
-  // on the discounted subtotal, and no whole-PO discount or adjustment. The
-  // filter keeps a future case that reintroduces a retired stage from being
-  // silently compared against a calculation that cannot produce it.
   for (const tc of fixture.TotalsCases.filter(
     (testCase) => testCase.Want.discountMinor === 0 && testCase.Want.adjustmentMinor === 0
   )) {

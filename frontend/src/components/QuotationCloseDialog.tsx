@@ -2,19 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog } from "./Dialog";
 import { Button } from "./ui";
 
-// Issue #656: closing a quotation is an admin decision with a mandatory reason.
-// The dialog owns only the typing and its validation; the caller owns the
-// request, so a refusal leaves the dialog (and the typed reason) on screen. It
-// never closes itself on submit: an optimistic close is exactly how an admin
-// loses the sentence they just wrote when the server refuses.
-
-/** The stored reason bound, mirrored from the store's 500-character rule. */
 export const QUOTATION_CLOSE_REASON_MAX = 500;
 
-/**
- * Whether a reason may be submitted, and why not. Counting uses code points so
- * 500 ideographs are 500 characters, not 1500 bytes.
- */
 export function closeReasonError(reason: string): string | null {
   const trimmed = reason.trim();
   if (trimmed === "") {
@@ -29,12 +18,9 @@ export function closeReasonError(reason: string): string | null {
 
 export interface QuotationCloseDialogProps {
   open: boolean;
-  /** Closing is an admin action; a non-admin never sees the dialog. */
   isAdmin: boolean;
   quotationNumber: string;
-  /** True while the caller's request is in flight; the dialog stays open. */
   pending: boolean;
-  /** The server's refusal, shown without clearing the typed reason. */
   error: string | null;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
@@ -52,8 +38,6 @@ export function QuotationCloseDialog({
   const [reason, setReason] = useState("");
   const fieldRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // A fresh open starts a fresh sentence; the previous attempt's text must not
-  // be closed a second time by accident.
   useEffect(() => {
     if (!open) return;
     setReason("");

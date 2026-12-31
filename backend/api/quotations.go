@@ -21,8 +21,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// decodeInput converts the generic JSON input into a QuotationInput via a
-// JSON round-trip so the API and Wails paths share validation rules.
 func decodeInput(raw map[string]any) (backend.QuotationInput, error) {
 	var input backend.QuotationInput
 	encoded, err := json.Marshal(raw)
@@ -42,9 +40,6 @@ func (s *Server) prepareQuotation(ctx context.Context, user store.AuthUser, inpu
 	if err := quotation.Prepare(input); err != nil {
 		return nil, err
 	}
-	// An uploaded logo replaces the baked asset on every server render, so
-	// previews, snapshots, and PDFs agree. Failures fall through to the
-	// baked asset rather than failing the quotation.
 	if profile, err := s.database.GetCompanyProfile(ctx); err == nil && profile.HasLogo {
 		quotation.Data.LogoBase64 = base64.StdEncoding.EncodeToString(profile.LogoBytes)
 	}
@@ -80,13 +75,6 @@ func (s *Server) prepareEndpoint(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]any{"customer": customer, "internal": internal})
 }
 
-// draftExportCurrencyBlock is the server-side counterpart of the desktop's
-// open-time guard (currencyEditBlockMessage). It reports why an export must
-// be refused, or "" when the export may proceed. Both codes are named and
-// the remedy stated, in the same register as the desktop's message: the
-// decision is block, never convert -- there is no FX rate to convert with,
-// and a silent reinterpretation of stored integers is a money-integrity
-// failure.
 func draftExportCurrencyBlock(draft store.Draft, profile store.CompanyProfile) string {
 	stored := currency.Normalize(draft.Currency)
 	live := currency.Normalize(profile.Currency)
@@ -111,8 +99,6 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 	if err := context.Bind(&envelope); err != nil {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 	}
-	// Accept both {"input": {...}, "quoteNumber": ..., "revision": ...} and
-	// a bare input object for brand-new quotations.
 	rawInput := envelope
 	var quoteNumber string
 	var revision int16
@@ -123,29 +109,14 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		if value, ok := envelope["revision"].(float64); ok {
 			revision = int16(value)
 		}
-		// The draft this export came from, if any. It is consumed only after
-		// the revision is safely stored, so a failed export always leaves the
-		// draft intact and nothing is lost to a part-finished request.
 		if value, ok := envelope["draftId"].(float64); ok {
 			sourceDraftID = int64(value)
 		}
 	}
-	// Export is where the document is actually stamped, and every client
-	// (desktop, CLI, a bare API caller) goes through here. A draft's stored
-	// currency is the denomination its integers were written in; the live
-	// profile's is what the server would format, total and sign them under.
-	// A mismatch would reinterpret whole-rupiah figures under a dollar
-	// symbol, so it is refused before anything is allocated, rendered or
-	// stored -- the draft survives for a retry.
 	if sourceDraftID > 0 {
 		draft, err := s.database.GetDraft(context.Request().Context(), sourceDraftID, requestUser(context).ID)
 		switch {
 		case errors.Is(err, store.ErrDraftNotFound):
-			// A draft id that is missing, or another user's, keeps the
-			// best-effort treatment the delete below has always given it:
-			// there is no stored currency to compare, nothing is stamped
-			// from the draft, and the export stands either way. A 404 here
-			// would also confirm another account's draft id.
 		case err != nil:
 			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "load draft"})
 		default:
@@ -180,11 +151,6 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		quotation.SetQuoteNumber(backend.FormatQuoteNumber(input.CustomerID, uint8(yy), sequence), 0)
 	}
 
-	// Resolve the revision's public verification handle before rendering:
-	// the QR code printed on the document must be in the stored snapshot
-	// too, so both artifacts show the same address. A brand-new quotation
-	// needs its external identity now, which is why it is generated here
-	// rather than left to the column default.
 	var draftUUID string
 	shortID := ""
 	if quoteNumber != "" {
@@ -216,9 +182,6 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "build revision draft"})
 	}
 	draft.QuotationUUID = draftUUID
-	// Sign the canonical field set at export time. The signature travels
-	// with the revision and is what the public verification portal checks,
-	// so it must cover exactly what was issued.
 	if s.signer != nil {
 		signature, digest := s.signer.SignRevision(backend.SignableFromData(quotation.Data))
 		draft.Signature = signature
@@ -240,9 +203,6 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 				"code":  "quotation_closed",
 			})
 		}
-		// #648: a reused line or part number is the client's mistake, not a
-		// conflict with the quotation's state, so it answers 422 with a code
-		// the editor can branch on.
 		if errors.Is(err, store.ErrQuotationItemIdentityReused) {
 			return context.JSON(http.StatusUnprocessableEntity, map[string]string{
 				"error": err.Error(),
@@ -251,11 +211,6 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		}
 		return context.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
 	}
-	// The draft has become a quotation, so it has nothing left to be. Scoped
-	// to the exporting user: a draft id that is not theirs is simply not found,
-	// and the export stands either way. Deliberately best-effort -- the
-	// quotation is already safely stored, and failing the whole request
-	// because a stale draft would not delete would be worse than leaving one.
 	if sourceDraftID > 0 {
 		if err := s.database.DeleteDraft(context.Request().Context(), sourceDraftID, requestUser(context).ID); err != nil &&
 			!errors.Is(err, store.ErrDraftNotFound) {
@@ -273,13 +228,8 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 	})
 }
 
-// defaultPublicBaseURL is the service address printed into verification
-// codes when VERA_PUBLIC_BASE_URL is unset. A custom domain can replace it
-// without invalidating already-printed codes: both hosts serve the portal.
 const defaultPublicBaseURL = "https://verify.arconpentapersada.co.id"
 
-// publicBaseURL returns the address printed on documents as the verification
-// link. Configurable so a company domain can take over later.
 func (s *Server) publicBaseURL() string {
 	if base := strings.TrimSpace(os.Getenv("VERA_PUBLIC_BASE_URL")); base != "" {
 		return strings.TrimRight(base, "/")
@@ -287,10 +237,6 @@ func (s *Server) publicBaseURL() string {
 	return defaultPublicBaseURL
 }
 
-// nextSequence previews the next full quote number for a customer without
-// consuming it, so the desktop can pre-fill the save dialog filename. The
-// server owns the format: callers pass ?customerId= and display the returned
-// number verbatim. Allocation at export stays authoritative.
 func (s *Server) nextSequence(context echo.Context) error {
 	customerID, err := strconv.Atoi(context.QueryParam("customerId"))
 	if err != nil || customerID < 1 || customerID > 99 {
@@ -338,9 +284,6 @@ func (s *Server) listEndpoint(context echo.Context) error {
 	})
 }
 
-// listPageParams parses the #725 paging query shared by the quotation archive
-// and drafts list. present is false only when the caller named none of page,
-// page_size or search, which keeps the original unpaged response shape.
 func listPageParams(context echo.Context) (query store.ListQuery, present bool, message string) {
 	params := context.QueryParams()
 	if !params.Has(apicontract.ListPageParam) &&
@@ -371,8 +314,6 @@ func listPageParams(context echo.Context) (query store.ListQuery, present bool, 
 	}, true, ""
 }
 
-// listQueryError writes the stable 400 refusal body for a malformed paged
-// list query.
 func listQueryError(context echo.Context, code, message string) error {
 	return context.JSON(http.StatusBadRequest, map[string]string{
 		"error": message,
@@ -388,10 +329,6 @@ func mapSummaryRows(rows []store.QuotationSummary) []apicontract.QuotationSummar
 	return summaries
 }
 
-// mapSummaryRow renders one archive row. The currency travels with the money
-// it describes: a mixed-currency archive is unreadable without it, and the
-// code is normalised so a row that predates the column reads as the default
-// rather than an empty string beside an IDR-formatted figure.
 func mapSummaryRow(row store.QuotationSummary) apicontract.QuotationSummaryRow {
 	return apicontract.QuotationSummaryRow{
 		ID:             row.ID,
@@ -425,8 +362,6 @@ func (s *Server) detailEndpoint(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusNotFound, map[string]string{"error": "quotation not found"})
 	}
-	// The record already knows: GetQuotation scans pdf_data and pdf_path, so
-	// asking the database again was a second round trip for a fact in hand.
 	return context.JSON(http.StatusOK, mapDetail(record, record.HasDocument))
 }
 
@@ -435,10 +370,6 @@ func (s *Server) revisionsEndpoint(context echo.Context) error {
 	if err != nil || id < 1 {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid quotation id"})
 	}
-	// Deliberately not GetQuotation. That selects html_snapshot and pdf_data,
-	// so this endpoint used to pull the whole document out of Postgres -- the
-	// largest column in the database -- to return a list of int16. The narrow
-	// query is served by UNIQUE (quotation_id, revision_number).
 	revisions, err := s.database.ListRevisionNumbers(context.Request().Context(), id)
 	if err != nil {
 		return context.JSON(http.StatusNotFound, map[string]string{"error": "quotation not found"})
@@ -552,9 +483,6 @@ func mapDetail(record store.QuotationRecord, hasPDF bool) apicontract.QuotationD
 		LeadTimeMonths:     uint8(record.LeadTimeMonths),
 		LeadTimeWeeks:      uint8(record.LeadTimeWeeks),
 		LeadTimeDays:       uint8(record.LeadTimeDays),
-		// Composed here, once, from the stored figures -- the same function
-		// Prepare used at export and both renderers print, so the archive
-		// cannot show a different lead time from the document it archived.
 		DisplayLeadTime: backend.FormatLeadTime(
 			uint8(record.LeadTimeYears), uint8(record.LeadTimeMonths),
 			uint8(record.LeadTimeWeeks), uint8(record.LeadTimeDays)),

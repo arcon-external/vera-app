@@ -1,10 +1,6 @@
 import { draftCandidates, lapsingCandidates, poDraftCandidates } from "../home";
 import type { NextUpContext, NextUpSource } from "./types";
 
-// The registered sources. Delivery Order and Invoice register nothing until
-// those workspaces exist; `workspaces.ts` says they are disabled and the guard
-// test names them.
-
 const ready = <T,>(section: { status: string; data?: T }): T | null =>
   section.status === "ready" ? (section.data as T) : null;
 

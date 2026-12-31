@@ -347,8 +347,6 @@ func TestSeedFreshLocalDatabaseHasTheApprovedFixtureMatrix(t *testing.T) {
 			adjusted.AdjustmentMinor, adjusted.AdjustmentReason)
 	}
 
-	// The former finalized record must be genuinely ready for the admin source
-	// repair: a read-only review against the available Quotation must pass.
 	availableID := quotationIDs["ftz-goods-available"]
 	available, err := database.GetQuotation(ctx, availableID, nil)
 	if err != nil {
@@ -409,8 +407,6 @@ func TestSeedRerunIsIdempotentAndPreservesEdits(t *testing.T) {
 		t.Fatalf("edit the draft: %v", err)
 	}
 
-	// A new revision is a legitimate user edit of a seeded quotation. The
-	// rerun must leave it in place and report the changed revision set.
 	record, err := database.GetQuotation(ctx, quotationID, nil)
 	if err != nil {
 		t.Fatalf("read the quotation to add a revision: %v", err)
@@ -515,9 +511,6 @@ func TestSeedRerunIsIdempotentAndPreservesEdits(t *testing.T) {
 	}
 }
 
-// TestSeedRefusesUnsafeTargetsBeforeAnyWrite is the end-to-end proof of the
-// safety rule: a refused target leaves no schema, so no migration and no
-// fixture marker can have run.
 func TestSeedRerunReportsMissingFixturesWithoutRebuilding(t *testing.T) {
 	config := freshSeedSchema(t, "vera_seed_missing")
 	admin := seedAdmin(t, config)

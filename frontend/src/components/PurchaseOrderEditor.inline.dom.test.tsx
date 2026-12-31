@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,10 +16,6 @@ import {
   tutorialOrder,
   tutorialReview,
 } from "../featuresTutorial/tutorialData";
-
-// The inline quotation model: blue/green header fields, quotation ghosts built
-// from the real item row, and a final save that never opens a difference
-// review. Only the desktop bindings and the reconciliation transport are fake.
 
 const {
   reviewMock,
@@ -407,7 +402,6 @@ describe("inline quotation values", () => {
     act(() => terms.focus());
     expect(document.body.textContent).toContain("Value from quotation");
     expect(document.body.textContent).toContain("30 days");
-    // Real use offers the one next action, not the tutorial's second side.
     expect(
       document.querySelector('button[aria-label="Use my value"]')
     ).toBeNull();
@@ -506,7 +500,6 @@ describe("inline quotation values", () => {
       quantity.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
     await flush();
-    // Identity is the reference: a changed quantity never re-opens a ghost.
     expect(await pageCount("[data-quotation-ghost]")).toBe(0);
 
     openRowMenu("line 1");
@@ -618,7 +611,6 @@ describe("inline quotation values", () => {
     await renderEditor(transport);
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    // D4: a missing quotation line is advisory evidence; it never blocks.
     expect(shellActions.unresolvedCount).toBe(0);
     expect(document.body.textContent).toContain(
       "Quotation items not on this order · 1"
@@ -635,9 +627,6 @@ describe("inline quotation values", () => {
     act(() => button("Hide quotation item 2").click());
     await flush();
 
-    // Hiding is session-only: the ghost leaves this list (the header keeps
-    // Show 1 hidden), nothing is recorded in the reconciliation session, and
-    // the advisory comparison stays.
     const panel = document.querySelector("[data-quotation-ghost-panel]");
     expect(panel).not.toBeNull();
     expect(
@@ -646,8 +635,6 @@ describe("inline quotation values", () => {
       )
     ).not.toBeNull();
     expect(transport.saves).toHaveLength(0);
-    // The advisory comparison keeps the missing line available in its
-    // disclosure: hiding a ghost never hides the report evidence.
     const comparisonAfterHide = document.querySelector(
       'section[aria-label="Comparison with the quotation"]'
     );
@@ -680,22 +667,16 @@ describe("tutorial quotation bar (issue #604)", () => {
   it("forces the bar open without focusing the field or faking its focus ring", async () => {
     await tutorialEditor("quote-bar");
 
-    // The practice order keeps 45 days; the quotation offers 30 days, so the
-    // explanation can show both sides with nothing clicked.
     expect(input("Payment terms").value).toBe("45 days");
     expect(document.body.textContent).toContain("Value from quotation");
     expect(document.body.textContent).toContain("30 days");
-    // Both sides of the choice are offered while the tour holds the bar open.
     expect(
       document.querySelector('button[aria-label="Use quotation value"]')
     ).not.toBeNull();
     expect(
       document.querySelector('button[aria-label="Use my value"]')
     ).not.toBeNull();
-    // The reveal is not a focus: the input stays unfocused, so the field never
-    // shows the focus ring it would show if staff had pressed it.
     expect(document.activeElement).not.toBe(input("Payment terms"));
-    // The practice review is in memory: no server read backs this screen.
     expect(reviewMock).not.toHaveBeenCalled();
   });
 
@@ -722,7 +703,6 @@ describe("tutorial quotation bar (issue #604)", () => {
       act(() => button("Use quotation value").click());
       await flush();
 
-      // The action still does its real job; it just is not a tutorial answer.
       expect(input("Payment terms").value).toBe("30 days");
       expect(keys).toEqual([]);
     } finally {
@@ -767,8 +747,6 @@ describe("tutorial quotation bar (issue #604)", () => {
     window.addEventListener(FEATURES_TUTORIAL_ADVANCE_EVENT, onAdvance);
     try {
       await tutorialEditor("quote-bar-choice");
-      // Both sides of the choice are offered while the guide holds the bar
-      // open, so keeping the entered value needs no quotation round-trip.
       expect(
         document.querySelector('button[aria-label="Use quotation value"]')
       ).not.toBeNull();
@@ -887,10 +865,7 @@ describe("inline final save", () => {
     expect(sent.Decisions).toEqual([
       { Key: "line:1:quantity", Choice: "po" },
     ]);
-    // The confirmation is built from the saved state, so the finalize payload
-    // names the persisted row rather than a pre-save copy with no identity.
     expect(sent.Items?.[0]?.ID).toBe(101);
-    // The saved record is read-only: the session is never written after it.
     expect(transport.saves).toHaveLength(1);
   });
 

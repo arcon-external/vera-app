@@ -8,25 +8,14 @@ import (
 	"time"
 )
 
-// Issue #483: the selector's page is caller input and its offset is
-// (page-1)*POSourcePageSize. A page the HTTP handler accepted could overflow
-// that product into a negative OFFSET, which Postgres rejected as a database
-// error and the API surfaced as a 500. The store refuses the page as invalid
-// input instead.
 func TestListPOSourceQuotationsRejectsAPageWhoseOffsetOverflows(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_page_overflow")
 	ctx := poContext(t, database)
 
-	// 614891469123651722 = floor(MaxInt64/15)+2, so (page-1)*15 wraps
-	// negative and Postgres rejects the OFFSET. That must be invalid input,
-	// never a database error the caller sees as a server failure.
 	if _, _, err := database.ListPOSourceQuotations(ctx, 614891469123651722, "", false, 0); !errors.Is(err, ErrPOSourceInvalid) {
 		t.Errorf("overflowing page error = %v; want ErrPOSourceInvalid", err)
 	}
 
-	// One less is representable: an empty page past the end, not a refusal.
-	// This pins that the guard rejects only the unrepresentable offset and
-	// never clamps.
 	rows, total, err := database.ListPOSourceQuotations(ctx, 614891469123651721, "", false, 0)
 	if err != nil {
 		t.Fatalf("largest representable page: %v", err)
@@ -37,9 +26,6 @@ func TestListPOSourceQuotationsRejectsAPageWhoseOffsetOverflows(t *testing.T) {
 	}
 }
 
-// TestPOSourcePageOverflowErrorIsNotNotFound keeps the new sentinel distinct
-// from ErrPOSourceNotFound: a page past the offset limit is malformed input,
-// not a missing Quotation, and the handler's 404 branch must not catch it.
 func TestPOSourcePageOverflowErrorIsNotNotFound(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_page_overflow_kind")
 	ctx := poContext(t, database)
@@ -50,17 +36,12 @@ func TestPOSourcePageOverflowErrorIsNotNotFound(t *testing.T) {
 	}
 }
 
-// Issue #499/#651: the archived Quotation detail asks whether the quotation is
-// fully bought and which record to reopen. Bought state spans revisions and is
-// derived from saved allocations; drafts are advisory and never make a
-// quotation look consumed.
 func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_occupancy")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Occupancy")
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
 
-	// Free before anything occupies it.
 	occupancy, err := database.GetPOSourceOccupancy(ctx, quotation.ID)
 	if err != nil {
 		t.Fatalf("get free occupancy: %v", err)
@@ -91,8 +72,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 		t.Errorf("active PO = %+v; want draft %d", occupancy.ActivePO, draft.ID)
 	}
 
-	// A second issued revision is still the same Quotation, and a displayed
-	// revision the PO did not start from does not change the answer.
 	if _, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode: 2, CustomerName: "PT. Buyer", CustomerAddress: "Jl. Billing 1",
 		RecipientName: "Budi Santoso", RecipientAddress: "Jl. Recipient 9",
@@ -122,9 +101,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 			occupancy.ActivePO, draft.ID)
 	}
 
-	// One quotation may now produce many POs across revisions. Drafts do not
-	// reserve quantity, so the second create is allowed and the occupancy read
-	// reports two advisory drafts with no saved record.
 	second, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: 1,
@@ -149,8 +125,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 		t.Errorf("active PO = %+v; want the newest draft %d", occupancy.ActivePO, second.ID)
 	}
 
-	// Reduce the first draft's item 1 to one unit so saving it leaves room for
-	// a later order. The draft save rewrites the allocation too (#651).
 	firstUpdate := PurchaseOrderUpdate{
 		ID:                    draft.ID,
 		BillingAddress:        draft.BillingAddress,
@@ -176,8 +150,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 		t.Fatalf("reduce the first draft: %v", err)
 	}
 
-	// A saved record consumes its allocation, but the quotation still has room:
-	// AllBought stays false until every leaf is exhausted.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -202,8 +174,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 		t.Error("one saved partial PO made the quotation fully bought")
 	}
 
-	// With two saved records the newest is still offered for reopening and the
-	// bought count is what the detail page labels.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`UPDATE %s.purchase_orders
 		 SET state = 'saved', po_number = 'PO-499-B', po_number_key = 'po-499-b',
@@ -227,10 +197,6 @@ func TestPOSourceOccupancyAnswersBoughtStateAcrossRevisions(t *testing.T) {
 
 }
 
-// TestPOSourceOccupancyIsOrganizationScopedAndNamesAMissingQuotation keeps the
-// narrow read inside the same tenancy boundary as every other PO read. A second
-// org sees the Quotation (quotations carry no org column) but never org A's
-// active record; a Quotation id that does not exist is a 404, not a free row.
 func TestPOSourceOccupancyIsOrganizationScopedAndNamesAMissingQuotation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_source_occupancy_org")
 	quotation := seedPOQuotation(t, database, "PT. Buyer", "Scoped occupancy")
@@ -272,9 +238,6 @@ func TestPOSourceOccupancyIsOrganizationScopedAndNamesAMissingQuotation(t *testi
 	}
 }
 
-// Issue #651: migration 053 removes the one-active-PO unique index and adds the
-// lookup the selector and availability read use. A fresh schema must carry the
-// replacement and not the old rule.
 func TestMigration053ReplacesTheOneActivePOIndex(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_index")
 	pool, err := database.poolOrError()
@@ -304,9 +267,6 @@ func TestMigration053ReplacesTheOneActivePOIndex(t *testing.T) {
 	}
 }
 
-// Issue #651 B1: repair mode excludes the record being repaired from the
-// bought-state calculation, so an admin can move a 100%-bought PO's source.
-// Other POs still count, and hideUsed keeps the repaired quotation visible.
 func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_repair_selector")
 	ctx := poContext(t, database)
@@ -317,7 +277,6 @@ func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 		}})
 	repairedPO := savedPurchaseOrder(t, database, ctx, staff, repairedQuotation, "PO-651-REPAIR-MODE")
 
-	// The repaired PO alone exhausts its quotation in ordinary entry.
 	normal, _, err := database.ListPOSourceQuotations(ctx, 1, "", false, 0)
 	if err != nil {
 		t.Fatalf("normal selector: %v", err)
@@ -331,8 +290,6 @@ func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 		t.Fatalf("normal hideUsed rows = %d; want the bought quotation hidden", len(hidden))
 	}
 
-	// Repair mode ignores the repaired record's own allocations, so the same
-	// quotation is selectable again and hideUsed keeps it visible.
 	repair, _, err := database.ListPOSourceQuotations(ctx, 1, "", false, repairedPO.ID)
 	if err != nil {
 		t.Fatalf("repair-mode selector: %v", err)
@@ -353,7 +310,6 @@ func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 		t.Errorf("repair-mode hideUsed rows = %d; want the repaired quotation visible", len(visible))
 	}
 
-	// Another quotation fully bought by a different PO is still All bought.
 	otherQuotation := seedReportQuotation(t, database, 3, "PT. Other Bought", "Other bought source",
 		"IDR", "FTZ", []reportQuotationLine{{
 			Description: "Other line", UoM: "Pc", Qty: 1, Cost: 100, Sell: 250,
@@ -375,10 +331,6 @@ func TestPOSourceRepairModeExcludesTheRepairedPOsAllocations(t *testing.T) {
 	}
 }
 
-// Issue #656: the selector and the archived detail must show the same closure
-// and expiry facts the report acts on. The occupancy read is the detail page's
-// answer, and the selector row is the list's; they share the availability read,
-// so a closed quotation must not look orderable in either.
 func posourceRowByID(t *testing.T, rows []POSourceQuotation, quotationID int64) POSourceQuotation {
 	t.Helper()
 	for _, row := range rows {
@@ -478,9 +430,6 @@ func TestListPOSourceQuotationsPropagatesClosureAndExpiry(t *testing.T) {
 		t.Fatalf("CloseQuotation: %v", err)
 	}
 
-	// hideUsed must not hide a closed quotation that still has unbought room:
-	// closure is the opposite of "nothing left to order", and the historical row
-	// is the only place the decision is visible.
 	rows, _, err := database.ListPOSourceQuotations(ctx, 1, "", true, 0)
 	if err != nil {
 		t.Fatalf("ListPOSourceQuotations: %v", err)

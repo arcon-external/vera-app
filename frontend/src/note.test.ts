@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
   NOTE_MAX_LENGTH,
@@ -10,12 +9,6 @@ import {
   sanitizePastedHTML,
 } from "./note";
 import { NOTE_DOM_FIXTURES } from "./noteFixtures";
-
-// The frontend mirror of backend/note (#540). What it pins is the same external
-// behaviour the Go parser pins: the rendered HTML, the escaped text, the block
-// and line structure, and the source a contenteditable serializes back to.
-// These cases are deliberately the Go test's cases, so the editor and the
-// renderer cannot disagree about what the note means.
 
 function render(source: string): string {
   return noteToHTML(source);
@@ -116,8 +109,6 @@ describe("domToMarkdown", () => {
     return domToMarkdown(root);
   }
 
-  // The four real toolbar shapes, shared with the editor DOM tests. Each
-  // expected source is a literal, so the serializer cannot redefine it.
   it.each(NOTE_DOM_FIXTURES)(
     "serializes $name to its note source",
     ({ html, source }) => {
@@ -154,9 +145,6 @@ describe("domToMarkdown", () => {
   });
 
   it("serializes the exact DOM the toolbar creates", () => {
-    // The #550 reproduction: root-level text, then the toolbar's block-wrapped
-    // list. The fixture above covers the general nested shape; this pins the
-    // real DOM that produced the bug, where the text is a root-level node.
     expect(
       fromHTML(
         "TEST, TEST, TEST, and:<div><ul><li>TEST bullet one</li><li>TEST bullet two</li></ul></div>"
@@ -170,9 +158,6 @@ describe("domToMarkdown", () => {
   });
 
   it("serializes a run that carries both styles as bold, never ***", () => {
-    // The subset has no bold-italic face: the Go Span prints one style. A
-    // contenteditable can still nest the two wrappers, and "***x***" would
-    // parse back as a literal asterisk plus partial emphasis.
     expect(fromHTML("<p><strong><em>both</em></strong></p>")).toBe("**both**");
     expect(fromHTML("<p><em><strong>both</strong></em></p>")).toBe("**both**");
     expect(fromHTML("<p><b><i>both</i></b></p>")).toBe("**both**");

@@ -1,9 +1,5 @@
 import type { SettingsStorage } from "./workspaceSettings";
 
-// rc4 (#725): rows per page for the quotation Archive and Drafts lists. Like
-// the Features Tutorial, it is a device-local preference per account, never
-// company data: a missing or corrupt record means the default.
-
 export type PagedList = "quotation-archive" | "quotation-drafts";
 
 export const DEFAULT_LIST_PAGE_SIZE = 25;
@@ -61,11 +57,9 @@ export function writeListPageSize(
       JSON.stringify({ version: LIST_PAGE_SIZE_VERSION, pageSize })
     );
   } catch {
-    // A locked-down profile just forgets the choice on reload.
   }
 }
 
-/** The device store, or null where access throws (locked-down profiles). */
 export function browserListStorage(): SettingsStorage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;

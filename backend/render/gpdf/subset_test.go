@@ -1,14 +1,5 @@
 package gpdf
 
-// Subsetting tests.
-//
-// The property that matters is not "the file got smaller" but "the file means
-// the same thing". The renderer is handed a second parse of the subset while the
-// layout was computed against a parse of the whole face, and every glyph in the
-// document is addressed by the id one of those two parses assigns. If the subset
-// renumbers anything, the document renders in the wrong shapes rather than the
-// wrong size — so the ids are pinned here rather than left to inspection.
-
 import (
 	"os"
 	"testing"
@@ -51,9 +42,6 @@ func TestSubsetKeepsGlyphIDs(t *testing.T) {
 	}
 	_ = dir
 
-	// A subset must still describe the same glyph count. Recutting the glyph
-	// table would be far smaller still, but it would renumber every glyph after
-	// the first one dropped.
 	for _, tag := range []string{"maxp", "hhea", "hmtx", "name", "OS/2"} {
 		got, ok := dir[tag]
 		if !ok {
@@ -65,8 +53,6 @@ func TestSubsetKeepsGlyphIDs(t *testing.T) {
 			t.Errorf("table %s is %d bytes, was %d", tag, got.length, want.length)
 			continue
 		}
-		// hhea and head are the two tables that legitimately differ; they are
-		// checked separately.
 		if tag == "hhea" {
 			continue
 		}
@@ -83,9 +69,6 @@ func TestSubsetKeepsGlyphIDs(t *testing.T) {
 	}
 }
 
-// TestSubsetMapsRunesToTheSameGlyphs is the test that would catch a renumbering
-// bug: it asks the subset's own character map for every rune and compares the
-// answer with the whole face's.
 func TestSubsetMapsRunesToTheSameGlyphs(t *testing.T) {
 	data, sh := loadFace(t, "../../assets/inter-medium.ttf")
 
@@ -111,8 +94,6 @@ func TestSubsetMapsRunesToTheSameGlyphs(t *testing.T) {
 		t.Errorf("subset map holds %d runes, asked for %d", len(subSh.cmap), len(runes))
 	}
 
-	// Advances must survive too: the layout measures with the whole face and the
-	// reader advances with the subset.
 	for r := range runes {
 		if subSh.hmtx[subSh.cmap[r]] != sh.hmtx[sh.cmap[r]] {
 			t.Fatalf("rune %q has a different advance in the subset", r)
@@ -121,10 +102,6 @@ func TestSubsetMapsRunesToTheSameGlyphs(t *testing.T) {
 	_ = dir
 }
 
-// TestSubsetEmptiesUnusedGlyphs checks the mechanism that makes the subset
-// smaller without renumbering: the glyphs nothing points at keep their slot and
-// lose their outline, so an id that means "not used" still means "not used"
-// rather than accidentally meaning "whatever glyph moved into this slot".
 func TestSubsetEmptiesUnusedGlyphs(t *testing.T) {
 	data, sh := loadFace(t, "../../assets/inter-medium.ttf")
 
@@ -158,7 +135,6 @@ func TestSubsetEmptiesUnusedGlyphs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Notdef and the two asked-for glyphs keep outlines; nothing else does.
 	for _, r := range []rune{'A', 'B'} {
 		gid := sh.cmap[r]
 		if soffsets[gid+1]-soffsets[gid] == 0 {
@@ -177,9 +153,6 @@ func TestSubsetEmptiesUnusedGlyphs(t *testing.T) {
 	t.Logf("%d glyphs emptied, %d kept their outline (A had %d bytes)", emptied, numGlyphs-emptied, full(sh.cmap['A']))
 }
 
-// TestSubsetKeepsCompositeComponents covers accented characters, which are
-// drawn as composites referencing other glyphs. Emptying a component that a
-// kept glyph still needs would draw the letter without its accent.
 func TestSubsetKeepsCompositeComponents(t *testing.T) {
 	data, sh := loadFace(t, "../../assets/inter-medium.ttf")
 	dir, err := readTableDir(data)
@@ -188,7 +161,6 @@ func TestSubsetKeepsCompositeComponents(t *testing.T) {
 	}
 	orig := glyphRuns(t, data, dir)
 
-	// Find a composite glyph the font reaches through its character map.
 	var target rune
 	var parts []int
 	for r, gid := range sh.cmap {
@@ -222,7 +194,6 @@ func TestSubsetKeepsCompositeComponents(t *testing.T) {
 	t.Logf("kept %q and its %d component glyphs", target, len(parts))
 }
 
-// glyphRuns returns the glyf extents of every glyph in a font.
 func glyphRuns(t *testing.T, data []byte, dir map[string]sfntTable) []uint32 {
 	t.Helper()
 	format := int(data[dir["head"].offset+50])<<8 | int(data[dir["head"].offset+51])
@@ -234,9 +205,6 @@ func glyphRuns(t *testing.T, data []byte, dir map[string]sfntTable) []uint32 {
 	return offsets
 }
 
-// TestSubsetIsEmbeddable is the end-to-end check: the bytes have to be something
-// the renderer will accept, since a subset that fails to parse falls back to
-// embedding the whole face and silently undoes the saving.
 func TestSubsetIsEmbeddable(t *testing.T) {
 	data, sh := loadFace(t, "../../assets/inter-bold.ttf")
 	runes := map[rune]bool{'V': true, 'e': true, 'r': true, 'a': true, '0': true, '.': true}

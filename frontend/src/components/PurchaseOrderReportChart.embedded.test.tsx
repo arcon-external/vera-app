@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import type { ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -7,11 +6,6 @@ import type { CurrencyInfo } from "../format";
 import { purchaseOrderReportYearFixture } from "../poReportFixtures";
 import { buildReportChart, layoutReportChart } from "../poReportChart";
 import { PurchaseOrderReportChart } from "./PurchaseOrderReportChart";
-
-// Issue #644: the overview embeds the same chart without a second card, heading
-// or period toggle. The standalone props stay source-compatible, so this file
-// pins only the embedded presentation: one compact forecast status, one native
-// Details region, and the full SVG/accessible description mounted outside it.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -220,8 +214,6 @@ describe("embedded Purchase order performance chart (issue #644)", () => {
     expect(text).toContain("never enter the KPIs");
     expect(text).toContain("Rest of this month");
     expect(text).toContain("Per remaining month");
-    // Issue #724: a note explains only what the chart draws. This year
-    // fixture has no uncosted amount, so the hatch note is absent.
     expect(text).not.toContain("The hatch inside an amount column is uncosted");
     expect(text).toContain("A period marked “to date” is partial or in progress");
     expect(text).toContain("category margin lines are omitted");

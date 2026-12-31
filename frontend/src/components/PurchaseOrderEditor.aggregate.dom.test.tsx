@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -34,10 +33,6 @@ const GROUP: PurchaseOrderAggregateGroupState = {
   orderedUoM: "Lot",
   showChildrenToCustomer: false,
 };
-
-// Issue #654 wave 4C: the aggregate line editor. This file covers the shared
-// ItemEditor segmentation (a wrapper must never change quotation markup), the
-// aggregate header card, and the PO editor's aggregate mode.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -110,8 +105,6 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     ];
     const host = inDom(
       renderEditor({
-        // #735: aggregates are a PO presentation; the quotation editor never
-        // groups, so the segmentation is exercised in PO mode.
         mode: "purchase-order",
         items,
         aggregateKeyOf: (item) => (item.key < 2 ? "a" : ""),
@@ -205,8 +198,6 @@ describe("ItemEditor aggregate segmentation (#654)", () => {
     });
     expect(bubbled).not.toHaveBeenCalled();
 
-    // A child row's input still bubbles, so the assertion above is measuring
-    // the header guard rather than a broken test harness.
     const description = container.querySelector<HTMLInputElement>(
       '[aria-label="Description for line 1"]'
     );
@@ -309,7 +300,6 @@ describe("PurchaseOrderAggregateHeader (#654)", () => {
     expect(unitPrice?.textContent).toBe("$140.00");
     expect(host.textContent).toContain("2 items");
     openMoreActions("Combined items");
-    // #747: the menu renders in a portal on document.body.
     expect(document.querySelector('[role="menu"]')?.textContent).toContain("Ungroup");
   });
 
@@ -666,8 +656,6 @@ describe("PO editor aggregate mode (#654)", () => {
       })
     );
 
-    // One header over both children, and the extra is an ordinary editable
-    // row beneath it - not a separate presentation with its own money.
     const title = document.querySelector<HTMLInputElement>(
       'input[aria-label="Aggregate line 1 title"]'
     );
@@ -678,9 +666,6 @@ describe("PO editor aggregate mode (#654)", () => {
     typeInto(description, "Freight and handling");
     expect(lineInput("Description for line 2").value).toBe("Freight and handling");
 
-    // Story 42: the group and its extra child carry no cost, margin, variance
-    // or supplier economics; the extra line's match control names it an extra
-    // expense (rc3 C8) without adding internal economics.
     expect(document.body.textContent).toContain("Extra expense");
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(document.body.textContent).not.toMatch(/variance/i);
@@ -713,7 +698,6 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    // No Aggregate mode control: selecting a row shows the contextual bar.
     expect(document.querySelector('input[aria-label="Aggregate mode"]')).toBeNull();
     act(() => checkbox("Select line 1").click());
     expect(textButton("Aggregate").disabled).toBe(true);
@@ -746,8 +730,6 @@ describe("PO editor aggregate mode (#654)", () => {
     ).toBe(false);
     expect(lineInput("Description for line 1").value).toBe("Spare parts");
     expect(lineInput("Description for line 2").value).toBe("Steel plate");
-    // The title is focused for immediate renaming, the selection clears, and
-    // the contextual bar goes away.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Aggregate line 1 title"
     );
@@ -836,8 +818,6 @@ describe("PO editor aggregate mode (#654)", () => {
       })
     );
     typeInto(lineInput("Quantity for line 1"), "2,5");
-    // A comma is the decimal separator the office types; dropping it would
-    // read 2,5 as 25 and multiply the line by ten ($2,500.00, not $250.00).
     expect(lineInput("Quantity for line 1").value).toBe("2.5");
     expect(headerTotal("0")).toBe("$250.00");
     expect(headerTotal("0")).not.toBe("$2,500.00");
@@ -1008,8 +988,6 @@ describe("PO editor aggregate mode (#654)", () => {
       ]
     );
 
-    // The line claims quotation 1 by reference; a quantity difference never
-    // re-opens a ghost, and the aggregate presentation stays intact.
     expect(headerTotal("0")).toBe("$200.00");
     expect(document.querySelector("[data-quotation-ghost-panel]")).toBeNull();
     const wrapper = document.querySelector('[data-aggregate-key="0"]');
@@ -1078,10 +1056,6 @@ describe("PO editor aggregate mode (#654)", () => {
   });
 });
 
-// #746: the PO editor's row actions. Lines move among their siblings (a
-// whole aggregate counts as one at the top level), the aggregate header
-// takes the grip and moves its block, the selection bar moves a contiguous
-// block, and the ring opens on PO rows.
 describe("PO editor row actions (#746)", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -1175,7 +1149,6 @@ describe("PO editor row actions (#746)", () => {
     expect(button("Move selection up").disabled).toBe(false);
     act(() => button("Move selection up").click());
     expect(order()).toEqual(["Alpha", "Delta", "Bravo", "Charlie"]);
-    // The selection follows the moved line.
     expect(
       document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Select line 2"]')?.checked
     ).toBe(true);

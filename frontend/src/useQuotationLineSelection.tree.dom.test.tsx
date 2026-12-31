@@ -1,7 +1,3 @@
-// @vitest-environment jsdom
-// #747: the quotation editor's selection covers sub-items and sub-sub-items:
-// the bar counts both kinds, Delete (bar or key) removes exactly the selected
-// rows, and the shared Undo restores everything.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -173,7 +169,6 @@ describe("quotation sub-item selection, delete and undo (#747)", () => {
     click(box("Select line 2"));
     click(box("Select sub-item 1 of line 2"));
     expect(box("Select line 2").indeterminate).toBe(true);
-    // #746: Move comes first in the bar now; this is its Delete.
     act(() =>
       Array.from(host.querySelectorAll<HTMLButtonElement>("[data-line-selection-bar] button"))
         .find((button) => button.textContent?.startsWith("Delete"))
@@ -215,8 +210,6 @@ describe("quotation sub-item selection, delete and undo (#747)", () => {
   });
 });
 
-// #746: the bar moves a contiguous same-parent block one place; so does
-// Alt+↑/↓ from a field in a selected row.
 describe("quotation selection: Move up / Move down (#746)", () => {
   const bar = (name: string) =>
     host.querySelector<HTMLButtonElement>(

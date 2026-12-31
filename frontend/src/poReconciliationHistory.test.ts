@@ -14,12 +14,6 @@ import {
 } from "./poReconciliationHistory";
 import type { ReconciliationItem, ReconciliationSession } from "./poReconciliation";
 
-// #518: the saved reconciliation read, as pure rules.
-//
-// The wire normalisation, the current/history split, the saved-only counts and
-// every sentence the saved surface shows are pinned here. The DOM suite proves
-// the surface renders them; this suite proves the decisions.
-
 function session(overrides: Partial<ReconciliationSession> = {}): ReconciliationSession {
   return {
     ID: 1,
@@ -167,8 +161,6 @@ describe("savedReconciliationView", () => {
   });
 
   it("uses the stored audit POVersion, not the outer one, for the split", () => {
-    // A correction advanced the parent version; the nested session keeps the
-    // version it recorded. The split must still be ready.
     const read = normalizeReconciliationHistory({
       PurchaseOrderID: 7,
       POVersion: 6,
@@ -221,8 +213,6 @@ describe("saved labels", () => {
     expect(savedSourceDeletedLabel(gone)).toBe(
       "Source deleted · Quotation 11 · revision 1"
     );
-    // A deleted source is availability context, not an empty session: the
-    // stored items still count and render.
     expect(savedReconciliationCounts(gone).all).toBe(0);
   });
 });

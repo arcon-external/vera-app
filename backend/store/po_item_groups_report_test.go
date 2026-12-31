@@ -5,17 +5,6 @@ import (
 	"testing"
 )
 
-// Issue #654, wave 2: the Actual report reads priced lines and their
-// allocations. A group header is not a line, so grouping must change no figure.
-// These tests are proofs, not new SQL: they group a saved record and require the
-// whole report snapshot to stay byte-for-byte equal, while the per-child price
-// variance still resolves against each child's own allocation.
-
-// TestPurchaseOrderReportIsUnchangedByAggregatePresentation saves a PO with one
-// child below and one child above its quotation baseline, records the report,
-// then groups the children and toggles the customer view with a different
-// display quantity. Every report snapshot must be identical: the header is
-// presentation only and must never be counted as a priced row or a costed one.
 func TestPurchaseOrderReportIsUnchangedByAggregatePresentation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654w2_report_grouping")
 	ctx := poContext(t, database)
@@ -41,8 +30,6 @@ func TestPurchaseOrderReportIsUnchangedByAggregatePresentation(t *testing.T) {
 	if before.Totals.AmountMinor != 40_000 {
 		t.Fatalf("actual amount = %d; want 2x9.000 + 2x11.000 = 40.000", before.Totals.AmountMinor)
 	}
-	// One child lost 1.000 on two units, the other gained the same. The two
-	// realized figures must resolve per child, not against the group.
 	assertVarianceTotals(t, before, 40_000, 0, 0, 0, 0, 2_000, 2_000, 0, 0)
 
 	grouped := correctionInput(saved, user, "group the customer lines", saved.Version)
@@ -87,11 +74,6 @@ func TestPurchaseOrderReportIsUnchangedByAggregatePresentation(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportDecomposesAMixedDepthGroupWithANullReferenceChild
-// groups a mixed-depth source set (a plain line and a priced package) together
-// with a free line that has no quotation reference. The report keeps decomposing
-// per child: the free line is uncosted, the package's children keep their own
-// cost, and the group header adds nothing to the amount.
 func TestPurchaseOrderReportDecomposesAMixedDepthGroupWithANullReferenceChild(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654w2_report_mixed")
 	ctx := poContext(t, database)
@@ -124,13 +106,9 @@ func TestPurchaseOrderReportDecomposesAMixedDepthGroupWithANullReferenceChild(t 
 
 	before := mustReport(t, database, ctx,
 		reportQuery("2026-01-01", "2027-01-01", "year", "all", "IDR"))
-	// Amount is the four children's nets: 20.000 + 20.000 + 20.000 + 5.000.
 	if before.Totals.AmountMinor != 65_000 {
 		t.Errorf("actual amount = %d; want the four children's 65.000", before.Totals.AmountMinor)
 	}
-	// Capital is the quoted cost of the three source children; the free line has
-	// no cost basis and stays uncosted. Margin is costed minus capital: the free
-	// line's revenue is real but has no known cost, so it adds no margin.
 	if before.Totals.CapitalMinor != 36_000 || before.Totals.MarginMinor != 24_000 {
 		t.Errorf("actual capital/margin = %d/%d; want 36.000/24.000",
 			before.Totals.CapitalMinor, before.Totals.MarginMinor)

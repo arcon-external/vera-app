@@ -7,20 +7,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-// Issue #642: the persistent, fully controlled report picker.
-//
-// Selection lives outside this module. An item or All click calls back
-// immediately and never closes; only the visible X closes. While it stands the
-// modal owns focus: the background is inert, pointer input is blocked by the
-// scrim, Tab and Shift+Tab wrap inside the dialog, Escape is swallowed rather
-// than dismissing, and closing returns focus to the stable trigger node named
-// by `returnFocusRef`.
-//
-// There is no internal open/selection/scroll state. A parent re-render with new
-// props therefore updates labels and marks in place instead of remounting the
-// dialog, which keeps the focused option focused and the option scroll position
-// where the person left it.
-
 export interface ReportPickerItem {
   key: string;
   label: string;
@@ -42,12 +28,6 @@ export interface PurchaseOrderReportPickerProps {
   onNextPage?: () => void;
 }
 
-/**
- * The static open-state view. It renders the same surface and controls as the
- * live controller, without a portal or effects, so a render-to-string harness
- * can screenshot the open picker. Interactive behavior always comes from
- * `PurchaseOrderReportPicker`.
- */
 export type PurchaseOrderReportPickerViewProps = Omit<
   PurchaseOrderReportPickerProps,
   "open" | "returnFocusRef"
@@ -145,8 +125,6 @@ function ReportPickerSurface({
       data-report-picker-backdrop
       role="presentation"
       onMouseDown={(event) => {
-        // Keep focus inside the dialog when the scrim itself is pressed; the
-        // click still does nothing (there is no dismissal on backdrop).
         if (event.target === event.currentTarget) event.preventDefault();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overscroll-contain bg-ink-950/45 p-4 sm:p-5"
@@ -275,8 +253,6 @@ function PurchaseOrderReportPickerModal(
   props: PurchaseOrderReportPickerProps
 ): JSX.Element {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  // Props may change while the dialog is open; the restoration target is only
-  // read when it closes, so a re-render cannot re-run the open effect.
   const returnFocus = useRef(props.returnFocusRef);
   returnFocus.current = props.returnFocusRef;
 
@@ -301,8 +277,6 @@ function PurchaseOrderReportPickerModal(
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // X-only dismissal: consume Escape so neither the browser nor a page
-        // shortcut treats it as closing this modal.
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -343,9 +317,6 @@ function PurchaseOrderReportPickerModal(
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
     const onKeyDownBubble = (event: KeyboardEvent) => {
-      // The modal owns the keyboard while it stands. Target/React handlers
-      // inside the dialog have already run; stop the event before it reaches
-      // window-level page shortcuts (the App registers those on window).
       event.stopPropagation();
     };
     document.addEventListener("keydown", onKeyDownBubble);
@@ -353,8 +324,6 @@ function PurchaseOrderReportPickerModal(
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("focusin", onFocusIn, true);
       document.removeEventListener("keydown", onKeyDownBubble);
-      // Restore the background before restoring focus: an inert trigger cannot
-      // take focus back.
       for (const element of inerted) element.removeAttribute("inert");
       const target = returnFocus.current.current ?? openedFrom;
       if (target !== null && target.isConnected) target.focus();

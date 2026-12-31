@@ -4,10 +4,6 @@ import { describe, expect, it } from "vitest";
 import { LineSelectionBar } from "./LineSelectionBar";
 import { PurchaseOrderSelectionBar } from "./PurchaseOrderGhostPanel";
 
-// #746: the selection bars stick below the shell header, never under it. The
-// shell measures its own header into --shell-header-h (AppShell), so the bar's
-// sticky top is that height plus a small gap. top-2 alone parked the bar
-// behind the z-30 header as soon as the page scrolled.
 const BELOW_HEADER = "top-[calc(var(--shell-header-h,64px)+0.5rem)]";
 
 function classOf(markup: string): string[] {

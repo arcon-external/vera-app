@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -12,9 +11,6 @@ import {
   type QuotationDetailHeaderProps,
 } from "./QuotationDetailPage";
 
-// The detail page reads the desktop bindings; the note-card tests mount the
-// real page with only those calls replaced, so the note is proven to follow
-// the displayed revision rather than a fixture.
 const mocks = vi.hoisted(() => ({
   getRevision: vi.fn(),
   getOccupancy: vi.fn(),
@@ -44,13 +40,6 @@ vi.mock("@backend/backend/AdminAPI", async (importOriginal) => {
 afterEach(() => {
   document.body.innerHTML = "";
 });
-
-// Issue #499: the issued-Quotation detail action. It is no longer a second
-// entry point into the general selector -- it acts on the revision on screen.
-// The header is rendered without a DOM (the page fetches in an effect), so
-// these pins prove the three labels exist exclusively, and that the action is
-// disabled while the occupancy answer is pending or the revision is switching.
-// The click-through lives in quotationDetailPOApp.dom.test.tsx.
 
 const QUOTATION = {
   QuoteNumber: "1502260001",
@@ -289,8 +278,6 @@ describe("Quotation detail legacy discount (issue #652)", () => {
     await flush();
     await flush();
 
-    // The archived revision keeps its stored 10% visible; there is no input
-    // in the reader to change it.
     expect(container.textContent).toContain("Discount 10% (on the price)");
     expect(
       container.querySelector(
@@ -392,10 +379,6 @@ describe("Quotation detail note card (#535)", () => {
   });
 });
 
-// Issue #656: the header is where closure becomes visible and actionable. A
-// closed quotation cannot create a purchase order; the reason and the actor
-// stay on the page; an admin can reopen it, and an expired-unclosed quotation
-// is a warning badge only.
 describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
   const closed = {
     closed: true,
@@ -413,7 +396,6 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
     expect(html).not.toContain("Create PO from this Quotation");
     const guidance = buttonTagFor(html, "Closed — reopen to order");
     expect(guidance).toContain(" disabled=");
-    // Closure is not "all bought": the remedy differs.
     expect(html).not.toContain("All bought — revise the quotation");
   });
 
@@ -459,10 +441,6 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
   });
 });
 
-// Issue #656: the whole close path through the real page. The dialog's own
-// behaviour is covered beside it; this proves the page wires it to the binding
-// wrapper, merges the answer without changing the displayed revision, and
-// leaves the dialog open when the server refuses.
 describe("Quotation detail closure actions (issue #656)", () => {
   function typeReason(value: string) {
     const field = document.querySelector<HTMLTextAreaElement>(
@@ -545,8 +523,6 @@ describe("Quotation detail closure actions (issue #656)", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(container.textContent).toContain("Closed");
     expect(container.textContent).toContain("customer cancelled the remainder");
-    // The revision on screen did not jump to the latest one the response
-    // carried: only the quotation-level closure fields were merged.
     expect(container.textContent).toContain("Edit revision 00");
     expect(container.textContent).not.toContain("Edit revision 01");
 

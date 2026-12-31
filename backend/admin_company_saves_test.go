@@ -1,19 +1,5 @@
 package backend
 
-// Guards for the narrow company writes (issue #432).
-//
-// The Company settings section saves one tab at a time: General, Units,
-// Quotation (wording + colours) and Portal. Each has its own endpoint that
-// writes only its own columns, which is what lets the whole-record
-// UpdateCompanyProfile keep working untouched for older clients — a
-// whole-record save that a single tab used would clear the columns the other
-// tabs own.
-//
-// These guards pin what each narrow endpoint puts on the wire. A key that
-// drifts in is a column the save did not mean to write; a value that lands on
-// the wrong key is a colour saved into another colour's column, which nobody
-// notices until a document prints it.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -23,8 +9,6 @@ import (
 	"testing"
 )
 
-// companyStub answers every company route with the shape companyDTO serves,
-// so the response-decode half of each binding runs as it does in production.
 func companyStub(t *testing.T, wantPath string, gotBody *map[string]any) http.HandlerFunc {
 	t.Helper()
 	return func(writer http.ResponseWriter, request *http.Request) {
@@ -52,9 +36,6 @@ func companyStub(t *testing.T, wantPath string, gotBody *map[string]any) http.Ha
 	}
 }
 
-// assertWireKeys checks a captured body's key set and the value on each key.
-// A missing key is a field the save drops; an extra key is a column the save
-// writes that it does not own.
 func assertWireKeys(t *testing.T, got map[string]any, want map[string]string) {
 	t.Helper()
 	var missing []string
@@ -86,9 +67,6 @@ func assertWireKeys(t *testing.T, got map[string]any, want map[string]string) {
 	}
 }
 
-// TestUpdateCompanyGeneralSendsOnlyItsOwnFields pins the narrow General save:
-// exactly the six General-tab keys travel, and no theme colour and no
-// canonical unit. A payload carrying them would let a rename clear the brand.
 func TestUpdateCompanyGeneralSendsOnlyItsOwnFields(t *testing.T) {
 	var gotBody map[string]any
 	stubAPIClient(t, companyStub(t, "/v1/admin/company/general", &gotBody))
@@ -112,7 +90,6 @@ func TestUpdateCompanyGeneralSendsOnlyItsOwnFields(t *testing.T) {
 		"currency":  "USD",
 	})
 
-	// The echoed profile decodes, so the caller can refresh from the answer.
 	if updated.LegalName != "PT Arcon Penta Persada" || updated.Currency != "USD" {
 		t.Errorf("updated = %+v; want the stubbed echo (response decode broken?)", updated)
 	}
@@ -121,9 +98,6 @@ func TestUpdateCompanyGeneralSendsOnlyItsOwnFields(t *testing.T) {
 	}
 }
 
-// TestUpdateQuotationThemeSendsOnlyTheQuotationColours pins the quotation
-// colour save: four keys, the four bases, and none of the portal's. Rebranding
-// the document must not repaint the verification page.
 func TestUpdateQuotationThemeSendsOnlyTheQuotationColours(t *testing.T) {
 	var gotBody map[string]any
 	stubAPIClient(t, companyStub(t, "/v1/admin/company/theme/quotation", &gotBody))
@@ -140,8 +114,6 @@ func TestUpdateQuotationThemeSendsOnlyTheQuotationColours(t *testing.T) {
 	})
 }
 
-// TestUpdatePortalThemeSendsOnlyThePortalColours is the other half of the
-// brand, on its own path with the same four keys.
 func TestUpdatePortalThemeSendsOnlyThePortalColours(t *testing.T) {
 	var gotBody map[string]any
 	stubAPIClient(t, companyStub(t, "/v1/admin/company/theme/portal", &gotBody))
@@ -158,10 +130,6 @@ func TestUpdatePortalThemeSendsOnlyThePortalColours(t *testing.T) {
 	})
 }
 
-// TestNarrowThemeWritesSurfaceARefusal proves a refused save is an error the
-// caller sees rather than a success it acts on: the store refuses a colour
-// that is not a strict #RRGGBB with 422, and the binding must hand that
-// message back so the editor can show it beside the field.
 func TestNarrowThemeWritesSurfaceARefusal(t *testing.T) {
 	for _, path := range []string{"/v1/admin/company/theme/quotation", "/v1/admin/company/theme/portal"} {
 		t.Run(path, func(t *testing.T) {
@@ -188,10 +156,6 @@ func TestNarrowThemeWritesSurfaceARefusal(t *testing.T) {
 	}
 }
 
-// TestUpdateCompanyUnitsSendsTheCanonicalUoM pins that the Units tab owns the
-// canonical unit now: it rides the same PUT as the list, under its own key,
-// and an empty value still travels (the store reads it as "keep the stored
-// one", which is what a list-only save means).
 func TestUpdateCompanyUnitsSendsTheCanonicalUoM(t *testing.T) {
 	var gotBody map[string]any
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -227,8 +191,6 @@ func TestUpdateCompanyUnitsSendsTheCanonicalUoM(t *testing.T) {
 		t.Fatalf("units = %v; want the two rows under the \"units\" key", gotBody["units"])
 	}
 
-	// An empty canonical keeps the stored value, and it still travels: the
-	// request struct binds it whether or not the tab moved it.
 	gotBody = nil
 	if _, err := api.UpdateCompanyUnits([]CompanyUnit{{Value: "Lot", Label: "Lot"}}, ""); err != nil {
 		t.Fatalf("list-only save failed: %v", err)

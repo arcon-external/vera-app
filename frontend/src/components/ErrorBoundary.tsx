@@ -1,15 +1,6 @@
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 
-/**
- * Contains a render crash instead of letting it take the window with it.
- *
- * Without a boundary, any throw during render unmounts the entire React tree
- * and the user is left with a blank white window and no way forward — which is
- * exactly what a null SubItems array did after Prepare. The app is a desktop
- * tool holding unsaved work, so the priority is that the failure is visible,
- * recoverable, and does not discard the quotation.
- */
 interface ErrorBoundaryProps {
   children: ReactNode;
 }
@@ -29,7 +20,6 @@ export class ErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    // Stays on the console for a bug report; the window shows the short form.
     console.error("Vera render error:", error, info.componentStack);
   }
 

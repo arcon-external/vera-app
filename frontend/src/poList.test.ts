@@ -24,11 +24,6 @@ import {
   type POListState,
 } from "./poList";
 
-// Issue #469: the PO archive's decisions, separated from its markup. The list
-// is server-paged and server-filtered, so these tests pin the request the page
-// sends and the state transitions that make a stale answer harmless -- the two
-// places a list can lie about what the server returned.
-
 function row(overrides: Partial<POListRowDTO> = {}): POListRowDTO {
   return {
     UUID: "uuid-1",
@@ -89,7 +84,6 @@ describe("buildPOListQuery (issue #469)", () => {
     expect(query?.Category).toBe("FAB");
 
     const refused = buildPOListQuery(
-      // A stale or hand-built filter must be refused, not sent as All.
       { ...initialPOListFilters, category: "NOPE" as never },
       1,
       PO_LIST_PAGE_SIZE
@@ -127,7 +121,6 @@ describe("buildPOListQuery (issue #469)", () => {
   });
 
   it("refuses a page size outside the server's range", () => {
-    // Issue #492: the API accepts 1..100; 0 or absent means the 15-row default.
     for (const bad of [0, PO_LIST_MAX_PAGE_SIZE + 1, 2.5]) {
       const { query, error } = buildPOListQuery(
         initialPOListFilters,
@@ -261,8 +254,6 @@ describe("poListReducer (issue #469)", () => {
   });
 
   it("uses the remembered page size for a tab's initial state, never below one", () => {
-    // Issue #492: the preference seeds the initial state only. The loaded page
-    // stays authoritative, and a bad preference cannot make PageSize zero.
     expect(initialPOListStateFor("archive", 30).pageSize).toBe(30);
     expect(initialPOListStateFor("drafts", 1).pageSize).toBe(1);
     expect(initialPOListStateFor("archive", 0).pageSize).toBe(PO_LIST_PAGE_SIZE);
@@ -289,7 +280,6 @@ describe("poListReducer (issue #469)", () => {
     expect(poListReducer(loaded, { type: "pageChanged", page: 2 }).page).toBe(2);
     expect(poListReducer(loaded, { type: "pageChanged", page: 9 }).page).toBe(3);
     expect(poListReducer(loaded, { type: "pageChanged", page: 0 }).page).toBe(1);
-    // Asking for the page already shown must not trigger a request.
     expect(poListReducer(loaded, { type: "pageChanged", page: 1 })).toBe(loaded);
   });
 
@@ -309,8 +299,6 @@ describe("poListReducer (issue #469)", () => {
     const first = poListReducer(loading, { type: "queryLoaded", seq: 1, page: page() });
     expect(first.rows).toHaveLength(1);
 
-    // A newer query starts (say, the user typed), then the older request's
-    // answer lands late. It must not replace the newer result.
     const newer = poListReducer(first, { type: "queryStarted", seq: 2 });
     const fresh = poListReducer(newer, {
       type: "queryLoaded",
@@ -374,20 +362,14 @@ describe("row decisions (issue #469)", () => {
   });
 
   it("opens drafts and saved records", () => {
-    // #471 added the read-only saved view: a saved row opens its own record
-    // rather than the draft editor, and editing stays gated until #473.
     expect(canOpenRow(row({ State: "draft" }))).toBe(true);
     expect(canOpenRow(row({ State: "saved" }))).toBe(true);
   });
 });
 
-// Issue #496: a never-linked row must not be described as a former revision 0,
-// while a linked revision 00 is real and says so.
 describe("received date formatting (ticket 03, #648)", () => {
   it("reads a real calendar date in the one form both PO screens use, and echoes anything else", () => {
     expect(formatReceivedDate("2026-10-02")).toBe("2 Oct 2026");
-    // One helper, one output: a leading-zero day is not preserved, so the
-    // list and the fulfillment drill-down read identically.
     expect(formatReceivedDate("2026-10-05")).toBe("5 Oct 2026");
     expect(formatReceivedDate(" 2026-01-31 ")).toBe("31 Jan 2026");
     expect(formatReceivedDate("2026-02-30")).toBe("2026-02-30");
@@ -413,8 +395,6 @@ describe("source copy (issue #496)", () => {  it("distinguishes never, former an
         row({ SourceState: "live", SourceMissing: false, SourceRevision: 0 })
       )
     ).toBe("Revision 0");
-    // An older payload has no SourceState; SourceMissing still distinguishes
-    // a former row from a live one.
     expect(
       sourceRevisionLabel(
         row({ SourceState: undefined, SourceMissing: true, SourceRevision: 2 })
@@ -432,7 +412,6 @@ describe("source copy (issue #496)", () => {  it("distinguishes never, former an
     });
     expect(quotationCellLabel(never)).toBe("-");
     expect(customerCellLabel(never)).toBe("-");
-    // A live row keeps its real number and customer.
     expect(quotationCellLabel(row())).toBe("1502260001");
     expect(customerCellLabel(row())).toBe("PT. Alpha");
   });

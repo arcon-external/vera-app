@@ -118,8 +118,6 @@ func TestProjectKeepsAFullyCostedLossAndSignsItsMargin(t *testing.T) {
 	for month := 1; month <= 12; month++ {
 		history = append(history, hm(monthStart(2025, month), 1, 100, 100, 10))
 	}
-	// July sells for 1,000 against 1,300 of pinned source cost. Every line is
-	// costed (amount == costed), so the basis is complete; margin alone is negative.
 	history[6] = hm("2025-07-01", 1, 1000, 1000, 1300)
 
 	query := mustQuery(t, Query{

@@ -11,27 +11,14 @@ import (
 )
 
 const (
-	// devAPIURLVariable is the only variable a development desktop reads.
-	// veraserver's database, signing and bootstrap settings stay server-owned
-	// and never enter this process.
 	devAPIURLVariable = "VERA_API_URL"
-	// devEnvFile is the project-root file `wails dev` inherits via its working
-	// directory. It is gitignored; .env.example documents its keys.
-	devEnvFile = ".env"
+	devEnvFile        = ".env"
 )
 
-// apiBaseURL resolves the API endpoint for a development build. `wails dev`
-// runs from the project root, so VERA_API_URL comes from the exported
-// environment or the gitignored .env, in that order. There is deliberately no
-// compiled fallback: a missing endpoint is a configuration error, never a
-// silent sign-in to the production API.
 func apiBaseURL() (string, error) {
 	return resolveDevAPIBaseURL(os.Getenv, devEnvFile)
 }
 
-// resolveDevAPIBaseURL is the testable seam: it takes the environment lookup
-// and env-file path instead of reading globals, so a test can pin precedence
-// and allowlisting without mutating the process environment.
 func resolveDevAPIBaseURL(getenv func(string) string, path string) (string, error) {
 	raw := strings.TrimSpace(getenv(devAPIURLVariable))
 	if raw == "" {
@@ -50,9 +37,6 @@ func resolveDevAPIBaseURL(getenv func(string) string, path string) (string, erro
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// readAllowlistedAPIURL extracts VERA_API_URL from a dotenv file and ignores
-// every other key. A missing file is not an error by itself -- the exported
-// value may already supply the endpoint.
 func readAllowlistedAPIURL(path string) (string, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -65,16 +49,12 @@ func readAllowlistedAPIURL(path string) (string, error) {
 	for _, line := range strings.Split(string(content), "\n") {
 		key, parsed, ok := parseEnvLine(line)
 		if ok && key == devAPIURLVariable {
-			// Later assignments win, matching `source .env` semantics.
 			value = parsed
 		}
 	}
 	return value, nil
 }
 
-// parseEnvLine reads one KEY=value line, tolerating a leading `export`, blank
-// lines, comments and matching single or double quotes. It is deliberately not
-// a general dotenv implementation: only the named allowlist uses the result.
 func parseEnvLine(line string) (key, value string, ok bool) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "#") {
@@ -96,9 +76,6 @@ func parseEnvLine(line string) (key, value string, ok bool) {
 	return key, value, true
 }
 
-// validateDevAPIBaseURL accepts only a loopback http(s) endpoint with no
-// userinfo. Errors name the variable and never repeat the supplied value: a
-// URL can carry credentials, and a configuration error must not print them.
 func validateDevAPIBaseURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" {

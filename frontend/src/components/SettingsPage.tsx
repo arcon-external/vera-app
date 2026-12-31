@@ -84,23 +84,11 @@ import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from ".
 import type { SaveState } from "./ui";
 import type { SignedInUser } from "./LoginPage";
 
-// EXPORT_DIR_KEY is the Settings export default: a device-local folder the
-// save dialog opens in. localStorage, never the server — a client-machine
-// path is meaningless anywhere else, and exports must work offline.
 export const EXPORT_DIR_KEY = "vera-export-dir";
 
-/** The note a landed save whose identity refresh did not. The data is correct
- *  on the server; this device keeps printing the previous copy until the next
- *  sign-in, which is worth one sentence and not an error banner. */
 const REFRESH_FAILED_NOTICE =
   "Saved, but this device's quotations may keep the old copy until you sign in again.";
 
-/**
- * Claims a saved baseline only when the draft is still the one that was sent.
- * An edit that lands during the round trip must stay unsaved: claiming it would
- * mark a value the server never saw as saved, and the next switch away from
- * the tab would lose it silently. The autosave carried the same guard (#432).
- */
 function claimSaved(
   setSaved: (value: string) => void,
   sent: string,
@@ -417,7 +405,6 @@ function StaffEmailRequest({ user }: { user: SignedInUser }) {
       const result = (await MyEmailChangeRequests()) as backend.EmailChangeRequest[];
       setRows(result);
     } catch {
-      // Listing is best-effort; request errors surface on submit.
     }
   }, []);
 
@@ -492,26 +479,14 @@ function StaffEmailRequest({ user }: { user: SignedInUser }) {
   );
 }
 
-// The per-tab save model (#432). Each Company sub-tab saves itself through its
-// own endpoint, and none of them can write a column another tab owns — the
-// reason the whole-record UpdateCompanyProfile is gone from this page: a
-// General save through it had to resend the eight theme colours and the
-// canonical unit, and a save that forgot one cleared it.
-//
-// The bindings live here rather than in companySaves.ts because that module is
-// pure — the Wails calls are the page's business. The sequences, the dirty
-// verdicts and the tab-switch guard live there, where the node suite can drive
-// them with spies; there are no DOM tests in this repo, and a save model pinned
-// only through clicks is a save model nobody tested.
-//
-// One deps object for all four saves: it is rebuilt every render because it
-// captures nothing but the Wails bindings themselves, so there is no stale
-// closure to guard against and no memo to keep in sync.
-//
-// Exported so the wiring is pinned rather than assumed: SettingsPage.test.tsx
-// mocks the bindings and drives each dep, which is what proves a save answers
-// the endpoint its tab owns — with the positional arguments in the order the Go
-// method takes them.
+
+
+
+
+
+
+
+
 export function companySaveDeps(): CompanySaveDeps {
   return {
     updateGeneral: (values) =>
@@ -535,10 +510,6 @@ export function companySaveDeps(): CompanySaveDeps {
     updateQuotationTheme: (deep, accent, soft, ink) =>
       UpdateQuotationTheme(deep, accent, soft, ink),
     updatePortalTheme: (deep, accent, soft, ink) => UpdatePortalTheme(deep, accent, soft, ink),
-    // The obligation every successful save carries: the desktop renders its own
-    // PDFs from the identity it cached at startup, so a save that lands without
-    // this call keeps printing the previous wording, colours or header on this
-    // device until the next sign-in.
     refreshIdentity: () => RefreshCompanyIdentity(),
   };
 }
@@ -548,10 +519,6 @@ export function CompanyProfileCard({
   onDirtyChange,
 }: {
   onSaved?: () => void;
-  /**
-   * Issue #491: App's leave guard needs to know whether this card holds
-   * unsaved work before another workspace tab unmounts it.
-   */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [companyTab, setCompanyTab] = useState<CompanyTabId>("general");
@@ -560,34 +527,15 @@ export function CompanyProfileCard({
     address: "",
   });
   const [extras, setExtras] = useState<StoredCompanyExtras>({ phone: "", email: "", taxId: "", currency: "", canonicalUoM: "" });
-  // The shipped currency catalogue. Fetched here, not in the panel: the
-  // panel is a presentational slice by design (see company.ts) and owns no
-  // loading state. Null while loading disables the picker; a failed fetch
-  // also leaves null rather than blocking the profile load below.
   const [catalogue, setCatalogue] = useState<CurrencyInfo[] | null>(null);
-  // The served unit list (issue #337), fetched here for the same reason: the
-  // Units panel is a presentational slice. Null while loading or on a failed
-  // fetch; the canonical picker and list render their own pending/empty state.
   const [units, setUnits] = useState<CompanyUnitOption[] | null>(null);
-  // The document's editable wording (issue #339): served, never hard-coded in
-  // the client. Null while loading or on a failed fetch; the Quotation tab's
-  // wording panel renders its own pending state. It keeps its own save
-  // (UpdateCompanyLabels full-replaces the override table), which is why it
-  // lives here rather than riding the profile load.
   const [labels, setLabels] = useState<CompanyLabelEntry[] | null>(null);
   const [theme, setTheme] = useState<CompanyTheme>(EMPTY_THEME);
-  // What the server holds, per tab: the fingerprint taken when the served set
-  // landed and re-taken after each successful save. A tab whose fingerprint
-  // differs is unsaved. Null means that piece has not loaded, which never
-  // reads as dirty — there is nothing on screen to lose yet.
   const [savedGeneral, setSavedGeneral] = useState<string | null>(null);
   const [savedUnits, setSavedUnits] = useState<string | null>(null);
   const [savedLabels, setSavedLabels] = useState<string | null>(null);
   const [savedQuotationTheme, setSavedQuotationTheme] = useState<string | null>(null);
   const [savedPortalTheme, setSavedPortalTheme] = useState<string | null>(null);
-  // One save state per tab, because one save button per tab means one verdict
-  // per tab: a wording refusal must not disable the colour half's button, and
-  // the Portal tab must not carry the General tab's error.
   const [generalBusy, setGeneralBusy] = useState(false);
   const [generalError, setGeneralError] = useState("");
   const [unitsBusy, setUnitsBusy] = useState(false);
@@ -599,16 +547,7 @@ export function CompanyProfileCard({
   const [quotationColoursError, setQuotationColoursError] = useState("");
   const [portalBusy, setPortalBusy] = useState(false);
   const [portalError, setPortalError] = useState("");
-  // The blocked tab switch's sentence, or empty. The guard names the tab that
-  // is unsaved and the button that saves it — never a window.confirm, which
-  // blocks the whole window and names nothing.
   const [switchGuard, setSwitchGuard] = useState("");
-  // The template preview's refresh signal (issue #425). The preview shows the
-  // real document for the draft wording and colours, re-rendered on
-  // blur/Enter — never per keystroke. The key below is the only thing the
-  // panel's effect depends on; the fingerprint decides whether a blur or an
-  // Enter carries values worth a render, so tabbing through unchanged fields
-  // renders nothing. The baseline is taken when the served set first lands.
   const [templatePreviewKey, setTemplatePreviewKey] = useState(0);
   const lastTemplatePreview = useRef("");
   const [loading, setLoading] = useState(true);
@@ -620,9 +559,6 @@ export function CompanyProfileCard({
   const { pushToast } = useToast();
   const saveDeps = companySaveDeps();
 
-  // The latest draft, for the async save callbacks: a value that changes while
-  // a save is in flight must stay unsaved rather than be claimed by the save
-  // that never saw it (claimSaved).
   const latest = useRef<CompanyDraft>({ form, extras, units, labels, theme });
   latest.current = { form, extras, units, labels, theme };
   const fingerprints: CompanyFingerprints = {
@@ -641,10 +577,6 @@ export function CompanyProfileCard({
     quotation: companyTabDirty("quotation", latest.current, fingerprints),
     portal: portalDirty,
   };
-  // Issue #491: one flag for the whole Company surface. App's leave guard
-  // blocks leaving the Admin dashboard's Company tab while any sub-tab has
-  // unsaved work; the unmount cleanup clears it so returning later reads the
-  // served values rather than a stale dirty verdict.
   const companyDirty =
     dirty.general || dirty.units || dirty.quotation || dirty.portal;
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -659,8 +591,6 @@ export function CompanyProfileCard({
     []
   );
 
-  // The store's own wording rules, mirrored for the button: a set the server
-  // would refuse is never offered as saved.
   const wordingRefusal = labels === null ? null : companyLabelsRefusal(labels);
 
   const loadLogo = useCallback(async () => {
@@ -717,24 +647,17 @@ export function CompanyProfileCard({
     try {
       setCatalogue((await GetCurrencyCatalogue()) as CurrencyInfo[]);
     } catch {
-      // The picker stays disabled on its own; the profile above already loaded.
       setCatalogue(null);
     }
     try {
       const served = (await GetCompanyUnits()) as { Value: string; Label: string }[];
       const next = (served ?? []).map((unit) => ({ value: unit.Value, label: unit.Label }));
       setUnits(next);
-      // The canonical unit is the profile's, so it is fingerprinted with the
-      // list: the Units tab owns both now (#432), in one transaction.
       setSavedUnits(unitsFingerprint(next, loadedExtras?.canonicalUoM ?? ""));
     } catch {
-      // The Units panel shows its own empty/pending state; keep null.
       setUnits(null);
     }
     try {
-      // Same shape as the units fetch: the served entries are stored verbatim,
-      // and the fingerprint is taken from what was served so a freshly loaded
-      // set reads as saved.
       const served = (await GetCompanyLabels()) as CompanyLabelEntry[];
       const entries = served ?? [];
       setLabels(entries);
@@ -817,12 +740,6 @@ export function CompanyProfileCard({
     }
   };
 
-  // The four saves, one per tab. Each calls only its own endpoint (see
-  // companySaves.ts, where the sequences are pinned with spies), ends with the
-  // identity refresh when the store accepted the write, and re-bases the tab's
-  // fingerprint from the values it sent — so the chip returns to Saved and the
-  // tab is no longer dirty.
-
   const saveGeneral = async () => {
     if (loading || generalBusy) return;
     setGeneralBusy(true);
@@ -851,8 +768,6 @@ export function CompanyProfileCard({
 
   const saveUnits = async () => {
     if (units === null || unitsBusy) return;
-    // The list is validated here exactly as the store does, so a list the
-    // server would refuse never leaves the machine.
     const invalid = validateCompanyUnits(units, extras.canonicalUoM);
     if (invalid) {
       setUnitsError(invalid);
@@ -918,8 +833,6 @@ export function CompanyProfileCard({
         setWordingNotice(REFRESH_FAILED_NOTICE);
         return;
       }
-      // The toast names what actually went: a colour-only save that reports
-      // "wording saved" is a lie a person can act on.
       const savedWhat =
         halves.length === 2
           ? "Wording and colours"
@@ -956,10 +869,6 @@ export function CompanyProfileCard({
     }
   };
 
-  // The tab switch, guarded. Leaving a dirty tab loses its edits, so the
-  // switch is intercepted: the tab stays, and the banner names the tab and the
-  // button that saves it. Everything that selects a tab — a click, an arrow
-  // key, Home/End — comes through here, so the guard cannot be walked around.
   const requestCompanyTab = (next: string) => {
     const message = tabSwitchGuard(companyTab, dirty, next as CompanyTabId);
     if (message !== null) {
@@ -1012,12 +921,6 @@ export function CompanyProfileCard({
     />
   );
 
-  // One root for every state: the tab bar, the guard banner and the tabpanel
-  // swap as the tab changes without remounting, so focus survives a load and a
-  // tab switch alike. There is no shared <form> and no footer save button any
-  // more (#432): each tab saves itself, and a form root that submits one tab's
-  // save from another tab's Enter key is exactly the partial save the split
-  // removed.
   return (
     <div>
       {error ? (
@@ -1391,7 +1294,6 @@ function UpdateCard() {
     try {
       if (url) BrowserOpenURL(url);
     } catch {
-      // Opening the browser must never break Settings.
     }
   };
 
@@ -1464,7 +1366,7 @@ function ExportCard() {
       const picked = (await PickDirectory()) as string;
       if (picked) setDir(picked);
     } catch {
-      // Cancelled or unavailable: keep whatever is typed.
+      
     } finally {
       setBusy(false);
     }
@@ -1596,7 +1498,7 @@ export function KeyboardCard() {
     { title: "Editor", ids: ["exportPdf", "prepare", "newQuotation", "gridUp", "gridDown", "gridLeft", "gridRight", "gridEnter", "gridEnterBack", "selectionDelete"] },
     { title: "Pages", ids: ["gotoHome", "gotoEditor", "gotoDrafts", "gotoArchive", "gotoPurchaseOrder", "gotoAdmin", "gotoSettings", "focusSearch", "toggleHelp"] },
     { title: "Archive", ids: ["archiveUp", "archiveDown", "archiveOpen"] },
-    // #746: the row actions, from any field in a line or sub-item row.
+    
     { title: "Rows", ids: ["rowMoveUp", "rowMoveDown", "rowAddChild", "rowAddDescription", "rowDelete", "rowActions"] },
   ];
 

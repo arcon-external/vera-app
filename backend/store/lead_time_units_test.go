@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// leadTimeDraft is a minimal, valid revision draft. The caller sets the four
-// lead-time units before saving.
 func leadTimeDraft(quoteNumber string, years, months, weeks, days int16) RevisionDraft {
 	return RevisionDraft{
 		CustomerCode:     2,
@@ -37,11 +35,6 @@ func leadTimeDraft(quoteNumber string, years, months, weeks, days int16) Revisio
 	}
 }
 
-// TestLeadTimeUnitsRoundTripThroughStorage proves the four units survive the
-// write and come back on both read paths the application uses: the archive
-// record and the verification evidence the canonical payload is recomputed
-// from. The signed payload reads from the evidence, so a unit stored but not
-// scanned would verify as tampered against every signature covering it.
 func TestLeadTimeUnitsRoundTripThroughStorage(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -77,10 +70,6 @@ func TestLeadTimeUnitsRoundTripThroughStorage(t *testing.T) {
 	}
 }
 
-// TestLegacyDayOnlyRevisionReadsBackAsZeroUnits is the migration story: a row
-// written before the three new columns existed has no value for them, so they
-// read back as zero -- which is exactly what a fresh day-only revision stores,
-// and what keeps both of their canonical bytes byte-identical.
 func TestLegacyDayOnlyRevisionReadsBackAsZeroUnits(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -108,9 +97,6 @@ func TestLegacyDayOnlyRevisionReadsBackAsZeroUnits(t *testing.T) {
 	}
 }
 
-// TestLeadTimeOfZeroIsStorable covers the constraint the migration relaxed:
-// 001 refused lead_time_days = 0, and a quotation that states no lead time at
-// all -- or one stated purely in months -- stores exactly that.
 func TestLeadTimeOfZeroIsStorable(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {

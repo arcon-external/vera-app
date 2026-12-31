@@ -5,22 +5,16 @@ import (
 	"time"
 )
 
-// Issue #468: the received date defaults to "today" in the company's date
-// context, not the server's. The office works in WIB (UTC+7); a UTC build
-// running on Cloud Run must still date an order on the Jakarta calendar.
 func TestCompanyTodayUsesWIB(t *testing.T) {
 	cases := []struct {
 		name string
 		now  time.Time
 		want string
 	}{
-		// The Judge's boundary: 18:30 UTC is 01:30 the next day in Jakarta.
 		{"midnight boundary", time.Date(2026, 10, 20, 18, 30, 0, 0, time.UTC), "2026-10-21"},
 		{"just before WIB midnight", time.Date(2026, 10, 20, 16, 59, 59, 0, time.UTC), "2026-10-20"},
 		{"exactly WIB midnight", time.Date(2026, 10, 20, 17, 0, 0, 0, time.UTC), "2026-10-21"},
 		{"already WIB morning", time.Date(2026, 10, 20, 3, 0, 0, 0, time.UTC), "2026-10-20"},
-		// The instant is what matters, not the time.Time's location: a machine
-		// in another zone still dates in Jakarta.
 		{"west-coast input", time.Date(2026, 10, 20, 11, 30, 0, 0,
 			time.FixedZone("PDT", -7*60*60)), "2026-10-21"},
 	}
@@ -38,9 +32,6 @@ func TestCompanyTodayUsesWIB(t *testing.T) {
 	}
 }
 
-// The seed that lands in the column must stay a day count in words, because a
-// Quotation revision stores only payment_term_days. This is the only stable
-// wording the source can supply; the PO field is free text from there.
 func TestQuotationPaymentTermsSeedsTheIssuedDayCount(t *testing.T) {
 	if got := quotationPaymentTerms(45); got != "45 days" {
 		t.Errorf("quotationPaymentTerms(45) = %q; want %q", got, "45 days")

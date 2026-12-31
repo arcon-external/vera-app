@@ -7,22 +7,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #658: the strict cutover has two server gates, all behind one switch
-// (Config.StrictPOAllocations). Compatibility mode runs none of them, so the
-// code path an older desktop uses is unchanged. A source-less blank draft stays
-// allowed in strict mode too; Final Save's requirePurchaseOrderSource is the
-// live-source boundary.
-//
-// The gates are deliberately "new or changed", not "any occurrence":
-//   - a quotation-kind line must name a leaf unless it is the already-stored
-//     nil-reference line a pre-cutover record carries. That keeps a historical
-//     purchase order correctable, which is the anti-data-loss requirement;
-//   - a row discount is refused unless it is exactly the stored historical
-//     pair; a header discount or adjustment is refused outright because the
-//     write path already stores both as zero (#573).
-
-// strictStoredLine is the pre-write picture of one stored line the gates
-// compare against. Only the fields a gate reads are loaded.
 type strictStoredLine struct {
 	QuotationItemNo *int
 	QuotationSubNo  *int
@@ -30,10 +14,6 @@ type strictStoredLine struct {
 	DiscountPercent int16
 }
 
-// enforceStrictPurchaseOrderSave applies the cutover rules to one save that
-// replaces the record's lines. Callers run it inside the purchase order's
-// locked transaction, before any snapshot or row write, so a refusal leaves the
-// stored record untouched.
 func (s *Store) enforceStrictPurchaseOrderSave(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -64,8 +44,6 @@ func (s *Store) enforceStrictPurchaseOrderSave(
 				return fmt.Errorf("%w: line %d", ErrPurchaseOrderFreeLineRetired, index+1)
 			}
 		}
-		// A disabled row has no monetary discount whatever percent it carries,
-		// so only an effective discount is the retired shape.
 		if !item.DiscountEnabled || item.DiscountPercent == 0 {
 			continue
 		}
@@ -79,9 +57,6 @@ func (s *Store) enforceStrictPurchaseOrderSave(
 	return nil
 }
 
-// loadStrictStoredLines reads the fields the cutover gates compare. The caller
-// has already established the purchase order's organization and holds its
-// write lock; the items table carries no organization column of its own.
 func loadStrictStoredLines(
 	ctx context.Context,
 	q purchaseOrderQuerier,

@@ -15,30 +15,20 @@ import (
 	"google.golang.org/api/iterator"
 )
 
-// maxBackupDownload caps a streamed dump at 512MB. Production dumps are a
-// few MB; anything larger is almost certainly a mistake.
 const maxBackupDownload = 512 << 20
 
-// backupSource yields the newest available dump. The directory source serves
-// local files (tests, local dev); the bucket source serves object storage.
 type backupSource interface {
 	latest(ctx context.Context) (name string, data []byte, err error)
 }
 
-// backupSink receives a safety snapshot. When no sink is configured the
-// staged file on disk IS the snapshot (local dev, tests); the bucket sink
-// uploads to object storage so the rollback artifact outlives the instance.
 type backupSink interface {
 	put(ctx context.Context, name string, data []byte) error
 }
 
-// SetBackupSink overrides the snapshot sink (tests use a fake).
 func (s *Server) SetBackupSink(sink backupSink) {
 	s.sink = sink
 }
 
-// gcsBackupSink uploads snapshots to a bucket under their plain names, so
-// the existing latest-backup endpoint (prefix vera-*.dump) can serve them.
 type gcsBackupSink struct {
 	bucket string
 }
@@ -61,9 +51,6 @@ func (g *gcsBackupSink) put(ctx context.Context, name string, data []byte) error
 	return nil
 }
 
-// snapshotSink resolves the configured sink: explicit override first, then
-// the bucket when VERA_BACKUP_BUCKET is set, else nil for local-file
-// snapshots. The bucket name is returned for bucket-addressed messages.
 func (s *Server) snapshotSink() (backupSink, string) {
 	if s.sink != nil {
 		return s.sink, ""
@@ -74,12 +61,10 @@ func (s *Server) snapshotSink() (backupSink, string) {
 	return nil, ""
 }
 
-// SetBackupSource overrides the backup source (tests and operators).
 func (s *Server) SetBackupSource(source backupSource) {
 	s.backups = source
 }
 
-// dirBackupSource serves vera-*.dump files from a directory, newest first.
 type dirBackupSource struct {
 	dir string
 }
@@ -116,7 +101,6 @@ func (d *dirBackupSource) latest(ctx context.Context) (string, []byte, error) {
 	return filepath.Base(dumps[0].path), data, nil
 }
 
-// gcsBackupSource serves vera-*.dump objects from a bucket, newest first.
 type gcsBackupSource struct {
 	bucket string
 }

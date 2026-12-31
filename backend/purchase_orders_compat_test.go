@@ -7,18 +7,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #496 wire compatibility. The API ships on every merge while desktops
-// update on their own cadence, so two directions must hold:
-//
-//  1. an old-shaped payload (no sourceState / printedTotalsKnown) still decodes
-//     into the new structs, and the mapper derives live/former;
-//  2. a new never-linked payload still decodes into an OLD struct without an
-//     error, landing in the Source-missing bucket with numeric zeros.
-//
-// Go's encoding/json treats JSON null into a non-pointer scalar as a silent
-// no-op. These tests use that fact rather than a pointer-widening contract.
-
-// oldPurchaseOrderRow is the shape a pre-#496 desktop was compiled against.
 type oldPurchaseOrderRow struct {
 	UUID            string `json:"uuid"`
 	State           string `json:"state"`
@@ -37,8 +25,6 @@ type oldPurchaseOrderRow struct {
 }
 
 func TestOldShapePayloadDecodesAndDerivesTheSourceState(t *testing.T) {
-	// A live record whose source is revision 00: sourceRevision is absent
-	// because it is omitempty, and revision 0 is still a real link.
 	liveJSON := `{"id":1,"uuid":"u1","state":"draft","quotationId":7,
 		"customerId":2,"quoteNumber":"1502260001","sourceMissing":false}`
 	var live apicontract.PurchaseOrderRow
@@ -54,7 +40,6 @@ func TestOldShapePayloadDecodesAndDerivesTheSourceState(t *testing.T) {
 		t.Errorf("revision = %d; revision 00 must survive as a real linked revision", liveDTO.SourceRevision)
 	}
 
-	// A formerly-linked record: the old wire said sourceMissing true.
 	formerJSON := `{"id":2,"uuid":"u2","state":"draft","quotationId":9,
 		"customerId":2,"quoteNumber":"1502260002","sourceMissing":true}`
 	var former apicontract.PurchaseOrderRow
@@ -69,8 +54,6 @@ func TestOldShapePayloadDecodesAndDerivesTheSourceState(t *testing.T) {
 }
 
 func TestNewNeverLinkedPayloadStillDecodesIntoAnOldRow(t *testing.T) {
-	// The new wire keeps every numeric field numeric. An old desktop ignores
-	// the added enum and lands the row in its existing Source-missing bucket.
 	newJSON := `{"id":3,"uuid":"u3","state":"draft","quotationId":0,
 		"customerId":0,"sourceRevision":0,"quoteNumber":"","customerName":"",
 		"sourceMissing":true,"sourceState":"never","printedTotalsKnown":false,
@@ -84,8 +67,6 @@ func TestNewNeverLinkedPayloadStillDecodesIntoAnOldRow(t *testing.T) {
 	}
 }
 
-// Issue #581: the request is a separate desktop mapping from the HTTP row. If
-// the mapper drops it, the editor toggle silently resets on every reopen.
 func TestPurchaseOrderDTOKeepsConfirmationRequest(t *testing.T) {
 	row := apicontract.PurchaseOrderRow{ID: 11, UUID: "u11", State: "draft",
 		ConfirmationRequested: true}
@@ -95,9 +76,6 @@ func TestPurchaseOrderDTOKeepsConfirmationRequest(t *testing.T) {
 	}
 }
 
-// Issue #575: the desktop DTO is a separate mapping from the HTTP row. A split
-// line's grouping fields must survive it, or the editor flattens immediately
-// after a save even though the store kept them.
 func TestPurchaseOrderDTOKeepsSplitLineFields(t *testing.T) {
 	row := apicontract.PurchaseOrderRow{
 		ID: 10, UUID: "u10", State: "draft",

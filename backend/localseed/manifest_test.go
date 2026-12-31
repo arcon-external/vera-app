@@ -75,9 +75,6 @@ func TestManifestMatchesTheApprovedMatrix(t *testing.T) {
 	}
 }
 
-// TestManifestValidationRefusesDrift proves the guard can fail: a record shape
-// the database would refuse (a finalized never-linked PO) must stop the seed
-// before any write.
 func TestManifestValidationRefusesDrift(t *testing.T) {
 	mutated := MockManifest()
 	mutated.PurchaseOrders[5].ExpectedState = stateSaved

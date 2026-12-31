@@ -10,16 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #628: every purchase order carries a business category, chosen at
-// entry and required before the final save. These tests drive the real store
-// against a disposable schema: the round trip through create, draft save, read
-// and the archive's category filter; the final-save refusal that leaves the
-// draft editable; and the correction history keeping the category the corrected
-// version carried.
-
-// saveDraftWithCategory is a full draft save that keeps every stored header
-// value and changes only the category, so the later final save compares equal
-// to its source.
 func saveDraftWithCategory(t *testing.T, database *Store, ctx context.Context, draft PurchaseOrder, category string, user AuthUser) PurchaseOrder {
 	t.Helper()
 	input := finalizeInput(draft, user, draft.PONumber).PurchaseOrderUpdate
@@ -38,8 +28,6 @@ func TestPurchaseOrderBusinessCategoryRoundTripsThroughCreateSaveReadAndList(t *
 	user := poTestUser(t, database)
 	ctx := poContext(t, database)
 
-	// Create carries the category. A linked draft starts empty unless the
-	// caller names one, and an empty category is a legal draft value.
 	created, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:      quotation.ID,
 		RevisionNumber:   quotation.RevisionNumber,
@@ -54,14 +42,12 @@ func TestPurchaseOrderBusinessCategoryRoundTripsThroughCreateSaveReadAndList(t *
 			created.BusinessCategory, PurchaseOrderBusinessCategoryFab)
 	}
 
-	// A draft save replaces the category with what the editor chose.
 	updated := saveDraftWithCategory(t, database, ctx, created, PurchaseOrderBusinessCategoryFm, user)
 	if updated.BusinessCategory != PurchaseOrderBusinessCategoryFm {
 		t.Fatalf("saved category = %q; want %q",
 			updated.BusinessCategory, PurchaseOrderBusinessCategoryFm)
 	}
 
-	// Read returns it.
 	reloaded, err := database.GetPurchaseOrder(ctx, created.ID)
 	if err != nil {
 		t.Fatalf("reload: %v", err)
@@ -71,7 +57,6 @@ func TestPurchaseOrderBusinessCategoryRoundTripsThroughCreateSaveReadAndList(t *
 			reloaded.BusinessCategory, PurchaseOrderBusinessCategoryFm)
 	}
 
-	// List returns it and filters by exactly one value.
 	all, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{})
 	if err != nil {
 		t.Fatalf("list all: %v", err)
@@ -98,7 +83,6 @@ func TestPurchaseOrderBusinessCategoryRoundTripsThroughCreateSaveReadAndList(t *
 		t.Errorf("FAB page total = %d rows = %d; want an empty page", fab.Total, len(fab.Rows))
 	}
 
-	// An unknown filter is refused rather than treated as "everything".
 	if _, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{
 		BusinessCategory: "NOT_A_CATEGORY",
 	}); !errors.Is(err, ErrPurchaseOrderInvalid) {
@@ -154,7 +138,6 @@ func TestFinalizePurchaseOrderRefusesAnEmptyBusinessCategoryAndKeepsTheDraft(t *
 		t.Fatalf("empty-category finalize = %v; want ErrPurchaseOrderBusinessCategoryRequired", err)
 	}
 
-	// The refusal wrote nothing: the record is still an editable draft.
 	reloaded, err := database.GetPurchaseOrder(ctx, draft.ID)
 	if err != nil {
 		t.Fatalf("reload after refusal: %v", err)
@@ -166,7 +149,6 @@ func TestFinalizePurchaseOrderRefusesAnEmptyBusinessCategoryAndKeepsTheDraft(t *
 		t.Errorf("a refused final save stored category %q; want empty", reloaded.BusinessCategory)
 	}
 
-	// The draft can still be saved with a category, and then finalised.
 	selected := saveDraftWithCategory(t, database, ctx, draft, PurchaseOrderBusinessCategoryFab, user)
 	finalized := finalizeInput(selected, user, "PO-CATEGORY-1")
 	saved, err := database.FinalizePurchaseOrder(ctx, finalized)
@@ -234,8 +216,6 @@ func TestSavedPurchaseOrderWithoutACategoryReadsAsUnassigned(t *testing.T) {
 		t.Fatalf("finalize: %v", err)
 	}
 
-	// A record saved before the feature carries the migration's empty default,
-	// never an invented category. The column is the only truth.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -262,9 +242,6 @@ func TestSavedPurchaseOrderWithoutACategoryReadsAsUnassigned(t *testing.T) {
 	}
 }
 
-// savedPurchaseOrderWithCategory finalizes one linked draft with an explicit
-// category, so a source-repair test starts from a real saved record rather than
-// from a direct column write.
 func savedPurchaseOrderWithCategory(
 	t *testing.T,
 	database *Store,
@@ -283,10 +260,6 @@ func savedPurchaseOrderWithCategory(
 	return saved
 }
 
-// TestRepairPurchaseOrderSourcePreservesAnOmittedBusinessCategory pins the
-// source-repair rule from #628: a repair moves the link, it is not a category
-// edit. A payload that leaves the field out keeps the FAB the saved record
-// carried, and the snapshot of the version the repair replaced keeps it too.
 func TestRepairPurchaseOrderSourcePreservesAnOmittedBusinessCategory(t *testing.T) {
 	database := openTestSchema(t, "vera_po_category_repair")
 	ctx := poContext(t, database)
@@ -297,8 +270,6 @@ func TestRepairPurchaseOrderSourcePreservesAnOmittedBusinessCategory(t *testing.
 	saved := savedPurchaseOrderWithCategory(t, database, ctx, staff, original,
 		PurchaseOrderBusinessCategoryFab, "PO-CATEGORY-REPAIR")
 
-	// repairInput deliberately leaves BusinessCategory at its zero value: the
-	// repair form does not own the category, so omission means "keep".
 	repaired, err := database.RepairPurchaseOrderSource(ctx,
 		repairInput(t, saved, admin, target, "the order followed the wrong revision"))
 	if err != nil {
@@ -320,9 +291,6 @@ func TestRepairPurchaseOrderSourcePreservesAnOmittedBusinessCategory(t *testing.
 	}
 }
 
-// TestRepairPurchaseOrderSourceKeepsALegacyUnassignedCategory proves omission
-// is preservation, not defaulting: a record saved before #628 stays empty
-// through a source repair rather than acquiring a category nobody chose.
 func TestRepairPurchaseOrderSourceKeepsALegacyUnassignedCategory(t *testing.T) {
 	database := openTestSchema(t, "vera_po_category_repair_legacy")
 	ctx := poContext(t, database)
@@ -333,7 +301,6 @@ func TestRepairPurchaseOrderSourceKeepsALegacyUnassignedCategory(t *testing.T) {
 	saved := savedPurchaseOrderWithCategory(t, database, ctx, staff, original,
 		PurchaseOrderBusinessCategoryOthers, "PO-CATEGORY-REPAIR-LEGACY")
 
-	// A record saved before migration 050 carries the empty default.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -372,9 +339,6 @@ func TestRepairPurchaseOrderSourceKeepsALegacyUnassignedCategory(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderCorrectionRefusesAnEmptyCategoryWithNeutralWording proves
-// the correction path shares the final save's refusal and that the message is
-// not written for the Final Save button alone.
 func TestPurchaseOrderCorrectionRefusesAnEmptyCategoryWithNeutralWording(t *testing.T) {
 	database := openTestSchema(t, "vera_po_category_correction_wording")
 	ctx := poContext(t, database)
@@ -396,10 +360,6 @@ func TestPurchaseOrderCorrectionRefusesAnEmptyCategoryWithNeutralWording(t *test
 	}
 }
 
-// TestMigration050CheckRejectsInvalidBusinessCategories drives raw SQL so the
-// database constraint itself is proven, not only the Go validator: both the
-// live row and the correction snapshot reject an invalid code with SQLSTATE
-// 23514 from the migration's CHECK.
 func TestMigration050CheckRejectsInvalidBusinessCategories(t *testing.T) {
 	database := openTestSchema(t, "vera_po_category_check")
 	ctx := poContext(t, database)

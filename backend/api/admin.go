@@ -40,9 +40,6 @@ func parseUserID(context echo.Context) (int64, bool) {
 	return id, true
 }
 
-// lastAdminGuard refuses an operation that would leave zero active admins.
-// It returns false (having already written the response) when the target is
-// currently an active admin and it is the last one.
 func (s *Server) lastAdminGuard(ctx echo.Context, userID int64) bool {
 	target, err := s.database.GetUserByID(ctx.Request().Context(), userID)
 	if err != nil {
@@ -101,8 +98,6 @@ func (s *Server) createUser(context echo.Context) error {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "role must be staff or admin"})
 	}
 
-	// The account starts with a random unusable password; the invite flow
-	// sets the real one and clears the must-change flag.
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "create user"})
@@ -247,8 +242,6 @@ func (s *Server) redeemInvite(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]string{"status": "ok", "email": user.Email})
 }
 
-// ParseAddress alone accepts single-label domains such as foo@bar; login
-// identities require a fully qualified domain as well as one bare address.
 func validLoginEmail(email string) bool {
 	address, err := mail.ParseAddress(email)
 	if err != nil || address.Address != email {

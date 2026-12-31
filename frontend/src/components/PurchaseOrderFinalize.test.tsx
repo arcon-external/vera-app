@@ -15,17 +15,6 @@ import {
   PurchaseOrderSavedView,
 } from "./PurchaseOrderFinalize";
 
-// Issue #471: the assembled review, confirmation and saved record, rendered
-// without a DOM. The pure suite owns matching, choices and totals; this suite
-// proves the markup states what the rules require: two choices with none
-// preselected, the explicit missing/extra review, the currency statement, the
-// return to entry, the no-PDF confirmation, and a saved record with no editable
-// control.
-//
-// What it cannot prove: typing, clicking and the actual recalculation after a
-// choice. Those are covered by the DOM suite; focus and keyboard behaviour stay
-// hand-driven.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -209,9 +198,6 @@ describe("PurchaseOrderDifferenceReviewView (issue #471)", () => {
     expect(html).toContain("Use PO entry for Payment terms");
     expect(html).toContain("Use Quotation for Payment terms");
     expect(html).not.toContain('aria-pressed="true"');
-    // U2: the legacy no-session workbench keeps its choice UI with accurate
-    // copy; the old "No choice is selected for you" misled once kept choices
-    // pre-filled, so the receipt states its provenance instead.
     expect(html).toContain("Choose a side for each difference.");
   });
 
@@ -223,7 +209,6 @@ describe("PurchaseOrderDifferenceReviewView (issue #471)", () => {
     expect(quotationButton?.[0]).toContain('aria-pressed="true"');
     expect(html).toContain('aria-label="Continue final save"');
     expect(html).toContain('aria-label="Back to entry"');
-    // The applied choice resolves the only difference, so Continue is enabled.
     expect(html).not.toMatch(/aria-label="Continue final save"[^>]*disabled/);
   });
 
@@ -327,9 +312,6 @@ describe("PurchaseOrderFinalConfirmationView (issue #471)", () => {
     expect(confirmed).not.toMatch(/aria-label="Final save"[^>]*disabled/);
   });
 
-  // #610: the checkbox records a deliberate absence, not a permanent loss. A
-  // PDF that arrives after the customer confirms is attached from the saved
-  // record without a correction, and the copy says so.
   it("says the missing PDF can be attached later from the saved record", () => {
     const html = markup(confirmationElement(false));
     expect(html).toContain(
@@ -378,8 +360,6 @@ describe("PurchaseOrderFinalConfirmationView (issue #471)", () => {
   it("offers the optional confirmation number unchecked and explains manual submission", () => {
     const defaultHtml = markup(confirmationElement(true));
     expect(defaultHtml).toContain('aria-label="Assign confirmation number"');
-    // Unchecked by default: a customer that does not require a number must not
-    // consume one just because the final save opened.
     expect(defaultHtml).not.toMatch(
       /aria-label="Assign confirmation number"[^>]*checked/
     );
@@ -395,9 +375,6 @@ describe("PurchaseOrderFinalConfirmationView (issue #471)", () => {
     expect(requested).toContain("Assigned when saved");
   });
 
-  // #654: the pre-save check shows the customer's reading of the applied
-  // values, so staff never save a title-only group they meant to expand (or
-  // the reverse). The card is a presentation, not the customer's document.
   it("mounts the customer view of the applied values", () => {
     const html = markup(confirmationElement(true));
     expect(html).toContain("Customer view");
@@ -428,8 +405,6 @@ describe("PurchaseOrderSavedView (issue #471)", () => {
     expect(html).toContain("Widget");
     expect(html).toContain("Quotation 1");
     expect(html).toContain("No customer PO PDF attached");
-    // #472 attaches the one customer PO PDF from a saved record too, so the
-    // hidden file input is the only input. No PO field became editable.
     expect(html).toContain('aria-label="Customer PO PDF file"');
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain('type="text"');
@@ -461,7 +436,6 @@ describe("PurchaseOrderSavedView (issue #471)", () => {
     expect(html).toContain('aria-label="Assign confirmation number"');
     expect(html).toContain("Vera does not submit it");
     expect(html).not.toContain('aria-label="Copy confirmation number"');
-    // The identifier is never an editable field, even before assignment.
     expect(html).not.toContain("ConfirmationNumber");
   });
 
@@ -485,9 +459,6 @@ describe("PurchaseOrderSavedView (issue #471)", () => {
     expect(html).toContain("cannot be edited, cleared or regenerated");
   });
 
-  // #654: the saved record offers the same customer view, from the same
-  // projection and the same stored figures, so the preview and the saved view
-  // cannot disagree about the order.
   it("mounts the customer view of the saved record", () => {
     const html = markup(
       <PurchaseOrderSavedView
@@ -507,10 +478,6 @@ describe("PurchaseOrderSavedView (issue #471)", () => {
   });
 });
 
-// #610: the customer PO PDF arrives after the customer confirms, so the saved
-// record must make attaching it a first-class action beside the confirmation
-// number rather than a card buried under the totals. The status is derived
-// from the document state the view already receives; nothing new is persisted.
 describe("PurchaseOrderSavedView customer PO PDF (#610)", () => {
   function saved(overrides: Partial<PurchaseOrderDTO> = {}) {
     return (
@@ -534,8 +501,6 @@ describe("PurchaseOrderSavedView customer PO PDF (#610)", () => {
     expect(html.indexOf("Customer PO PDF")).toBeLessThan(
       html.indexOf("Recorded details")
     );
-    // The old placement was under the lines and totals; the card no longer
-    // follows the printed totals.
     expect(html.indexOf("Customer PO PDF")).toBeLessThan(
       html.indexOf("Saved purchase order lines")
     );
@@ -562,16 +527,12 @@ describe("PurchaseOrderSavedView customer PO PDF (#610)", () => {
   });
 
   it("shows PDF pending when the known state has no active document", () => {
-    // The record was saved with a PDF and its document was later removed, or
-    // saved without one: either way the known empty state is pending evidence.
     const html = markup(saved());
     expect(html).toMatch(/>PDF pending</);
     expect(html).not.toMatch(/>PDF attached</);
   });
 
   it("shows PDF pending immediately from the recorded absence before the fetch", () => {
-    // The app supplies no document state, so the badge must not wait for the
-    // panel's read when the final save recorded that no PDF was supplied.
     const html = markup(
       <PurchaseOrderSavedView
         order={order({ State: "saved", PdfAbsentConfirmed: true })}
@@ -649,14 +610,10 @@ describe("PurchaseOrderSavedView source missing (issue #481)", () => {
         documentInitialState={{ Document: null, Versions: [] }}
       />
     );
-    // Draft/Saved is still the record's own state; missing source is a second,
-    // independent fact and never replaces it.
     expect(html).toContain(">Saved<");
     expect(html).toContain(">Source missing<");
     expect(html).toContain("The quotation this purchase order followed was permanently deleted");
     expect(html).toContain("former quotation 1502260042 revision 1");
-    // The record's own readable values survive, with its confirmation number
-    // still absent rather than invented.
     expect(html).toContain("PO-471");
     expect(html).toContain("PT. Buyer");
     expect(html).toContain("Not assigned");
@@ -749,9 +706,6 @@ describe("PurchaseOrderSavedView source missing (issue #481)", () => {
   });
 });
 
-// Issue #575: a saved split line keeps the editor's structure. The record
-// shows one parent heading with the sub-items beneath it and their sub-sub
-// description lines, while a plain line stays a single row.
 describe("PurchaseOrderSavedView split lines (#575)", () => {
   it("groups a split line and keeps its sub-sub lines", () => {
     const split = order({
@@ -817,14 +771,10 @@ describe("PurchaseOrderSavedView split lines (#575)", () => {
     expect(html).toContain("Cable tray");
     expect(html).toContain("Two technicians");
     expect(html).toContain("Widget");
-    // The parent heading is a presentation, not a third priced row.
     expect(html).not.toContain("Line 1 · Quotation 2");
   });
 });
 
-// Issue #575: the finalize review keeps the editor's split-line grouping in
-// the line-match card, while every action still targets the flat line number
-// the comparison and payload carry.
 const SPLIT_REVIEW_ORDER = order({
   Items: [
     {
@@ -903,12 +853,6 @@ describe("PurchaseOrderDifferenceReviewView split lines (#575)", () => {
   });
 });
 
-// Issue #582: the review is a two-sided diff, not inline prose. These
-// assertions pin the user-visible surface the redesign promises: labelled
-// surfaces either side of a divider, a summary strip that sizes the review
-// before scrolling, status chips, a dashed (empty) placeholder, and the
-// chosen side marked "Will be used". The callbacks themselves are exercised by
-// the DOM suite; this suite proves the markup carries the new language.
 function reviewWithMissingAndExtra() {
   const base = order();
   return reviewState({
@@ -935,7 +879,6 @@ describe("PurchaseOrderDifferenceReviewView two-sided diff (#582)", () => {
     expect(html).toContain("PO ENTRY");
     expect(html).toContain("QUOTATION");
     expect(html).toContain("≠");
-    // Narrow layouts stack the sides with a downward divider instead.
     expect(html).toContain("↓");
     expect(html).toContain('data-side="po"');
     expect(html).toContain('data-side="quotation"');
@@ -953,7 +896,6 @@ describe("PurchaseOrderDifferenceReviewView two-sided diff (#582)", () => {
     expect(summary).toContain(">1</span> difference");
     expect(summary).toContain(">1</span> missing line");
     expect(summary).toContain(">1</span> extra line");
-    // The legend names both sides with the same labels the rows use.
     expect(summary).toContain("PO entry");
     expect(summary).toContain("Quotation");
   });

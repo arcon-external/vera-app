@@ -15,27 +15,10 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629's measured target: the report at 10,000 saved purchase orders.
-// This benchmark runs only against the documented disposable DSN and recreates
-// a throwaway schema first; it never touches a shared or production database.
-// The numbers it prints are measurements, not promises: the approved 120-period
-// cap is a product decision and is not reduced to make a target easier.
-//
-//	go test ./backend/store -run '^$' -bench BenchmarkPurchaseOrderReport10000 \
-//	  -benchtime=10x -count=1 \
-//	  -timeout=20m
 func BenchmarkPurchaseOrderReport10000(b *testing.B) {
 	benchmarkPurchaseOrderReport(b, 10000)
 }
 
-// BenchmarkPurchaseOrderReportScale runs the same measurement at the three
-// sizes the report has to hold: a small office, a busy month, and the 10k
-// archive the ticket names. Each sub-benchmark seeds its own throwaway schema
-// and reports per-iteration p50/p95 alongside the mean, so a regression in the
-// tail is visible rather than hidden by an average.
-//
-//	go test ./backend/store -run '^$' -bench BenchmarkPurchaseOrderReportScale \
-//	  -benchtime=20x -count=5 -benchmem -timeout=30m
 func BenchmarkPurchaseOrderReportScale(b *testing.B) {
 	for _, total := range []int{100, 1000, 10000} {
 		b.Run(fmt.Sprintf("%d", total), func(b *testing.B) {
@@ -104,9 +87,6 @@ func benchmarkPurchaseOrderReport(b *testing.B, total int) {
 	b.ReportMetric(float64(reportQuantile(durations, 0.50).Microseconds())/1000, "p50_ms")
 	b.ReportMetric(float64(reportQuantile(durations, 0.95).Microseconds())/1000, "p95_ms")
 
-	// The payload is measured on the same shape the screen receives, including
-	// the complete-history and current-period projections. It is reported, not
-	// enforced: the approved range is not shortened to fit a byte target.
 	report := poreport.Report{
 		GeneratedAt:    now.UTC().Format(time.RFC3339),
 		AsOf:           snapshot.AsOf.Format(time.DateOnly),
@@ -131,8 +111,6 @@ func benchmarkPurchaseOrderReport(b *testing.B, total int) {
 	b.Logf("%d-PO report: %d periods, %d categories, %d history months, %d PO count",
 		total, len(snapshot.Periods), len(snapshot.Categories), len(snapshot.History), snapshot.Totals.PoCount)
 
-	// The approved 120-period cap is measured rather than assumed: the same
-	// population over a ten-year month axis, including 108 zero buckets.
 	wideQuery := poreport.Query{
 		From: "2016-01-01", To: "2026-01-01", Bucket: poreport.BucketMonth,
 		Category: poreport.CategoryAll, Currency: "IDR",
@@ -164,16 +142,9 @@ func benchmarkPurchaseOrderReport(b *testing.B, total int) {
 	b.ReportMetric(float64(len(widePayload)), "payload_120_bytes")
 	b.Logf("120-period cap payload: %d bytes across %d periods", len(widePayload), len(wide.Periods))
 
-	// One EXPLAIN ANALYZE of the exact production statement, for the index and
-	// plan evidence the ticket requires. It runs after the timed loop; the
-	// smaller sizes get the same measurement because their plan choice is the
-	// question (seq scan versus the report index), not just their latency.
 	explainBenchmarkReport(b, database, org.ID, query, historyTo, asOf)
 }
 
-// reportQuantile is the nearest-rank percentile of an already sorted sample:
-// the smallest duration at or above the requested rank. With b.N samples it
-// makes no interpolation assumptions, so p95 of 20 runs is the 19th value.
 func reportQuantile(sorted []time.Duration, quantile float64) time.Duration {
 	if len(sorted) == 0 {
 		return 0
@@ -277,8 +248,6 @@ func seedReportBenchmark(b *testing.B, database *Store, orgID string, userID int
 	if orders != total {
 		b.Fatalf("benchmark seeded %d purchase orders; want %d", orders, total)
 	}
-	// Production tables carry autovacuum statistics; a freshly inserted fixture
-	// does not. Analyze so the measured plan is the plan a real database gets.
 	for _, table := range []string{
 		"purchase_orders", "purchase_order_items", "quotation_revisions",
 		"quotation_revision_items", "quotation_revision_sub_items",

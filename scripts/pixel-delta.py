@@ -48,7 +48,6 @@ def main():
     import numpy as np
     names = ["R", "G", "B"]
     total_pixels = 0
-    # Per-page deltas first, as the docstring promises: one line per page.
     for i, ((w0, h0, s0), (w1, h1, s1)) in enumerate(zip(old_pages, new_pages)):
         if w0 != w1 or h0 != h1:
             print(f"page {i+1}: size differs ({w0}x{h0} vs {w1}x{h1}); skipping that page")
@@ -83,7 +82,6 @@ def main():
             total_pixels += d.size if ch == 0 else 0
         pct = 100.0 * changed / total_pixels if total_pixels else 0
         print(f"{names[ch]}: {changed} px changed ({pct:.1f}%), max delta {maxd}, {ge8} px at delta >= 8")
-    # vertical thirds across all pages (any channel changed)
     thirds = [0, 0, 0]
     for (w0, h0, s0), (w1, h1, s1) in zip(old_pages, new_pages):
         if w0 != w1 or h0 != h1:

@@ -15,13 +15,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #657 phase B: the PO Fulfillment drill-down over the authenticated HTTP
-// surface. The store suite already proves the arithmetic; these tests prove what
-// a client sees: the route and its session gate, the four derived statuses, the
-// filter/pagination contract, the typed refusals, aggregate decomposition,
-// extras listed separately, and the absence of any supplier unit cost on the
-// wire.
-
 func fulfillmentURL(values url.Values) string {
 	return apicontract.PurchaseOrderFulfillmentPath + "?" + values.Encode()
 }
@@ -64,9 +57,6 @@ func mustFulfillmentPage(
 	return decodeFulfillment(t, body)
 }
 
-// fulfillmentQuotationInput is one priced leaf: five pieces at a 10.000 cost
-// and a 100% margin, so the customer price is 20.000 and every fulfillment
-// figure is an exact round number.
 func fulfillmentQuotationInput(qty int) map[string]any {
 	return map[string]any{
 		"Items": []map[string]any{{
@@ -85,9 +75,6 @@ func fulfillmentQuotationInput(qty int) map[string]any {
 	}
 }
 
-// saveFulfillmentPO buys quantityScaled of the quotation's only leaf and saves
-// the record. A smaller quantity is the PO's own choice, so the review records
-// that decision exactly as the editor does.
 func saveFulfillmentPO(
 	t *testing.T, server *Server, token string, quotationID int64,
 	number string, quantityScaled int64,
@@ -119,8 +106,6 @@ func saveFulfillmentPO(
 	return decodePurchaseOrder(t, body)
 }
 
-// ageFulfillmentRevision moves a quotation's only revision into the past, so
-// the expiry boundary is exercised without waiting for a real month.
 func ageFulfillmentRevision(t *testing.T, identity string, quotationID int64, days int) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, identity).DSN)
@@ -136,9 +121,6 @@ func ageFulfillmentRevision(t *testing.T, identity string, quotationID int64, da
 	}
 }
 
-// setFulfillmentRevisionCurrency moves one issued revision into a different
-// currency partition. The public export writes the company currency, so this is
-// the direct-database fixture the partition test needs.
 func setFulfillmentRevisionCurrency(t *testing.T, identity string, quotationID int64, code string) {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testDatabase(t, identity).DSN)
@@ -179,8 +161,6 @@ func fulfillmentItem(
 	return apicontract.PurchaseOrderFulfillmentItem{}
 }
 
-// TestPurchaseOrderFulfillmentRequiresASession pins the route and its gate: no
-// session is a 401, never a 404 that hides the route's existence.
 func TestPurchaseOrderFulfillmentRequiresASession(t *testing.T) {
 	server, _ := testQuotationServer(t, "vera_api_po_fulfillment_auth")
 	code, _ := doJSON(t, server, http.MethodGet,
@@ -190,10 +170,6 @@ func TestPurchaseOrderFulfillmentRequiresASession(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentStatusesAndFigures is the acceptance proof at the
-// HTTP seam: one quotation in each derived status, with exact quoted, bought,
-// unsold, realized and closed-loss figures. Expiry never becomes a loss, and a
-// fully bought quotation is all_bought even when its validity window passed.
 func TestPurchaseOrderFulfillmentStatusesAndFigures(t *testing.T) {
 	const identity = "vera_api_po_fulfillment_statuses"
 	server, token := testQuotationServer(t, identity)
@@ -299,9 +275,6 @@ func TestPurchaseOrderFulfillmentStatusesAndFigures(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentFiltersAndPages pins the HTTP query contract:
-// status filters before the page is cut, search matches the quote number and
-// the customer snapshot, and all four state filters are reachable by name.
 func TestPurchaseOrderFulfillmentFiltersAndPages(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_filters")
 	openID, openNumber := exportForSelector(t, server, token, fulfillmentQuotationInput(3))
@@ -338,8 +311,6 @@ func TestPurchaseOrderFulfillmentFiltersAndPages(t *testing.T) {
 		t.Errorf("search by quote number = %+v; want %s", byNumber.Quotations, openNumber)
 	}
 
-	// The customer snapshot is the revision's own company name (here the seeded
-	// client for customer code 2), so search the exact name the page reports.
 	byCustomer := mustFulfillmentPage(t, server, token,
 		fulfillmentParams("IDR", "", open.Quotations[0].CustomerName, 1, 25))
 	if byCustomer.Total != 2 {
@@ -347,11 +318,6 @@ func TestPurchaseOrderFulfillmentFiltersAndPages(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentSearchFieldsAndRefusals pins the multi-field
-// search at the HTTP seam: a subject, a latest-revision leaf description and a
-// saved PO number all find the quotation, tokens are ANDed across fields, the
-// row exposes its subject, too many tokens is a typed 400 naming the limit, and
-// a page past the end keeps the true total.
 func TestPurchaseOrderFulfillmentSearchFieldsAndRefusals(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_search")
 
@@ -420,9 +386,6 @@ func TestPurchaseOrderFulfillmentSearchFieldsAndRefusals(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentPaginatesQuotationRows creates 26 quotations and
-// proves the page cuts quotation rows, never item rows: 25 then 1, with the
-// filtered total available to the caller before the page is read.
 func TestPurchaseOrderFulfillmentPaginatesQuotationRows(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_pages")
 	for index := 1; index <= 26; index++ {
@@ -443,13 +406,11 @@ func TestPurchaseOrderFulfillmentPaginatesQuotationRows(t *testing.T) {
 		t.Error("the two pages share a quotation; the page cut duplicated a row")
 	}
 
-	// A filter runs before the page is cut, so the total is the filtered count.
 	filtered := mustFulfillmentPage(t, server, token, fulfillmentParams("IDR", "closed", "", 1, 25))
 	if filtered.Total != 0 {
 		t.Errorf("filtered total = %d; want 0 closed quotations", filtered.Total)
 	}
 
-	// The default page size is the approved 25, and the ceiling is 100.
 	defaulted := mustFulfillmentPage(t, server, token, fulfillmentParams("IDR", "", "", 0, 0))
 	if defaulted.Page != 1 || defaulted.PageSize != poreport.FulfillmentDefaultPageSize {
 		t.Errorf("defaults = page %d size %d; want 1/%d",
@@ -457,9 +418,6 @@ func TestPurchaseOrderFulfillmentPaginatesQuotationRows(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentRefusalsAreTyped pins every malformed input to a
-// 400 carrying one stable code, and proves an omitted currency is the company's
-// own while a lower-case catalogue code is canonical on output.
 func TestPurchaseOrderFulfillmentRefusalsAreTyped(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_refusals")
 
@@ -492,8 +450,6 @@ func TestPurchaseOrderFulfillmentRefusalsAreTyped(t *testing.T) {
 		})
 	}
 
-	// Currency is the only filter with a company default. An omitted code is the
-	// profile's, and an input code is canonical on output.
 	defaulted := mustFulfillmentPage(t, server, token, fulfillmentParams("", "", "", 1, 25))
 	if defaulted.Filter.Currency != "IDR" {
 		t.Errorf("default currency = %q; want the company IDR", defaulted.Filter.Currency)
@@ -504,18 +460,11 @@ func TestPurchaseOrderFulfillmentRefusalsAreTyped(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentCarriesNoSupplierCostAndPartitionsCurrency pins
-// the two wire honesty rules: an IDR page never lists a USD quotation, and no
-// per-unit supplier cost or cost-side name ever crosses the boundary. Realized
-// margin is the report's own aggregate and is expected.
 func TestPurchaseOrderFulfillmentCarriesNoSupplierCostAndPartitionsCurrency(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_leak")
 	idrID, idrNumber := exportForSelector(t, server, token, fulfillmentQuotationInput(5))
 	saveFulfillmentPO(t, server, token, idrID, "PO-657-API-IDR", 30_000)
 
-	// The public export always writes the company currency, so the USD
-	// partition fixture moves the issued revision directly; this is the same
-	// direct-database seam the report's legacy-adjustment fixture uses.
 	usdID, usdNumber := exportForSelector(t, server, token, fulfillmentQuotationInput(2))
 	setFulfillmentRevisionCurrency(t, "vera_api_po_fulfillment_leak", usdID, "USD")
 	saveFulfillmentPO(t, server, token, usdID, "PO-657-API-USD", 20_000)
@@ -547,16 +496,11 @@ func TestPurchaseOrderFulfillmentCarriesNoSupplierCostAndPartitionsCurrency(t *t
 			t.Errorf("fulfillment wire contains %q; no supplier unit cost may cross the boundary", banned)
 		}
 	}
-	// The aggregate realized margin is the report's own figure and must survive.
 	if !strings.Contains(wire, "realizedmarginminor") {
 		t.Error("fulfillment wire has no realizedMarginMinor; the aggregate margin is allowed and expected")
 	}
 }
 
-// TestPurchaseOrderFulfillmentDecomposesGroupsAndListsExtras pins #654/#655 at
-// the HTTP seam: a grouped quotation child and a grouped extra each carry the
-// group title, the header is never a third priced row, and the extra is listed
-// separately with an amount and no quoted/bought quantity.
 func TestPurchaseOrderFulfillmentDecomposesGroupsAndListsExtras(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_fulfillment_groups")
 	quotationID, quoteNumber := exportForSelector(t, server, token, fulfillmentQuotationInput(2))
@@ -569,8 +513,6 @@ func TestPurchaseOrderFulfillmentDecomposesGroupsAndListsExtras(t *testing.T) {
 	draft := decodePurchaseOrder(t, body)
 	path := "/v1/purchase-orders/" + strconv.FormatInt(draft.ID, 10)
 
-	// The quotation child and the extra are the group's two members, so the
-	// group has no third line of its own.
 	update := draftUpdateBody(draft)
 	items, _ := update["items"].([]map[string]any)
 	items[0]["aggregateGroupIndex"] = 1

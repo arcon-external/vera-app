@@ -11,15 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #658: strict mode is the post-cutover server. These tests drive the
-// real HTTP surface with VERA_PO_ALLOCATIONS_STRICT on, because the codes and
-// statuses are the contract an older desktop displays: a blank draft stays
-// allowed while its source-less Final Save is 409 po_source_missing, and 422
-// when a free line or a discount is refused.
-
-// strictQuotationServer boots the ordinary quotation server against a second
-// store handle on the same database with the cutover flag on. The desktop's
-// route, session and templates are the same; only the store's mode differs.
 func strictQuotationServer(t *testing.T, identity string) (*Server, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -52,9 +43,6 @@ func strictQuotationServer(t *testing.T, identity string) (*Server, string) {
 	return server, token
 }
 
-// strictDraftSaveBody is the shared editable payload an editor sends: the
-// stored header and one line per item, with no item ids -- the compatibility
-// shape every pre-#502 desktop submits.
 func strictDraftSaveBody(row purchaseOrderRow) map[string]any {
 	items := make([]map[string]any, 0, len(row.Items))
 	for _, item := range row.Items {
@@ -144,9 +132,6 @@ func TestStrictModeStillRefusesALegacyHeaderDiscountRevision(t *testing.T) {
 	setQuotationRevisionHeaderDiscountForTest(t, "vera_api_po_658_legacy_header",
 		quotationID, 0, 10)
 
-	// #652's gate is independent of the #658 cutover: a revision whose stored
-	// whole-order discount is nonzero is refused in either mode, so strict
-	// never becomes a way around it.
 	code, body := createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusConflict || body["code"] != "po_legacy_header_discount" {
 		t.Fatalf("create on a legacy header revision = %d (%v); want 409/po_legacy_header_discount",
@@ -201,8 +186,6 @@ func TestStrictModeRefusesDiscountsOverHTTP(t *testing.T) {
 		t.Fatalf("header adjustment = %d (%v); want 422/po_discount_forbidden", code, body)
 	}
 
-	// The unchanged payload still saves: the cutover refuses new discounts,
-	// not every save.
 	code, body = doJSON(t, server, http.MethodPut, path, token, strictDraftSaveBody(draft))
 	if code != http.StatusOK {
 		t.Fatalf("unchanged strict save = %d (%v); want 200", code, body)

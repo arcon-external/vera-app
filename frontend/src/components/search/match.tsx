@@ -1,16 +1,9 @@
-// rc5 (#733): the one matching rule for every search in Vera. Case-insensitive,
-// whitespace tokens ANDed, each token found anywhere in any field. The server
-// lists (quotation Archive/Drafts, Fulfillment) use the same rule in SQL; the
-// client-side filters (Users, Clients, line match) call matchesSearch.
-
 import type { ReactNode } from "react";
 
-/** The query's lower-cased whitespace tokens; empty for a blank query. */
 export function searchTokens(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter((token) => token !== "");
 }
 
-/** True when every token appears in at least one field (empty query: true). */
 export function matchesSearch(
   query: string,
   fields: readonly (string | number | null | undefined)[]
@@ -29,14 +22,9 @@ function escapeRegExp(text: string): string {
 
 const MARK_CLASS = "rounded-sm bg-accent-100 text-inherit";
 
-/**
- * Marks every occurrence of every query token in `text`. The text content is
- * unchanged, so tests and screen readers read the same string.
- */
 export function HighlightMatches({ text, query }: { text: string; query: string }): ReactNode {
   const tokens = searchTokens(query);
   if (tokens.length === 0 || text === "") return text;
-  // Longest first, so "tower" wins over "to" at the same position.
   const pattern = new RegExp(
     `(${[...tokens].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|")})`,
     "gi"

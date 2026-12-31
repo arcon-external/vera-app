@@ -4,14 +4,6 @@ import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderTotals as PurchaseOrderTotalsValue } from "../purchaseOrder";
 import { PurchaseOrderTotals } from "./PurchaseOrderTotals";
 
-// Issue #470: the totals panel's markup, rendered without a DOM. The pure
-// suite owns the arithmetic; this suite proves every stage is on screen, that
-// PPN prints separately only when charged, and that the source document's
-// printed figures keep their own group.
-//
-// What it cannot prove: the real page at 360/1280 (snapshot harness) and any
-// interaction (the editor DOM suite).
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -62,7 +54,6 @@ describe("PurchaseOrderTotals (issue #470)", () => {
     expect(html).not.toContain("$-");
     expect(html).toContain("Subtotal");
     expect(html).toContain("$3,233.63");
-    // The whole-PO discount and the signed adjustment are retired (#573).
     expect(html).not.toContain("Whole-PO discount");
     expect(html).not.toContain("Net after discount");
     expect(html).not.toContain("Adjustment");
@@ -121,8 +112,6 @@ describe("PurchaseOrderTotals (issue #470)", () => {
     expect(html).toContain("Fix the highlighted field");
     expect(html).not.toContain("$0.00");
     expect(html).not.toContain("Grand total");
-    // The source document's evidence is independent of our arithmetic and
-    // stays visible while the calculation is pending.
     expect(html).toContain("Printed grand total");
     expect(html).toContain("$3,607.50");
   });
@@ -141,10 +130,6 @@ describe("PurchaseOrderTotals (issue #470)", () => {
   });
 
   it("says when a display-only aggregate cannot be named exactly", () => {
-    // The Judge's two-line case: each line is exact, the subtotal is zero, and
-    // the aggregate gross/row-discount figures exceed 2^53-1. They are never
-    // stored or sent, so the panel says so instead of printing an inexact
-    // number or refusing the order.
     const html = render({
       totals: {
         ...TOTALS,

@@ -8,18 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Issue #650: the allocation is the canonical link between one quotation-backed
-// PO line and the exact quotation revision leaf it fulfils. The PO line keeps
-// the customer-facing values; the allocation keeps the source quantity, the
-// frozen quotation price baseline, the actual PO revenue and the frozen
-// supplier cost.
-//
-// A draft created from a quotation writes one allocation per priced source
-// line. Finalize and correction rewrite them from the final lines; correction
-// snapshots the old allocations beside the old PO lines. A line with no
-// quotation reference is legacy and writes no allocation: the report never
-// invents a source from a description or position.
-
 func allocationSourceKey(itemNo int, subNo *int) string {
 	if subNo == nil {
 		return fmt.Sprintf("%d.", itemNo)
@@ -27,10 +15,6 @@ func allocationSourceKey(itemNo int, subNo *int) string {
 	return fmt.Sprintf("%d.%d", itemNo, *subNo)
 }
 
-// replacePurchaseOrderAllocations replaces every allocation of one PO from the
-// persisted line set. The caller owns the transaction, so a failed insert
-// restores the previous allocations. source must carry the exact revision and
-// its frozen lines.
 func replacePurchaseOrderAllocations(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -38,17 +22,8 @@ func replacePurchaseOrderAllocations(
 	orderID int64,
 	source PurchaseOrderSource,
 	lines []PurchaseOrderItem,
-	// skipDuplicateLeaves lets a draft carry two lines that claim one leaf
-	// while the reviewer is resolving the duplicate. The first line keeps the
-	// allocation; the duplicate stays unallocated and finalization refuses it
-	// through the unresolved-difference gate. Every committed path passes
-	// false, so the typed refusal is still the rule there.
 	skipDuplicateLeaves bool,
 ) error {
-	// An extra line was never on the quotation: it must never own an allocation.
-	// The submitted kind is checked before the DELETE, so a contradictory line
-	// refuses with a typed error instead of half-clearing the PO and failing the
-	// database's foreign key at commit.
 	for index, item := range lines {
 		if item.LineKind != PurchaseOrderLineKindExtra {
 			continue
@@ -63,11 +38,6 @@ func replacePurchaseOrderAllocations(
 				ErrPurchaseOrderLineKindInvalid, lineNumber)
 		}
 	}
-	// One quotation leaf may appear at most once in a purchase order. The
-	// database enforces it with po_allocations_po_source_uidx (NULLS NOT
-	// DISTINCT, so a null sub-item is one leaf, not many); checking here turns
-	// the raw 23505 into the typed refusal the editor can explain, before any
-	// allocation is cleared.
 	claimed := make(map[string]int, len(lines))
 	skipLine := make(map[int]bool)
 	for index, item := range lines {
@@ -109,10 +79,6 @@ func replacePurchaseOrderAllocations(
 	}
 	for index, item := range lines {
 		if item.QuotationItemNo == nil {
-			// A legacy or free line has no cost identity, and an extra line
-			// (#655) is a pass-through expense by definition. Neither owns an
-			// allocation; the report resolves the extra into its own bucket and
-			// the legacy line into uncosted revenue.
 			continue
 		}
 		lineNumber := item.LineNumber
@@ -152,9 +118,6 @@ func replacePurchaseOrderAllocations(
 	return nil
 }
 
-// snapshotPurchaseOrderCorrectionAllocations keeps the allocation picture of a
-// saved PO beside the immutable correction snapshot. The live allocations may
-// be replaced immediately afterwards; the audit copy stays readable.
 func snapshotPurchaseOrderCorrectionAllocations(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -184,9 +147,6 @@ func snapshotPurchaseOrderCorrectionAllocations(
 	return nil
 }
 
-// peekPurchaseOrderQuotationID reads the source link without locking the PO, so
-// the caller can acquire the quotation lock first and preserve the global lock
-// order (quotation, then PO).
 func peekPurchaseOrderQuotationID(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -206,9 +166,6 @@ func peekPurchaseOrderQuotationID(
 	return quotationID, nil
 }
 
-// lockQuotationForAllocation takes the parent quotation row before the PO row.
-// A source-missing PO has no live quotation and locks nothing here; the
-// finalize/correction boundary refuses it separately.
 func lockQuotationForAllocation(
 	ctx context.Context,
 	q purchaseOrderQuerier,

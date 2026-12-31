@@ -9,11 +9,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #741 phase 2: the desktop reads the staff month card through this
-// binding. The API suite proves the server figures and month validation; these
-// tests prove the wrapper sends the month, maps every field the card renders,
-// and keeps the server's typed refusals.
-
 func TestGetHomeSummarySendsMonthAndMapsResponse(t *testing.T) {
 	var seenQuery map[string][]string
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {

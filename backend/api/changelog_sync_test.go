@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestChangelogCopyMatchesRoot pins backend/api/changelog.md (the copy the
-// /v1/app/changelog endpoint embeds) to the canonical root CHANGELOG.md.
-// Release process: edit the root file, copy it over, commit both. Drift
-// fails here instead of shipping stale notes to the What's New modal.
 func TestChangelogCopyMatchesRoot(t *testing.T) {
 	embedded, err := os.ReadFile(filepath.Join("changelog.md"))
 	if err != nil {

@@ -18,13 +18,6 @@ import {
   type PurchaseOrderListViewProps,
 } from "./PurchaseOrderListPage";
 
-// Issue #469: the archive's visible states. The suite runs on node with no DOM
-// (see vitest.config.ts), so the view is rendered to a string and asserted on
-// as markup -- the house pattern. It proves which state the page can show and
-// which controls are disabled; it does not prove clicks, focus order or that
-// the assembled page reads well at 360/1280 (the ui-snapshot harness is that
-// evidence), and it never renders the container's fetch effect.
-
 function row(overrides: Partial<POListRowDTO> = {}): POListRowDTO {
   return {
     UUID: "uuid-1",
@@ -55,15 +48,12 @@ function render(overrides: Partial<PurchaseOrderListViewProps> = {}): string {
     onRetry: () => undefined,
     ...overrides,
   };
-  // React SSR separates adjacent text nodes with comment markers. The
-  // assertions read the rendered text, so drop only those markers.
   return renderToString(<PurchaseOrderListView {...props} />).replace(
     /<!-- -->/g,
     ""
   );
 }
 
-/** The opening tag of the first button carrying the accessible label. */
 function buttonTagFor(html: string, label: string): string {
   const button = html
     .split("<button")
@@ -75,7 +65,6 @@ function buttonTagFor(html: string, label: string): string {
   return button.slice(0, button.indexOf(">") + 1);
 }
 
-/** The opening tag of the first button whose text is exactly `text`. */
 function buttonTagByText(html: string, text: string): string {
   const match = new RegExp(`<button[^>]*>${text}</button>`).exec(html);
   if (match === null) throw new Error(`no <button>${text}</button> in: ${html}`);
@@ -90,9 +79,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
   });
 
   it("keeps the current page visible while a refresh is in flight", () => {
-    // Typing or paging must not blank the list for 250ms plus a round trip;
-    // the pager is disabled and the old rows stay readable until the answer
-    // replaces them (the stale-response rule is what makes that safe).
     const html = render({
       state: state({ loading: true, rows: [row()], total: 1, totalPages: 1 }),
     });
@@ -134,8 +120,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(buttonTagFor(html, "New purchase order")).not.toContain(" disabled=");
   });
 
-  // rc5 (#733): the shared no-match state names the search, and offers the
-  // way out that applies: Clear search for a query, Clear filters for filters.
   it("shows the shared no-match state for a search and for filters", () => {
     const searched = render({
       state: state({
@@ -185,14 +169,10 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     });
     expect(html).toContain("<table");
     expect(html).toContain("PO-INF-2026-091");
-    // An absent customer PO number says so rather than rendering a zero or a
-    // blank cell that reads as a rendering bug.
     expect(html).toContain("Not entered");
     expect(html).toContain("1502260012");
     expect(html).toContain("1503260004");
     expect(html).toContain("PT. H-Tech Oilfield Equipment, NOV XL Systems");
-    // Ticket 03: the docket reads a formatted calendar date, not the raw
-    // YYYY-MM-DD the server sends.
     expect(html).toContain("2 Oct 2026");
     expect(html).not.toContain("2026-10-02");
     expect(html).toContain(">Draft<");
@@ -212,8 +192,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(draft).not.toContain(" disabled=");
     expect(draft).toContain("Open this draft");
 
-    // #471 enabled saved rows: the record opens, and the title says the view is
-    // read-only rather than pretending the row is unavailable.
     const saved = buttonTagFor(html, "Open purchase order PO-SAVED");
     expect(saved).not.toContain(" disabled=");
     expect(saved).toContain("Open this saved purchase order (read-only)");
@@ -303,7 +281,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     expect(trigger).not.toContain(" disabled=");
     expect(html).toContain("Any source");
     expect(html).toContain("Source missing is independent of Draft/Saved.");
-    // #481 activates the filter; the #480 arrival note must be gone.
     expect(html).not.toContain("Source-missing filtering arrives");
     expect(html).not.toContain("No purchase order can be missing its source today.");
   });
@@ -336,8 +313,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
   });
 
   it("resets the Source missing filter with the rest of the filters", () => {
-    // The reset action is the reducer's; the view must count the dimension so
-    // Reset is enabled and the label names it.
     const missing = { ...initialPOListFilters, sourceMissing: "only" as const };
     expect(activeFilterCount(missing)).toBe(1);
     expect(resetPOListFilters().sourceMissing).toBe("any");
@@ -363,8 +338,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
       }),
       onDelete: () => undefined,
     });
-    // Ticket 03: one Open action per row; Delete lives in the separate ⋯
-    // menu, which is closed in the initial markup.
     expect(html).toContain('aria-label="Open purchase order PO-INF-2026-091"');
     expect(html).toContain(
       'aria-label="More actions for purchase order PO-INF-2026-091"'
@@ -425,7 +398,6 @@ describe("PurchaseOrderListView states (issue #469)", () => {
     const first = render({
       state: state({ rows: [row()], total: 31, totalPages: 3, page: 1 }),
     });
-    // rc4 (#725): the shared Pager replaced "N purchase orders · page X of Y".
     expect(first).toContain("Showing 1–15 of 31 purchase orders");
     expect(first).toContain('aria-current="page"');
     expect(first).toContain('aria-label="Page 3"');
@@ -459,12 +431,10 @@ describe("PurchaseOrderListView workspace tabs (issue #491)", () => {
       state: { ...initialPOListStateFor("drafts"), rows: [row()], total: 1, totalPages: 1 },
     });
     expect(html).toContain(">Draft purchase orders<");
-    // The tab owns the state; there is no second State control to contradict it.
     expect(html).not.toContain('aria-label="State"');
     for (const label of ["Search purchase orders", "Received from", "Received to", "Source"]) {
       expect(html).toContain(`aria-label="${label}"`);
     }
-    // The pinned state is not counted as an active filter.
     expect(html).toContain("No filters");
   });
 
@@ -490,8 +460,6 @@ describe("PurchaseOrderListView workspace tabs (issue #491)", () => {
       filters: { ...drafts.filters, search: "zzz" },
     };
     expect(activeFilterCount(withSearch.filters)).toBe(2);
-    // rc5 (#733): neither the pinned state (the tab) nor the search (the
-    // field) is a filter, so the Filters button counts nothing here.
     const html = render({ mode: "drafts", state: withSearch });
     expect(html).toContain("No filters active");
     expect(html).not.toContain("1 filter active");
@@ -507,8 +475,6 @@ describe("PurchaseOrderListView workspace tabs (issue #491)", () => {
 
 describe("PurchaseOrderListView fixture sanity (issue #469)", () => {
   it("renders the same page shape the API returns", () => {
-    // The DTO type is the binding's shape; this assignment fails the build if
-    // a field is renamed on either side.
     const page: POListPageDTO = {
       PurchaseOrders: [row()],
       Customers: [{ ID: 2, Name: "PT. Infineon Technologies Batam" }],
@@ -527,10 +493,8 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
       state: state({ rows: [row()], total: 1, totalPages: 1 }),
     });
     expect(html).toContain("<table");
-    // No horizontal-scroll escape hatch at 1024: the table wraps instead.
     expect(html).not.toContain("min-w-[900px]");
     expect(html).not.toContain("overflow-x-auto");
-    // No amount, margin or totals column: money stays out of the list.
     expect(html).not.toContain("GrandTotal");
     expect(html).not.toContain("Subtotal");
     expect(html).not.toContain("Rp");
@@ -543,7 +507,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(html).toContain('aria-label="Purchase order PO-INF-2026-091"');
     expect(html).toContain("Received 2 Oct 2026");
     expect(html).toContain("PT. Infineon Technologies Batam");
-    // The card's Open is full width; the table's Open is a fixed small button.
     expect(html).toContain("min-h-11 w-full");
   });
 
@@ -561,7 +524,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
         customers: [{ ID: 2, Name: "PT. Infineon Technologies Batam" }],
       }),
     });
-    // A date range is one dimension; the search is not a filter.
     expect(html).toContain('aria-label="Filters, 2 active"');
     expect(html).toContain('aria-controls="po-list-filters"');
     expect(html).toContain('id="po-list-filters"');
@@ -569,7 +531,6 @@ describe("PurchaseOrderListView dockets (ticket 03)", () => {
     expect(html).toContain("Received 1–31 Oct 2026");
     expect(html).toContain("Customer: PT. Infineon Technologies Batam");
     expect(html).toContain("Remove Customer: PT. Infineon Technologies Batam filter");
-    // The search text is never a chip: the field already shows it.
     expect(html).not.toContain("Remove ACME filter");
   });
 

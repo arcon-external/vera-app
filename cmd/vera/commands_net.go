@@ -10,9 +10,6 @@ import (
 	"vera-app/backend/apiclient"
 )
 
-// netCommands are the diagnostics that answer "can this machine reach the
-// server, and if not, which step failed?" They are deliberately separate from
-// the account commands: a diagnosis needs no session.
 func netCommands() []*command {
 	return []*command{
 		commandGroup("net", "Network diagnostics for the API connection.",

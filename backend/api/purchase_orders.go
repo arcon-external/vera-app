@@ -14,15 +14,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #468: create, reopen and update a manual Purchase Order draft. The
-// source is always one exact issued Quotation revision; the server revalidates
-// it, copies the customer-facing snapshot inside the same transaction, and
-// refuses a second active record for the same Quotation.
-
-// createPurchaseOrderDraft creates either the one active record for a
-// Quotation or, when no Quotation is named, a source-less blank draft (#496).
-// A linked create keeps its exact source and occupancy guard; a blank create
-// never occupies a Quotation and seeds the company currency.
 func (s *Server) createPurchaseOrderDraft(context echo.Context) error {
 	var request apicontract.PurchaseOrderCreateRequest
 	if err := context.Bind(&request); err != nil {
@@ -80,7 +71,6 @@ func (s *Server) createPurchaseOrderDraft(context echo.Context) error {
 	return context.JSON(http.StatusCreated, mapPurchaseOrder(order))
 }
 
-// getPurchaseOrder reopens one draft by id inside the caller's organization.
 func (s *Server) getPurchaseOrder(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -97,7 +87,6 @@ func (s *Server) getPurchaseOrder(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// updatePurchaseOrderDraft replaces the editable header and lines of a draft.
 func (s *Server) updatePurchaseOrderDraft(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -114,7 +103,6 @@ func (s *Server) updatePurchaseOrderDraft(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
-	// #581: only a draft save carries the confirmation-number request.
 	update.ConfirmationRequested = request.ConfirmationRequested
 	update.ID = id
 	requestContext, err := s.organizationContext(context.Request().Context())
@@ -128,9 +116,6 @@ func (s *Server) updatePurchaseOrderDraft(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// correctPurchaseOrder replaces a saved record. The reason is required, the
-// expected version is mandatory, and the payload can never name the source
-// link, customer, currency, tax basis, identity or confirmation number.
 func (s *Server) correctPurchaseOrder(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -162,10 +147,6 @@ func (s *Server) correctPurchaseOrder(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// reviewPurchaseOrderSource compares a saved record against a candidate
-// revision without writing anything (#475). The admin gate is the route's; the
-// review itself applies the same eligibility rules the save will apply, so an
-// ineligible target is named before the admin spends time deciding values.
 func (s *Server) reviewPurchaseOrderSource(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -190,10 +171,6 @@ func (s *Server) reviewPurchaseOrderSource(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrderReview(review))
 }
 
-// repairPurchaseOrderSource moves a saved record to another issued revision.
-// The reason, the loaded version and the full #471 difference review are all
-// required; the old and new link and the choices become history. Only an admin
-// reaches this handler, and the store re-reads the actor's stored role.
 func (s *Server) repairPurchaseOrderSource(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -240,9 +217,6 @@ func (s *Server) repairPurchaseOrderSource(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// previewPurchaseOrderDraftLink reads a Staff draft-link review (#497). It has
-// no admin gate: a never-linked or formerly-linked draft is a Staff object, and
-// the store refuses a saved record and a live draft by name.
 func (s *Server) previewPurchaseOrderDraftLink(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -267,10 +241,6 @@ func (s *Server) previewPurchaseOrderDraftLink(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrderDraftLinkReview(review))
 }
 
-// linkPurchaseOrderDraftSource commits one Staff draft link (#497). The server
-// re-reads the source, the occupancy, the currency, the version and the full
-// difference review inside one transaction; no correction or repair history is
-// written.
 func (s *Server) linkPurchaseOrderDraftSource(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -314,8 +284,6 @@ func (s *Server) linkPurchaseOrderDraftSource(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// getPurchaseOrderHistory returns the immutable snapshots of one record,
-// newest first.
 func (s *Server) getPurchaseOrderHistory(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -336,8 +304,6 @@ func (s *Server) getPurchaseOrderHistory(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]any{"history": rows})
 }
 
-// getPurchaseOrderReview opens one record beside the exact source revision it
-// is checked against. The final-save review reads this, not a cached copy.
 func (s *Server) getPurchaseOrderReview(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -354,10 +320,6 @@ func (s *Server) getPurchaseOrderReview(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrderReview(review))
 }
 
-// finalizePurchaseOrder is the one-way draft -> saved transition. The server
-// revalidates the source, the minimum fields, duplicate matches and the
-// printed-total explanation inside one transaction; comparison differences are
-// advisory evidence.
 func (s *Server) finalizePurchaseOrder(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -388,13 +350,11 @@ func (s *Server) finalizePurchaseOrder(context echo.Context) error {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "resolve organization"})
 	}
 	order, err := s.database.FinalizePurchaseOrder(requestContext, store.PurchaseOrderFinalize{
-		PurchaseOrderUpdate: update,
-		Decisions:           decisions,
-		AcknowledgedMissing: request.AcknowledgedMissing,
-		AcknowledgedExtra:   request.AcknowledgedExtra,
-		DocumentConfirmed:   request.DocumentConfirmed,
-		// #474: only the checkbox travels; the number itself is allocated by
-		// the server inside the final-save transaction.
+		PurchaseOrderUpdate:      update,
+		Decisions:                decisions,
+		AcknowledgedMissing:      request.AcknowledgedMissing,
+		AcknowledgedExtra:        request.AcknowledgedExtra,
+		DocumentConfirmed:        request.DocumentConfirmed,
 		AssignConfirmationNumber: request.AssignConfirmationNumber,
 	})
 	if err != nil {
@@ -403,9 +363,6 @@ func (s *Server) finalizePurchaseOrder(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrder(order))
 }
 
-// assignPurchaseOrderConfirmation issues the optional customer-system
-// reference on a saved record. It is idempotent: an assigned record returns its
-// existing number, and a draft is refused. No request body carries a number.
 func (s *Server) assignPurchaseOrderConfirmation(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -730,7 +687,6 @@ func mapPurchaseOrder(order store.PurchaseOrder) apicontract.PurchaseOrderRow {
 	return row
 }
 
-// nilIfZero keeps the wire contract's "null means ungrouped" on a zero id.
 func nilIfZero(value int64) *int64 {
 	if value == 0 {
 		return nil
@@ -750,9 +706,6 @@ func parsePurchaseOrderDate(raw, field string) (*time.Time, error) {
 	return &value, nil
 }
 
-// purchaseOrderProtectedField refuses a request that carried a protected value.
-// The name is repeated so the client knows which field it must not send; the
-// value itself is never echoed.
 func purchaseOrderProtectedField(context echo.Context, field string) error {
 	return context.JSON(http.StatusUnprocessableEntity, map[string]string{
 		"error": "the field " + field + " is protected and cannot be changed by a purchase order save or correction",
@@ -760,9 +713,6 @@ func purchaseOrderProtectedField(context echo.Context, field string) error {
 	})
 }
 
-// purchaseOrderUpdateFromRequest converts the shared editable payload. It only
-// fails on a malformed date; every other rule belongs to the store so the API
-// and the desktop cannot disagree.
 func purchaseOrderUpdateFromRequest(request apicontract.PurchaseOrderEditableRequest, updatedBy int64) (store.PurchaseOrderUpdate, error) {
 	poDate, err := parsePurchaseOrderDate(request.PODate, "poDate")
 	if err != nil {
@@ -779,11 +729,8 @@ func purchaseOrderUpdateFromRequest(request apicontract.PurchaseOrderEditableReq
 	items := make([]store.PurchaseOrderItem, 0, len(request.Items))
 	for _, item := range request.Items {
 		items = append(items, store.PurchaseOrderItem{
-			QuotationItemNo: item.QuotationItemNo,
-			QuotationSubNo:  item.QuotationSubNo,
-			// An empty kind is left empty: the store normalizes it to quotation
-			// at the one validation seam, so the API does not carry a second
-			// default a caller could disagree with.
+			QuotationItemNo:   item.QuotationItemNo,
+			QuotationSubNo:    item.QuotationSubNo,
 			LineKind:          item.LineKind,
 			ID:                valueOrZero(item.ID),
 			ClientKey:         stringOrEmpty(item.ClientKey),
@@ -800,9 +747,6 @@ func purchaseOrderUpdateFromRequest(request apicontract.PurchaseOrderEditableReq
 			AggregateGroupIndex: item.AggregateGroupIndex,
 		})
 	}
-	// nil and empty are different contracts: nil is a client that predates
-	// #654 (the store refuses it on a grouped record), while an empty array is
-	// the deliberate ungroup. The mapping must not erase the difference.
 	var groups []store.PurchaseOrderAggregateGroupInput
 	if request.AggregateGroups != nil {
 		groups = make([]store.PurchaseOrderAggregateGroupInput, 0, len(request.AggregateGroups))
@@ -865,8 +809,6 @@ func valueOrZero(value *int64) int64 {
 	return *value
 }
 
-// mapPurchaseOrderCorrection exposes one retained snapshot. Nothing here reads
-// the live record: the history is the values as they stood.
 func mapPurchaseOrderCorrection(entry store.PurchaseOrderCorrection) apicontract.PurchaseOrderCorrectionRow {
 	row := apicontract.PurchaseOrderCorrectionRow{
 		ID:                    entry.ID,
@@ -984,12 +926,6 @@ func formatPurchaseOrderDate(value *time.Time) *string {
 	return &formatted
 }
 
-// mapPurchaseOrderReview exposes the exact source beside the stored record. The
-// source is the customer-facing composition, so internal cost, margin, PPH23
-// and profit never cross this boundary (parent story 42).
-// mapPurchaseOrderDraftLinkReview exposes the draft-link review: the same
-// record/source/document shape a final save reads, plus the two tax bases and
-// whether a keep/source choice is required.
 func mapPurchaseOrderDraftLinkReview(review store.PurchaseOrderDraftLinkReview) apicontract.PurchaseOrderDraftLinkReviewRow {
 	base := mapPurchaseOrderReview(review.PurchaseOrderReview)
 	return apicontract.PurchaseOrderDraftLinkReviewRow{

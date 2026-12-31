@@ -1,11 +1,3 @@
-// Issue #641/#642: the frozen version-1 export envelope built by the desktop.
-//
-// The binding still accepts one JSON string. This module turns the visible
-// overview and the selected month snapshots into the bounded source array and
-// section selections the native renderer validates. It is pure: no fetch, no
-// mutation and no financial arithmetic. Aggregate references the one annual
-// snapshot whose server total the renderer prints; it never builds a row sum.
-
 import type { PurchaseOrderReportData } from "./poReport";
 import { reportFilterKey } from "./poReportPage";
 import {
@@ -21,23 +13,15 @@ import {
 
 export const REPORT_VIEW_VERSION = 1 as const;
 
-/** The native renderer's bound on the sources one envelope may reference. */
 const REPORT_VIEW_SOURCE_CAP = 16;
 
 export type PurchaseOrderReportViewLayout = ReportComparisonLayout;
 
-/**
- * How the Periods sheet is scoped. "overview" prints the report's own visible
- * periods (the default export: no month selection is required); "selection"
- * prints the explicit months the user selected. The native renderer treats an
- * absent scope as "selection" so old payloads stay backward compatible.
- */
 export type PurchaseOrderReportViewScope = "overview" | "selection";
 
 export interface PurchaseOrderReportViewPeriods {
   scope: PurchaseOrderReportViewScope;
   sources: number[];
-  /** Canonical YYYY-MM identifiers, unique and chronological. */
   months: string[];
   layout: PurchaseOrderReportViewLayout;
   currentMonthSource?: number;
@@ -57,30 +41,19 @@ export interface PurchaseOrderReportView {
   categories: PurchaseOrderReportViewCategories;
 }
 
-/** One selected month and the exact snapshot that owns its evidence. */
 export interface PurchaseOrderReportViewMonth {
-  /** Canonical YYYY-MM. */
   month: string;
-  /** The exact snapshot that owns the selected month. */
   source: PurchaseOrderReportData;
-  /** The current month came from a full-current-month/day overview. */
   usesOverviewMonthSummary: boolean;
 }
 
 export interface PurchaseOrderReportViewSelection {
-  /**
-   * "overview" uses the report's visible periods with no selected months.
-   * Absent or "selection" uses the explicit month list below.
-   */
   scope?: PurchaseOrderReportViewScope;
-  /** In any order; the builder canonicalizes it before serializing. */
   months: readonly PurchaseOrderReportViewMonth[];
   layout: PurchaseOrderReportViewLayout;
-  /** When absent, the legacy full-overview category section is preserved. */
   categories?: PurchaseOrderReportViewCategorySelection;
 }
 
-/** One explicit local category selection and the snapshot that owns it. */
 export interface PurchaseOrderReportViewCategorySelection {
   source: PurchaseOrderReportData;
   codes: readonly string[];
@@ -91,17 +64,6 @@ function queryKey(report: PurchaseOrderReportData): string {
   return reportFilterKey(report.filter);
 }
 
-/**
- * Builds the envelope for the visible selection. The overview is always
- * source 0; each exact-duplicate month source reuses its index. Every selected
- * source must share the overview's as-of, Business category and currency: a
- * differently scoped snapshot is not combined into one current view.
- *
- * An empty selection produces the explicit empty period section with no
- * required month source. Aggregate requires exactly the twelve calendar months
- * of one year and references that year's one annual snapshot. Individual (the
- * shape single and empty use) references each distinct month source once.
- */
 export function buildPurchaseOrderReportView(
   overview: PurchaseOrderReportData,
   selection: PurchaseOrderReportViewSelection
@@ -186,13 +148,6 @@ export function buildPurchaseOrderReportView(
     layout: "aggregate",
   };
 
-  /**
-   * The explicit category section, canonicalized to the source's supplied
-   * order. An empty selection needs no financial source and prints the
-   * explicit empty section. A non-empty selection must name a snapshot with the
-   * overview's as-of and either the all-category scope or the #641 exact
-   * overview filter; subset Aggregate is refused rather than invented.
-   */
   const resolveCategories = (): PurchaseOrderReportViewCategories => {
     const categorySelection = selection.categories;
     if (categorySelection === undefined) return legacyCategories;
@@ -250,8 +205,6 @@ export function buildPurchaseOrderReportView(
   const categories = resolveCategories();
 
   if (scope === "overview") {
-    // The overview scope prints the report's own visible periods; no month
-    // source is referenced and the selection stays an explicit empty list.
     assertSourceCap();
     return {
       version: REPORT_VIEW_VERSION,
@@ -268,8 +221,6 @@ export function buildPurchaseOrderReportView(
   }
 
   if (entries.length === 0) {
-    // An empty selection has no month display mode; Individual is the honest
-    // section shape and the native renderer accepts it with no month source.
     assertSourceCap();
     return {
       version: REPORT_VIEW_VERSION,

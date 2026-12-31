@@ -13,8 +13,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// companyDTO renders the editable profile, theme and currency included.
-// Artwork bytes travel through the dedicated logo endpoints, never this DTO.
 func companyDTO(profile store.CompanyProfile) map[string]any {
 	return map[string]any{
 		"legalName":    profile.LegalName,
@@ -44,9 +42,6 @@ func (s *Server) getCompanyProfile(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(profile))
 }
 
-// getCompanyIdentity serves the company identity to every signed-in role
-// so UI surfaces (shell header) track the stored profile. No audit: reads
-// must stay cheap and silent.
 func (s *Server) getCompanyIdentity(context echo.Context) error {
 	profile, err := s.database.GetCompanyProfile(context.Request().Context())
 	if err != nil {
@@ -55,15 +50,6 @@ func (s *Server) getCompanyIdentity(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(profile))
 }
 
-// updateCompanyGeneral writes the six General-tab columns and nothing else:
-// the legal name, address, phone, email, tax ID and currency. It is the
-// narrow half of updateCompanyProfile, which stays whole-record for the
-// clients that still send every editable column in one payload.
-//
-// The split matters because the full-replace writes fourteen columns: a client
-// that saves one tab through it must resend the eight theme colours and the
-// canonical unit or clear them. This handler has no theme or canonical fields
-// at all, so the General tab cannot do that.
 func (s *Server) updateCompanyGeneral(context echo.Context) error {
 	var request struct {
 		LegalName string `json:"legalName"`
@@ -102,10 +88,6 @@ func (s *Server) updateCompanyGeneral(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(updated))
 }
 
-// updateQuotationTheme writes the four quotation-theme columns. Strict hex per
-// field, empty meaning "use the stylesheet default", audited like every other
-// company write. The portal's four colours are a different endpoint, so
-// rebranding one half of the brand cannot move the other.
 func (s *Server) updateQuotationTheme(context echo.Context) error {
 	var request struct {
 		Deep   string `json:"deep"`
@@ -131,8 +113,6 @@ func (s *Server) updateQuotationTheme(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(updated))
 }
 
-// updatePortalTheme writes the four portal-theme columns, the other half of
-// the brand.
 func (s *Server) updatePortalTheme(context echo.Context) error {
 	var request struct {
 		Deep   string `json:"deep"`
@@ -158,9 +138,6 @@ func (s *Server) updatePortalTheme(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(updated))
 }
 
-// themeAuditDetail renders a theme write for the audit trail. Empty values are
-// written as "-" so a half-cleared palette reads as what it is rather than as
-// a missing field.
 func themeAuditDetail(deep, accent, soft, ink string) string {
 	values := []string{deep, accent, soft, ink}
 	for i, value := range values {
@@ -229,10 +206,6 @@ func (s *Server) updateCompanyProfile(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyDTO(updated))
 }
 
-// setCompanyLogo stores uploaded logo artwork. The payload mirrors the
-// avatar shape ({logoBase64, logoMime}) so the frontend reuses one picker
-// pattern; validation happens server-side regardless of what the client
-// claims.
 func (s *Server) setCompanyLogo(context echo.Context) error {
 	var request struct {
 		LogoBase64 string `json:"logoBase64"`
@@ -261,7 +234,6 @@ func (s *Server) setCompanyLogo(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]any{"hasLogo": profile.HasLogo})
 }
 
-// clearCompanyLogo removes the uploaded artwork, restoring the baked asset.
 func (s *Server) clearCompanyLogo(context echo.Context) error {
 	profile, err := s.database.SetCompanyLogo(context.Request().Context(), nil, "")
 	if err != nil {
@@ -273,13 +245,6 @@ func (s *Server) clearCompanyLogo(context echo.Context) error {
 	return context.JSON(http.StatusOK, map[string]any{"hasLogo": profile.HasLogo})
 }
 
-// companyLabelsDTO renders the effective label set for the settings editor.
-//
-// Value and Default both travel: the editor shows what prints and what a
-// cleared field falls back to, and the frontend never hard-codes the
-// document's wording. MaxLength and Terms are the store's own rules, served so
-// the client does not keep a second copy of them. The order is the declaration
-// order in backend/labels, which is the order the document reads in.
 func companyLabelsDTO(effective labels.DocumentLabels) map[string]any {
 	declarations := labels.LabelDefaults()
 	rows := make([]map[string]any, 0, len(declarations))
@@ -295,10 +260,6 @@ func companyLabelsDTO(effective labels.DocumentLabels) map[string]any {
 	return map[string]any{"labels": rows}
 }
 
-// getCompanyLabels serves the document's effective wording to every signed-in
-// role: the labels print on customer documents, so the preview that renders
-// them has to be able to read them. The admin editor reads the same route --
-// being an admin decides who may write, not who may read what a document says.
 func (s *Server) getCompanyLabels(context echo.Context) error {
 	effective, err := s.database.GetCompanyLabels(context.Request().Context())
 	if err != nil {
@@ -307,10 +268,6 @@ func (s *Server) getCompanyLabels(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyLabelsDTO(effective))
 }
 
-// updateCompanyLabels full-replaces the company's overrides. The store
-// validates the whole set -- every key a real label, no key twice, every value
-// plain text -- so this handler only crosses the wire and maps a refused save
-// to the status the settings form shows.
 func (s *Server) updateCompanyLabels(context echo.Context) error {
 	var request struct {
 		Labels []struct {
@@ -327,10 +284,6 @@ func (s *Server) updateCompanyLabels(context echo.Context) error {
 	}
 	effective, err := s.database.UpdateCompanyLabels(context.Request().Context(), rows)
 	if err != nil {
-		// Every validation error the store raises for the label set names the
-		// label it objected to ("label \"docTitle\" is over 24 characters"),
-		// which is what separates a refused save from a broken one. Anything
-		// else is the database.
 		if strings.Contains(err.Error(), "label ") {
 			return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 		}
@@ -343,9 +296,6 @@ func (s *Server) updateCompanyLabels(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyLabelsDTO(effective))
 }
 
-// companyUnitsDTO renders the unit list as the ordered array the wire
-// contract promises. SortOrder is deliberately absent: the array order IS
-// the order, and a redundant number on the wire could drift from it.
 func companyUnitsDTO(units []store.CompanyUnit) map[string]any {
 	rows := make([]map[string]any, 0, len(units))
 	for _, unit := range units {
@@ -354,9 +304,6 @@ func companyUnitsDTO(units []store.CompanyUnit) map[string]any {
 	return map[string]any{"units": rows}
 }
 
-// getCompanyUnits serves the company's unit list to every signed-in role:
-// units print on customer documents, so hiding them from staff would break
-// their previews (the same reasoning the logo endpoints carry).
 func (s *Server) getCompanyUnits(context echo.Context) error {
 	units, err := s.database.GetCompanyUnits(context.Request().Context())
 	if err != nil {
@@ -365,11 +312,6 @@ func (s *Server) getCompanyUnits(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyUnitsDTO(units))
 }
 
-// updateCompanyUnits full-replaces the company's unit list, and -- in the same
-// transaction -- may move the canonical unit. An absent or blank canonicalUoM
-// keeps whatever is stored, which is what a client that does not know the
-// field sends. The store validates shape, uniqueness and the canonical unit's
-// survival against the list being written; this handler only crosses the wire.
 func (s *Server) updateCompanyUnits(context echo.Context) error {
 	var request struct {
 		Units []struct {
@@ -402,8 +344,6 @@ func (s *Server) updateCompanyUnits(context echo.Context) error {
 	}
 	me := sessionUser(context)
 	actorID := me.ID
-	// The audit names the canonical when the save moved it, so the trail says
-	// which unit a package is quoted in after this write.
 	detail := fmt.Sprintf("%d units", len(updated))
 	if trimmed := strings.TrimSpace(request.CanonicalUoM); trimmed != "" {
 		detail = fmt.Sprintf("%d units, canonical %s", len(updated), trimmed)
@@ -412,10 +352,6 @@ func (s *Server) updateCompanyUnits(context echo.Context) error {
 	return context.JSON(http.StatusOK, companyUnitsDTO(updated))
 }
 
-// getCompanyLogo serves the effective artwork for previews: the upload when
-// present, otherwise the baked-in asset with builtIn set. Every signed-in
-// role may read it: the logo prints on customer documents, so hiding it
-// from staff would be security theater that breaks their previews.
 func (s *Server) getCompanyLogo(context echo.Context) error {
 	profile, err := s.database.GetCompanyProfile(context.Request().Context())
 	if err != nil {

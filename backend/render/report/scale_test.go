@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// chartScaleFixture is the contract the TypeScript chart reads as well. A
-// change to NiceScale that the fixture does not record is a change the screen
-// will not make, and the two documents would disagree about the same data.
 type chartScaleFixture struct {
 	Algorithm   string           `json:"algorithm"`
 	Description string           `json:"description"`
@@ -50,8 +47,6 @@ func loadChartScaleFixture(t *testing.T) chartScaleFixture {
 	return fixture
 }
 
-// TestNiceScaleMatchesTheSharedFixture is the Go half of the shared
-// scale/axis contract with the TypeScript chart (#631).
 func TestNiceScaleMatchesTheSharedFixture(t *testing.T) {
 	fixture := loadChartScaleFixture(t)
 	for _, tc := range fixture.Cases {
@@ -71,9 +66,6 @@ func TestNiceScaleMatchesTheSharedFixture(t *testing.T) {
 	}
 }
 
-// TestNiceScaleProductionTickCounts pins the two target counts the renderer
-// actually uses: 5 for a money axis and 4 for the margin percentage axis.
-// DefaultTargetTicks is the money default and must be 5, not the old 6.
 func TestNiceScaleProductionTickCounts(t *testing.T) {
 	if DefaultTargetTicks != 5 {
 		t.Fatalf("DefaultTargetTicks = %d, want 5 (the money chart's production target)", DefaultTargetTicks)
@@ -86,9 +78,6 @@ func TestNiceScaleProductionTickCounts(t *testing.T) {
 	}
 }
 
-// TestNiceScaleAlwaysIncludesZero makes the fixture's "zero-inclusive" rule a
-// property rather than a coincidence of the cases: a chart column has to grow
-// from zero, and an axis with no zero cannot show a loss.
 func TestNiceScaleAlwaysIncludesZero(t *testing.T) {
 	for _, tc := range []struct{ min, max float64 }{
 		{1, 10}, {-10, -1}, {-3, 7}, {0, 0}, {1000000, 2000000},

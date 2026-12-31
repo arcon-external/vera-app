@@ -8,10 +8,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// drawProjectionSummary replaces the retired monthly/yearly projection tables.
-// A reader needs to know what the ghost on the chart is, how far it reaches and
-// what sample produced it; the old two tables repeated every projected bucket
-// and made a forecast look like a second set of actuals.
 func (r *reportRenderer) drawProjectionSummary() {
 	current := r.snapshot.CurrentProjection
 	r.sectionTitle("Current-period projection",
@@ -47,8 +43,6 @@ func (r *reportRenderer) drawProjectionSummary() {
 	c.y += 6
 }
 
-// projectionModeText names the period the forecast belongs to using the
-// snapshot's AsOf date, not the machine's clock.
 func projectionModeText(current poreport.CurrentProjection) string {
 	asOf, err := time.Parse(time.DateOnly, current.Basis.AsOf)
 	switch current.Mode {
@@ -141,10 +135,6 @@ func (r *reportRenderer) projectedFigures(bucket poreport.ProjectedBucket) strin
 		r.money(bucket.CapitalMinor), r.signedMoney(bucket.MarginMinor))
 }
 
-// sameProjectedFigures is the summary's honesty check: it prints one
-// low/base/high line only when every remaining bucket actually carries that
-// line. When a supplied snapshot varies the buckets, the reader is sent to the
-// chart instead of being shown the first bucket as if it spoke for all.
 func sameProjectedFigures(buckets []poreport.ProjectedBucket) bool {
 	if len(buckets) < 2 {
 		return true
@@ -223,9 +213,6 @@ func (r *reportRenderer) paragraph(label, text string) {
 	prefixWidth := r.faces.width(prefix, 7.3, true)
 	drawnPrefix := strings.TrimRight(prefix, " ")
 	if prefixWidth > 70 {
-		// A long label gets its own line. Capping the indent at 70 without
-		// shortening the drawn label put the value underneath its own heading,
-		// which is what "Current month remainder" did before this branch.
 		lines := r.faces.wrap(text, 7.3, contentWidth, false)
 		c.ensure(10 + float64(len(lines))*10 + 4)
 		c.text(drawnPrefix, marginX, c.y+8, 7.3, true, r.pal.emphasis)

@@ -7,26 +7,12 @@ import { formatMoney } from "../format";
 import { formatFulfillmentLoss } from "../poFulfillment";
 import { Card, SectionHeading } from "./ui";
 
-// Issue #470: the explained calculation, shown as stages rather than a single
-// number. Every figure is customer-facing: line gross, row discounts, the PPN
-// that will be printed on top, and the grand total. The source quotation's
-// printed figures sit in their own group, because Vera's arithmetic must never
-// replace the evidence it is checked against (parent story 45).
-//
-// The whole-PO discount and the signed adjustment were retired in #573; they
-// appear nowhere in this panel.
-//
-// Internal cost, margin, PPH23 and profit are absent by construction: the
-// calculation that feeds this component carries no such field.
-
 export interface PurchaseOrderTotalsProps {
-  /** `null` while any input cannot be parsed; the panel then says pending. */
   totals: PurchaseOrderTotalsValue | null;
   currency: CurrencyInfo;
   ppnBps: number;
   printedTotals: PurchaseOrderPrintedTotals;
   sourceRevision: number;
-  /** False for a never-linked draft: there is no printed source document yet. */
   printedTotalsKnown?: boolean;
 }
 
@@ -43,13 +29,6 @@ function formatBps(bps: number): string {
   return `${(bps / 100).toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`;
 }
 
-/**
- * A display-only aggregate, or an explicit statement that it cannot be named
- * exactly. The sum of two valid line grosses can exceed 2^53-1 even when every
- * line, the subtotal and the grand total are exact; that aggregate is never
- * stored or sent, so it must not refuse the order, and it must not print a
- * rounded number either.
- */
 function aggregateMoney(
   currency: CurrencyInfo,
   minor: number | null,
@@ -60,11 +39,6 @@ function aggregateMoney(
   return signedMoney(currency, minor);
 }
 
-/**
- * A deduction shown with Reports' true-minus precedence (`−Rp3.500.000`),
- * reusing the Fulfillment report's `formatFulfillmentLoss`. No new minus
- * formatter is introduced; only the sign placement differs from formatMoney.
- */
 function lossMoney(currency: CurrencyInfo, minor: number): string {
   if (minor === 0 || !Number.isFinite(minor)) {
     return formatMoney(currency, 0);
@@ -72,7 +46,6 @@ function lossMoney(currency: CurrencyInfo, minor: number): string {
   return formatFulfillmentLoss(currency, minor);
 }
 
-/** Every signed line: a negative value uses the same `−` sign. */
 function signedMoney(currency: CurrencyInfo, minor: number): string {
   return minor < 0 ? lossMoney(currency, minor) : formatMoney(currency, minor);
 }

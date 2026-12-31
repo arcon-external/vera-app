@@ -26,17 +26,8 @@ import {
 import { Dialog } from "./Dialog";
 import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from "./ui";
 
-// Issue #480: the permanent-deletion dialog.
-//
-// It is deliberately a two-part surface: a pure view (what an admin sees and
-// what is disabled) and a container that owns the three API calls. The view is
-// rendered by the SSR suite and the snapshot harness; the container is driven by
-// the DOM suite. Nothing here decides eligibility: the preview's scopes are the
-// server's answer, and a changed chain replaces the preview with the fresh one.
-
 export interface DeletionDialogViewProps {
   state: DeletionState;
-  /** The record named by the opener, shown while the preview loads. */
   targetLabel: string;
   onClose: () => void;
   onScope: (scope: DeletionScope) => void;
@@ -86,7 +77,6 @@ function recordMeta(row: {
   return parts.join(" · ");
 }
 
-/** One connected document in the list the admin actually reads. */
 function DeletionRecordRowView({
   row,
   fate,
@@ -140,8 +130,6 @@ const SCOPE_COPY: Record<DeletionScope, { title: string; hint: string }> = {
   },
 };
 
-/** The whole-chain second confirmation. Exported so the snapshot harness can
- *  show the issued letters without the dialog's scroll position hiding them. */
 export function DeletionChallengePanel({
   state,
   challengeError,
@@ -446,7 +434,7 @@ export function DeletionDialogView({
           <StatusBanner tone="info">{state.backupNotice}</StatusBanner>
         </div>
       )}
-    
+
     </Dialog>
   );
 }
@@ -459,11 +447,6 @@ export interface DeletionDialogProps {
   onDeleted: (preview: DeletionPreviewDTO) => void;
 }
 
-/**
- * The container: three calls and the transitions between them. A changed chain
- * or a dead challenge is a value, never an error string, so the modal can show
- * the changes and renew the confirmation without guessing.
- */
 export function DeletionDialog({
   targetType,
   targetId,

@@ -9,21 +9,6 @@ import (
 	"testing"
 )
 
-// companyProfileWireKey maps a CompanyProfile struct field name to the JSON
-// key UpdateCompanyProfile sends for it on PUT /v1/admin/company.
-//
-// CompanyProfile carries no json tags, so there are no tags to compare
-// against: the map's keys are lowerCamel wire names while the struct fields
-// are PascalCase Go names. Every field lowercases to its wire key by dropping
-// the first letter's case — except TaxID, whose wire name is "taxId" rather
-// than the mechanical "taxID". That exception is pinned here rather than
-// derived, so a reader meets it instead of guessing.
-//
-// HasLogo has no entry: it is a bool and the update map is map[string]string,
-// so it can never travel on this wire. Neither update path writes it — the
-// desktop forwards fourteen string columns and the server binds fourteen —
-// and the store recomputes it from logo_bytes (len(LogoBytes) > 0). The test
-// below asserts its absence to pin that contract.
 func companyProfileWireKey(field string) (string, bool) {
 	if field == "HasLogo" {
 		return "", false
@@ -34,11 +19,6 @@ func companyProfileWireKey(field string) (string, bool) {
 	return strings.ToLower(field[:1]) + field[1:], true
 }
 
-// TestUpdateCompanyProfileSendsEveryField pins the hand-written update map in
-// UpdateCompanyProfile against the CompanyProfile struct by reflection. The
-// endpoint full-replaces: a struct field missing from the map never reaches
-// the server, and the column is silently cleared on every save. A field added
-// to the struct without adding its wire key fails here naming the field.
 func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 	var gotBody map[string]any
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -53,8 +33,6 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 			t.Errorf("decode PUT body: %v", err)
 		}
 		gotBody = body
-		// Answer shaped like the real companyDTO: lowerCamel keys plus the
-		// recomputed hasLogo, so the response decode path runs as in prod.
 		_ = json.NewEncoder(writer).Encode(map[string]any{
 			"legalName": "PT Arcon Penta Persada", "address": "Jl. Merdeka 1, Jakarta",
 			"phone": "+62-21-5550192", "email": "admin@arconpentapersada.co.id",
@@ -67,8 +45,6 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 		})
 	})
 
-	// Every string field carries a distinct sentinel so a swapped value fails
-	// naming the field, not just a missing key.
 	input := CompanyProfile{
 		LegalName: "sentinel:LegalName", Address: "sentinel:Address",
 		Phone: "sentinel:Phone", Email: "sentinel:Email", TaxID: "sentinel:TaxID",
@@ -92,8 +68,6 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 		t.Fatal("stub captured no PUT body")
 	}
 
-	// The expected wire set is derived from the struct, never listed by hand:
-	// a new struct field lands here automatically.
 	expected := map[string]string{}
 	typ := reflect.TypeOf(CompanyProfile{})
 	for i := 0; i < typ.NumField(); i++ {
@@ -131,7 +105,6 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 			strings.Join(extra, ", "))
 	}
 
-	// Values must ride on the right keys: a swapped line fails naming it.
 	for wire, field := range expected {
 		raw, present := gotBody[wire]
 		if !present {
@@ -143,9 +116,6 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 		}
 	}
 
-	// HasLogo is the documented exception: a bool that neither update path
-	// writes. If it ever appears on the wire, the contract changed and the
-	// comment on companyProfileWireKey must change with it.
 	if _, present := gotBody["hasLogo"]; present {
 		t.Error(`wire carries "hasLogo": UpdateCompanyProfile must not send it. ` +
 			`the store recomputes HasLogo from logo_bytes`)

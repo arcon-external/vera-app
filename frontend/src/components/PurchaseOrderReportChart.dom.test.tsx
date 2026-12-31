@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, Profiler } from "react";
@@ -16,12 +15,6 @@ import {
 } from "../poReportChart";
 import { PurchaseOrderReportChart } from "./PurchaseOrderReportChart";
 
-// Issue #631: the chart is a single SVG with one hover overlay, one tooltip and
-// one keyboard cursor. These tests drive the real component in jsdom: pointer,
-// touch and keyboard share the same nearest-bucket selection, null is a gap,
-// projected marks are unmistakably not actual, and motion is only on a fresh
-// data identity.
-
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -35,8 +28,6 @@ const IDR: CurrencyInfo = {
   symbolSpaced: false,
 };
 
-// jsdom gives import.meta.url an http scheme, so resolve from the frontend
-// working directory (the Vitest root) as the snapshot parity test does.
 const SHARED = JSON.parse(
   readFileSync(
     path.resolve(
@@ -96,9 +87,6 @@ async function render(
   period: ReportPeriodMode | null = null,
   onPeriodChange: (period: ReportPeriodMode | null) => void = () => undefined,
   marginScopeLabel?: string,
-  // Issue #724: the chart draws every category line by default. These tests
-  // start from no category line unless they name one, so the geometry they
-  // compare against is buildReportChart(report, []).
   initialVisibleCategories: readonly string[] | undefined = []
 ): Promise<void> {
   await act(async () => {
@@ -260,8 +248,6 @@ describe("Purchase order performance chart (issue #631)", () => {
     const cy = Number(lastPoint.getAttribute("cy"));
     const y = Number(label.getAttribute("y"));
     expect(Number.isFinite(cy)).toBe(true);
-    // 10.77% sits inside a 0-30% lower panel; a basis-point/percent mix put
-    // it at cy=-8148 and clamped the label to the top edge.
     expect(cy).toBeGreaterThan(0);
     expect(Math.abs(y - (cy + 3.5))).toBeLessThan(1);
   });
@@ -345,7 +331,6 @@ describe("Purchase order performance chart (issue #631)", () => {
     expect(svg().querySelector('[data-chart-axis="percent"]')?.textContent).not.toBe(
       percentBefore
     );
-    // FM is the solid category line; the others carry dash patterns.
     expect(
       svg()
         .querySelector('[data-category-line="FM"]')
@@ -552,7 +537,6 @@ describe("Purchase order performance chart (issue #631)", () => {
     act(() => {
       chart.focus();
     });
-    // Focusing the chart places the one cursor on the first period.
     expect(tooltip()?.textContent).toContain("Jan 2026");
     key(chart, "ArrowRight");
     expect(tooltip()?.textContent).toContain("Feb 2026");
@@ -679,15 +663,11 @@ describe("Purchase order performance chart (issue #631)", () => {
 
     expect(svg().innerHTML).not.toContain("NaN");
     expect(svg().innerHTML).not.toContain("Infinity");
-    // A real zero is a measured value, not a missing one: no column rect is
-    // drawn for a zero bar, and the money axis still prints its zero tick.
     expect(svg().querySelectorAll("rect[data-series]")).toHaveLength(0);
     const moneyLabels = [...svg().querySelectorAll('[data-chart-axis="money"] text')].map(
       (node) => node.textContent
     );
     expect(moneyLabels).toContain("Rp0");
-    // No capital means no defined margin percentage: the line is absent rather
-    // than drawn on the zero baseline.
     expect(svg().querySelector("[data-chart-margin-line]")).toBeNull();
   });
 });
@@ -878,8 +858,8 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
     });
     frames.flush();
     let pos = transformOf(tooltip()!);
-    expect(pos.x).toBe(96); // 310 - 14 - 200, flipped left
-    expect(pos.y).toBe(336); // 500 - 14 - 150, flipped above
+    expect(pos.x).toBe(96);
+    expect(pos.y).toBe(336);
     expect(pos.x + 200).toBeLessThanOrEqual(320 - 8);
     expect(pos.y + 150).toBeLessThanOrEqual(CHART_HEIGHT - 8);
 
@@ -890,9 +870,7 @@ describe("tooltip card placement and interaction (rc3 A3)", () => {
     });
     frames.flush();
     pos = transformOf(tooltip()!);
-    expect(pos.x).toBe(8); // flipped left would be -94, clamped
-    // Flipped above would be CHART_HEIGHT + 30 - 14 - 150; the card is
-    // clamped to end 8px inside the chart.
+    expect(pos.x).toBe(8);
     expect(pos.y).toBe(CHART_HEIGHT - 150 - 8);
     expect(pos.y + 150).toBeLessThanOrEqual(CHART_HEIGHT - 8);
   });
@@ -1346,8 +1324,6 @@ describe("dedicated margin panel (issue #724)", () => {
     expect(tip!.textContent).toContain("40.00%");
     expect(tip!.textContent).toContain("30.00%");
 
-    // The 200% partial month clamps at the top edge with an arrow; its label
-    // shows the true value rather than the domain maximum.
     expect(
       svg().querySelector('[data-chart-clamp-arrow="overall"]')
     ).not.toBeNull();
@@ -1431,7 +1407,6 @@ describe("readable line view (issue #724 review)", () => {
     );
     expect(svg().querySelectorAll("[data-chart-axis=percent] line").length).toBe(0);
 
-    // Showing a category line removes the empty state and scales to it only.
     await act(async () => {
       container
         .querySelector<HTMLButtonElement>('[data-category-toggle="FM"]')
@@ -1470,7 +1445,6 @@ describe("readable line view (issue #724 review)", () => {
       height: 300,
       toJSON: () => ({}),
     });
-    // An unknown currency renders no surface; resolving it must still measure.
     await render(withCategories(), null, "year");
     expect(container.querySelector("[data-chart-surface]")).toBeNull();
     await render(withCategories(), IDR, "year");
@@ -1490,7 +1464,6 @@ describe("readable line view (issue #724 review)", () => {
     expect(notes).toContain("The hatch inside an amount column is uncosted");
     expect(notes).toContain("A period marked “to date” is partial or in progress");
     expect(notes).toContain("The margin scale covers complete actual periods only");
-    // Outside the disclosure the figure carries no explanatory paragraphs.
     const outside = Array.from(
       container.querySelectorAll("figure p, figure li")
     ).filter((node) => details?.contains(node) !== true);

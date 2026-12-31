@@ -10,41 +10,10 @@ import (
 	"strings"
 )
 
-// Issue #472: PDF structure inspection for the customer PO document.
-//
-// The job is deliberately narrow: decide whether the file is a structurally
-// real PDF, and whether it is encrypted. It is not a conforming PDF parser and
-// does not render anything. It tokenizes objects and dictionaries, skips stream
-// bodies so page content can never be mistaken for document structure, follows
-// the last startxref to the cross-reference section, and requires the /Root
-// reference in the real trailer (or xref stream) to name a real catalog object.
-//
-// Stream isolation is exact when a stream's /Length is a direct integer or an
-// indirect reference: top-level integer objects are harvested in a first pass,
-// so a /Length defined later in the file (real writers emit forward references)
-// is resolved before the structure pass. A stream whose /Length cannot be resolved
-// at all falls back to the first endstream marker, so content after that point
-// is not isolated — but the trailer and the /Root it names are still read only
-// through the xref section startxref points at.
-//
-// What it deliberately does not check: incremental updates (/Prev chains are
-// not followed; a latest trailer without /Root is refused), xref entries
-// pointing at the objects they claim (a scan-based object index is used
-// instead), the compressed catalog dictionary itself, page trees, fonts, or
-// whether a reader would render the file. Those are rendering concerns; this
-// check answers "is this a document, or a bag of tokens that looks like one".
-
-// pdfMaxParseDepth bounds dictionary and array nesting so a hostile file cannot
-// exhaust the stack.
 const pdfMaxParseDepth = 32
 
-// pdfMaxObjectStreamHeaderBytes bounds the /ObjStm header this check will
-// decompress. A header holds object-number/value index pairs only, so a
-// megabyte is already generous; the cap keeps a decompression bomb cheap.
 const pdfMaxObjectStreamHeaderBytes int64 = 1 << 20
 
-// errPDFMalformed is an internal reason; the public error stays
-// ErrPurchaseOrderDocumentInvalid so callers keep one sentinel.
 var errPDFMalformed = errors.New("malformed PDF structure")
 
 type pdfTokenKind uint8
@@ -63,18 +32,14 @@ const (
 )
 
 type pdfToken struct {
-	text  string
-	start int
-	end   int
-	kind  pdfTokenKind
-	value int64
-	// isFloat marks a number that is not an integer. References, lengths and
-	// object numbers must be integers; a float is only ever skipped.
+	text    string
+	start   int
+	end     int
+	kind    pdfTokenKind
+	value   int64
 	isFloat bool
 }
 
-// pdfLexer walks PDF tokens outside stream bodies. The caller is responsible
-// for moving pos past a stream body before asking for the next token.
 type pdfLexer struct {
 	data []byte
 	pos  int
@@ -131,7 +96,6 @@ func (l *pdfLexer) next() pdfToken {
 			l.pos++
 		}
 		if l.pos == keywordStart {
-			// A lone delimiter this parser does not use (')', '>', '{', '}').
 			l.pos++
 		}
 		return pdfToken{kind: pdfTokenKeyword, text: string(l.data[keywordStart:l.pos]), start: keywordStart, end: l.pos}
@@ -182,8 +146,6 @@ func pdfWhitespace(value byte) bool {
 	return false
 }
 
-// pdfSkipLiteralString skips a balanced literal string, honouring backslash
-// escapes and nested parentheses.
 func pdfSkipLiteralString(data []byte, from int) int {
 	cursor := from + 1
 	depth := 1
@@ -205,8 +167,6 @@ func pdfSkipLiteralString(data []byte, from int) int {
 	return cursor
 }
 
-// pdfDecodeName expands #xx escapes, so /En#63rypt is the key Encrypt. A malformed
-// escape is kept literally rather than guessed at.
 func pdfDecodeName(raw []byte) string {
 	if !bytes.Contains(raw, []byte("#")) {
 		return string(raw)
@@ -251,8 +211,6 @@ type pdfValue struct {
 	isInteger  bool
 }
 
-// parsePDFValue consumes one complete value, beginning with the token already
-// read. It is the only place dictionary and array nesting is interpreted.
 func parsePDFValue(l *pdfLexer, token pdfToken, depth int) (*pdfValue, error) {
 	if depth > pdfMaxParseDepth {
 		return nil, fmt.Errorf("%w: nesting is too deep", errPDFMalformed)
@@ -262,7 +220,6 @@ func parsePDFValue(l *pdfLexer, token pdfToken, depth int) (*pdfValue, error) {
 		if token.isFloat {
 			return &pdfValue{kind: pdfValueNumber}, nil
 		}
-		// "N G R" is an indirect reference; "N G" alone is two numbers.
 		afterNumber := l.pos
 		generation := l.next()
 		if generation.kind == pdfTokenNumber && !generation.isFloat {
@@ -340,11 +297,6 @@ type pdfObject struct {
 	hasStream   bool
 }
 
-// scanPDFObjects walks the file once, recording every plain object and the last
-// startxref pointer. Stream bodies are skipped, so a stream can contain the
-// literal text "trailer", "/Encrypt" or "obj" without affecting the result.
-// lengths holds the integer objects collected before this pass; it is what lets
-// a forward /Length reference be resolved while the stream is being skipped.
 func scanPDFObjects(data []byte, lengths map[pdfObjectKey]int64) (map[pdfObjectKey]*pdfObject, int, bool, error) {
 	l := newPDFLexer(data)
 	objects := make(map[pdfObjectKey]*pdfObject)
@@ -381,8 +333,6 @@ func scanPDFObjects(data []byte, lengths map[pdfObjectKey]int64) (map[pdfObjectK
 		}
 		object, err := parsePDFObject(l, pdfObjectKey{number: int(token.value), generation: int(generation.value)}, objects, lengths)
 		if err != nil {
-			// The objects found so far are still useful to the harvest pass: a
-			// fallback stream boundary may be the only thing that failed.
 			return objects, startXref, startXrefSeen, err
 		}
 		if object != nil {
@@ -391,8 +341,6 @@ func scanPDFObjects(data []byte, lengths map[pdfObjectKey]int64) (map[pdfObjectK
 	}
 }
 
-// parsePDFObject reads an object body and, when present, skips its stream body.
-// The "obj" keyword is already consumed.
 func parsePDFObject(l *pdfLexer, key pdfObjectKey, objects map[pdfObjectKey]*pdfObject, lengths map[pdfObjectKey]int64) (*pdfObject, error) {
 	bodyToken := l.next()
 	value, err := parsePDFValue(l, bodyToken, 0)
@@ -431,14 +379,10 @@ func parsePDFObject(l *pdfLexer, key pdfObjectKey, objects map[pdfObjectKey]*pdf
 	if next.kind == pdfTokenKeyword && next.text == "endobj" {
 		return object, nil
 	}
-	// Put the token back: an object without its end marker is tolerated unless
-	// it is a stream, because only the referenced catalog has to be intact for
-	// this check to be honest.
 	l.pos = afterBody
 	return object, nil
 }
 
-// pdfStreamDataStart skips the end-of-line that follows the stream keyword.
 func pdfStreamDataStart(data []byte, pos int) int {
 	if pos < len(data) && data[pos] == '\r' {
 		pos++
@@ -449,10 +393,6 @@ func pdfStreamDataStart(data []byte, pos int) int {
 	return pos
 }
 
-// pdfStreamDataEnd finds the endstream keyword. /Length is used when it is a
-// direct integer or a reference to a harvested integer object, including one
-// defined later in the file; otherwise the first endstream marker is taken.
-// This is what keeps content bytes out of the structural scan.
 func pdfStreamDataEnd(data []byte, start int, value *pdfValue, lengths map[pdfObjectKey]int64) (int, bool) {
 	if length, ok := pdfResolvedLength(value, lengths); ok &&
 		length >= 0 && int64(start)+length <= int64(len(data)) {
@@ -471,8 +411,6 @@ func pdfStreamDataEnd(data []byte, start int, value *pdfValue, lengths map[pdfOb
 	return start + index, true
 }
 
-// pdfIntegerEntry resolves a dictionary entry that must be an integer, either
-// written inline or through a reference to an integer object already seen.
 func pdfIntegerEntry(dictionary *pdfValue, objects map[pdfObjectKey]*pdfObject, name string) (int64, bool) {
 	if dictionary == nil || dictionary.kind != pdfValueDict {
 		return 0, false
@@ -495,9 +433,6 @@ func pdfIntegerEntry(dictionary *pdfValue, objects map[pdfObjectKey]*pdfObject, 
 	return 0, false
 }
 
-// pdfResolvedLength reads a stream's /Length from the harvested integer objects.
-// A forward reference is the reason this is separate from pdfIntegerEntry: the
-// object map for the structure pass is incomplete while that pass is running.
 func pdfResolvedLength(dictionary *pdfValue, lengths map[pdfObjectKey]int64) (int64, bool) {
 	if dictionary == nil || dictionary.kind != pdfValueDict {
 		return 0, false
@@ -518,11 +453,6 @@ func pdfResolvedLength(dictionary *pdfValue, lengths map[pdfObjectKey]int64) (in
 	return 0, false
 }
 
-// harvestPDFIntegerObjects collects top-level integer objects so the structure
-// pass can skip a stream whose /Length is an indirect reference defined later
-// in the file. This pass itself may read a stream body as structure when that
-// stream's length is not yet known; it only keeps integer object values, which
-// is the one thing the structure pass needs to resolve those references.
 func harvestPDFIntegerObjects(data []byte) map[pdfObjectKey]int64 {
 	objects, _, _, _ := scanPDFObjects(data, nil)
 	lengths := make(map[pdfObjectKey]int64)
@@ -542,9 +472,6 @@ func pdfDictNameIs(dictionary *pdfValue, key, name string) bool {
 	return entry != nil && entry.kind == pdfValueName && entry.name == name
 }
 
-// inspectPDFStructure parses the document skeleton and reports whether the real
-// trailer or xref-stream dictionary carries /Encrypt. A structural problem is
-// returned as ErrPurchaseOrderDocumentInvalid with a readable reason.
 func inspectPDFStructure(data []byte) (bool, error) {
 	lengths := harvestPDFIntegerObjects(data)
 	objects, startXref, startXrefSeen, err := scanPDFObjects(data, lengths)
@@ -567,8 +494,6 @@ func pdfInvalid(reason error) error {
 	return fmt.Errorf("%w: %v", ErrPurchaseOrderDocumentInvalid, reason)
 }
 
-// inspectPDFCrossReference follows startxref to either a classic xref table
-// followed by a trailer, or an object whose dictionary is /Type /XRef.
 func inspectPDFCrossReference(data []byte, offset int, objects map[pdfObjectKey]*pdfObject) (bool, error) {
 	l := newPDFLexer(data)
 	l.pos = offset
@@ -594,8 +519,6 @@ func inspectPDFCrossReference(data []byte, offset int, objects map[pdfObjectKey]
 	return inspectPDFTrailer(dictionary, objects, data)
 }
 
-// scanClassicXrefTable consumes subsection headers and entries, leaving the
-// lexer immediately after the trailer keyword.
 func scanClassicXrefTable(l *pdfLexer) error {
 	for {
 		token := l.next()
@@ -622,8 +545,6 @@ func scanClassicXrefTable(l *pdfLexer) error {
 	}
 }
 
-// pdfDictionaryObjectAt reads only the dictionary of the object at offset. The
-// stream body is not needed for an xref stream's /Root and /Encrypt.
 func pdfDictionaryObjectAt(data []byte, offset int) (*pdfValue, error) {
 	if offset < 0 || offset >= len(data) {
 		return nil, errors.New("its cross-reference offset is outside the file")
@@ -649,9 +570,6 @@ func pdfDictionaryObjectAt(data []byte, offset int) (*pdfValue, error) {
 	return dictionary, nil
 }
 
-// inspectPDFTrailer reads only the real trailer/xref-stream dictionary. It
-// checks /Encrypt before /Root so an encrypted document gets the actionable
-// message even when its catalog is itself encrypted.
 func inspectPDFTrailer(dictionary *pdfValue, objects map[pdfObjectKey]*pdfObject, data []byte) (bool, error) {
 	if _, encrypted := dictionary.entries["Encrypt"]; encrypted {
 		return true, nil
@@ -666,12 +584,6 @@ func inspectPDFTrailer(dictionary *pdfValue, objects map[pdfObjectKey]*pdfObject
 	return false, nil
 }
 
-// requirePDFCatalogObject enforces that /Root names a real catalog. A catalog
-// may legally live in an object stream; that is accepted only when the object
-// stream's own header lists the object number (generation 0), so an absent
-// object is never silently accepted. The header is decompressed for a
-// /FlateDecode stream; the catalog dictionary inside it is not decompressed,
-// and the docs say so.
 func requirePDFCatalogObject(objects map[pdfObjectKey]*pdfObject, number, generation int, data []byte) error {
 	if object := objects[pdfObjectKey{number: number, generation: generation}]; object != nil {
 		if object.dict == nil {
@@ -694,11 +606,6 @@ func requirePDFCatalogObject(objects map[pdfObjectKey]*pdfObject, number, genera
 	return errors.New("its catalog object is missing")
 }
 
-// pdfObjectStreamLists reports whether an /ObjStm object's header names the
-// object number, and whether a stream that might have named it could not be
-// read. An unreadable object stream returns a named reason instead of becoming
-// a silent "catalog object is missing": an unsupported filter, or a body that
-// does not decompress, is what staff should be told.
 func pdfObjectStreamLists(objects map[pdfObjectKey]*pdfObject, number int, data []byte) (bool, error) {
 	var unreadable error
 	for _, object := range objects {
@@ -730,12 +637,6 @@ func pdfObjectStreamLists(objects map[pdfObjectKey]*pdfObject, number int, data 
 	return false, unreadable
 }
 
-// pdfObjectStreamHeader returns the first /First bytes of the object stream's
-// decoded data. FlateDecode (and its /Fl abbreviation, alone or in a
-// single-element array) is decompressed with a bounded read, because only the
-// object-number index lives there. Any other filter is a named rejection: this
-// check does not claim to read it, and it must not report the catalog as absent
-// when the reason is a filter it cannot decode.
 func pdfObjectStreamHeader(dictionary *pdfValue, body []byte, first int) ([]byte, error) {
 	filters, err := pdfStreamFilters(dictionary)
 	if err != nil {
@@ -763,9 +664,6 @@ func pdfObjectStreamHeader(dictionary *pdfValue, body []byte, first int) ([]byte
 	return header, nil
 }
 
-// pdfStreamFilters returns /Filter as a list of filter names, expanding the
-// /Fl abbreviation so a caller compares one spelling. A /Filter chain is
-// returned whole, so an unsupported combination is named rather than guessed.
 func pdfStreamFilters(dictionary *pdfValue) ([]string, error) {
 	if dictionary == nil || dictionary.kind != pdfValueDict {
 		return nil, nil
@@ -790,7 +688,6 @@ func pdfStreamFilters(dictionary *pdfValue) ([]string, error) {
 	return nil, errors.New("its object stream /Filter is neither a name nor a list of names")
 }
 
-// pdfFilterName expands the one abbreviation this check understands.
 func pdfFilterName(name string) string {
 	if name == "Fl" {
 		return "FlateDecode"

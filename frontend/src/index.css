@@ -1,7 +1,3 @@
-/* Tailwind v4: the CSS entrypoint imports the framework and loads the legacy
-   JS config (custom colors, type scale, minHeight, shadows, easing,
-   keyframes). The v4 upgrade from @tailwind base/components/utilities keeps
-   every custom token reachable by the same class names the app already uses. */
 @import "tailwindcss";
 @config "../tailwind.config.cjs";
 
@@ -39,10 +35,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* The cursor map (#743, docs/ui/cursor-map.md). Roles are keyed on what an
-     element does, not on a class, so a new control is mapped the day it is
-     written. Role rules sit in :where() (specificity 0) so a deliberate
-     utility still wins; the disabled rules come last and beat the roles. */
   :where(label) {
     cursor: default;
   }
@@ -106,10 +98,6 @@
     cursor: crosshair;
   }
 
-  /* #746: the row grip is a drag handle (press and move reorders; a click on
-     the same grip opens the row's list, so grab wins over pointer). While a
-     drag runs, the dragged row and the page show grabbing. These sit after
-     the action rule and win at equal specificity. */
   :where([data-drag-handle]) {
     cursor: grab;
   }
@@ -118,18 +106,14 @@
     cursor: grabbing;
   }
 
-  /* #746: while a row drags, the page does not select text and the row
-     being moved fades; the drop line shows where it lands. */
   :where(body[data-dragging]) {
     user-select: none;
   }
 
-  /* filter, not opacity: the rows' entry animation fills opacity forward. */
   :where([data-drag-source]) {
     filter: opacity(0.5) saturate(0.6);
   }
 
-  /* A region running a blocking request. Controls inside keep their own role. */
   :where([aria-busy="true"]:not(input, textarea, select, button)) {
     cursor: progress;
   }
@@ -140,8 +124,6 @@
     cursor: not-allowed;
   }
 
-  /* A disabled control whose own request is running: the work is happening,
-     it is not refused. */
   button[aria-busy="true"]:disabled {
     cursor: progress;
   }
@@ -185,7 +167,6 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
-    /* Keep colour, opacity and focus feedback; remove movement. */
     transition-property: background-color, border-color, color, opacity, box-shadow, fill,
       stroke !important;
   }
@@ -195,9 +176,6 @@
   }
 }
 
-/* Quotation link, inline values: the field bar slides up from behind the
-   input, and the ghost item inherits the real ItemRow layout in an accent
-   theme. Both classes are only used by the PO editor. */
 @keyframes quote-bar-in {
   from {
     opacity: 0;
@@ -251,9 +229,6 @@
   color: #295453 !important;
 }
 
-/* The item preview inside a quotation ghost is the real ItemRow, made inert.
-   Its accent action controls are muted so the box reads as a preview, not an
-   editable second form. */
 .quotation-ghost-preview .border-accent-300 {
   border-color: #c7e3e1 !important;
 }
@@ -279,10 +254,6 @@
   color: #4b7a77 !important;
 }
 
-/* Issue #631: entry motion for the performance chart. Marks only -- axes,
-   labels and the table never animate. The final state is the base state, so
-   SSR and reduced-motion renders are complete before any animation runs.
-   Durations are 450-600ms, staggered by at most 120ms. */
 @keyframes report-chart-column-in {
   from {
     opacity: 0.55;
@@ -338,8 +309,6 @@
   }
 }
 
-/* #746: the action ring and the hold cue. Used through arbitrary animate-[…]
-   utilities under motion-safe:, so reduced motion gets no scale or bloom. */
 @keyframes row-hold-in {
   from {
     opacity: 0;
@@ -357,7 +326,6 @@
   }
 }
 
-/* The cue grows to the hub's size (32px to 60px) as the hub takes over. */
 @keyframes row-hold-morph {
   to {
     opacity: 0;
@@ -385,8 +353,6 @@
   }
 }
 
-/* The hub starts as the hold cue (32 of its 60px, at the press point) and
-   grows into the ring's centre. */
 @keyframes row-ring-hub-in {
   from {
     transform: translate(var(--ring-from-x), var(--ring-from-y)) scale(0.533);

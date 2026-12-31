@@ -13,15 +13,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #641: the current month's readout over the authenticated endpoint. The
-// domain arithmetic is pinned in backend/poreport; these tests prove the API
-// wires the same snapshot, keeps actual-to-date independent of the forecast
-// guard, and never lets a future-dated saved order enter the elapsed sample.
-
-// Issue #646: the month readout's failure path is a typed refusal like every
-// other report failure, not a bare {"error": ...} body. The mapping is exercised
-// directly because reaching it through the endpoint needs a corrupt snapshot
-// shape the public surface never produces.
 func TestPurchaseOrderReportMonthSummaryFailureCarriesItsCode(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -150,8 +141,6 @@ func TestPurchaseOrderReportMonthSummarySeparatesAFutureDatedSavedPO(t *testing.
 	}
 	report := decodeReport(t, body)
 
-	// The raw report includes the future-dated saved order: the acceptance
-	// preserves that total/date policy and this ticket does not migrate it.
 	if report.Totals.PoCount != 4 {
 		t.Errorf("totals poCount = %d; want the future-dated saved order counted", report.Totals.PoCount)
 	}
@@ -197,10 +186,6 @@ func TestPurchaseOrderReportMonthSummaryKeepsActualWhenTheYearGuardFails(t *test
 	}
 	server, token := testQuotationServer(t, "vera_api_po_report_month_summary_year")
 
-	// One complete month with two POs is short of the three-month guard, while
-	// the current month's elapsed sample has three POs and enough days. The day
-	// view is forecastable; the year view is not. Its actual month-to-date must
-	// still be present.
 	historyMonth := apiReportMonthOffset(today, -1)
 	for index := 1; index <= 2; index++ {
 		finalizeOneReportPO(t, server, token,
@@ -240,9 +225,6 @@ func TestPurchaseOrderReportMonthSummaryKeepsActualWhenTheYearGuardFails(t *test
 			yearSummary.Projection, poreport.ReasonInsufficientMonths)
 	}
 
-	// The day view for the same current month is available, so the current-month
-	// table must take the daily summary rather than the annual source's
-	// availability.
 	from, to := apiReportCurrentMonthRange(today)
 	code, body = doJSON(t, server, http.MethodGet,
 		reportURL(reportQueryParams(from, to, "day", "", "IDR")), token, nil)

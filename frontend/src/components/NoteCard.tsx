@@ -3,13 +3,6 @@ import type { JSX, ReactNode } from "react";
 import { parseNote, type NoteSpan } from "../note";
 import { Card } from "./ui";
 
-/**
- * The customer-facing note card (#535). The source is the restricted Markdown
- * the revision stored; it is parsed and rendered as React elements, so React
- * escapes every character and no raw markup from the note can become DOM.
- * An empty or whitespace-only note renders nothing at all, which is how most
- * quotations keep their pre-note shape.
- */
 export function NoteCard({
   source,
   className = "",
@@ -60,7 +53,6 @@ export function NoteCard({
   );
 }
 
-/** One item's lines, separated by <br>, with bold/italic runs as elements. */
 function renderLines(lines: NoteSpan[][]): ReactNode {
   return lines.map((line, lineIndex) => (
     <Fragment key={lineIndex}>

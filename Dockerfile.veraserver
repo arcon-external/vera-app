@@ -1,7 +1,3 @@
-# Vera API server (veraserver).
-#
-# Serves the authenticated API, the quotation renderer and the public
-# verification portal. It needs no browser.
 FROM golang:1.27.5-bookworm AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -10,10 +6,6 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /veraserver ./cmd/veraserver
 
 FROM debian:bookworm-slim
-# postgresql-client-18 matches the Neon production server (PG18, Singapore).
-# Bookworm ships PG15, whose pg_dump refuses to talk to a newer server, so
-# take the client from the official PGDG repository. If production moves PG
-# major, this pin must move with it.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl gnupg \
 	&& curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \

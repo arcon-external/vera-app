@@ -1,12 +1,5 @@
 package backend
 
-// Guards for the wording on the application side (issue #339).
-//
-// The seam carries the effective labels and the HTML template interpolates
-// them, so what these tests pin is the plumbing: a company's edit reaches the
-// document that renders, a cleared label falls back to the built-in default,
-// and the preview the editor sees is the document that exports.
-
 import (
 	"context"
 	"strings"
@@ -16,8 +9,6 @@ import (
 	"vera-app/backend/labels"
 )
 
-// prepareWithLabels prepares a quotation whose company identity carries the
-// given label set, the way a signed-in desktop or a server-side Prepare would.
 func prepareWithLabels(t *testing.T, set labels.DocumentLabels) *Quotation {
 	t.Helper()
 	q := newTestQuotation()
@@ -39,9 +30,6 @@ func prepareWithLabels(t *testing.T, set labels.DocumentLabels) *Quotation {
 	return q
 }
 
-// TestRenderedQuotationPrintsTheEffectiveLabels proves a reworded label set
-// reaches the HTML document the browser renders -- which is also the snapshot
-// the archive keeps and the preview the editor sees.
 func TestRenderedQuotationPrintsTheEffectiveLabels(t *testing.T) {
 	set := labels.DefaultLabels()
 	set.DocTitle = "PROPOSAL"
@@ -60,9 +48,6 @@ func TestRenderedQuotationPrintsTheEffectiveLabels(t *testing.T) {
 	set.TermsIncoterm = "4. Trading term {incoterm}"
 
 	q := prepareWithLabels(t, set)
-	// The verification captions live in the exported branch of the block, so
-	// the preview needs a handle to reach them -- exactly as the desktop gets
-	// one from the export.
 	if err := q.SetVerifyURL("https://vera.example.test/v/9f3a4c2e1b7d4a8e"); err != nil {
 		t.Fatalf("set verify URL: %v", err)
 	}
@@ -102,10 +87,6 @@ func TestRenderedQuotationPrintsTheEffectiveLabels(t *testing.T) {
 	}
 }
 
-// TestDefaultLabelsPrintWhatTheTemplateAlwaysPrinted pins the other side: with
-// no overrides at all, the document is the one that existed before #339. Each
-// expectation is the exact fragment the old template emitted, so a default
-// that drifted fails here rather than changing every quotation quietly.
 func TestDefaultLabelsPrintWhatTheTemplateAlwaysPrinted(t *testing.T) {
 	q := prepareWithLabels(t, labels.DocumentLabels{})
 	if err := q.SetVerifyURL("https://vera.example.test/v/9f3a4c2e1b7d4a8e"); err != nil {
@@ -149,14 +130,11 @@ func TestDefaultLabelsPrintWhatTheTemplateAlwaysPrinted(t *testing.T) {
 	}
 }
 
-// TestClearedLabelFallsBackToTheBuiltIn is the rule the issue states: an empty
-// field falls back to the built-in default, so a cleared label cannot print
-// blank. An empty override and an absent one are the same thing.
 func TestClearedLabelFallsBackToTheBuiltIn(t *testing.T) {
 	set := labels.DefaultLabels()
-	set.DocTitle = ""   // cleared
-	set.Subject = "   " // cleared, with whitespace
-	set.Closing = "Hi." // kept
+	set.DocTitle = ""
+	set.Subject = "   "
+	set.Closing = "Hi."
 	q := prepareWithLabels(t, set)
 	html, err := q.GetQuotationPreviewHTML()
 	if err != nil {
@@ -173,9 +151,6 @@ func TestClearedLabelFallsBackToTheBuiltIn(t *testing.T) {
 	}
 }
 
-// TestRenderInputCarriesTheEffectiveLabels pins the seam: what the HTML
-// interpolates is what the native renderer is handed, so the two cannot be
-// given different documents by a change that only reached one of them.
 func TestRenderInputCarriesTheEffectiveLabels(t *testing.T) {
 	set := labels.DefaultLabels()
 	set.DocTitle = "ESTIMATE"

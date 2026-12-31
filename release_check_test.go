@@ -1,18 +1,5 @@
 package main
 
-// scripts/release-check.sh is the release checklist's proof that the changelog
-// names every fix/feat commit in the tag range. Like dependabot-status.sh it is
-// bash, so it is proved by running the real script against a real, throwaway
-// git repository and a fixture changelog. No network, no real tags, no state
-// outside t.TempDir().
-//
-// The test pins the contract the release doc and the operator rely on:
-//   - a fix whose issue reference is in the release section passes;
-//   - a fix/feat the changelog does not name fails and is printed by reference;
-//   - a commit with no issue reference can match on its subject;
-//   - the --json document has a stable shape;
-//   - the default range is the last two reachable tags.
-
 import (
 	"encoding/json"
 	"errors"
@@ -25,9 +12,6 @@ import (
 	"testing"
 )
 
-// releaseCheckEntry and releaseCheckReport mirror the --json document. They are
-// declared here, not shared with the script, so a rename on either side fails
-// the test instead of both sides agreeing on a new name.
 type releaseCheckEntry struct {
 	Subject    string   `json:"subject"`
 	References []string `json:"references"`
@@ -77,8 +61,6 @@ func newReleaseCheckRepo(t *testing.T) *releaseCheckRepo {
 	return repo
 }
 
-// git runs a git command in the throwaway repository with the user's global
-// config and system config disabled, so a signing key or a hook cannot leak in.
 func (r *releaseCheckRepo) git(args ...string) string {
 	r.t.Helper()
 	command := exec.Command("git", args...)
@@ -118,8 +100,6 @@ func (r *releaseCheckRepo) writeFile(name, body string) {
 	}
 }
 
-// run executes the real script in the throwaway repository and returns stdout,
-// stderr and the exit status.
 func (r *releaseCheckRepo) run(args ...string) (string, string, int) {
 	r.t.Helper()
 	command := exec.Command(r.bash, append([]string{r.script}, args...)...)
@@ -144,8 +124,6 @@ func (r *releaseCheckRepo) run(args ...string) (string, string, int) {
 	return stdout.String(), stderr.String(), code
 }
 
-// releaseChangelog builds a fixture with one version section. The check reads
-// the release section only, so the section name matters.
 func releaseChangelog(section string, entries ...string) string {
 	var b strings.Builder
 	b.WriteString("# Changelog\n\n")
@@ -161,7 +139,6 @@ func TestReleaseCheckMatchedFixPasses(t *testing.T) {
 	repo.commit("chore: initial")
 	repo.tag("v0.1.0")
 	repo.commit("fix: keep the widget aligned (#562)")
-	// A custom path proves --changelog is honoured, not just accepted.
 	repo.writeFile("release-notes.md",
 		releaseChangelog("0.2.0", "**Widgets stay aligned.** The grid lines up (#562)."))
 
@@ -193,8 +170,6 @@ func TestReleaseCheckUnmatchedFixFails(t *testing.T) {
 	repo.writeFile("CHANGELOG.md",
 		releaseChangelog("0.2.0", "**Widgets stay aligned.** The grid lines up (#562)."))
 
-	// --check and --dry-run are the read-only modes the checklist may name;
-	// both must report the same gap as the bare run.
 	for _, args := range [][]string{
 		{"--range", "v0.1.0..HEAD"},
 		{"--check", "--range", "v0.1.0..HEAD"},
@@ -226,7 +201,6 @@ func TestReleaseCheckJSONShapeIsStable(t *testing.T) {
 	repo.commit("chore: initial")
 	repo.tag("v0.1.0")
 	repo.commit("fix: keep the widget aligned (#562)")
-	// No issue reference: this one must match on its subject.
 	repo.commit("fix: repair the export button")
 	repo.commit("feat: add the export button (#563)")
 	repo.writeFile("CHANGELOG.md", releaseChangelog("0.2.0",
@@ -251,7 +225,6 @@ func TestReleaseCheckJSONShapeIsStable(t *testing.T) {
 		Matched:   2,
 		Missing:   1,
 		Entries: []releaseCheckEntry{
-			// git log is newest first.
 			{Subject: "feat: add the export button (#563)", References: []string{"#563"}, Matched: false},
 			{Subject: "fix: repair the export button", References: []string{}, Matched: true},
 			{Subject: "fix: keep the widget aligned (#562)", References: []string{"#562"}, Matched: true},
@@ -261,8 +234,6 @@ func TestReleaseCheckJSONShapeIsStable(t *testing.T) {
 		t.Errorf("--json reported\n%+v\nwant\n%+v", got, want)
 	}
 
-	// The struct comparison above ignores unknown fields. The shape is part of
-	// the contract too, so pin the exact key sets.
 	var document map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
 		t.Fatalf("decode the JSON document: %v", err)

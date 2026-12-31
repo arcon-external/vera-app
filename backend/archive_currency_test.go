@@ -8,10 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// TestListQuotationsCarriesCurrency pins the summary side of the issue #336
-// Wave B contract at the desktop mapping: the code the server emits per row
-// reaches the summary the archive page resolves per-row entries from. Without
-// it every row renders in the live profile currency, corrupting history.
 func TestListQuotationsCarriesCurrency(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{

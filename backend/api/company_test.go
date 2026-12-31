@@ -25,8 +25,6 @@ func TestCompanyProfileAdminRoundTrip(t *testing.T) {
 	if updated["legalName"] != "PT Example Persada" || updated["email"] != "info@example.co.id" {
 		t.Errorf("updated = %v; want trimmed fields", updated)
 	}
-	// Lower-case codes store upper-cased through the same normalization the
-	// store applies.
 	if updated["currency"] != "USD" {
 		t.Errorf("currency = %v; want USD", updated["currency"])
 	}

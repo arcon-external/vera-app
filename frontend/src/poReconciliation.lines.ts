@@ -10,29 +10,9 @@ import {
 } from "./purchaseOrder";
 import { formatMoney } from "./format";
 
-// Ticket 05, slice A: line identity, canonical values and the commit core.
-// Appended (not interleaved) so each vertical slice stays reviewable.
-
-// ---------------------------------------------------------------------------
-// Stable line identity
-// ---------------------------------------------------------------------------
-
-/**
- * #517: the session key for one editor line — first-seen wins, mirroring the
- * server seeding (alias where the row carries one, `id:<row>` otherwise) and
- * the additive draft-save bindings. A stored identity pinpoints the row by
- * its bound id or by its key, so an existing `client:` decision is never
- * re-keyed to `id:<row>` when the row later gains an id, and a pre-042 row
- * without alias or identity stays `id:<row>` (the writer accepts it naming
- * the live row) instead of a fresh alias the writer would refuse with
- * save-draft-first guidance. The displayed line number and array position
- * never appear in a key, so a reorder cannot re-key a decision.
- */
 export interface SessionLineInput {
   persistedId?: number | null | undefined;
-  /** The row-carried alias from the DTO (migration 042), if any. */
   dtoAlias?: string | null | undefined;
-  /** The editor alias, always submitted and adopted onto the row on save. */
   clientKey: string;
 }
 
@@ -67,11 +47,9 @@ export function sessionLineKey(
   return aliases[0] ?? line.clientKey;
 }
 
-/** A collision-resistant client key for a new editor line. */
 export function newClientKey(): string {
   const crypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   const random = crypto?.randomUUID;
-  // Called as a method: a detached randomUUID loses its receiver.
   if (typeof random === "function") return `client:${random.call(crypto)}`;
   return `client:local-${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffffffff).toString(36)}`;
 }
@@ -94,29 +72,18 @@ const LINE_FIELD_LABELS: Record<LineField, string> = {
   discount: "discount",
 };
 
-/** The catalogue field id for one line column, e.g. `line:quantity`. */
 export function lineFieldId(field: LineField): string {
   return `line:${LINE_FIELD_SUFFIX[field]}`;
 }
 
-/** The pane label for one line column, e.g. `Line 2 unit of measure`. */
 export function lineFieldLabel(displayNumber: number, field: LineField): string {
   return `Line ${displayNumber} ${LINE_FIELD_LABELS[field]}`;
 }
-
-// ---------------------------------------------------------------------------
-// Canonical line values
-// ---------------------------------------------------------------------------
 
 export type CanonicalLineValue =
   | { ok: true; value: string | number | { Enabled: boolean; Percent: number } }
   | { ok: false; error: string };
 
-/**
- * Canonicalises one raw line input for comparison. Quantity and money
- * compare in stored integer units (so `2` and `2.0000` match); the Discount
- * object keeps Enabled so a disabled 0% never equals an enabled 0%.
- */
 export function canonicalLineFieldValue(
   field: LineField,
   raw: string | { enabled: boolean; percent: string | number },
@@ -152,17 +119,12 @@ export function canonicalLineFieldValue(
   ) {
     return { ok: false, error: "Discount must be between 0 and 100." };
   }
-  // F4: a disabled discount carries canonical Percent 0 whatever dormant
-  // percentage the editor holds (backend canonicalizes the same way);
-  // the raw editor value is untouched. Enabled 0% stays distinct from
-  // disabled 0% (R-10).
   return {
     ok: true,
     value: { Enabled: entered.enabled, Percent: entered.enabled ? percent : 0 },
   };
 }
 
-/** Canonicalises one source line column for comparison. */
 export function canonicalSourceLineValue(
   field: LineField,
   source: PurchaseOrderSourceLineDTO
@@ -177,7 +139,6 @@ export function canonicalSourceLineValue(
     case "unitPrice":
       return source.UnitPriceMinor;
     case "discount":
-      // F4: canonical disabled Percent is 0 on the source side too.
       return {
         Enabled: source.DiscountEnabled,
         Percent: source.DiscountEnabled ? source.DiscountPercent : 0,
@@ -218,19 +179,11 @@ function lineValuesEqual(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-// ---------------------------------------------------------------------------
-// Line commit state machine
-// ---------------------------------------------------------------------------
-
 export interface LineCommitInput {
-  /** Stable line identity, `id:<row>` or `client:<UUID>` — never the position. */
   lineKey: string;
-  /** Displayed line number, label only. */
   displayNumber: number;
   field: LineField;
-  /** Raw editor value: text, or {enabled, percent} for the discount. */
   poValue: string | { enabled: boolean; percent: string | number };
-  /** Null for an unmatched line: nothing to compare, never an item. */
   source: PurchaseOrderSourceLineDTO | null;
   existingItem: ReconciliationItem | null;
   actorId: number;
@@ -249,13 +202,6 @@ function scalarOf(item: ReconciliationItem): unknown {
   return item.POValue;
 }
 
-/**
- * One commit of one line field. The same notice/review behaviour as the
- * header handler: an unmatched line never compares, an invalid number is a
- * validation error instead of an item, a match with no item shows the
- * matched notice, and a difference creates or reopens one unresolved item
- * keyed by the stable line identity.
- */
 export function commitLineField(input: LineCommitInput): LineCommitResult {
   const { lineKey, displayNumber, field, existingItem, actorId, now } = input;
   const canonical = canonicalLineFieldValue(field, input.poValue, input.currency);
@@ -347,7 +293,6 @@ export function commitLineField(input: LineCommitInput): LineCommitResult {
     existingItem.Status === "resolved" &&
     lineValuesEqual(scalarOf(existingItem), poValue)
   ) {
-    // Re-committing the kept value: retain the decision and its history.
     return { notice: null, item: existingItem, itemChanged: false, ...idle };
   }
   const reopened: ReconciliationItem = {
@@ -366,12 +311,7 @@ export function commitLineField(input: LineCommitInput): LineCommitResult {
   return { notice: null, item: reopened, itemChanged: true, ...idle };
 }
 
-// ---------------------------------------------------------------------------
-// Line-set derivation (matched / missing / extra / unknown / duplicate)
-// ---------------------------------------------------------------------------
-
 export interface LineMatchInput {
-  /** The stable session key — never the display position. */
   sessionKey: string;
   lineNumber: number;
   quotationItemNo: number | null;
@@ -400,7 +340,6 @@ export interface DerivedLineSet {
   duplicates: DuplicateMatch[];
 }
 
-/** The stable source reference: "2" or "2.1". Never a position. */
 export function sourceLineRef(
   itemNo: number,
   subNo: number | null | undefined
@@ -408,13 +347,6 @@ export function sourceLineRef(
   return subNo === null || subNo === undefined ? `${itemNo}` : `${itemNo}.${subNo}`;
 }
 
-/**
- * The line set from the editor's match assignments, not from positions. A
- * null reference is an extra line; a non-null reference absent from the
- * source is unknown (R-02: acknowledgement alone cannot clear it); a
- * reference claimed twice is a blocking duplicate until one match is
- * corrected.
- */
 export function deriveLineSet(
   lines: LineMatchInput[],
   sources: PurchaseOrderSourceLineDTO[]
@@ -459,11 +391,6 @@ export function deriveLineSet(
   return { matched, missing, extra, unknown, duplicates };
 }
 
-/**
- * Resolving a removed line: every item keyed to it resolves as line_removed
- * with its history retained. The surviving line stays exactly as it was
- * (R-08). Returns the removed stable keys so the caller can tombstone them.
- */
 export function resolveLineRemoved(
   items: ReconciliationItem[],
   sessionKey: string,
@@ -491,10 +418,6 @@ export function resolveLineRemoved(
   return { items: next, removed: touched ? [sessionKey] : [] };
 }
 
-// ---------------------------------------------------------------------------
-// Totals strip (derived only; never a decision item)
-// ---------------------------------------------------------------------------
-
 export interface TotalsExplainingDifference {
   key: string;
   label: string;
@@ -503,11 +426,6 @@ export interface TotalsExplainingDifference {
   differs: boolean;
 }
 
-/**
- * The first differing comparable input in document order, formatted for the
- * strip. Null is never returned: with no differing input the reason names
- * the unexplained printed total as evidence, never a target (R-09).
- */
 export function explainTotalsDifference(
   differences: TotalsExplainingDifference[]
 ): string {
@@ -517,10 +435,6 @@ export function explainTotalsDifference(
   }
   return `${first.label} ${first.poDisplay} vs ${first.sourceDisplay}`;
 }
-
-// ---------------------------------------------------------------------------
-// Final Save blockers
-// ---------------------------------------------------------------------------
 
 export interface BlockerMissingLine {
   quotationItemNo: number;
@@ -558,13 +472,6 @@ export interface SessionBlocker {
   label: string;
 }
 
-/**
- * D4: whether an unresolved session item is an integrity blocker. Missing,
- * extra and difference/tax-basis items are advisory evidence for reports;
- * only a duplicate claim or an unknown reference stops Final Save. A plain
- * extra line is `extra_line` with a null POValue; an unknown reference is an
- * `extra_line` carrying the absent reference string.
- */
 export function reconciliationItemBlocks(item: ReconciliationItem): boolean {
   if (item.Status !== "unresolved") return false;
   if (item.Kind === "duplicate_match") return true;
@@ -578,14 +485,6 @@ export function reconciliationItemBlocks(item: ReconciliationItem): boolean {
   return false;
 }
 
-/**
- * Everything that blocks Final Save, named. Under D4 only duplicate claims
- * and unknown references block; unresolved differences, missing quotation
- * lines, plain extra lines and tax-basis observations are advisory and are
- * listed by the comparison panel instead. An acknowledged unknown still
- * blocks (R-02): the acknowledgement records the decision but cannot clear a
- * reference the saved-reference validation will refuse.
- */
 export function sessionBlockers(input: SessionBlockerInput): SessionBlocker[] {
   const blockers: SessionBlocker[] = [];
   const unresolvedByKey = new Set(
@@ -593,8 +492,6 @@ export function sessionBlockers(input: SessionBlockerInput): SessionBlocker[] {
       .filter(reconciliationItemBlocks)
       .map((item) => item.Key)
   );
-  // F1: duplicates are per-claimant items, so the set entry is covered when
-  // any unresolved duplicate_match item already contests the reference.
   const contestedRefs = new Set(
     input.items
       .filter(
@@ -609,9 +506,6 @@ export function sessionBlockers(input: SessionBlockerInput): SessionBlocker[] {
     if (!reconciliationItemBlocks(item)) continue;
     blockers.push({ kind: "unresolved", label: item.Label });
   }
-  // Plain missing/extra lines and differences are advisory under D4 and never
-  // enter this list. The inputs stay for compatibility and the strict repair
-  // path, which has its own review gate.
   void input.missing;
   void input.extra;
   for (const duplicate of input.duplicates) {
@@ -635,21 +529,12 @@ export function countBlockingItems(blockers: SessionBlocker[]): number {
   return blockers.length;
 }
 
-/**
- * Whether the item carries a recorded acknowledgement of the given kind.
- * Unknown references keep their unresolved status either way (R-02); this
- * only decides whether the card shows the recorded-acknowledgement note.
- */
 export function hasAckRecording(
   item: ReconciliationItem,
   resolution: "acknowledged_missing" | "acknowledged_extra"
 ): boolean {
   return item.History.some((event) => event.Resolution === resolution);
 }
-
-// ---------------------------------------------------------------------------
-// Finalize prefill for lines
-// ---------------------------------------------------------------------------
 
 export interface LineValuesInput {
   description: string;
@@ -660,13 +545,6 @@ export interface LineValuesInput {
   discountPercent: string;
 }
 
-/**
- * Section 5.5 for lines: a kept line decision with unchanged values
- * pre-fills the keep choice under the review's positional key. Changed
- * values, used or matched resolutions and unknown keys pre-fill nothing.
- * The caller passes raw editor values; canonicalisation happens here so the
- * comparison uses stored units, never display text.
- */
 export function prefillLineDecisions(
   items: ReconciliationItem[],
   lines: { sessionKey: string; displayNumber: number; values: LineValuesInput }[],
@@ -710,8 +588,6 @@ export function prefillLineDecisions(
         : line.values[suffix];
     const canonical = canonicalLineFieldValue(suffix, raw, currency);
     if (!canonical.ok) continue;
-    // F4: the recorded side canonicalizes the same way — a disabled
-    // decision stored with a dormant percent still matches.
     const recorded =
       suffix === "discount" &&
       typeof item.POValue === "object" &&
@@ -722,13 +598,8 @@ export function prefillLineDecisions(
     if (item.Resolution === "kept_po") {
       if (!lineValuesEqual(canonical.value, recorded)) continue;
     } else {
-      // U2: a used decision pre-fills under the same staleness guards as a
-      // keep: the field still holds the recorded value and the recorded
-      // source still matches the linked revision.
       if (!lineValuesEqual(canonical.value, recorded)) continue;
     }
-    // The recorded source value must still match the linked revision;
-    // otherwise the decision belongs to a different comparison.
     if (typeof item.SourceLineRef === "string") {
       const source = byRef.get(item.SourceLineRef);
       if (source === undefined) continue;
@@ -740,12 +611,7 @@ export function prefillLineDecisions(
   return decisions;
 }
 
-// ---------------------------------------------------------------------------
-// Declarative line-set sync (the rematch/remove effect target)
-// ---------------------------------------------------------------------------
-
 export interface ReconcileLineInput {
-  /** The stable session key, resolved by the caller via sessionLineKey. */
   sessionKey: string;
   persistedId?: number | null;
   displayNumber: number;
@@ -761,14 +627,6 @@ export interface ReconcileLineSessionInput {
   now: string;
 }
 
-/**
- * F1: one match item for a no-reference (plain extra) or unknown-reference
- * line. Wire values are canonical and separate from display prose: plain
- * extras carry null values; an unknown claim carries only its reference
- * string in POValue. SourceLineRef is always null — the source side of a
- * line:match claim is never named. The pane derives its card and labels
- * from Kind + POValue, never the reverse.
- */
 function matchItemOf(
   sessionKey: string,
   line: ReconcileLineInput,
@@ -815,12 +673,6 @@ function missingItemOf(
   };
 }
 
-/**
- * F1: one duplicate item per claimant line. The contested reference lives
- * in SourceLineRef and POValue; SourceValue stays null. Removal resolves a
- * claimant's item as line_removed through its LineKey; the surviving
- * claimant resolves as match_corrected once the contest ends.
- */
 function duplicateItemOf(
   sessionKey: string,
   reference: string,
@@ -864,14 +716,6 @@ function resolveAs(
   };
 }
 
-/**
- * Declaratively reconciles the session's line set with the editor: removals
- * resolve as line_removed with history retained (R-08); missing, extra,
- * unknown and duplicate matches gain their items; a corrected match resolves
- * as match_corrected. Existing resolutions are never rewritten — only an
- * unresolved item, or a resolved ack whose condition cleared, transitions.
- * Returns the same session reference when nothing changed.
- */
 export function reconcileLineSession(
   input: ReconcileLineSessionInput
 ): { session: ReconciliationSession; changed: boolean } {
@@ -880,7 +724,6 @@ export function reconcileLineSession(
   let items = session.Items;
   let identities = session.LineIdentities;
 
-  // 1. Identities: current lines stay live, vanished ones mark removed.
   const currentKeys = new Set(lines.map((line) => line.sessionKey));
   const nextIdentities: ReconciliationSession["LineIdentities"] = [];
   for (const line of lines) {
@@ -902,7 +745,6 @@ export function reconcileLineSession(
     changed = true;
   }
 
-  // 2. Removed lines resolve their items as line_removed (history retained).
   const removedKeys = nextIdentities
     .filter((identity) => identity.Removed)
     .map((identity) => identity.Key);
@@ -920,7 +762,6 @@ export function reconcileLineSession(
   }
   void liveBeforeCounters;
 
-  // 3. Derive the set once, then sync match items.
   const set = deriveLineSet(
     lines.map((line) => ({
       sessionKey: line.sessionKey,
@@ -947,7 +788,6 @@ export function reconcileLineSession(
     }
   };
 
-  // Missing: ensure unresolved items; resolve as match_corrected once claimed.
   const claimedRefs = new Set(
     set.matched.map((entry) =>
       sourceLineRef(entry.source.QuotationItemNo, entry.source.QuotationSubNo)
@@ -971,9 +811,6 @@ export function reconcileLineSession(
     }
   }
 
-  // Extra: one match item per unmatched line. A formerly unknown line that
-  // is now a plain extra drops its reference claim; a rematched line keeps
-  // its correction history below. A recorded extra acknowledgement stands.
   for (const extra of set.extra) {
     const line = lines.find((entry) => entry.sessionKey === extra.sessionKey);
     const key = `line:${extra.sessionKey}:match`;
@@ -1009,9 +846,6 @@ export function reconcileLineSession(
       true
     );
   }
-  // Unknown: one match item per line claiming an absent reference. The claim
-  // lives only in POValue; SourceLineRef stays null per the wire contract.
-  // A changed claim reopens on the new reference with history kept.
   for (const unknown of set.unknown) {
     const key = `line:${unknown.sessionKey}:match`;
     const existing = byKey.get(key);
@@ -1048,11 +882,6 @@ export function reconcileLineSession(
       );
     }
   }
-  // Matched lines: a stale extra/unknown match item resolves as corrected.
-  // Matched lines: a stale extra claim resolves as corrected with a valid
-  // shape (the unknown reference is cleared, never carried). Duplicate
-  // claimants are handled below; skip them here so one run does not record
-  // both a correction and a contest.
   const matchedKeys = new Set(set.matched.map((entry) => entry.line.sessionKey));
   const contestedKeys = new Set(
     set.duplicates.flatMap((entry) => entry.lineKeys)
@@ -1074,17 +903,11 @@ export function reconcileLineSession(
       existing.Kind === "duplicate_match" &&
       existing.Status === "unresolved"
     ) {
-      // Sole surviving claimant: the contest is over, the match stands.
       upsert(resolveAs(existing, "resolved", "match_corrected", actorId, now), true);
     }
   }
   void matchedKeys;
 
-  // Duplicates: one blocking item per claimant of an over-claimed
-  // reference — never a source-side duplicate. A claimant arriving from a
-  // plain extra has its item converted to the contest; removal resolves the
-  // removed claimant as line_removed (step 2) while the survivor corrects
-  // above.
   const dupRefs = new Set(set.duplicates.map((entry) => entry.reference));
   for (const duplicate of set.duplicates) {
     for (const claimant of duplicate.lineKeys) {
@@ -1155,11 +978,6 @@ export function reconcileLineSession(
   return { session: { ...session, LineIdentities: identities, Items: next }, changed: true };
 }
 
-/**
- * Pane acknowledgement for a line-set card. Missing and plain extra cards
- * resolve; an unknown reference only records the acknowledgement and stays
- * unresolved (R-02: the saved-reference validation will still refuse it).
- */
 export function acknowledgeLineMatch(
   session: ReconciliationSession,
   key: string,
@@ -1171,9 +989,6 @@ export function acknowledgeLineMatch(
   if (target === undefined || target.Status === "resolved") {
     return { session, changed: false };
   }
-  // F1: an unknown claim is an extra_line whose POValue names the absent
-  // reference (SourceLineRef is always null on line:match items). The
-  // acknowledgement records the decision but never clears it (R-02).
   const unknown =
     resolution === "acknowledged_extra" &&
     typeof target.POValue === "string" &&
@@ -1206,18 +1021,10 @@ export function acknowledgeLineMatch(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Totals-strip reason inputs (document order: header discount, then lines)
-// ---------------------------------------------------------------------------
-
 function discountDisplay(enabled: boolean, percent: number): string {
   return enabled ? `${percent}%` : "No discount";
 }
 
-/**
- * The whole-PO discount as a comparable strip input. An unparseable editor
- * value never claims to explain the total: the strip reads pending instead.
- */
 export function headerDiscountDifference(
   poRaw: string,
   sourcePercent: number
@@ -1239,11 +1046,6 @@ export interface StripLineInput {
   source: PurchaseOrderSourceLineDTO | null;
 }
 
-/**
- * One strip input per money-moving line field, in document order.
- * Description and unit of measure never move a total and are excluded.
- * Unmatched lines compare against nothing and are excluded too.
- */
 export function lineMoneyDifferences(
   lines: StripLineInput[],
   currency: CurrencyInfo

@@ -12,29 +12,12 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #658: the allocation cutover has two modes. Compatibility mode is
-// today's server and must keep accepting every payload an older desktop sends.
-// Strict mode is the post-cutover server: a new free quotation line and any
-// new purchase-order discount are refused, while a source-less blank draft
-// stays allowed (Final Save still requires a live source) and every record
-// created before the flip stays readable, reportable and correctable.
-//
-// The two modes share one store; VERA_PO_ALLOCATIONS_STRICT is the only switch,
-// read once by LoadConfig. These tests drive the real store against a
-// disposable schema, exactly as the two server deployments would.
-
-// strictStore returns a second handle on the same database with the cutover
-// flag on. Copying the Store shares its pool; the original cleanup closes it.
 func strictStore(database *Store) *Store {
 	strict := *database
 	strict.config.StrictPOAllocations = true
 	return &strict
 }
 
-// TestCompatibilityModeAcceptsTheLegacyPurchaseOrderPayload pins the window:
-// with the flag absent (the zero value) a source-less blank draft, a new free
-// line without a reference, a row discount, and a header discount/adjustment
-// all save, because that is what a pre-v0.24.0 desktop sends today.
 func TestCompatibilityModeAcceptsTheLegacyPurchaseOrderPayload(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_compat")
 	ctx := poContext(t, database)
@@ -61,18 +44,12 @@ func TestCompatibilityModeAcceptsTheLegacyPurchaseOrderPayload(t *testing.T) {
 			saved.Items[0].DiscountEnabled, saved.Items[0].DiscountPercent)
 	}
 
-	// The header discount and adjustment are retired by #573, so the save
-	// accepts the fields and stores zero. What matters here is that the write
-	// was not refused.
 	if saved.DiscountPercent != 0 || saved.AdjustmentMinor != 0 {
 		t.Errorf("retired header fields stored %d/%d; want zero",
 			saved.DiscountPercent, saved.AdjustmentMinor)
 	}
 }
 
-// TestStrictModeAllowsABlankPurchaseOrderDraft proves blank drafts remain legal
-// in strict mode on create and edit, while Final Save still requires a live
-// source link.
 func TestStrictModeAllowsABlankPurchaseOrderDraft(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_blank")
 	strict := strictStore(database)
@@ -109,9 +86,6 @@ func TestStrictModeAllowsABlankPurchaseOrderDraft(t *testing.T) {
 	}
 }
 
-// TestStrictModeRefusesANewFreeLineAndAcceptsAnExtra covers the free-line gate
-// from both sides: a new quotation-kind line with no reference is retired, and
-// the explicit extra line (#655) that replaces it still saves.
 func TestStrictModeRefusesANewFreeLineAndAcceptsAnExtra(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_free_line")
 	strict := strictStore(database)
@@ -139,14 +113,11 @@ func TestStrictModeRefusesANewFreeLineAndAcceptsAnExtra(t *testing.T) {
 		t.Fatalf("new free line error = %v; want ErrPurchaseOrderFreeLineRetired", err)
 	}
 
-	// An older desktop sends no lineKind at all; absence is quotation, so the
-	// same new line is still refused.
 	legacy.Items[1].LineKind = ""
 	if _, err := strict.UpdatePurchaseOrderDraft(ctx, legacy); !errors.Is(err, ErrPurchaseOrderFreeLineRetired) {
 		t.Fatalf("kind-less free line error = %v; want ErrPurchaseOrderFreeLineRetired", err)
 	}
 
-	// The explicit extra is the supported way to add a pass-through line.
 	extra := legacy
 	extra.Items = []PurchaseOrderItem{
 		draft.Items[0],
@@ -167,9 +138,6 @@ func TestStrictModeRefusesANewFreeLineAndAcceptsAnExtra(t *testing.T) {
 	}
 }
 
-// TestStrictModeRefusesAStrippedReference proves "new or changed": a new line
-// is refused, and so is an existing referenced line whose reference the save
-// removes. Editing the line without touching the reference is not this gate.
 func TestStrictModeRefusesAStrippedReference(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_stripped")
 	strict := strictStore(database)
@@ -187,7 +155,6 @@ func TestStrictModeRefusesAStrippedReference(t *testing.T) {
 		t.Fatalf("stripped reference error = %v; want ErrPurchaseOrderFreeLineRetired", err)
 	}
 
-	// The same line, reference intact, only reworded: allowed.
 	update.Items[0] = draft.Items[0]
 	update.Items[0].Description = "Quoted line, reworded on the purchase order"
 	reworded, err := strict.UpdatePurchaseOrderDraft(ctx, update)
@@ -199,8 +166,6 @@ func TestStrictModeRefusesAStrippedReference(t *testing.T) {
 	}
 }
 
-// TestStrictModeRefusesRowAndHeaderDiscounts covers the discount gate on both
-// levels: a row discount on a new line, and a header discount or adjustment.
 func TestStrictModeRefusesRowAndHeaderDiscounts(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_discount")
 	strict := strictStore(database)
@@ -235,17 +200,11 @@ func TestStrictModeRefusesRowAndHeaderDiscounts(t *testing.T) {
 		t.Fatalf("header adjustment error = %v; want ErrPurchaseOrderDiscountForbidden", err)
 	}
 
-	// The untouched payload still saves: the gate refuses new discounts, not
-	// every save of a quoted draft.
 	if _, err := strict.UpdatePurchaseOrderDraft(ctx, base); err != nil {
 		t.Fatalf("strict refused an undiscounted draft save: %v", err)
 	}
 }
 
-// TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable is
-// the anti-data-loss proof. A saved pre-cutover record carries a free line and
-// a row discount. After the flip it must read back, report the same way, and
-// still accept a correction that leaves those historical values unchanged.
 func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t *testing.T) {
 	database := openTestSchema(t, "vera_rollout_658_historical")
 	strict := strictStore(database)
@@ -256,8 +215,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 			Description: "Quoted line", UoM: "Pc", Qty: 3, Cost: 100, Sell: 250,
 		}})
 
-	// Compatibility mode creates today's shape: the quoted line (with a row
-	// discount) plus a free pass-through line.
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 	legacy := finalizeInput(draft, user, "").PurchaseOrderUpdate
 	legacy.Items = append([]PurchaseOrderItem(nil), legacy.Items...)
@@ -288,7 +245,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 		t.Fatalf("saved items = %+v; want the quoted line and a nil-reference line", saved.Items)
 	}
 
-	// Readable under strict.
 	read, err := strict.GetPurchaseOrder(ctx, saved.ID)
 	if err != nil {
 		t.Fatalf("strict read of the historical record: %v", err)
@@ -297,8 +253,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 		t.Fatalf("strict read = %q with %d lines; want the stored identity", read.PONumber, len(read.Items))
 	}
 
-	// Reportable under strict: the free line stays uncosted, never invented
-	// into profit.
 	report := mustReport(t, strict, ctx,
 		reportQuery("2026-01-01", "2027-01-01", poreport.BucketMonth, poreport.CategoryAll, "IDR"))
 	if report.Totals.AmountMinor != 715 {
@@ -311,7 +265,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 		t.Errorf("uncosted = %d; want the free line's 40", report.Totals.UncostedMinor)
 	}
 
-	// Correctable under strict when the historical values are unchanged.
 	unchanged := correctionFromSavedOrder(saved, user, "keep the historical shape")
 	corrected, err := strict.CorrectPurchaseOrder(ctx, unchanged)
 	if err != nil {
@@ -322,8 +275,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 		t.Errorf("corrected items = %+v; want the historical values preserved", corrected.Items)
 	}
 
-	// A correction may reword the legacy free line; it may not remove an
-	// existing reference, and it may not invent a new free line.
 	current, err := strict.GetPurchaseOrder(ctx, saved.ID)
 	if err != nil {
 		t.Fatalf("re-read after the correction: %v", err)
@@ -362,10 +313,6 @@ func TestStrictModeKeepsHistoricalLegacyLinesReadableReportableAndCorrectable(t 
 	}
 }
 
-// TestStrictPOAllocationsRefusesAQuotationWithMoreThanOneLivePO runs the
-// rollback precheck the release runbook ships. A destructive schema rollback
-// would have to restore one purchase order per quotation; it is refused while
-// any quotation carries more than one live record.
 func TestStrictPOAllocationsRefusesAQuotationWithMoreThanOneLivePO(t *testing.T) {
 	precheck := readRollbackPrecheck(t)
 	database := openTestSchema(t, "vera_rollout_658_precheck")
@@ -381,8 +328,6 @@ func TestStrictPOAllocationsRefusesAQuotationWithMoreThanOneLivePO(t *testing.T)
 		t.Fatalf("one live PO reported as unsafe: %v", rows)
 	}
 
-	// A second live record for the same quotation is legal under 053, and is
-	// exactly what a destructive rollback cannot represent.
 	second, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: quotation.RevisionNumber,
@@ -399,8 +344,6 @@ func TestStrictPOAllocationsRefusesAQuotationWithMoreThanOneLivePO(t *testing.T)
 		t.Errorf("precheck row = %+v; want quotation %d with 2 POs", rows[0], quotation.ID)
 	}
 
-	// Deleting the second draft restores the single-PO shape the rollback
-	// needs, and the precheck stops refusing.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(
 		`DELETE FROM %s.purchase_orders WHERE id = $1`, database.configSchema()),
 		second.ID); err != nil {
@@ -411,11 +354,6 @@ func TestStrictPOAllocationsRefusesAQuotationWithMoreThanOneLivePO(t *testing.T)
 	}
 }
 
-// TestAllocationMigrationsShipNoDownFile pins the forward-only rule the
-// runbook relies on. The migration runner applies every *.sql once and has no
-// down path, so a _down file would be replayed as a new forward migration --
-// which is why the rollback procedure is a server rollback plus corrections,
-// and why a destructive schema rollback needs a new, hand-written migration.
 func TestAllocationMigrationsShipNoDownFile(t *testing.T) {
 	entries, err := migrationFiles.ReadDir("migrations")
 	if err != nil {
@@ -428,13 +366,8 @@ func TestAllocationMigrationsShipNoDownFile(t *testing.T) {
 	}
 }
 
-// The release runbook is the artifact an operator follows, and
-// announce-release.sh is the one thing that announces a release. Pin the two
-// facts the cutover depends on: the floor is raised by a named manual command
-// and verified from the public endpoint, and the script only carries the live
-// floor forward.
 func TestAllocationRolloutRunbookNamesTheFloorAndUptakeChecks(t *testing.T) {
-	runbook := readRepoFile(t, "docs", "agents", "release.md")
+	runbook := readRepoFile(t, ".agents", "skills", "vera-release", "SKILL.md")
 	for _, want := range []string{
 		"## Allocation rollout",
 		"Stage A",
@@ -482,23 +415,17 @@ func readRepoFile(t *testing.T, parts ...string) string {
 	return string(contents)
 }
 
-// rollbackPrecheckRow is one quotation the destructive rollback precheck
-// refuses.
 type rollbackPrecheckRow struct {
 	QuotationID        int64
 	QuoteNumber        string
 	LivePurchaseOrders int64
 }
 
-// readRollbackPrecheck reads the operator query the runbook ships, so the test
-// runs the same SQL a human would.
 func readRollbackPrecheck(t *testing.T) string {
 	t.Helper()
 	return readRepoFile(t, "docs", "agents", "allocation-rollback-precheck.sql")
 }
 
-// runRollbackPrecheck executes the runbook query with this test's schema
-// substituted for the psql :"schema" variable.
 func runRollbackPrecheck(t *testing.T, database *Store, precheck string) []rollbackPrecheckRow {
 	t.Helper()
 	sql := strings.ReplaceAll(precheck, `:"schema"`, quoteIdentifier(database.config.Schema))

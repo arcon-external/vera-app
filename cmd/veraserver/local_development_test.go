@@ -21,9 +21,6 @@ func storeSpy(called *bool, err error) func(context.Context, store.Config) (*sto
 	}
 }
 
-// TestRunWithLocalDevelopmentRefusesRemoteDatabaseBeforeOpen is the executable
-// guard for the reported repro: a copied remote DSN must exit before store
-// open, so no ping, migration, or bootstrap can run.
 func TestRunWithLocalDevelopmentRefusesRemoteDatabaseBeforeOpen(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"VERA_POSTGRES_DSN": {
@@ -60,8 +57,6 @@ func TestRunWithLocalDevelopmentRefusesRemoteDatabaseBeforeOpen(t *testing.T) {
 	}
 }
 
-// TestRunWithLocalDevelopmentOpensLoopback proves the flag does not block the
-// supported local workflow: validation passes and the store open is reached.
 func TestRunWithLocalDevelopmentOpensLoopback(t *testing.T) {
 	openCalled := false
 	sentinel := errors.New("open reached")
@@ -79,9 +74,6 @@ func TestRunWithLocalDevelopmentOpensLoopback(t *testing.T) {
 	}
 }
 
-// TestRunWithoutLocalDevelopmentKeepsProductionStartup pins that the guard is
-// opt-in: the production path still hands its resolved config straight to the
-// store opener, remote or not.
 func TestRunWithoutLocalDevelopmentKeepsProductionStartup(t *testing.T) {
 	openCalled := false
 	sentinel := errors.New("open reached")
@@ -98,8 +90,6 @@ func TestRunWithoutLocalDevelopmentKeepsProductionStartup(t *testing.T) {
 	}
 }
 
-// TestServerAddrDefaultsToProductionPort pins Cloud Run's bare :8080 default
-// and the explicit override the launcher uses.
 func TestServerAddrDefaultsToProductionPort(t *testing.T) {
 	if got := serverAddr(envLookup(nil)); got != ":8080" {
 		t.Fatalf("serverAddr() = %q; want the production default :8080", got)
@@ -140,8 +130,6 @@ func TestParseServerFlags(t *testing.T) {
 	}
 }
 
-// TestRetryBudgetIsBounded keeps the test seam honest: runWith must use the
-// attempts/delay it is given, so a production-path test cannot sleep for 30s.
 func TestRetryBudgetIsBounded(t *testing.T) {
 	openCalled := false
 	calls := 0

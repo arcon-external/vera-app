@@ -7,10 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// v0.24.0-rc3 server rules: D4 makes quotation-comparison outcomes advisory
-// evidence, blank drafts stay legal in strict mode, link refuses a closed or
-// fully bought target, and a legacy quotation-kind line keeps its kind.
-
 func TestReconciliationKindBlocksOnlyDuplicateMatch(t *testing.T) {
 	for _, kind := range []string{
 		POReconciliationKindDifference,
@@ -37,8 +33,6 @@ func TestFinalizePurchaseOrderAllowsAdvisoryOutcomesAndReportsThem(t *testing.T)
 			{Description: "Unbought line", UoM: "Pc", Qty: 2, Cost: 6_000, Sell: 10_000},
 		})
 
-	// One price difference, one missing quotation line, one extra PO line and
-	// a header difference: no decisions and no acknowledgements are sent.
 	saved := finalizeReportPO(t, database, ctx, user, quotation, "PO-RC3-ADVISORY", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, func(input *PurchaseOrderFinalize) {
 			input.PaymentTerms = "30 days after delivery"
@@ -147,8 +141,6 @@ func TestDraftLinkRefusesClosedAndFullyBoughtTargets(t *testing.T) {
 		t.Fatalf("link a closed target = %v; want ErrQuotationClosed", err)
 	}
 
-	// A draft reserves nothing: an unsaved source-linked draft that carries
-	// allocations for every leaf must not make the target look fully bought.
 	open := seedLinkQuotation(t, database, repairQuotationOptions{
 		CustomerCode: 4, CustomerName: "PT. Link Open", Subject: "Open target",
 		Address: "Jl. Open", Currency: "IDR", TaxZone: "FTZ", TaxType: "Goods",
@@ -173,7 +165,7 @@ func TestLegacyQuotationKindSurvivesDraftLinkFinalizeAndCorrection(t *testing.T)
 
 	draft := createBlankDraft(t, database, ctx, user)
 	update := blankDraftUpdate(draft, draft.Version, user)
-	update.Items[0].LineKind = "" // absent kind is the compatibility quotation kind
+	update.Items[0].LineKind = ""
 	saved, err := database.UpdatePurchaseOrderDraft(ctx, update)
 	if err != nil {
 		t.Fatalf("save legacy line: %v", err)

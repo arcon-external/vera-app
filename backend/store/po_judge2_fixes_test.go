@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #496 Judge round 2: the legacy one-time population must never drift the
-// effective basis. A linked/former row with tax_type='' and
-// tax_category=SupplyInstallConstruction means Services/Construction; a
-// service-only submission of NonConstruction must be refused, not written.
-
 func legacyServicesDraft(t *testing.T, database *Store, ctx context.Context, user AuthUser, former bool) PurchaseOrder {
 	t.Helper()
 	quotation := seedFinalizeQuotation(t, database, 2, "PT. F2b", "F2b "+t.Name())
@@ -195,10 +190,6 @@ func TestFrozenNonEmptyLegacyBasisRefusesDrift(t *testing.T) {
 	}
 }
 
-// #493 final Judge F1: a pre-039 row from a Non-FTZ services revision stores an
-// empty legacy taxonomy and a frozen PPN of 0. The editor derives Goods for
-// display; saving that derived basis must not add 11% PPN or move a stored
-// total, now or on the next save of the same row.
 func TestFormerLegacyEmptyCategorySaveKeepsItsFrozenRate(t *testing.T) {
 	database := openTestSchema(t, "vera_po_f1_legacy_empty")
 	user := poTestUser(t, database)
@@ -267,7 +258,6 @@ func TestFormerLegacyEmptyCategorySaveKeepsItsFrozenRate(t *testing.T) {
 			Items:           order.Items,
 		}
 	}
-	// 2 x 100 with no PPN and no adjustment: the totals the parent kept.
 	assertFrozenMoney := func(t *testing.T, before, saved PurchaseOrder) {
 		t.Helper()
 		if saved.PpnBps != before.PpnBps {
@@ -298,8 +288,6 @@ func TestFormerLegacyEmptyCategorySaveKeepsItsFrozenRate(t *testing.T) {
 		}
 		assertFrozenMoney(t, former, saved)
 
-		// The stored type is now Goods. Saving the same row again must not
-		// start charging PPN after the first save.
 		again, err := database.UpdatePurchaseOrderDraft(ctx, editorPayload(saved, "IDR", "Goods", ""))
 		if err != nil {
 			t.Fatalf("save the row a second time: %v", err)
@@ -329,8 +317,6 @@ func TestFormerLegacyEmptyCategorySaveKeepsItsFrozenRate(t *testing.T) {
 	})
 }
 
-// A former row whose effective basis staff really change recomputes PPN; the
-// frozen rate only covers a save that leaves the commercial basis alone.
 func TestFormerBasisChangeRecomputesTheRate(t *testing.T) {
 	database := openTestSchema(t, "vera_po_f1_former_recompute")
 	user := poTestUser(t, database)
@@ -351,8 +337,6 @@ func TestFormerBasisChangeRecomputesTheRate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the former row: %v", err)
 	}
-	// The seeded source is FTZ/Goods/USD: moving it to Non-FTZ goods is a real
-	// basis change and must charge PPN.
 	saved, err := database.UpdatePurchaseOrderDraft(ctx, PurchaseOrderUpdate{
 		ID:              former.ID,
 		Currency:        "USD",

@@ -17,35 +17,16 @@ import (
 	"vera-app/backend/currency"
 )
 
-// ErrListQueryInvalid is returned when a paged list request names a page size,
-// search length or token count outside the #725 contract. The HTTP layer maps
-// it to a 400 with a stable code; the store never silently clamps a caller's
-// page size.
 var ErrListQueryInvalid = errors.New("invalid list query")
 
-// ListQuery is one paged, searchable list request shared by the quotation
-// archive and the drafts list (#725). Page below 1 means the first page;
-// PageSize 0 keeps the default (apicontract.ListPageSizeDefault); any other
-// PageSize must be 1..apicontract.ListPageSizeMax. Search is trimmed and
-// split on whitespace into at most ListSearchMaxTokens tokens.
 type ListQuery struct {
 	Page     int
 	PageSize int
 	Search   string
 }
 
-// ErrQuotationHeaderDiscountRetired refuses a new revision that carries a
-// whole-order discount. Row discounts are the pricing model for new revisions;
-// a stored legacy revision remains readable and is never rewritten.
 var ErrQuotationHeaderDiscountRetired = errors.New("whole-order quotation discounts are retired; use row discounts")
 
-// ErrQuotationItemIdentityReused refuses a revision that gives a line or part
-// a number the previous revision used for something else (#648). Item and sub
-// numbers are the stable identity purchase history, Unsold remainders and
-// ghost rows point at; reusing one would move that history to a different
-// product without anyone editing it. Removing a line is fine — the number
-// simply stops appearing — and a genuinely new line must be numbered above
-// every number the previous revision carried.
 var ErrQuotationItemIdentityReused = errors.New("quotation item and sub-item numbers must not be reused from an earlier revision")
 
 type RevisionItem struct {
@@ -68,12 +49,6 @@ type RevisionItem struct {
 	SubItems              []RevisionSubItem
 }
 
-// RevisionSubItem is one priced part of a package line, stored as part of the
-// immutable revision snapshot. The parent line's stored price is already the
-// sum of these; the sub rows carry the composition.
-//
-// SubItems are the part's detail lines, description-only: they have no
-// standalone values, so the table holds nothing to sum.
 type RevisionSubItem struct {
 	SubNo           int
 	Description     string
@@ -92,8 +67,6 @@ type RevisionSubItem struct {
 	SubSubItems     []RevisionSubSubItem
 }
 
-// RevisionSubSubItem is one detail line beneath a stored sub-item. Description
-// only and numbered within its parent; there is nothing here to price.
 type RevisionSubSubItem struct {
 	SubSubNo    int
 	Description string
@@ -114,9 +87,6 @@ type RevisionTotals struct {
 	CustomerGrandTotal        int64
 }
 
-// RevisionDraft is a complete immutable snapshot. QuoteNumber may be empty
-// for a new quotation; the store allocates its sequence in the same
-// transaction and starts that quotation at revision 0.
 type RevisionDraft struct {
 	TaxCategory      string
 	PDFPath          string
@@ -126,39 +96,32 @@ type RevisionDraft struct {
 	RecipientName    string
 	RecipientAddress string
 	Subject          string
-	// Note is the optional quotation-level note the revision printed and
-	// signed. Its source is the restricted Markdown subset (#540). Empty means
-	// no note; it is emitted only then in the canonical payload, which is what
-	// keeps pre-note codes verifying.
-	Note       string
-	Incoterm   string
-	IssuerName string
-	// Currency is the company's ISO 4217 code at issue time, stored per
-	// revision beside the issuer name: a later company change must not
-	// rewrite history or break old signatures.
-	Currency        string
-	CanonicalSHA256 string
-	SigKeyID        string
-	Signature       string
-	TaxZone         string
-	DocumentHash    string
-	ServiceCategory string
-	QuoteNumber     string
-	HTMLSnapshot    string
-	TaxType         string
-	Items           []RevisionItem
-	PDFData         []byte
-	Totals          RevisionTotals
-	TaxRateBps      int16
-	CustomerCode    int16
-	DiscountPercent int16
-	LeadTimeDays    int16
-	LeadTimeYears   int16
-	LeadTimeMonths  int16
-	LeadTimeWeeks   int16
-	PaymentTermDays int16
-	ValidityDays    int16
-	RevisionNumber  int16
+	Note             string
+	Incoterm         string
+	IssuerName       string
+	Currency         string
+	CanonicalSHA256  string
+	SigKeyID         string
+	Signature        string
+	TaxZone          string
+	DocumentHash     string
+	ServiceCategory  string
+	QuoteNumber      string
+	HTMLSnapshot     string
+	TaxType          string
+	Items            []RevisionItem
+	PDFData          []byte
+	Totals           RevisionTotals
+	TaxRateBps       int16
+	CustomerCode     int16
+	DiscountPercent  int16
+	LeadTimeDays     int16
+	LeadTimeYears    int16
+	LeadTimeMonths   int16
+	LeadTimeWeeks    int16
+	PaymentTermDays  int16
+	ValidityDays     int16
+	RevisionNumber   int16
 }
 
 type QuotationSummary struct {
@@ -170,55 +133,36 @@ type QuotationSummary struct {
 	ID             int64
 	GrandTotal     int64
 	RevisionNumber int16
-	// Closed is the archive badge (#656). The closure itself is quotation-level,
-	// so the summary reports it beside the latest revision it is showing.
-	Closed bool
+	Closed         bool
 }
 
 type QuotationRecord struct {
-	UUID             string
-	ServiceCategory  string
-	PDFPath          string
-	CustomerAddress  string
-	RecipientName    string
-	RecipientAddress string
-	Incoterm         string
-	CanonicalSHA256  string
-	SigKeyID         string
-	Signature        string
-	ShortID          string
-	TaxZone          string
-	TaxCategory      string
-	HTMLSnapshot     string
-	// Note is the quotation-level note this revision printed and signed.
-	// Empty for revisions issued before the note existed.
-	Note string
-	// HasDocument reports whether the revision has a stored document: PDF bytes
-	// or a path. It is scanned from the same expression the separate
-	// HasDocumentPDF query used, so the answer is identical -- including for an
-	// empty-but-not-null pdf_data, which that check counted as present and
-	// len(PDFData) > 0 would not. The point of carrying it is that GetQuotation
-	// already selects both columns, so asking again was a round trip for a fact
-	// already in hand.
+	UUID               string
+	ServiceCategory    string
+	PDFPath            string
+	CustomerAddress    string
+	RecipientName      string
+	RecipientAddress   string
+	Incoterm           string
+	CanonicalSHA256    string
+	SigKeyID           string
+	Signature          string
+	ShortID            string
+	TaxZone            string
+	TaxCategory        string
+	HTMLSnapshot       string
+	Note               string
 	HasDocument        bool
 	TaxType            string
 	AvailableRevisions []int16
-	// Currency is the code the revision was issued in, for money displays
-	// built from this record. History, not the live profile.
-	Currency string
-	// Closure (#656): who closed the quotation, when and why. A reopen clears
-	// all three; quotation_closure_events keeps the history.
-	ClosedAt     *time.Time
-	ClosedByName string
-	ClosedReason string
-	// ValidUntil and ExpiredUnclosed are the latest issued revision's offer
-	// window (#656), not the requested revision's: a reissue resets the clock,
-	// so an old page cannot declare a quotation expired after it was renewed.
-	// ExpiredUnclosed is false while closed -- closure wins.
-	ValidUntil      *time.Time
-	ExpiredUnclosed bool
-	Items           []RevisionItem
-	PDFData         []byte
+	Currency           string
+	ClosedAt           *time.Time
+	ClosedByName       string
+	ClosedReason       string
+	ValidUntil         *time.Time
+	ExpiredUnclosed    bool
+	Items              []RevisionItem
+	PDFData            []byte
 	QuotationSummary
 	Totals          RevisionTotals
 	CustomerCode    int16
@@ -238,10 +182,6 @@ func (s *Store) ListQuotations(ctx context.Context) ([]QuotationSummary, error) 
 		return nil, err
 	}
 	schema := s.configSchema()
-	// One row per quotation: DISTINCT ON collapses each quotation to its
-	// highest revision, so the archive shows the latest state of every quote.
-	// The company name is that revision's snapshot; old rows without one keep
-	// the live customer fallback.
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT DISTINCT ON (q.id)
 		       q.id, q.quote_number, r.revision_number,
@@ -282,8 +222,6 @@ func (s *Store) ListQuotations(ctx context.Context) ([]QuotationSummary, error) 
 	return quotations, nil
 }
 
-// QuotationListPage is one page of the archive plus the matching count. A
-// page past the end carries no rows and still reports the true Total.
 type QuotationListPage struct {
 	Quotations []QuotationSummary
 	Page       int
@@ -292,12 +230,6 @@ type QuotationListPage struct {
 	TotalPages int
 }
 
-// ListQuotationsPage returns one page of the quotation archive, newest
-// quotation first, optionally narrowed by a whitespace-tokenized search. The
-// search is case-insensitive and ANDed across tokens; each token matches the
-// quotation number, the latest revision's customer snapshot or its subject.
-// Only the latest revision is searched, so an older revision's subject cannot
-// surface a quotation whose current document does not match.
 func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (QuotationListPage, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -315,8 +247,6 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 	}
 
 	schema := s.configSchema()
-	// One row per quotation at its newest revision, resolved before filtering
-	// so a match only ever reads the revision the archive displays.
 	latest := fmt.Sprintf(`
 		SELECT DISTINCT ON (q.id)
 		       q.id, q.quote_number, r.revision_number,
@@ -378,11 +308,6 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 	}, nil
 }
 
-// normalizeListQuery resolves the shared paging rules (#725). Page below one
-// means the first page, PageSize zero keeps the default, and any other size
-// outside 1..ListPageSizeMax is refused rather than clamped. The offset is
-// guarded before multiplying so an unrepresentably large page is a validation
-// error, never a negative OFFSET from Postgres.
 func normalizeListQuery(query ListQuery) (int, int, int64, error) {
 	page := query.Page
 	if page < 1 {
@@ -404,10 +329,6 @@ func normalizeListQuery(query ListQuery) (int, int, int64, error) {
 	return page, pageSize, int64(page-1) * size, nil
 }
 
-// listSearchClause turns the trimmed search into an ANDed OR-over-fields
-// predicate, appending one escaped ILIKE pattern per whitespace token to args.
-// More than ListSearchMaxChars characters or ListSearchMaxTokens tokens is
-// refused; a blank search means no filter.
 func listSearchClause(search string, fields []string, args *[]any) (string, error) {
 	trimmed := strings.TrimSpace(search)
 	if trimmed == "" {
@@ -435,8 +356,6 @@ func listSearchClause(search string, fields []string, args *[]any) (string, erro
 	return clause, nil
 }
 
-// listTotalPages rounds the match count up to whole pages, reporting one page
-// for an empty result so a pager always has a valid current page.
 func listTotalPages(total, pageSize int) int {
 	totalPages := total / pageSize
 	if total%pageSize != 0 {
@@ -454,10 +373,6 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		return QuotationRecord{}, err
 	}
 	schema := s.configSchema()
-	// The revision's own recipient_company is the company name the document
-	// printed. Revisions written before the snapshot existed store an empty
-	// string and fall back to the live customer row, which is how they
-	// behaved before the column existed.
 	filter := fmt.Sprintf(`
 		SELECT q.id, q.uuid::text, q.quote_number, r.revision_number, c.customer_code,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name), ca.address,
@@ -610,9 +525,6 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		return QuotationRecord{}, fmt.Errorf("iterate quotation items: %w", err)
 	}
 
-	// Sub-item rows come back joined to their parent item's number. The sub
-	// rows key to the storage row (revision item identity), but items within
-	// one revision are unique by number, so attachment here goes by number.
 	subRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT ri.item_no, s.sub_no, s.description, s.qty, s.uom, s.unit_cost,
 		       s.margin_enabled, s.margin_percent, s.unit_price, s.margin_amount, s.total,
@@ -670,9 +582,6 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		return QuotationRecord{}, fmt.Errorf("iterate quotation sub-items: %w", err)
 	}
 
-	// Detail lines walk up through both levels: sub-sub-items key to a
-	// sub-item row, which keys to an item row, so the join returns the two
-	// parent numbers the record's in-memory tree hangs off.
 	detailRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT ri.item_no, s.sub_no, ss.sub_sub_no, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
@@ -732,16 +641,6 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 	return record, nil
 }
 
-// ListRevisionNumbers returns a quotation's revision numbers, newest first.
-//
-// Split out of GetQuotation because the revisions endpoint needs this and
-// nothing else. It used to call GetQuotation, which selects html_snapshot and
-// pdf_data -- so every click pulled the whole document out of Postgres to return
-// a handful of int16s, and PDFs are the largest column in the database. The
-// UNIQUE (quotation_id, revision_number) index already serves this.
-//
-// The result is never nil, so a caller can serialise it without a nil check
-// turning into a JSON null on the wire.
 func (s *Store) ListRevisionNumbers(ctx context.Context, quotationID int64) ([]int16, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -770,12 +669,6 @@ func (s *Store) ListRevisionNumbers(ctx context.Context, quotationID int64) ([]i
 	return revisions, nil
 }
 
-// DeleteQuotation removes a quotation and its cascade directly. It is the
-// internal primitive older integration tests use; the HTTP API no longer exposes
-// it (#480 replaced the unconfirmed route with POST /v1/deletions, which requires
-// an admin, a reason, the typed number and -- for a chain -- the ten-letter
-// challenge). Do not add a handler for this method: a deletion without the
-// confirmation contract is the bypass #480 exists to close.
 func (s *Store) DeleteQuotation(ctx context.Context, quotationID int64) error {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -818,10 +711,6 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 	if err != nil {
 		return QuotationRecord{}, err
 	}
-	// #656: a new issued revision changes the closed population under the
-	// report, so a closed quotation is revised only after an explicit reopen.
-	// Only an existing quotation can be closed: a first revision creates the
-	// row, and the row is already locked when it existed.
 	if draft.QuoteNumber != "" {
 		var closedAt *time.Time
 		if err := tx.QueryRow(ctx, fmt.Sprintf(
@@ -833,19 +722,11 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 		}
 	}
 
-	// #648: item and sub numbers are the stable identity purchase history keyed
-	// on, so a revision cannot hand a number the previous revision used for
-	// something else to a new product. This runs inside the transaction, after
-	// the quotation row is locked, and before anything is written: a refused
-	// revision leaves the quotation exactly as it was.
 	if err := refuseReusedIdentities(ctx, tx, schema, quoteID, draft.Items); err != nil {
 		return QuotationRecord{}, err
 	}
 
 	var revisionID int64
-	// An empty draft currency stores as the default, exactly like the column
-	// would: revisions written before this column existed read back as IDR,
-	// and so does a draft that never set one.
 	currencyCode := currency.Normalize(draft.Currency)
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_revisions (
@@ -882,12 +763,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 		draft.CanonicalSHA256,
 		draft.IssuerName,
 		currencyCode,
-		// The company name this revision prints. Stored beside the issuer and
-		// currency snapshots so a later customer rename cannot rewrite the
-		// document or the bytes its verification code recomputes.
 		draft.CustomerName,
-		// The quotation-level note, part of this immutable revision. Empty
-		// stores as the column default and emits nothing when signed.
 		draft.Note,
 	).Scan(&revisionID)
 	if err != nil {
@@ -896,9 +772,6 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 
 	for _, item := range draft.Items {
 		var itemID int64
-		// RETURNING id: sub-item rows key to the storage row, not the item
-		// number, so the snapshot of one revision's composition hangs off the
-		// same identity the totals hang off.
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
 			INSERT INTO %s.quotation_revision_items (
 				revision_id, item_no, description, qty, uom, unit_price,
@@ -1054,12 +927,6 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 	}, nil
 }
 
-// refuseReusedIdentities compares a revision's submitted numbers with the
-// immediately previous revision's. A submitted number that the previous
-// revision did not carry, and that is not above its highest number, is a reused
-// identity: some other line or part may still have history keyed on it. Numbers
-// present in the previous revision are edits and are always allowed, and
-// numbers above its maximum are new lines.
 func refuseReusedIdentities(ctx context.Context, tx pgx.Tx, schema string, quotationID int64, items []RevisionItem) error {
 	previous := make(map[int]map[int]struct{}, len(items))
 	var previousTop int
@@ -1098,7 +965,6 @@ func refuseReusedIdentities(ctx context.Context, tx pgx.Tx, schema string, quota
 		return fmt.Errorf("iterate previous revision identity: %w", err)
 	}
 	if len(previous) == 0 {
-		// The first revision of this quotation has no identities to reuse.
 		return nil
 	}
 
@@ -1209,10 +1075,6 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 		"SELECT id, uuid::text FROM %s.quotations WHERE quote_number = $1 FOR UPDATE", schema,
 	), draft.QuoteNumber).Scan(&quoteID, &quoteUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) && draft.RevisionNumber == 0 {
-			// First revision of a quotation the API already numbered: the
-			// insert must reuse the caller's identity, never the column
-			// default, or the printed handle and the stored handle diverge
-			// (production incident: snapshot QR resolved to nothing).
 			newUUID := draft.QuotationUUID
 			if newUUID == "" {
 				var genErr error
@@ -1261,14 +1123,6 @@ func nextQuoteSequenceTx(ctx context.Context, tx pgx.Tx, schema string, customer
 	return sequence, nil
 }
 
-// rowDiscountAmount is the money a row's discount came off, derived rather
-// than stored (see migration 020) so there is only ever one copy of the truth.
-//
-// Gated on DiscountEnabled for a reason that is easy to miss: migration 020
-// added list_unit_price with DEFAULT 0, so every revision written before it
-// reads a list price of zero. Deriving unconditionally would turn those rows
-// into a negative discount -- 0 - unit -- a figure that never meant anything.
-// A row with no discount of its own has no discount money.
 func rowDiscountAmount(enabled bool, listUnit, unit int64, qty int64) int64 {
 	if !enabled {
 		return 0
@@ -1290,9 +1144,6 @@ func nilIfEmptyString(value string) *string {
 	return &value
 }
 
-// AttachDocument stores PDF bytes/path for an existing revision's document
-// row. It is how the desktop uploads locally rendered PDFs after a
-// server-side export persisted the revision with only the HTML snapshot.
 func (s *Store) AttachDocument(ctx context.Context, quotationID int64, revision int16, pdfData []byte, pdfPath string) error {
 	pool, err := s.poolOrError()
 	if err != nil {

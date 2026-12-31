@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// The #518 archive route is a plain authenticated read. These tests pin the
-// transport boundary only: auth, argument shape, and a real handler answer for
-// an unknown record (Echo's route-missing 404 carries no JSON body, so a body
-// assertion distinguishes "no such route" from "no such record").
-
 func TestPurchaseOrderReconciliationSessionsRequiresSession(t *testing.T) {
 	server, _ := testServer(t, "vera_api_518_route")
 	request := httptest.NewRequest(http.MethodGet,

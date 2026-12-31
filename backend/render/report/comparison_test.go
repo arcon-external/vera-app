@@ -11,11 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #642: the native individual comparison grid and the one-calendar-year
-// Aggregate table. The tests read the renderer's own card geometry and the
-// PDF text: text alone cannot prove a two-column pair, a full-width odd final
-// card or that a card stayed on one page.
-
 func viewRenderer(t *testing.T, view ViewEnvelope) *reportRenderer {
 	t.Helper()
 	if err := ValidateView(view); err != nil {
@@ -64,9 +59,6 @@ func cardRows(cards []cardBox) [][]cardBox {
 	return rows
 }
 
-// cardSurfaceDrawn proves the bounding box the layout recorded is the box the
-// canvas actually drew, so a geometry assertion is not merely a restatement of
-// the measuring code.
 func cardSurfaceDrawn(r *reportRenderer, box cardBox) bool {
 	if box.Page < 0 || box.Page >= len(r.canvas.pages) {
 		return false
@@ -102,8 +94,6 @@ func cardTexts(r *reportRenderer, box cardBox) []string {
 	return texts
 }
 
-// cardTextPrims is cardTexts with the text primitives kept, so a test can read
-// the font size of a value that was drawn inside one card.
 func cardTextPrims(r *reportRenderer, box cardBox) []textPrim {
 	if box.Page < 0 || box.Page >= len(r.canvas.pages) {
 		return nil
@@ -216,7 +206,6 @@ func TestIndividualComparisonCardsStayOnOnePageAndRepeatContext(t *testing.T) {
 		}
 		requireText(t, text, "By period — 12 selected months (continued)", "As of 2026-11-19")
 	}
-	// Every row keeps its pair together; row order is chronological.
 	for _, row := range cardRows(renderer.cards) {
 		if len(row) == 2 && row[0].Page != row[1].Page {
 			t.Errorf("pair %s/%s was split across pages", row[0].Month, row[1].Month)
@@ -409,9 +398,6 @@ func TestAggregateFutureYearPrintsUnavailableWithoutZeroActuals(t *testing.T) {
 	)
 }
 
-// TestAggregateKeepsTheWideTableAndRepeatsItsHeader starts the table near the
-// bottom of a page so it must continue, then checks the wide six-metric header
-// returns on every page that carries a month row.
 func TestAggregateKeepsTheWideTableAndRepeatsItsHeader(t *testing.T) {
 	source := currentYearReport()
 	view := annualAggregateView(source)
@@ -444,7 +430,6 @@ func TestAggregateKeepsTheWideTableAndRepeatsItsHeader(t *testing.T) {
 	if headerPages < 2 {
 		t.Fatalf("the aggregate header appears on %d page(s); want a repeated header on the continuation", headerPages)
 	}
-	// The header spans the full content width, not a card-sized column.
 	found := false
 	for _, currentPage := range renderer.canvas.pages {
 		for _, prim := range currentPage.prims {
@@ -462,9 +447,6 @@ func TestAggregateKeepsTheWideTableAndRepeatsItsHeader(t *testing.T) {
 	}
 }
 
-// TestIndividualComparisonCardLayoutsRenderPDF proves the same 3/4/5/12-card
-// geometry survives a real PDF read: every selected month heading is printed in
-// chronological order and the twelve-card grid continues onto later pages.
 func TestIndividualComparisonCardLayoutsRenderPDF(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -499,8 +481,6 @@ func TestIndividualComparisonCardLayoutsRenderPDF(t *testing.T) {
 
 func TestAggregateDisclosesFutureDatedEvidenceInTheCurrentMonth(t *testing.T) {
 	source := currentYearReport()
-	// The annual current-month row carries a record dated after the as-of date;
-	// the server's actual-to-date readout in CurrentProjection does not.
 	source.Periods[10].Metrics.AmountMinor += 7_777_000
 	source.Totals.AmountMinor += 7_777_000
 	view := annualAggregateView(source)
@@ -516,9 +496,6 @@ func TestAggregateDisclosesFutureDatedEvidenceInTheCurrentMonth(t *testing.T) {
 	)
 }
 
-// TestAggregateIgnoresTheCurrentMonthOverrideTotals proves the one-year total
-// still comes from the annual snapshot, not from a separately referenced
-// current-month/day overview.
 func TestAggregateIgnoresTheCurrentMonthOverrideTotals(t *testing.T) {
 	annual := currentYearReport()
 	day := dayMonthFixture(t)
@@ -543,10 +520,6 @@ func TestAggregateIgnoresTheCurrentMonthOverrideTotals(t *testing.T) {
 	requireText(t, section, "Recorded total", formatMoney("IDR", annual.Totals.AmountMinor))
 	requireNoText(t, "aggregate total", section, formatMoney("IDR", day.Totals.AmountMinor))
 }
-
-// Issue #643: the selected-category section reuses the month card grid. These
-// tests read the renderer's own category boxes and the PDF text: card geometry
-// and page keep-together cannot be proven by text alone.
 
 func TestCategoryComparisonCardsUseTwoColumnsAndAFullWidthOddFinal(t *testing.T) {
 	half := (contentWidth - cardGap) / 2
@@ -641,7 +614,6 @@ func TestCategoryComparisonCardsStayOnOnePageAndRepeatContext(t *testing.T) {
 		snapshot: resolved.Overview, view: &view, resolved: &resolved,
 		faces: loaded, pal: defaultPalette(), canvas: newCanvas(loaded),
 	}
-	// Start near the foot of a page so the five cards must continue.
 	renderer.canvas.y = contentBot - 230
 	renderer.drawIndividualCategories()
 	if len(renderer.canvas.pages) < 2 {
@@ -692,19 +664,15 @@ func TestCategoryComparisonCardsPrintExactMoneyZeroRowsAndNoGhost(t *testing.T) 
 	}
 	view := categoryComparisonView(t, ViewLayoutIndividual, codes, true)
 	source := view.Sources[1]
-	// FM: the largest exact amount and a loss, so exact money and a signed
-	// negative must both survive a half-width card.
 	source.Categories[0].Metrics = poreport.Metrics{
 		PoCount: 1, AmountMinor: max, CostedMinor: 0, UncostedMinor: max,
 		CapitalMinor: max, MarginMinor: -max,
 	}
-	// FAB: the same loss at an ordinary size with a negative ratio.
 	source.Categories[1].Metrics = poreport.Metrics{
 		PoCount: 1, AmountMinor: 7_777_000, CostedMinor: 7_000_000,
 		UncostedMinor: 777_000, CapitalMinor: 9_000_000, MarginMinor: -2_000_000,
 		MarginBps: fixtureRatio(-2_000_000, 9_000_000),
 	}
-	// OTHERS is the supplied zero row; UNASSIGNED keeps its null ratio.
 	view.Sources[1] = source
 
 	renderer := viewRenderer(t, view)
@@ -765,7 +733,6 @@ func TestCategoryComparisonCardsPrintExactMoneyZeroRowsAndNoGhost(t *testing.T) 
 		formatSignedMoney("IDR", -max),
 		"Uncosted "+formatMoney("IDR", max),
 	)
-	// A subset has no total, invented or server-owned.
 	requireNoText(t, "category subset cards", section,
 		"Total", "Estimated", "Projected",
 		formatMoney("IDR", source.Totals.AmountMinor),
@@ -810,8 +777,6 @@ func TestCategoryAggregateKeepsTheWideTableAndRepeatsItsHeader(t *testing.T) {
 	allCodes := viewCodes(categoryComparisonSource(t))
 	view := categoryComparisonView(t, ViewLayoutAggregate, allCodes, true)
 	source := view.Sources[1]
-	// Long supplied labels wrap the 86pt category column, which is what makes a
-	// five-row table span two pages so the repeated header can be checked.
 	for index := range source.Categories {
 		source.Categories[index].Label = strings.Repeat(
 			"Long supplied category label ", 3) + source.Categories[index].BusinessCategory

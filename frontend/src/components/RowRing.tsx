@@ -16,16 +16,8 @@ import {
 } from "../rowActions";
 import { formatBinding, loadBindings } from "../shortcuts";
 
-// #746 Direction F: the action ring around the pointer, and the hold progress
-// ring that grows into its hub. Both render in the browser's top layer (the
-// popover API), so no sticky header, selection bar, summary rail, Select
-// popover or row menu can paint over a slot or a label. Where the popover API
-// is missing they fall back to a portal on body above every app layer.
-
-/** Above every app layer, for engines without the popover API. */
 const TOP_LAYER_Z = 2147483000;
 
-/** The popover API (top layer). Engines without it get the z-index portal. */
 function supportsPopover(): boolean {
   return typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 }
@@ -48,7 +40,6 @@ export function TopLayer({
     try {
       node.showPopover();
     } catch {
-      // Already shown, or detached mid-render: the portal fallback still draws.
     }
   }, []);
   if (typeof document === "undefined") return null;
@@ -80,22 +71,12 @@ export function TopLayer({
   );
 }
 
-// ------------------------------------------------------------ hold progress
-
-/** The progress ring's box, and its track radius (32px box, 3px stroke). */
 const HOLD_BOX = 32;
 const HOLD_RADIUS = 12.5;
 const HOLD_CIRCUMFERENCE = 2 * Math.PI * HOLD_RADIUS;
 
 export type HoldPhase = "fill" | "cancel" | "done";
 
-/**
- * The fill-up cue shown from 150ms into a hold. A white disc with a soft
- * shadow carries a quiet ink track and an accent fill with round caps, so it
- * reads on a white field, on the paper background and over the teal
- * selection bar alike. The fill is linear (a timer); on completion it grows
- * and fades into the ring's hub; on cancel it fades out.
- */
 export function HoldProgress({
   x,
   y,
@@ -104,7 +85,6 @@ export function HoldProgress({
 }: {
   x: number;
   y: number;
-  /** Fill time in ms: the hold threshold minus the 150ms delay. */
   duration: number;
   phase: HoldPhase;
 }) {
@@ -164,10 +144,7 @@ export function HoldProgress({
   );
 }
 
-// --------------------------------------------------------------------- ring
-
 export interface RingTarget {
-  /** The row's box when the ring opened (viewport px). */
   rect: { left: number; top: number; right: number; bottom: number };
 }
 
@@ -220,7 +197,6 @@ export function SlotIcon({ id, size = 16 }: { id: RingSlotId; size?: number }) {
   );
 }
 
-/** The nearest point on a rectangle's border to a point. */
 function nearestOnBorder(
   point: { x: number; y: number },
   rect: RingTarget["rect"]
@@ -238,12 +214,6 @@ function nearestOnBorder(
   return toTop <= toBottom ? { x: point.x, y: rect.top } : { x: point.x, y: rect.bottom };
 }
 
-/**
- * The surface the slots sit on: an annulus arc centred on the hub, through
- * every slot, with round ends -- a half ring, or a quarter one in a corner.
- * Drawn as one wide round-capped stroke over a hairline one, so the shape is
- * exact at any size.
- */
 function bandPath(layout: RingLayout): string {
   const first = layout.slots[0];
   const last = layout.slots[layout.slots.length - 1];
@@ -253,7 +223,6 @@ function bandPath(layout: RingLayout): string {
   return `M ${x + first.x} ${y + first.y} A ${layout.radius} ${layout.radius} 0 ${large} ${sweep} ${x + last.x} ${y + last.y}`;
 }
 
-/** Every slot's label text and shortcut, as the ring will render them. */
 export function ringLabelTexts(set: RowActionSet): Record<RingSlotId, RingLabelText> {
   const bindings = loadBindings();
   const out = {} as Record<RingSlotId, RingLabelText>;
@@ -266,7 +235,6 @@ export function ringLabelTexts(set: RowActionSet): Record<RingSlotId, RingLabelT
   }
   return out;
 }
-
 
 export function RowRing({
   layout,
@@ -282,14 +250,10 @@ export function RowRing({
 }: {
   layout: RingLayout;
   set: RowActionSet;
-  /** "Line 2", or the selection's count ("2 lines"). */
   hubLabel: string;
   target: RingTarget;
-  /** The slot a press is pointing at (marking menu). */
   aim: RingSlotId | null;
-  /** False for the first 180ms of a right-button press (a flick never draws). */
   visible: boolean;
-  /** A keyboard open lands on the first enabled slot. */
   focusFirst: boolean;
   onRun: (slot: RingSlotId, rect: DOMRect | null) => void;
   onAim: (slot: RingSlotId | null) => void;
@@ -317,8 +281,6 @@ export function RowRing({
       window.removeEventListener("resize", onMove);
       window.removeEventListener("scroll", onMove, true);
     };
-    // Focus once on open; the close handler is stable for the ring's life.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const focusSlot = (index: number) => {
@@ -376,8 +338,6 @@ export function RowRing({
   const boxes = ringLabelBoxes(layout, texts, viewport);
   const face = hubFace(hubLabel);
   const band = ringBandWidth(layout);
-  // The connector runs from the hub's rim to the row, only when the hub had
-  // to shift off the row it acts on.
   const toRow = Math.hypot(anchor.x - hub.x, anchor.y - hub.y);
   const onRow =
     hub.x >= target.rect.left &&
@@ -401,9 +361,6 @@ export function RowRing({
         style={{ opacity: visible ? undefined : 0 }}
         className="absolute inset-0"
       >
-        {/* Outside the ring: a light scrim with the target row cut out of
-            it, so the row stays lit (and outlined) above everything else. A
-            press anywhere outside the slots closes the ring. */}
         <div
           data-row-ring-scrim=""
           aria-hidden="true"
@@ -510,7 +467,6 @@ export function RowRing({
                     height: layout.slotSize,
                     "--ring-from-x": `${-slot.x}px`,
                     "--ring-from-y": `${-slot.y}px`,
-                    // The bloom runs outward from the hub, slot by slot.
                     animationDelay: `${40 + index * 14}ms`,
                   } as React.CSSProperties
                 }
@@ -579,12 +535,6 @@ export function RowRing({
   );
 }
 
-/**
- * A slot's label: a solid pill with a shadow, never bare text over the row,
- * at the box `ringLabelBoxes` chose (so it never covers the hub, a slot or
- * another label). Every slot shows one on a labelled half ring; otherwise
- * only the aimed or focused slot does (the pill is the slot's tooltip).
- */
 function SlotLabel({
   box,
   text,
@@ -600,7 +550,6 @@ function SlotLabel({
   box: RingLabelBox;
   text: string;
   shortcut?: string;
-  /** The slot button's top-left, in viewport px: the label is its child. */
   originX: number;
   originY: number;
   centreX: number;
@@ -609,8 +558,6 @@ function SlotLabel({
   disabled: boolean;
   danger: boolean;
 }) {
-  // Anchor the edge nearest the slot, so a slightly wider rendered label
-  // grows away from the ring rather than back over it.
   const top = box.top - originY;
   let style: React.CSSProperties;
   if (box.left >= centreX + half) {

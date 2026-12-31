@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// clientTestCleanup removes test-scoped clients so reruns on a warm
-// database behave like a fresh one.
 func clientTestCleanup(t *testing.T, database *Store, codes ...int16) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -194,8 +192,6 @@ func TestLegacyClientSeedPopulatesDirectory(t *testing.T) {
 		}
 	}
 
-	// Existing rows are never overwritten: rename one, re-run every
-	// migration, and confirm the rename survives.
 	seeded, err := database.GetClientByID(ctx, byCode[2].ID)
 	if err != nil {
 		t.Fatalf("fetch seeded client: %v", err)

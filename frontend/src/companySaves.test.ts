@@ -31,14 +31,6 @@ import { patchCompanyLabel, type CompanyLabelEntry } from "./companyLabels";
 import { EMPTY_THEME, type CompanyForm, type CompanyTheme, type StoredCompanyExtras } from "./company";
 import type { CompanyUnitOption } from "./companyUnits";
 
-// The per-tab save model (#432), pinned as pure decisions with the bindings
-// injected. This repo has no DOM tests, so a save sequence asserted only
-// through a click is a save sequence nobody asserted — and the failure modes
-// here are exactly the ones that matter: a General save that touches a theme
-// column clears it, a Quotation save that rewrites the wording on a colour-only
-// edit is a wasted round trip, and a tab switch out of a dirty tab loses the
-// edit without saying so.
-
 const FORM: CompanyForm = { legalName: "PT Arcon Penta Persada", address: "Jl. Merdeka 1" };
 const EXTRAS: StoredCompanyExtras = {
   phone: "+62-21-5550192",
@@ -67,12 +59,10 @@ function label(Key: string, Value: string, Terms = false): CompanyLabelEntry {
 }
 const LABELS: CompanyLabelEntry[] = [label("docTitle", "PROPOSAL"), label("subject", "Scope")];
 
-/** A draft as the page would hold it after a successful load. */
 function draft(overrides: Partial<CompanyDraft> = {}): CompanyDraft {
   return { form: FORM, extras: EXTRAS, units: UNITS, labels: LABELS, theme: THEME, ...overrides };
 }
 
-/** The fingerprints a load takes: every tab reads as saved. */
 function saved(overrides: Partial<CompanyFingerprints> = {}): CompanyFingerprints {
   const base = draft();
   return {
@@ -85,7 +75,6 @@ function saved(overrides: Partial<CompanyFingerprints> = {}): CompanyFingerprint
   };
 }
 
-/** A spy deps object that records the order of every call it receives. */
 function deps() {
   const calls: string[] = [];
   const base = {
@@ -119,9 +108,6 @@ function deps() {
 
 describe("the General tab's own values", () => {
   it("sends the six General columns and nothing else", () => {
-    // No theme colour and no canonical unit travels in this payload: that is
-    // the whole point of the split — a General save cannot clear a colour the
-    // Quotation tab owns or a unit the Units tab owns.
     expect(generalSaveValues(FORM, EXTRAS)).toEqual({
       legalName: "PT Arcon Penta Persada",
       address: "Jl. Merdeka 1",
@@ -175,8 +161,6 @@ describe("dirty, per tab", () => {
   });
 
   it("is false before anything has loaded", () => {
-    // No fingerprint yet: there is nothing on screen to lose, and no tab may
-    // claim an edit nobody has seen.
     const nothing: CompanyFingerprints = {
       general: null,
       units: null,
@@ -190,10 +174,6 @@ describe("dirty, per tab", () => {
   });
 
   it("dirties only the tab that owns what moved", () => {
-    // The centre of the model: a portal colour must not make the Quotation tab
-    // dirty, a quotation colour must not dirty Portal, and the canonical unit
-    // belongs to Units alone. A save that followed the wrong tab's dirty flag
-    // would write the wrong columns.
     const reworded = draft({ labels: patchCompanyLabel(LABELS, "docTitle", "OFFER") });
     expect(labelsDirty(reworded, saved())).toBe(true);
     expect(quotationColoursDirty(reworded, saved())).toBe(false);
@@ -226,9 +206,6 @@ describe("dirty, per tab", () => {
   });
 
   it("is not moved by a whitespace-only edit, because the values are trimmed", () => {
-    // A trailing space in a hex field or the legal name is not an edit: the
-    // save sends trimmed values, so a fingerprint built from the trimmed ones
-    // is the one that must compare equal.
     expect(companyTabDirty("general", draft({ form: { legalName: "PT Arcon Penta Persada ", address: "Jl. Merdeka 1" } }), saved())).toBe(false);
     expect(companyTabDirty("quotation", draft({ theme: { ...THEME, qDeep: " #111111 " } }), saved())).toBe(false);
   });
@@ -253,12 +230,6 @@ describe("the tab-switch guard", () => {
   });
 
   it("holds the switch and names the tab and the button that saves it", () => {
-    // The behavioural pin the Judge asked for: edit the wording, ask for the
-    // Portal tab, and the decision is "stay", with a sentence that says which
-    // tab is unsaved and which button saves it. Returning a message is the only
-    // thing the page does with it — the tab does not change and nothing is
-    // sent — so this is the decision, and the wiring (that TabBar's onSelect
-    // passes through here) needs a browser and stays hand-driven.
     const message = tabSwitchGuard("quotation", { ...clean, quotation: true }, "portal");
     expect(message).toBe(
       "The Quotation tab has unsaved changes. Save them with “Save wording and colours” before switching tabs."
@@ -276,8 +247,6 @@ describe("the tab-switch guard", () => {
   });
 
   it("names a button that exists on the page it guards", () => {
-    // The message is only actionable if the button it names is real; these are
-    // the labels the four save rows render (see ui.tsx's SaveRow callers).
     expect(COMPANY_TAB_SAVES.general.button).toBe("Save company details");
     expect(COMPANY_TAB_SAVES.units.button).toBe("Save units");
     expect(COMPANY_TAB_SAVES.quotation.button).toBe("Save wording and colours");
@@ -389,7 +358,6 @@ describe("saveQuotationTab", () => {
       "updateQuotationTheme",
       "refreshIdentity",
     ]);
-    // The wording half sends the full replacement, empties included.
     expect(fake.updateLabels).toHaveBeenCalledWith([
       { Key: "docTitle", Value: "PROPOSAL" },
       { Key: "subject", Value: "Scope" },
@@ -450,11 +418,8 @@ describe("saveQuotationTab", () => {
     );
     expect(result.labelsError).toContain("over 24 characters");
     expect(result.themeError).toContain("must be a #RRGGBB colour");
-    // Both halves were attempted: aborting on the first refusal would silently
-    // leave the colours unsaved and say nothing about them.
     expect(fake.updateLabels).toHaveBeenCalledTimes(1);
     expect(fake.updateQuotationTheme).toHaveBeenCalledTimes(1);
-    // Nothing landed, so nothing is claimed and no refresh runs.
     expect(result.saved).toBe(false);
     expect(fake.refreshIdentity).not.toHaveBeenCalled();
   });
@@ -501,11 +466,6 @@ describe("saveQuotationTab", () => {
 
 describe("every tab saves itself", () => {
   it("no endpoint is reached by a tab that does not own it", async () => {
-    // The rule the split exists for, stated once over all four saves: a save
-    // may call its own endpoints and the refresh, and nothing else. A General
-    // save that reached a theme endpoint would clear a colour the Quotation
-    // tab owns; a Portal save that reached the quotation's would recolour the
-    // document from the portal tab.
     const general = deps();
     await saveGeneralTab(FORM, EXTRAS, general);
     expect(general.calls).toEqual(["updateGeneral", "refreshIdentity"]);
@@ -537,7 +497,6 @@ describe("errorMessage", () => {
       "company currency is not supported"
     );
     expect(errorMessage(new Error("plain object"), "fallback")).toBe("plain object");
-    // A blank string or message is not a message; the caller's sentence stands.
     expect(errorMessage("", "fallback")).toBe("fallback");
     expect(errorMessage("   ", "fallback")).toBe("fallback");
     expect(errorMessage(new Error(""), "fallback")).toBe("fallback");

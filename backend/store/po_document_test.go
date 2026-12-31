@@ -9,16 +9,6 @@ import (
 	"testing"
 )
 
-// Issue #472: a customer PO PDF is stored only when it is a real, unlocked PDF.
-// These tests pin the validation contract: the header is not enough, the
-// document must carry a resolvable cross-reference section, a catalog and an
-// end marker, an encrypted file is refused with its own error, and the byte
-// bound is enforced before anything reaches Postgres.
-
-// minimalPDF builds a structurally real classic PDF: every object has its
-// offset in an xref table, startxref points at that table, and the trailer
-// names the catalog. The validator checks structure rather than rendering, but
-// the xref offset has to be real because that is what a reader follows.
 func minimalPDF(extraObjects []string, trailerExtra string) []byte {
 	return classicPDF(
 		append([]string{
@@ -29,8 +19,6 @@ func minimalPDF(extraObjects []string, trailerExtra string) []byte {
 	)
 }
 
-// classicPDF builds a classic-xref document from object bodies. Object numbers
-// start at 1 in slice order.
 func classicPDF(objects []string, trailerExtra string) []byte {
 	var buffer bytes.Buffer
 	buffer.WriteString("%PDF-1.7\n")
@@ -62,8 +50,6 @@ func TestValidatePurchaseOrderPDFAcceptsARealPDF(t *testing.T) {
 }
 
 func TestValidatePurchaseOrderPDFAcceptsBinaryContentAndTrailingWhitespace(t *testing.T) {
-	// A content stream may hold arbitrary bytes, including NUL and high bytes,
-	// and real files commonly end with more than one newline.
 	stream := "<< /Length 8 >>\nstream\n\x00\xff%PDF-\\\nendstream"
 	data := append(minimalPDF([]string{stream}, ""), '\n', '\r', '\n')
 	if err := ValidatePurchaseOrderPDF(data); err != nil {
@@ -95,15 +81,11 @@ func TestValidatePurchaseOrderPDFRejectsEncryptedPDF(t *testing.T) {
 	if !errors.Is(err, ErrPurchaseOrderDocumentEncrypted) {
 		t.Fatalf("error = %v; want ErrPurchaseOrderDocumentEncrypted", err)
 	}
-	// The message is what staff read, so it must ask for an unlocked copy
-	// rather than leaving them guessing.
 	if !strings.Contains(err.Error(), "unlocked") {
 		t.Errorf("message %q does not ask for an unlocked copy", err.Error())
 	}
 }
 
-// xrefStreamPDF builds a document whose cross-reference section is an object
-// with /Type/XRef, written in the compact form MuPDF and PyMuPDF emit.
 func xrefStreamPDF(root int, dictExtra string) []byte {
 	var buffer bytes.Buffer
 	buffer.WriteString("%PDF-1.7\n")
@@ -116,24 +98,18 @@ func xrefStreamPDF(root int, dictExtra string) []byte {
 }
 
 func TestValidatePurchaseOrderPDFRejectsEncryptedXrefStreamPDF(t *testing.T) {
-	// Modern PDFs use a cross-reference stream instead of a trailer keyword.
-	// Its dictionary carries /Root and /Encrypt; refusing it is the same rule.
 	if err := ValidatePurchaseOrderPDF(xrefStreamPDF(1, "/Encrypt 8 0 R ")); !errors.Is(err, ErrPurchaseOrderDocumentEncrypted) {
 		t.Fatalf("error = %v; want ErrPurchaseOrderDocumentEncrypted", err)
 	}
 }
 
 func TestValidatePurchaseOrderPDFAcceptsCompactXrefStream(t *testing.T) {
-	// /Type/XRef with no spaces is the same name pair as /Type /XRef.
 	if err := ValidatePurchaseOrderPDF(xrefStreamPDF(1, "")); err != nil {
 		t.Fatalf("valid xref-stream PDF refused: %v", err)
 	}
 }
 
 func TestValidatePurchaseOrderPDFIgnoresEncryptInsideContent(t *testing.T) {
-	// The Judge's reproduction: a content stream draws the text of a trailer
-	// dictionary, including /Encrypt. Those bytes are page content, not the
-	// document trailer, and a scanner that reads them refuses a valid file.
 	literal := "trailer << /Root 999 0 R /Encrypt 9 0 R >>"
 	content := fmt.Sprintf("<< /Length %d >>\nstream\nBT (%s) Tj ET\nendstream", len(literal), literal)
 	if err := ValidatePurchaseOrderPDF(minimalPDF([]string{content}, "")); err != nil {
@@ -141,11 +117,6 @@ func TestValidatePurchaseOrderPDFIgnoresEncryptInsideContent(t *testing.T) {
 	}
 }
 
-// TestValidatePurchaseOrderPDFIgnoresStructureTokensInsideContent pins that a
-// stream body is bytes, not structure: it contains a whole object header that
-// would overwrite the real catalog if the scanner read it, plus a trailer
-// dictionary with /Encrypt. Skipping the body by /Length is what keeps the
-// document valid.
 func TestValidatePurchaseOrderPDFIgnoresStructureTokensInsideContent(t *testing.T) {
 	content := "1 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n" +
 		"trailer\n<< /Root 999 0 R /Encrypt 9 0 R >>"
@@ -162,9 +133,6 @@ func TestValidatePurchaseOrderPDFIgnoresEncryptTextInContent(t *testing.T) {
 	}
 }
 
-// TestValidatePurchaseOrderPDFRejectsForgedStructure pins the Judge's forged
-// file: the tokens look like a trailer, but startxref is not a number, there is
-// no xref section, and /Root names an object that does not exist.
 func TestValidatePurchaseOrderPDFRejectsForgedStructure(t *testing.T) {
 	forged := []byte("%PDF-1.7\n1 0 obj\nnot-an-object endobj\ntrailer << /Root 999 0 R >>\nstartxref\nbanana\n%%EOF\n")
 	if err := ValidatePurchaseOrderPDF(forged); !errors.Is(err, ErrPurchaseOrderDocumentInvalid) {
@@ -172,8 +140,6 @@ func TestValidatePurchaseOrderPDFRejectsForgedStructure(t *testing.T) {
 	}
 }
 
-// TestValidatePurchaseOrderPDFRejectsAFakeRoot pins that /Root must name a real
-// catalog object, not merely a number that appears in the file.
 func TestValidatePurchaseOrderPDFRejectsAFakeRoot(t *testing.T) {
 	for name, testCase := range map[string]struct {
 		objects []string
@@ -215,10 +181,6 @@ func TestValidatePurchaseOrderPDFRejectsAFakeRoot(t *testing.T) {
 	}
 }
 
-// TestValidatePurchaseOrderPDFAcceptsACatalogInsideAnObjectStream pins the
-// documented policy for compressed catalogs: the catalog may live in an
-// /ObjStm only when that object stream's own index names it. A catalog that is
-// simply absent stays rejected.
 func TestValidatePurchaseOrderPDFAcceptsACatalogInsideAnObjectStream(t *testing.T) {
 	data := compressedCatalogPDF(false)
 	if err := ValidatePurchaseOrderPDF(data); err != nil {
@@ -246,7 +208,6 @@ func compressedCatalogPDF(omitHeader bool) []byte {
 }
 
 func TestValidatePurchaseOrderPDFRejectsATruncatedXrefStream(t *testing.T) {
-	// The last startxref must be a number inside the file.
 	data := xrefStreamPDF(1, "")
 	index := bytes.LastIndex(data, []byte("startxref"))
 	truncated := append([]byte{}, data[:index]...)
@@ -294,8 +255,6 @@ func TestValidatePurchaseOrderPDFEnforcesTheByteBound(t *testing.T) {
 }
 
 func TestValidatePurchaseOrderPDFAcceptsExactlyTheByteBound(t *testing.T) {
-	// The boundary belongs to the accepted side: a file of exactly the limit
-	// has not exceeded it. Padding sits between the xref table and the trailer.
 	base := minimalPDF(nil, "")
 	trailerStart := bytes.Index(base, []byte("trailer"))
 	exact := make([]byte, 0, int(MaxPurchaseOrderDocumentBytes))

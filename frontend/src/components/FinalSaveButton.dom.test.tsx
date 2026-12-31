@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -68,7 +67,7 @@ describe("FinalSaveButton popover (#749)", () => {
     expect(popover()).toBeNull();
     act(() => void btn().dispatchEvent(new MouseEvent("mouseout", { bubbles: true })));
     tick(500);
-    expect(popover()).toBeNull(); // passing over it does nothing
+    expect(popover()).toBeNull();
     act(() => void btn().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     tick(FINAL_SAVE_OPEN_DELAY_MS + 5);
     expect(popover()).not.toBeNull();
@@ -99,9 +98,9 @@ describe("FinalSaveButton popover (#749)", () => {
     act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(popover()).toBeNull();
     expect(document.activeElement).toBe(btn());
-    expect(popover()).toBeNull(); // refocus did not reopen it
+    expect(popover()).toBeNull();
     act(() => btn().click());
-    expect(popover()).not.toBeNull(); // tap
+    expect(popover()).not.toBeNull();
   });
 
   it("never shows when nothing blocks, and then saves", () => {
@@ -172,7 +171,6 @@ describe("FinalSaveButton popover (#749)", () => {
     expect(finalSaveShortLabel({ key: "header:poDate", label: "PO date" })).toBe("Fix po date");
     expect(finalSaveShortLabel({ key: "aggregate:layout", label: "x" })).toBe("Fix the aggregate lines");
     expect(finalSaveShortLabel({ key: "reconciliation:unknown:x", label: "x" })).toBe("Resolve a quotation match");
-    // every key the rules emit resolves (exported fn is the source of the keys)
     expect(typeof finalSaveBlockersFor).toBe("function");
   });
 
@@ -197,7 +195,6 @@ describe("FinalSaveButton popover (#749)", () => {
     const segs = Array.from(
       popover()!.querySelectorAll<HTMLElement>("[data-final-save-progress] > span")
     ).map((el) => el.getAttribute("data-filled"));
-    // 2 of 4 ready: the first two segments, not the done items' positions.
     expect(segs).toEqual(["true", "true", "false", "false"]);
   });
 

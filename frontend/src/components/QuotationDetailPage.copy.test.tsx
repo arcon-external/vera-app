@@ -4,12 +4,6 @@ import type { ArchivedQuotation } from "../archive";
 import { QuotationCopyButton, QuotationDetailPage } from "./QuotationDetailPage";
 import { ToastProvider } from "../toast";
 
-// The copy action on the archived detail page (#485). The suite runs in node,
-// so interaction is not automatable here: these pins prove the button is
-// absent while the revision loads, renders its label once loaded, and honours
-// the switching-disabled state. The clipboard write itself is unit-tested
-// through copyQuotationToClipboard; the click-through stays hand-driven.
-
 function archived(): ArchivedQuotation {
   return {
     ID: 5,

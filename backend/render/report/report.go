@@ -13,22 +13,8 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// SnapshotLimit is the largest report JSON the export accepts. The complete
-// 120-period report (with five aligned category series, twelve monthly
-// projections and three yearly ones) is well under half a megabyte, so this
-// leaves room for a company address and disclosure notes without letting a
-// caller hand the renderer an unbounded document.
 const SnapshotLimit = 2 << 20
 
-// DecodeSnapshot validates and decodes the report snapshot the desktop hands
-// the export. It refuses malformed JSON, unknown fields, trailing data, an
-// oversized document and every shape or figure the renderer cannot print
-// truthfully.
-//
-// The snapshot is the sole source of the figures: this function never fetches
-// a report, recalculates a total, or falls back to a default currency. An
-// unresolved currency is refused rather than labelled IDR, because a report
-// that says IDR while its numbers are USD is worse than no report.
 func DecodeSnapshot(raw []byte) (poreport.Report, error) {
 	if len(raw) > SnapshotLimit {
 		return poreport.Report{}, fmt.Errorf(
@@ -40,8 +26,6 @@ func DecodeSnapshot(raw []byte) (poreport.Report, error) {
 	if err := decoder.Decode(&snapshot); err != nil {
 		return poreport.Report{}, fmt.Errorf("decode purchase order report snapshot: %w", err)
 	}
-	// A second value after the report is not a report with a comment; it is a
-	// caller sending two documents and assuming one wins.
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if err == nil {
@@ -55,14 +39,6 @@ func DecodeSnapshot(raw []byte) (poreport.Report, error) {
 	return snapshot, nil
 }
 
-// ValidateSnapshot applies the renderer's structural and numeric limits. It
-// is exported so a caller can check a decoded report before choosing a save
-// path, and so a test can pin each refusal without constructing JSON.
-//
-// It deliberately performs no report arithmetic: a figure is either inside the
-// exact range or it is refused, but no total is rebuilt to see whether it
-// "adds up". The server owns the arithmetic; this package must print what it
-// was given or print nothing.
 func ValidateSnapshot(snapshot poreport.Report) error {
 	if strings.TrimSpace(snapshot.GeneratedAt) == "" {
 		return fmt.Errorf("purchase order report snapshot: generatedAt is required")
@@ -245,10 +221,6 @@ func validateProjectionSeries(name string, series poreport.ProjectionSeries, buc
 	return nil
 }
 
-// validateProjectedBucket applies the bounds every projected bucket shares,
-// whether it comes from the retired monthly/yearly series or the current-period
-// forecast. It checks shape and range, never whether the figures add up: the
-// renderer prints what it was given and does not rebuild a total.
 func validateProjectedBucket(label string, bucket poreport.ProjectedBucket) error {
 	if bucket.AmountLowMinor > bucket.AmountBaseMinor || bucket.AmountBaseMinor > bucket.AmountHighMinor {
 		return fmt.Errorf("purchase order report snapshot: %s amount band is not low <= base <= high", label)
@@ -281,9 +253,6 @@ func validateProjectedBucket(label string, bucket poreport.ProjectedBucket) erro
 	return nil
 }
 
-// currentProjectionAbsent reports the zero value encoding/json leaves when a
-// snapshot predates the current-period forecast. Such a snapshot is still
-// accepted and printed; the summary says the forecast is unavailable.
 func currentProjectionAbsent(current poreport.CurrentProjection) bool {
 	return current.Mode == "" && current.Status == "" && current.Reason == "" &&
 		current.Method == "" && current.Basis == (poreport.CurrentProjectionBasis{}) &&
@@ -315,13 +284,8 @@ func validateCurrentProjection(name string, current poreport.CurrentProjection) 
 	case poreport.ProjectionModeDay:
 		bucketCap = poreport.MaxDayPeriods
 	case poreport.ProjectionModeMonth:
-		// The retired monthly series also used twelve; accepting a full year
-		// keeps a supplied snapshot printable without weakening the day cap.
 		bucketCap = 12
 	case poreport.ProjectionModeNone:
-		// Mode none is not drawn, but a snapshot may still carry the last
-		// computed forecast. Bound it like a day series rather than refusing a
-		// document the reader can safely ignore.
 		bucketCap = poreport.MaxDayPeriods
 	}
 	if len(current.Buckets) > bucketCap {
@@ -340,9 +304,6 @@ func validateCurrentProjection(name string, current poreport.CurrentProjection) 
 		if current.Mode == poreport.ProjectionModeNone {
 			return fmt.Errorf("purchase order report snapshot: %s is available in mode none", name)
 		}
-		// The last day of a month or the last month of a year legitimately has
-		// no remaining bucket; an available forecast with an empty bucket list
-		// is accepted so that day still renders its actuals and remainder.
 	} else {
 		if strings.TrimSpace(current.Reason) == "" {
 			return fmt.Errorf("purchase order report snapshot: %s is unavailable without a reason", name)
@@ -453,10 +414,6 @@ func knownCurrentProjectionReason(reason string) bool {
 	}
 }
 
-// validateMonthSummary pins the additive current-month readout. It is optional
-// on a report, but when present every field must describe this exact report: a
-// summary for a different month, a remainder alongside an unavailable forecast,
-// or an inexact figure is refused rather than printed under the wrong heading.
 func validateMonthSummary(name string, summary *poreport.MonthSummary, filter poreport.Query, asOf string) error {
 	if summary == nil {
 		return nil
@@ -576,10 +533,6 @@ func validateMetrics(name string, metrics poreport.Metrics) error {
 	return nil
 }
 
-// validateExact keeps every figure a report may emit inside the range a
-// JavaScript number can name exactly, matching poreport.MaxExactMinor. The
-// desktop carries the same snapshot through JSON, so a wider int64 here would
-// be a value the screen quietly rounded before the PDF read it.
 func validateExact(name string, value int64) error {
 	if value < -poreport.MaxExactMinor || value > poreport.MaxExactMinor {
 		return fmt.Errorf("purchase order report snapshot: %s = %d is outside the exact range ±%d",
@@ -602,9 +555,6 @@ func validateDate(name, value string, required bool) error {
 	return nil
 }
 
-// validatePeriodStart applies the calendar anchor a bucket start must carry.
-// A month, quarter or year bucket starts on the first day; a day bucket is any
-// real calendar day, which is what lets a current-month report print 31 rows.
 func validatePeriodStart(name, value, bucket string) error {
 	if err := validateDate(name, value, true); err != nil {
 		return err

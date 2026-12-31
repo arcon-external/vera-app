@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,14 +5,6 @@ import { AppShell, type SettingsOrigin } from "./AppShell";
 import type { AppPage } from "../poLeaveGuard";
 import type { SignedInUser } from "./LoginPage";
 import { ToastProvider } from "../toast";
-
-// Issue #494: the profile menu is contextual. Account settings and Sign out are
-// always there; a workspace's settings entry appears only when the menu is
-// opened in that workspace (or on a settings page that retained it). The
-// callbacks alone no longer make an entry visible -- the old callback-driven
-// rule showed both settings everywhere. The Admin Dashboard shortcut is gone:
-// the workspace is reached from Home. Icons and separators are covered here;
-// the pixels are read from the snapshot harness.
 
 vi.mock("@backend/backend/AdminAPI", () => ({
   ListDeletionRequests: vi.fn(async () => []),
@@ -111,7 +102,6 @@ function separators(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[role="separator"]'));
 }
 
-/** Focuses a node and lets React's synthetic focus/blur bookkeeping settle. */
 function focus(node: HTMLElement): void {
   act(() => node.focus());
 }
@@ -178,7 +168,6 @@ describe("profile menu is contextual (issue #494)", () => {
   });
 
   it("a missing callback still suppresses an inoperable workspace entry", () => {
-    // Quotation is the current context, but no callback reaches the page.
     render(STAFF, { page: "create", poSettings: () => {} });
     openMenu(STAFF);
     expect(menuItems()).toEqual(["Account settings", "Sign out"]);
@@ -199,12 +188,9 @@ describe("profile menu structure (issue #494)", () => {
     expect(dividers).toHaveLength(2);
     for (const divider of dividers) {
       expect(divider.getAttribute("role")).toBe("separator");
-      // A divider is not a menu item and carries no name of its own; its role
-      // is what tells assistive technology the menu has groups.
       expect(divider.textContent).toBe("");
       expect(divider.getAttribute("aria-hidden")).toBeNull();
     }
-    // Account settings | Quotation settings | Sign out.
     const items = menuItemNodes();
     expect(items.map((node) => node.previousElementSibling?.getAttribute("role"))).toEqual([
       null,
@@ -247,7 +233,6 @@ describe("profile menu activation (issue #491/#494)", () => {
     openMenu(STAFF);
     act(() => menuItem("Quotation settings").click());
     expect(quotationSettings).toHaveBeenCalledTimes(1);
-    // The Purchase Order entry is not in this workspace at all.
     expect(menuItemNodes().map((node) => node.textContent?.trim())).not.toContain(
       "Purchase Order settings"
     );
@@ -272,8 +257,6 @@ describe("profile menu keyboard operation (issue #494)", () => {
     expect(menuItems()).toHaveLength(3);
     expect(document.activeElement).toBe(menuItem("Account settings"));
 
-    // Escape closes and returns to the trigger, from where ArrowUp opens at
-    // the last entry.
     pressKey(menuItem("Account settings"), "Escape");
     expect(menuItems()).toHaveLength(0);
     expect(document.activeElement).toBe(trigger(STAFF));
@@ -320,8 +303,6 @@ describe("profile menu keyboard operation (issue #494)", () => {
       expect(menuItems()).toHaveLength(3);
       expect(document.activeElement).toBe(menuItem("Account settings"));
 
-      // A keyboard user may Shift+Tab back to the trigger while the menu is
-      // open; Escape there must dismiss it, not only Escape from an entry.
       focus(trigger(STAFF));
       pressKey(trigger(STAFF), "Escape");
       expect(menuItems()).toHaveLength(0);
@@ -338,7 +319,6 @@ describe("profile menu keyboard operation (issue #494)", () => {
       focus(trigger(STAFF));
       pressKey(trigger(STAFF), "ArrowDown");
       expect(menuItems()).toHaveLength(3);
-      // Tab-out: focus moves to a control outside the trigger+popover group.
       focus(outside);
       expect(menuItems()).toHaveLength(0);
     } finally {
@@ -355,7 +335,6 @@ describe("profile menu keyboard operation (issue #494)", () => {
       focus(trigger(STAFF));
       pressKey(trigger(STAFF), "ArrowDown");
       expect(menuItems()).toHaveLength(3);
-      // A click on a non-focusable area still has to dismiss the popover.
       act(() => {
         outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       });
@@ -373,9 +352,6 @@ describe("profile menu keyboard operation (issue #494)", () => {
     try {
       openMenu(STAFF);
       expect(menuItems()).toHaveLength(3);
-      // A pointer press focuses the trigger first (jsdom's click() does not),
-      // then the pre-#494 dismissal applies: focus leaving the trigger group
-      // closes it.
       focus(trigger(STAFF));
       focus(outside);
       expect(menuItems()).toHaveLength(0);
@@ -446,9 +422,6 @@ describe("small-screen shell offsets (U4)", () => {
     const header = document.querySelector("header");
     if (header === null) throw new Error("no shell header");
     const tokens = header.className.split(/\s+/);
-    // Round-2 U4: a static two-row header cannot be cleared reliably across
-    // scroll states, so the header stays sticky and the sheet/trigger start
-    // below its measured height instead of a fixed 64px guess.
     expect(tokens).toContain("sticky");
     expect(tokens).toContain("top-0");
   });

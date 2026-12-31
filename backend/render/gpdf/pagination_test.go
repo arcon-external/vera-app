@@ -1,18 +1,5 @@
 package gpdf
 
-// Regression tests for issue #485: a table row taller than a page hung the
-// native renderer forever.
-//
-// The layout loop placed whole rows or nothing: a row that did not fit the
-// remaining space and did not fit an empty page either left the cursor
-// unmoved while appending a fresh page, and the same row was retried forever.
-// A single item with enough bullets reaches that state; the 20-bullet control
-// below completes in milliseconds while the 30-bullet shape never returns.
-//
-// Every test that touches an oversized row runs the engine in a goroutine
-// behind a bounded wait, so a regression fails the test instead of hanging
-// the suite.
-
 import (
 	"bytes"
 	"fmt"
@@ -22,9 +9,6 @@ import (
 	"time"
 )
 
-// renderBounded runs Render behind a bounded wait: on current main an
-// oversized row hangs inside layout, and this turns that hang into a test
-// failure instead of a stuck suite.
 func renderBounded(t *testing.T, in Input) []byte {
 	t.Helper()
 	e := testEngine(t)
@@ -49,8 +33,6 @@ func renderBounded(t *testing.T, in Input) []byte {
 	}
 }
 
-// layoutBounded runs the layout behind the same bound and hands back its
-// pages, so content assertions read the display list rather than parsing PDF.
 func layoutBounded(t *testing.T, in Input) []*page {
 	t.Helper()
 	e := testEngine(t)
@@ -68,10 +50,6 @@ func layoutBounded(t *testing.T, in Input) []*page {
 	}
 }
 
-// oversizedInput is one asset-free item with n distinct single-line bullets.
-// The bullets are distinct so each must appear exactly once; they are pinned
-// single-line (each wraps to one line at the bullet width) so a wrapped
-// bullet cannot read as a duplicated or missing string.
 func oversizedInput(n int) Input {
 	in := sampleInput()
 	bullets := make([]string, 0, n)
@@ -91,7 +69,6 @@ func oversizedInput(n int) Input {
 	return in
 }
 
-// runTexts gathers every text run on every page, in order.
 func runTexts(pages []*page) []string {
 	var out []string
 	for _, pg := range pages {
@@ -104,7 +81,6 @@ func runTexts(pages []*page) []string {
 	return out
 }
 
-// countRuns counts exact matches of want across the run texts.
 func countRuns(texts []string, want string) int {
 	n := 0
 	for _, t := range texts {
@@ -115,9 +91,6 @@ func countRuns(texts []string, want string) int {
 	return n
 }
 
-// TestOversizedRowFragmentsAcrossPages is the public regression for #485: one
-// item with 200 ordinary bullets must render to a multi-page PDF with every
-// bullet and the heading present exactly once.
 func TestOversizedRowFragmentsAcrossPages(t *testing.T) {
 	in := oversizedInput(200)
 	for _, b := range in.Items[0].SubItems {
@@ -153,8 +126,6 @@ func TestOversizedRowFragmentsAcrossPages(t *testing.T) {
 	}
 }
 
-// TestSyntheticThirtyBoundary pins the exact reported shape: 30 copies of the
-// archived bullet complete, and the 20-bullet control still completes.
 func TestSyntheticThirtyBoundary(t *testing.T) {
 	thirty := sampleInput()
 	thirty.Items = []Item{{
@@ -173,9 +144,6 @@ func TestSyntheticThirtyBoundary(t *testing.T) {
 		t.Fatal("30-bullet Render returned no bytes")
 	}
 
-	// The 30 bullets wrap to two lines each, so the split falls inside
-	// list items: every wrapped line must survive exactly 30 times and
-	// every item must keep exactly one disc, wherever the fragments land.
 	thirtyPages := layoutBounded(t, thirty)
 	if len(thirtyPages) <= 1 {
 		t.Fatalf("30-bullet row laid out to %d page(s), want more than one", len(thirtyPages))
@@ -194,9 +162,6 @@ func TestSyntheticThirtyBoundary(t *testing.T) {
 			}
 		}
 	}
-	// The item-table disc is the only 3pt path box; the footer cards may also
-	// use a path for their per-corner radii, so width and height identify the
-	// marker.
 	if discs != 30 {
 		t.Errorf("laid out %d bullet discs, the data has 30 items", discs)
 	}
@@ -224,14 +189,6 @@ func TestSyntheticThirtyBoundary(t *testing.T) {
 	}
 }
 
-// TestSpilledRowDoesNotRepeatTheHeader pins the header-once rule on the
-// non-fragmented spill path: the 20-bullet row never fit the first page, so
-// it moves whole to page two, and the header must not follow it there.
-//
-// Before the fix the loop keyed the header off the row cursor, and a first
-// page that placed zero rows repeated the header on the next page (the
-// cursor was still zero). The clip comment already stated the header does
-// not repeat; the code just failed to uphold it on an empty first page.
 func TestSpilledRowDoesNotRepeatTheHeader(t *testing.T) {
 	in := sampleInput()
 	in.Items = []Item{{
@@ -272,49 +229,30 @@ func TestSpilledRowDoesNotRepeatTheHeader(t *testing.T) {
 	}
 }
 
-// TestTailsOnlyRowHeightBandsTheList pins the #485 follow-up the Judge
-// caught: a continuation fragment that starts mid-bullet holds only wrapped
-// tails (first=false on every line), and its band must still carry the list
-// it draws. Before the fix the height gated on an item start existing in the
-// slice, so such a fragment collapsed to padding: compose took the fits
-// branch and drew the whole tail into a band far too short, losing it past
-// the card (or overlapping the trailer) in the PDF.
 func TestTailsOnlyRowHeightBandsTheList(t *testing.T) {
 	padY := 2 * px(tdPadPx)
-	// One bullet wrapping to three lines, exactly as measureRows builds it:
-	// the opening line carries the disc, the wrapped tails do not.
 	whole := []subLine{
 		{text: "first line", first: true},
 		{text: "wrapped tail one", first: false},
 		{text: "wrapped tail two", first: false},
 	}
-	// Whole rows band exactly what they always have. The expectation is the
-	// pre-fix formula restated (content: lines, the 6px list gap, one 3px
-	// margin per item, resolved down, plus padding and borders), so a drift
-	// in either the code or this restatement fails loudly.
 	oldWhole := math.Floor(3*descLinePx+6+3*1)*ptPerPx + padY + 2*px(1)
 	if got := rowHeightWithMin(nil, whole, padY, 0); got != oldWhole {
 		t.Errorf("whole-row height %.3f, want the long-standing %.3f", got, oldWhole)
 	}
-	// A tails-only slice: the continuation after the head kept line one.
 	tails := whole[1:]
 	if n := countItems(tails); n != 0 {
 		t.Fatalf("tails-only slice opens %d items, want none", n)
 	}
-	oldTails := padY + 2*px(1) // pre-fix: content collapsed to padding
+	oldTails := padY + 2*px(1)
 	got := rowHeightWithMin(nil, tails, padY, 0)
 	if got <= oldTails {
 		t.Errorf("tails-only height %.3f, want strictly more than the padding-only %.3f", got, oldTails)
 	}
-	// The band carries the 6px gap drawBullets draws for any non-empty list
-	// plus every line's box, and no item margin where no item starts.
 	wantTails := math.Floor(2*descLinePx+6)*ptPerPx + padY + 2*px(1)
 	if got != wantTails {
 		t.Errorf("tails-only height %.3f, want gap plus every line %.3f", got, wantTails)
 	}
-	// Tails that carry later item starts band one 3px margin per start --
-	// exactly the margins drawBullets draws for them, because every start
-	// sits past the slice's first line and each takes the interior margin.
 	mixed := []subLine{
 		{text: "wrapped tail", first: false},
 		{text: "second bullet", first: true},
@@ -326,14 +264,6 @@ func TestTailsOnlyRowHeightBandsTheList(t *testing.T) {
 	}
 }
 
-// TestSingleLongBulletSurvivesFragmentation is the Render regression for the
-// #485 follow-up: one item with one very long single bullet (300 repeats of
-// a mid-bullet token plus a unique terminator, ~6.9k characters). The bullet
-// wraps to one token per line, so every continuation but the last starts
-// mid-bullet with no item start in the slice -- the shape whose height the
-// pre-fix formula collapsed. The PDF must keep every line: the marker exactly
-// once, the mid token its full 300 times, and no bullet line past its page's
-// card bottom, where the table clip would remove it from the document.
 func TestSingleLongBulletSurvivesFragmentation(t *testing.T) {
 	const mid = "FILTER-INSPECTION-TOUR"
 	const marker = "TERMINUS-UNIQUE-XYZ123"
@@ -375,8 +305,6 @@ func TestSingleLongBulletSurvivesFragmentation(t *testing.T) {
 			mids += strings.Count(r.text, mid)
 			marks += strings.Count(r.text, marker)
 			if strings.Contains(r.text, mid) || strings.Contains(r.text, marker) {
-				// The trailer fit carries a two-pixel tolerance; a past-the-card
-				// tail misses by thousands of points, so this stays strict.
 				if r.baseline > pg.bottom+2*ptPerPx {
 					t.Errorf("page %d: bullet run %q at %.2fpt, past the %.2fpt card bottom",
 						pi+1, r.text, r.baseline, pg.bottom)
@@ -392,17 +320,11 @@ func TestSingleLongBulletSurvivesFragmentation(t *testing.T) {
 	}
 }
 
-// TestPlanFragmentRejectsAnUnplaceableLine is the no-progress guard: a planner
-// that cannot consume even one description or sub line returns a clear error
-// instead of an empty fragment, so the layout loop fails rather than
-// allocating a zero-progress page.
 func TestPlanFragmentRejectsAnUnplaceableLine(t *testing.T) {
 	e := testEngine(t)
 	lines := []string{"Maintenance scope"}
 	subs := []subLine{{text: "Filter inspection tour 001", first: true}}
 
-	// One line needs its line box plus the cell padding and borders; far
-	// below that nothing can be consumed, head or continuation alike.
 	for _, kind := range []rowKind{rowMain, rowParentTitle, rowScope, rowPart} {
 		for _, head := range []bool{true, false} {
 			if _, _, _, err := e.planFragment(lines, subs, kind, head, 1.0); err == nil {
@@ -411,15 +333,11 @@ func TestPlanFragmentRejectsAnUnplaceableLine(t *testing.T) {
 		}
 	}
 
-	// Empty content consumes nothing either way.
 	if _, _, _, err := e.planFragment(nil, nil, rowMain, true, 1e6); err == nil {
 		t.Error("planner accepted empty content, want an error")
 	}
 }
 
-// TestPlanFragmentKeepsTheWholeRowWhenItFits pins the planner's other edge:
-// content that fits is returned whole, at exactly the height the drawers band
-// a short row with, so a fitting row never fragments.
 func TestPlanFragmentKeepsTheWholeRowWhenItFits(t *testing.T) {
 	e := testEngine(t)
 	lines := []string{"Maintenance scope", "second line"}
@@ -448,9 +366,6 @@ func TestPlanFragmentKeepsTheWholeRowWhenItFits(t *testing.T) {
 	}
 }
 
-// TestPlanFragmentSplitsLinesBeforeSubs pins the fragment order: description
-// lines first, then sub lines, each scan stopping at the first line that no
-// longer fits.
 func TestPlanFragmentSplitsLinesBeforeSubs(t *testing.T) {
 	e := testEngine(t)
 	lines := []string{"line one", "line two", "line three"}
@@ -470,10 +385,6 @@ func TestPlanFragmentSplitsLinesBeforeSubs(t *testing.T) {
 	}
 }
 
-// TestContinuationKeepsNumericsOnTheHead pins the fragment contract on the
-// laid-out pages: the numeric cells print once, on the first fragment, every
-// description line prints exactly once, and no page carries a fragment with
-// no description in it.
 func TestContinuationKeepsNumericsOnTheHead(t *testing.T) {
 	in := oversizedInput(200)
 	pages := layoutBounded(t, in)
@@ -497,8 +408,6 @@ func TestContinuationKeepsNumericsOnTheHead(t *testing.T) {
 		return out
 	}()
 
-	// The numeric cells belong to the head fragment only: each prints once
-	// in the whole document and never past the first page.
 	for _, cell := range []string{"1", "7", "Lot", "9.999", "-"} {
 		if got := countRuns(all, cell); got != countRuns(perPage[0], cell) {
 			t.Errorf("cell %q appears %d times overall but %d on the first page",
@@ -518,7 +427,6 @@ func TestContinuationKeepsNumericsOnTheHead(t *testing.T) {
 		t.Errorf("unit price prints %d times, want twice (unit and total columns)", got)
 	}
 
-	// Every description line exactly once across the document.
 	descSet := map[string]bool{"Maintenance scope": true}
 	for _, b := range in.Items[0].SubItems {
 		descSet[b] = true
@@ -535,10 +443,6 @@ func TestContinuationKeepsNumericsOnTheHead(t *testing.T) {
 		}
 	}
 
-	// No page carries a fragment with no description in it: every page holds
-	// at least one description run. (Page one also holds the chrome; the
-	// continuation pages hold table fragments and, on the last page, the
-	// trailer.)
 	for i, texts := range perPage {
 		found := false
 		for _, text := range texts {
@@ -552,8 +456,6 @@ func TestContinuationKeepsNumericsOnTheHead(t *testing.T) {
 		}
 	}
 
-	// The header prints once: the first page carries it and no continuation
-	// repeats it.
 	for i, texts := range perPage {
 		want := 0
 		if i == 0 {

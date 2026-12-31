@@ -1,20 +1,3 @@
-// Issue #630: a stable, normalized report fixture for the Reports page tests
-// and the UI snapshot harness. It is deliberately shaped like
-// `PurchaseOrderReportData`, never like the generated Wails model: the screen
-// reads the normalized contract only.
-//
-// The figures foot by construction: the eleven periods and the five categories
-// each sum to the totals. Every period's money is split from the totals with
-// integer weights, and every percentage is derived from its own margin/capital
-// and costed/amount pair with `fixtureRatioBps`, so a fixture can never print
-// 11.11% beside a 12.50% relationship. The FAB category carries a real loss and
-// the Unassigned category carries zero capital, so a null percentage is visible
-// in both the screen fixture and the snapshots.
-//
-// The dates are coherent with the filter: the report is "this year to today"
-// on 19 November 2026, so November is the clipped (partial) month and the month
-// that contains the as-of date. It is the only row allowed to say "Partial".
-
 import type {
   PurchaseOrderReportData,
   PurchaseOrderReportMetrics,
@@ -22,11 +5,9 @@ import type {
   PurchaseOrderReportVariance,
 } from "./poReport";
 
-/** #653: the two non-Actual cards, constant across the report fixtures. */
 const PIPELINE_FIXTURE: PurchaseOrderReportPipeline = {
   unsoldAmountMinor: 42_000_000,
   unsoldMarginMinor: 15_000_000,
-  // 60.00% of the quoted quantity is bought: a pipeline ratio, not coverage.
   fulfillmentBps: 6000,
 };
 
@@ -43,11 +24,6 @@ const VARIANCE_FIXTURE: PurchaseOrderReportVariance = {
   netRealizedVarianceMarginMinor: 400_000,
 };
 
-/**
- * Basis points as the server computes them: numerator/denominator rounded half
- * away from zero, and null when the denominator is not positive. Fixture-only
- * arithmetic; the screen never recalculates a server figure.
- */
 export function fixtureRatioBps(
   numerator: number,
   denominator: number
@@ -58,7 +34,6 @@ export function fixtureRatioBps(
   return sign * rounded;
 }
 
-/** Splits an exact integer total into weighted parts that sum back to it. */
 function splitWeighted(total: number, weights: number[]): number[] {
   const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
   let assigned = 0;
@@ -77,8 +52,6 @@ function metrics(
   capitalMinor: number,
   extraExpenseMinor = 0
 ): PurchaseOrderReportMetrics {
-  // The extra is its own pass-through bucket: it is amount, never costed and
-  // never uncosted, and the coverage denominator excludes it (#655).
   const costedMinor = amountMinor - uncostedMinor - extraExpenseMinor;
   const marginMinor = costedMinor - capitalMinor;
   return {
@@ -108,8 +81,6 @@ const PERIOD_STARTS = [
   "2026-11-01",
 ];
 
-// The last month is deliberately the smallest share: it is the month-to-date
-// partial bucket, not an invented full month.
 const COUNT_WEIGHTS = [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const AMOUNT_WEIGHTS = [12, 10, 9, 9, 9, 9, 9, 9, 9, 9, 6];
 const CAPITAL_WEIGHTS = [13, 11, 9, 9, 9, 9, 9, 9, 8, 8, 6];
@@ -190,10 +161,6 @@ export function purchaseOrderReportFixture(): PurchaseOrderReportData {
         ...metrics(1, 30_000_000, 15_000_000, 0),
       },
     ],
-    // There is no category-by-period money in the payload, so a truthful
-    // aligned series cannot be constructed from this fixture. The chart is a
-    // later consumer (#631); an empty series is honest, a fabricated one is
-    // not. The shared full snapshot carries a truthful series instead.
     categorySeries: [],
     projection: {
       monthly: {
@@ -235,9 +202,6 @@ export function purchaseOrderReportFixture(): PurchaseOrderReportData {
         buckets: [],
       },
     },
-    // The fixture is "this year to 19 November 2026", not exactly the current
-    // year, so the current-period contract says: no ghost, with a stated
-    // reason. The Month and Year fixtures below carry an available forecast.
     currentProjection: {
       mode: "none",
       status: "unavailable",
@@ -262,13 +226,6 @@ export function purchaseOrderReportFixture(): PurchaseOrderReportData {
   };
 }
 
-/**
- * Issue #655: the Extra Expense bucket in both shapes it takes. March is a
- * quoted line (5 x 10.000, cost 6.000) beside a freight extra (2 x 500.000);
- * April carries only an extra expense. The extra is its own bucket, never
- * costed and never margin, and the extra-only row is the zero-denominator case
- * where coverage is unknown rather than 0% or 100% profit.
- */
 export function purchaseOrderReportExtraExpenseFixture(): PurchaseOrderReportData {
   const report = purchaseOrderReportFixture();
   const march = metrics(1, 1_050_000, 0, 30_000, 1_000_000);
@@ -327,25 +284,12 @@ export function purchaseOrderReportExtraExpenseFixture(): PurchaseOrderReportDat
   };
 }
 
-/**
- * Issue #638: the current calendar month, bucketed by day. Nineteen days have
- * elapsed, eleven are still to come; the fixture materializes all thirty
- * server periods (the store fills empty days with zero) and the current-period
- * projection supplies the ghost days after the as-of date. The figures foot:
- * period rows sum to totals, and every category row derives its own ratios.
- */
 export function purchaseOrderReportMonthFixture(): PurchaseOrderReportData {
   const elapsed = 19;
   const totalDays = 30;
   const counts = splitExact(12, elapsed);
-  // Revenue belongs only to a day that received an order. Splitting the money
-  // across all elapsed days produced "0 POs, Rp10M" rows: the totals footed but
-  // the table lied line by line.
   const active = counts.filter((count) => count > 0).length;
   const amounts = splitExact(190_000_000, active);
-  // The current-period forecast requires a fully costed sample: an uncosted
-  // figure is never treated as margin. The day and year fixtures share this
-  // current-month arithmetic so their tables and remainder agree.
   const uncosted = splitExact(0, active);
   const capitals = splitExact(152_000_000, active);
   let activeIndex = 0;
@@ -527,13 +471,6 @@ export function purchaseOrderReportMonthFixture(): PurchaseOrderReportData {
   };
 }
 
-/**
- * Issue #641: the current calendar year, bucketed by month. It shares the
- * month fixture's current-month actual and remainder so the day table, the
- * monthly table and the chart quote one arithmetic. January to October are
- * complete, fully costed months; November is the month-to-date current month;
- * December is the single ghost month. No forecast is summed into an actual.
- */
 export function purchaseOrderReportYearFixture(): PurchaseOrderReportData {
   const month = purchaseOrderReportMonthFixture();
   const base = purchaseOrderReportFixture();
@@ -677,7 +614,6 @@ export function purchaseOrderReportYearFixture(): PurchaseOrderReportData {
   };
 }
 
-/** Splits an exact integer total into `parts` whole parts that sum back to it. */
 function splitExact(total: number, parts: number): number[] {
   const base = Math.floor(total / parts);
   const remainder = total - base * parts;
@@ -686,16 +622,6 @@ function splitExact(total: number, parts: number): number[] {
   );
 }
 
-/**
- * Issue #630 review: the same footed shape at JavaScript's largest exact
- * figure. It exists so the 360px KPI strip and the snapshot harness are read
- * against `MAX_SAFE_INTEGER`, not only against a comfortable Rp480m. Every row
- * still sums to the total and every percentage is derived from that row's own
- * money: at these figures the margin is only 1000 minor units against capital
- * near MAX_SAFE_INTEGER, so the honest percentage is 0.00%, not a synthetic
- * MAX_SAFE_INTEGER string. The widest percentage text is guarded separately as
- * a standalone formatting/width case.
- */
 export function purchaseOrderReportMaxFixture(): PurchaseOrderReportData {
   const report = purchaseOrderReportFixture();
   const max = Number.MAX_SAFE_INTEGER;
@@ -709,9 +635,6 @@ export function purchaseOrderReportMaxFixture(): PurchaseOrderReportData {
   const periodCapital = splitExact(capital, report.periods.length);
 
   report.periods = report.periods.map((period, index) => {
-    // Costed is the amount's own remainder, not a second independent split:
-    // two independent splits round their remainders onto different rows and
-    // the row would stop footing by one minor unit.
     const costedMinor = periodAmounts[index] - periodUncosted[index];
     const margin = costedMinor - periodCapital[index];
     return {
@@ -763,14 +686,6 @@ export function purchaseOrderReportMaxFixture(): PurchaseOrderReportData {
   return report;
 }
 
-/**
- * Issue #641 correction F2: a recorded future-dated purchase order is real
- * saved evidence, not a line added only to monthSummary. These fixtures add the
- * same order to the raw period row, totals, the FM category row and the
- * monthSummary.recordedFuture, so the month browser's actual + recorded future
- * foots to the snapshot's totals and every category/coverage ratio is derived
- * from the updated money.
- */
 const RECORDED_FUTURE_METRICS: PurchaseOrderReportMetrics = {
   poCount: 1,
   amountMinor: 777_000,
@@ -823,12 +738,6 @@ function withRecordedFuture(
   };
 }
 
-/**
- * The coherent day fixture with one future-dated saved order. The day row is
- * future-dated, so the chart's actual period filter still excludes it while
- * the raw totals and category rows include it; monthSummary.actual remains the
- * elapsed sample and recordedFuture carries the one order separately.
- */
 export function purchaseOrderReportMonthWithRecordedFutureFixture(): PurchaseOrderReportData {
   return withRecordedFuture(
     structuredClone(purchaseOrderReportMonthFixture()),
@@ -836,12 +745,6 @@ export function purchaseOrderReportMonthWithRecordedFutureFixture(): PurchaseOrd
   );
 }
 
-/**
- * The coherent year fixture with one future-dated saved order. November's raw
- * row and the year totals include it; monthSummary.actual and
- * currentProjection.currentMonth.actual stay month-to-date, and the difference
- * is recordedFuture.
- */
 export function purchaseOrderReportYearWithRecordedFutureFixture(): PurchaseOrderReportData {
   return withRecordedFuture(
     structuredClone(purchaseOrderReportYearFixture()),

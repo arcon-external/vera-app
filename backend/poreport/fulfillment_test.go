@@ -9,12 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-// Issue #657: a fulfillment page is read by staff and crosses the desktop's JS
-// runtime, so no supplier unit cost may exist on any of its types. Aggregate
-// realized margin is deliberately allowed: the report already publishes it.
-
-// fulfillmentTypes is every wire type the drill-down returns. A new type must be
-// added here, or the leak guard silently stops covering the page.
 func fulfillmentTypes() []reflect.Type {
 	return []reflect.Type{
 		reflect.TypeOf(FulfillmentQuery{}),
@@ -26,10 +20,6 @@ func fulfillmentTypes() []reflect.Type {
 	}
 }
 
-// TestFulfillmentTypesCarryNoSupplierUnitCost walks every field, including
-// nested structs and slices, and refuses a name or JSON tag that could expose a
-// per-unit supplier cost. It asserts the aggregate margin is present, so the
-// guard cannot pass because the page carries no money at all.
 func TestFulfillmentTypesCarryNoSupplierUnitCost(t *testing.T) {
 	visited := map[reflect.Type]bool{}
 	var walk func(reflect.Type, string)
@@ -105,17 +95,12 @@ func TestFulfillmentTypesCarryNoSupplierUnitCost(t *testing.T) {
 			t.Errorf("fulfillment JSON contains %q: %s", forbidden, text)
 		}
 	}
-	// The aggregate margin is the intended figure; its presence proves the scan
-	// above is not passing on an empty page.
 	if !strings.Contains(text, "realizedMarginMinor") ||
 		!strings.Contains(text, `"realizedMarginMinor":15000`) {
 		t.Errorf("fulfillment JSON lacks the aggregate realized margin: %s", text)
 	}
 }
 
-// Fulfillment search is tokenized once, at the validated request boundary: a
-// caller may not smuggle unlimited tokens through the query, and an empty
-// search is the absence of a filter, never a literal empty token.
 func TestFulfillmentSearchTokenization(t *testing.T) {
 	tokens, err := FulfillmentSearchTokens("  Heat   Exchanger\tPump\n")
 	if err != nil {
@@ -170,8 +155,6 @@ func TestFulfillmentSearchCapsLengthAt200Characters(t *testing.T) {
 		t.Errorf("capped token was not lower-cased/truncated as expected: %q", tokens[0])
 	}
 
-	// The cap counts characters, not bytes: a 201-rune multi-byte term keeps
-	// its first 200 runes instead of being cut mid-character at 200 bytes.
 	unicodeLong := strings.Repeat("é", 201)
 	unicodeTokens, err := FulfillmentSearchTokens(unicodeLong)
 	if err != nil {

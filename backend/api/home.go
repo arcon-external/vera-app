@@ -11,10 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// getHomeSummary serves the staff home month card (issue #741 phase 2). It is
-// deliberately requireSession-only and carries no admin report figure: its
-// fields are the month's quotation counts and IDR quoted amount, the daily
-// revision counts, and the saved purchase orders received in the month.
 func (s *Server) getHomeSummary(context echo.Context) error {
 	month := ""
 	if values, present := context.QueryParams()["month"]; present {

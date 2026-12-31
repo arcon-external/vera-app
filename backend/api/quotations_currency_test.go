@@ -10,9 +10,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// TestMapSummaryRowCarriesCurrency pins the B1 contract: every archive row
-// carries its own revision currency, so a mixed-currency archive is readable
-// (USD 15,000.00 next to Rp-style 15.000.000, not two bare numbers).
 func TestMapSummaryRowCarriesCurrency(t *testing.T) {
 	at := time.Date(2026, 10, 5, 9, 30, 0, 0, time.UTC)
 	rows := []store.QuotationSummary{
@@ -40,8 +37,6 @@ func TestMapSummaryRowCarriesCurrency(t *testing.T) {
 	if got[1].DisplayGrand != "15.000.000" {
 		t.Errorf("IDR row display = %q; want 15.000.000", got[1].DisplayGrand)
 	}
-	// An empty stored code normalises to the default, matching the display
-	// strings (which already fall back to IDR formatting for unknown codes).
 	if got[2].Currency != "IDR" {
 		t.Errorf("empty-code row currency = %q; want the IDR default", got[2].Currency)
 	}
@@ -50,16 +45,12 @@ func TestMapSummaryRowCarriesCurrency(t *testing.T) {
 	}
 }
 
-// TestMapDetailCarriesCurrency pins the same for the detail DTO: the revision
-// currency travels with the money it describes.
 func TestMapDetailCarriesCurrency(t *testing.T) {
 	usd := store.QuotationRecord{
 		QuotationSummary: store.QuotationSummary{
 			ID: 7, QuoteNumber: "15022607", RevisionNumber: 0,
 			CustomerName: "Acme", Subject: "USD detail",
 		},
-		// The outer field, not the embedded summary's: GetQuotation scans
-		// r.currency into it, and it shadows the embedded one.
 		Currency: "USD",
 		Totals: store.RevisionTotals{
 			MarginalizedGrand: 1500000, CustomerGrandTotal: 1500000,
@@ -89,9 +80,6 @@ func TestMapDetailCarriesCurrency(t *testing.T) {
 	}
 }
 
-// TestCurrencyContractJSONKeys guards the wire shape Round 2 consumes: both
-// DTOs serialise a "currency" key, always present (no omitempty), defaulting
-// to IDR.
 func TestCurrencyContractJSONKeys(t *testing.T) {
 	summary, err := json.Marshal(apicontract.QuotationSummaryRow{Currency: "IDR"})
 	if err != nil {

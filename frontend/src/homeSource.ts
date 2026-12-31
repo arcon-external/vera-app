@@ -1,13 +1,3 @@
-// Issue #741 phase 2: where the home dashboard's figures come from.
-//
-// `HomeSource` is the page's only transport. Each read is one section of the
-// page, loaded on its own, so a failed read shows "Couldn't load …" in that
-// section while the rest still renders. The split between the two groups is
-// the access rule: staff use only the first group; the second is admin-only
-// (#683 made the purchase-order report admin-only) and `useHomeData` never
-// calls it for staff. `homeSource.dom.test.tsx` proves that against the real
-// bindings module.
-
 import {
   GetHomeSummary,
   GetPurchaseOrderReport,
@@ -29,21 +19,14 @@ import type {
 import { normalizePurchaseOrderReport } from "./poReport";
 
 export interface HomeSource {
-  /** Your own quotation drafts, newest edit first. */
   drafts(): Promise<{ rows: HomeDraft[]; total: number }>;
-  /** Purchase-order drafts across the organisation, newest received first. */
   poDrafts(): Promise<{ rows: HomePODraft[]; total: number }>;
-  /** Quotations waiting for a PO; `total` is the full waiting count. */
   awaiting(): Promise<{ rows: HomeAwaiting[]; total: number }>;
-  /** The newest quotations. */
   recent(): Promise<{ rows: HomeQuotation[] }>;
-  /** Staff month card: GET /v1/home/summary. */
   summary(month: string): Promise<HomeSummary>;
-  /** Admin only: the month's purchase-order report. */
   monthReport(range: MonthRange, currency: string): Promise<HomeMonthPulse>;
 }
 
-/** How many rows each queue read asks for; the page shows at most seven. */
 export const HOME_QUEUE_PAGE_SIZE = 10;
 export const HOME_RECENT_PAGE_SIZE = 3;
 
@@ -51,11 +34,9 @@ function sourceStateOfRow(row: backend.PurchaseOrderListRowDTO): string {
   if (row.SourceState === "live" || row.SourceState === "never" || row.SourceState === "former") {
     return row.SourceState;
   }
-  // An older server sends only SourceMissing; a missing source cannot be live.
   return row.SourceMissing ? "never" : "live";
 }
 
-/** Maps the report to the admin month card; the server owns every figure. */
 export function monthPulseFromReport(raw: poreport.Report, range: MonthRange): HomeMonthPulse {
   const report = normalizePurchaseOrderReport(raw);
   const summary = report.monthSummary;
@@ -76,7 +57,6 @@ export function monthPulseFromReport(raw: poreport.Report, range: MonthRange): H
   };
 }
 
-/** The production source: the desktop's Wails bindings. */
 export function createHomeSource(): HomeSource {
   return {
     async drafts() {

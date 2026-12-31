@@ -1,8 +1,3 @@
-/**
- * #740: the keys both line editors share for a selection. Pure helpers, no
- * React: the quotation editor and the purchase order editor each keep their own
- * selection state and call these from one document-level keydown hook.
- */
 import { formatBinding, isMac, loadBindings, matchShortcut } from "./shortcuts";
 
 export type Platform = "mac" | "other";
@@ -19,11 +14,6 @@ export function currentPlatform(): Platform {
   return isMac() ? "mac" : "other";
 }
 
-/**
- * Delete removes the selection. A Mac keyboard's "delete" key reports
- * Backspace, so there both keys count; elsewhere only Delete does, so a stray
- * Backspace never removes lines. Never with a modifier held.
- */
 export function isDeleteSelectionKey(
   event: DeleteKeyEvent,
   platform: Platform
@@ -35,11 +25,6 @@ export function isDeleteSelectionKey(
   return platform === "mac" && event.key === "Backspace";
 }
 
-/**
- * The same test, honouring a rebind from Settings › Keyboard: while the
- * binding is still its default the platform rule above applies; once staff
- * rebind it, their key is the only one.
- */
 export function matchesDeleteSelection(
   event: KeyboardEvent,
   platform: Platform = currentPlatform()
@@ -68,7 +53,6 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "image",
 ]);
 
-/** True when the target takes typed text or a choice, so line keys must leave it alone. */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -79,10 +63,6 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return target.isContentEditable === true;
 }
 
-/**
- * The keycap text for the delete hint: `Delete ⌫` on macOS, `Del` elsewhere
- * while the binding is its default; a rebind shows the registry's own label.
- */
 export function deleteKeyLabel(platform: Platform = currentPlatform()): string {
   const binding = loadBindings().selectionDelete;
   const isDefault =

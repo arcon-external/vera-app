@@ -23,9 +23,6 @@ import (
 
 func int64Pointer(value int64) *int64 { return &value }
 
-// reportExportFixture is a minimal valid snapshot: one actual period and both
-// projections unavailable with their stated reason. Its filter is what the
-// save dialog names the file from.
 func reportExportFixture() poreport.Report {
 	basis := poreport.ProjectionBasis{AsOf: "2026-01-04"}
 	return poreport.Report{
@@ -75,21 +72,12 @@ func reportJSON(t *testing.T, snapshot poreport.Report) string {
 	return string(raw)
 }
 
-// adminQuotation is a signed-in admin binding. Issue #683 makes the report
-// exports admin-only, so the successful-path tests must carry the role the
-// route and the binding now require. This is the injected-service seam; the
-// desktop shape (no auth service, role read from the server) is covered by
-// TestExportPurchaseOrderReportAllowsAnAdminInTheDesktopShape.
 func adminQuotation() *Quotation {
 	q := newTestQuotation()
 	q.SetAuthService(auth.AdminTestService())
 	return q
 }
 
-// staffQuotation is a signed-in staff binding: the role that must be refused.
-// The desktop never builds this seam; the shipped path is covered by
-// TestExportPurchaseOrderReportRefusesStaffInTheDesktopShape, which attaches no
-// auth service and lets the fake server answer the role.
 func staffQuotation() *Quotation {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -109,7 +97,6 @@ func TestExportPurchaseOrderReportWritesTheChosenFile(t *testing.T) {
 	}
 	t.Cleanup(func() { saveFileDialog = previousDialog })
 
-	// The export must not reach the API: nil is the strongest possible proof.
 	previousClient := apiClient
 	apiClient = nil
 	t.Cleanup(func() { apiClient = previousClient })
@@ -232,9 +219,6 @@ func TestExportPurchaseOrderReportRequiresASignedInUser(t *testing.T) {
 	}
 }
 
-// Issue #683: a staff session may not export the report even though it is
-// signed in. The refusal is decided before the payload is decoded and before
-// the save dialog opens, so a staff caller can never write a file.
 func TestExportPurchaseOrderReportRefusesStaff(t *testing.T) {
 	q := staffQuotation()
 	dialogOpened := false
@@ -253,10 +237,6 @@ func TestExportPurchaseOrderReportRefusesStaff(t *testing.T) {
 	}
 }
 
-// Issue #683: the Excel export is the same payload and the same save
-// discipline as the PDF, with an `.xlsx` destination. It is a separate binding
-// so the PDF path stays byte-for-byte what it was; the file it writes is a real
-// workbook, not a renamed PDF.
 func TestExportPurchaseOrderReportXLSXWritesTheChosenFile(t *testing.T) {
 	q := adminQuotation()
 	dir := t.TempDir()
@@ -270,7 +250,6 @@ func TestExportPurchaseOrderReportXLSXWritesTheChosenFile(t *testing.T) {
 	}
 	t.Cleanup(func() { saveFileDialog = previousDialog })
 
-	// The export must not reach the API: nil is the strongest possible proof.
 	previousClient := apiClient
 	apiClient = nil
 	t.Cleanup(func() { apiClient = previousClient })
@@ -384,9 +363,6 @@ func TestExportPurchaseOrderReportXLSXValidatesTheChosenPath(t *testing.T) {
 	}
 }
 
-// Issue #641: the same binding accepts a versioned view without changing its
-// signature, but a view still has to be validated before the save dialog opens.
-// The selected month is frozen in the payload; the renderer never fetches.
 func reportViewFixture() report.ViewEnvelope {
 	return report.ViewEnvelope{
 		Version:  report.ViewVersion,
@@ -539,9 +515,6 @@ func TestExportPurchaseOrderReportRefusesAnInvalidViewBeforeTheDialog(t *testing
 	}
 }
 
-// Issue #642: the same binding accepts the extended v1 selections without a
-// second version or a second reader. The empty selection and a one-calendar-year
-// Aggregate are still validated before the save dialog opens.
 func reportAggregateFixture() poreport.Report {
 	snapshot := reportExportFixture()
 	snapshot.Filter = poreport.Query{
@@ -643,9 +616,6 @@ func TestExportPurchaseOrderReportWritesEmptyAndAggregateViews(t *testing.T) {
 	}
 }
 
-// Issue #643: the category comparison travels in the same version-1 envelope.
-// The binding still validates it before opening the save dialog and still needs
-// no API client: every figure is frozen in the payload.
 func reportCategoryFixture() poreport.Report {
 	snapshot := reportAggregateFixture()
 	money := func(poCount, amount, costed, uncosted, capital, margin int64) poreport.Metrics {
@@ -668,8 +638,6 @@ func reportCategoryFixture() poreport.Report {
 			BusinessCategory: poreport.CategorySupplyGeneral, Label: "Goods Supply & General",
 			Metrics: money(1, 1_000_000, 900_000, 100_000, 700_000, 200_000),
 		},
-		// An empty supplied label falls back to the workbook name; a zero row is
-		// still a supplied row, never dropped or invented.
 		{BusinessCategory: poreport.CategoryOthers, Label: "", Metrics: poreport.Metrics{}},
 		{BusinessCategory: poreport.CategoryUnassigned, Label: "Unassigned", Metrics: poreport.Metrics{}},
 	}
@@ -823,21 +791,12 @@ func TestExportPurchaseOrderReportRefusesInvalidCategoryViewsBeforeTheDialog(t *
 	}
 }
 
-// Issue #683, F1. The desktop builds &backend.Quotation{} with no auth service
-// (main.go:23), so the only role source it has is the server. These tests use
-// that exact shape: no SetAuthService, a stored session token, and a real HTTP
-// server answering /v1/auth/me. The injected auth.StaffTestService seam the
-// other staff tests use is deliberately absent, because a green test against a
-// seam the desktop never builds proves nothing about the shipped binding.
 type desktopSessionProbe struct {
 	quotation    *Quotation
 	dialogOpened *bool
 	roleChecks   *int32
 }
 
-// newDesktopSessionProbe wires the desktop shape at a fake veraserver. role is
-// the role /v1/auth/me reports; a request without the stored bearer token is
-// refused with the server's coded 401.
 func newDesktopSessionProbe(t *testing.T, role string) desktopSessionProbe {
 	t.Helper()
 	t.Setenv("VERA_NO_KEYRING", "1")
@@ -881,11 +840,6 @@ func newDesktopSessionProbe(t *testing.T, role string) desktopSessionProbe {
 	}
 }
 
-// TestExportPurchaseOrderReportRefusesStaffInTheDesktopShape is the criterion
-// the first pass missed: a signed-in staff token, no auth service, both
-// report bindings must refuse before the payload is decoded and before the save
-// dialog opens. Delete the server role check and this test goes green while a
-// staff desktop writes both files.
 func TestExportPurchaseOrderReportRefusesStaffInTheDesktopShape(t *testing.T) {
 	probe := newDesktopSessionProbe(t, "staff")
 
@@ -908,10 +862,6 @@ func TestExportPurchaseOrderReportRefusesStaffInTheDesktopShape(t *testing.T) {
 	}
 }
 
-// TestExportPurchaseOrderReportAllowsAnAdminInTheDesktopShape keeps the real
-// path from becoming a blanket refusal: an admin session the server confirms is
-// allowed to reach the dialog. Cancelling the dialog is enough proof that the
-// export passed the role gate, because the dialog is opened after it.
 func TestExportPurchaseOrderReportAllowsAnAdminInTheDesktopShape(t *testing.T) {
 	probe := newDesktopSessionProbe(t, "admin")
 
@@ -939,8 +889,6 @@ func TestExportPurchaseOrderReportAllowsAnAdminInTheDesktopShape(t *testing.T) {
 	}
 }
 
-// A refused or unreachable role lookup is a refusal, never a fallback to "a
-// token exists". The fake server answers 401 for a token it never issued.
 func TestExportPurchaseOrderReportRefusesWhenTheRoleCannotBeConfirmed(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	setSessionTokenMemory("a-token-the-server-does-not-know")

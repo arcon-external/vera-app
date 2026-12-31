@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-// TestDerivedValuesStayWithinClaimedBounds converts the role table on Palette
-// from a doc comment into a durable contract: every derived default must sit
-// within the per-channel distance claimed for the literals it replaced. The
-// largest deviation is the emphasis tone's green channel (7 units): the two
-// literals it merges sit on slightly different hues, so no single hue-locked
-// value can match both exactly.
 func TestDerivedValuesStayWithinClaimedBounds(t *testing.T) {
 	got := DefaultTheme().Resolve()
 	derived := map[string]string{
@@ -55,9 +49,6 @@ func TestDerivedValuesStayWithinClaimedBounds(t *testing.T) {
 	}
 }
 
-// TestPortalDerivedValuesStayWithinClaimedBounds is the portal half of the
-// fidelity contract: the three roles that replaced literals in the second
-// pass must sit within the claimed distance of them.
 func TestPortalDerivedValuesStayWithinClaimedBounds(t *testing.T) {
 	got := DefaultTheme().ResolvePortal()
 	for _, tc := range []struct {
@@ -100,10 +91,6 @@ func absDiff(a, b uint8) int {
 	return int(b - a)
 }
 
-// TestEdgeAndRuleContrastFloor proves a near-white Soft cannot fade the
-// document: edges and rules must keep a visible delta from paper white, for a
-// near-white and a near-black Soft alike. The default brand already passes,
-// so it resolves byte-identically; white is the case that deepens.
 func TestEdgeAndRuleContrastFloor(t *testing.T) {
 	const floor = 1.25
 	for _, soft := range []string{"#FFFFFF", "#000000", "#F7F2EC", DefaultSoft} {
@@ -121,20 +108,12 @@ func TestEdgeAndRuleContrastFloor(t *testing.T) {
 	if c := contrastAgainstPaper(portal.Edge); c < floor {
 		t.Errorf("portal white-soft Edge = %s contrasts %.3f; floor is %.2f", portal.Edge, c, floor)
 	}
-	// The default must not have moved: the floor sits below its contrasts.
 	def := DefaultTheme().Resolve()
 	if def.Edge != "#C9D8FE" || def.Rule != "#D3E2FF" {
 		t.Errorf("default Edge/Rule moved to %s/%s; the floor must preserve the default", def.Edge, def.Rule)
 	}
 }
 
-// TestRuleKeepsSeparationFromEdge proves the outline/hairline hierarchy
-// survives a near-white Soft. mixFloor starts both roles at their t0 and
-// returns the first ratio reaching the floor, so without the separation both
-// would saturate at the same first passing value (#E0E5FD for white) and read
-// as one weight. Rule therefore keeps widening past the floor point until it
-// differs from Edge by ruleSeparation (8 units per channel, the delta at
-// which two weights stop rasterizing as one colour).
 func TestRuleKeepsSeparationFromEdge(t *testing.T) {
 	const floor = 1.25
 	for _, soft := range []string{"#FFFFFF", "#FEFEFE", "#F7F2EC"} {
@@ -157,42 +136,22 @@ func TestRuleKeepsSeparationFromEdge(t *testing.T) {
 			}
 		}
 	}
-	// Pin the white-soft pair exactly, so a formula change shows as a moved
-	// value rather than a silently shifted hierarchy.
 	white := Theme{Deep: DefaultDeep, Accent: DefaultAccent, Soft: "#FFFFFF", Ink: DefaultInk}.Resolve()
 	if white.Edge != "#E0E5FD" || white.Rule != "#D7DEFD" {
 		t.Errorf("white-soft Edge/Rule = %s/%s; want #E0E5FD/#D7DEFD", white.Edge, white.Rule)
 	}
-	// The default must not have moved: the separation sits below its delta.
 	def := DefaultTheme().Resolve()
 	if def.Edge != "#C9D8FE" || def.Rule != "#D3E2FF" {
 		t.Errorf("default Edge/Rule moved to %s/%s; want #C9D8FE/#D3E2FF", def.Edge, def.Rule)
 	}
 }
 
-// TestLightAccentSaturatesAtAccent pins the contrast floor's precise
-// limitation: the floor mixes soft toward the accent, so when the accent
-// itself is too light to reach 1.25:1 against paper, no mix toward it can get
-// there and the roles saturate at the accent instead.
-//
-// This test chose the doc fix over a real one deliberately: making the floor
-// hold for a white accent would mean darkening toward a neutral the brand did
-// not choose, and any such second formula risks moving the default. A
-// near-white accent is an admin misconfiguration; it now resolves
-// deterministically (the accent itself) and is documented in the package
-// comment rather than inventing ink.
 func TestLightAccentSaturatesAtAccent(t *testing.T) {
-	// White on white: the whole segment sits below the floor, so both roles
-	// saturate at the accent.
 	ww := Theme{Deep: DefaultDeep, Accent: "#FFFFFF", Soft: "#FFFFFF", Ink: DefaultInk}.Resolve()
 	if ww.Edge != "#FFFFFF" || ww.Rule != "#FFFFFF" {
 		t.Errorf("white-soft/white-accent Edge/Rule = %s/%s; want both #FFFFFF (saturated at the accent)",
 			ww.Edge, ww.Rule)
 	}
-	// Default soft with a white accent: the soft still carries the floor at
-	// t0, so Edge holds it — but Rule's separation keeps widening into the
-	// sub-floor lightening segment and saturates at the accent. Rule can
-	// therefore sit below the floor; the floor is best-effort, not absolute.
 	dw := Theme{Deep: DefaultDeep, Accent: "#FFFFFF", Soft: DefaultSoft, Ink: DefaultInk}.Resolve()
 	if dw.Edge != "#D9E6FF" {
 		t.Errorf("default-soft/white-accent Edge = %s; want #D9E6FF (floor met at t0 via the soft)", dw.Edge)
@@ -205,9 +164,6 @@ func TestLightAccentSaturatesAtAccent(t *testing.T) {
 	}
 }
 
-// the text family on red. A grey deep has no meaningful hue, so the tones
-// must come out near-achromatic; the default saturated brand must resolve
-// exactly as before.
 func TestGreyBrandYieldsNeutralTextFamily(t *testing.T) {
 	grey := Theme{Deep: "#808080", Accent: DefaultAccent, Soft: DefaultSoft, Ink: DefaultInk}.Resolve()
 	for _, tc := range []struct {
@@ -226,7 +182,6 @@ func TestGreyBrandYieldsNeutralTextFamily(t *testing.T) {
 	if grey.Secondary == "#653B3B" {
 		t.Error("grey brand Secondary is still the old red-parked #653B3B")
 	}
-	// A barely-tinted grey must also stay neutral rather than magenta.
 	offGrey := Theme{Deep: "#807F80"}.Resolve()
 	if r, g, b := channels(strings.ToUpper(offGrey.Secondary)); maxInt3(absDiff(r, g), absDiff(g, b), absDiff(r, b)) > 8 {
 		t.Errorf("near-neutral brand Secondary = %s; want a neutral family", offGrey.Secondary)
@@ -244,8 +199,6 @@ func maxInt3(a, b, c int) int {
 	return m
 }
 
-// TestDefaultPortalPalettePinsNewRoles pins the three portal roles the second
-// pass wired to the remaining literals, plus the fixed paper.
 func TestDefaultPortalPalettePinsNewRoles(t *testing.T) {
 	got := DefaultTheme().ResolvePortal()
 	for _, tc := range []struct{ role, got, want string }{

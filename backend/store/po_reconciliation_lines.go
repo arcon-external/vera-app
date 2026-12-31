@@ -12,23 +12,10 @@ import (
 	"time"
 )
 
-// Line identity, link-time tax and line-item validation for the PO
-// reconciliation workbench (#502, ticket 05).
-//
-// A review item never keys off the display position: it keys off the line's
-// stable identity. A persisted line first entering a session is addressed as
-// `id:<row>`; an editor line is addressed by its one-time `client:<UUID>`
-// alias, which stays the item's LineKey for the lifetime of the session and
-// is bound to the persisted row id on the first draft save. The mapping lives
-// in the session's LineIdentities and, durably, in the row's client_key
-// column (migration 042); the writer below refuses any second claimant.
-
-// purchaseOrderLineKeyForRow is the persisted-line identity: `id:<row>`.
 func purchaseOrderLineKeyForRow(id int64) string {
 	return "id:" + strconv.FormatInt(id, 10)
 }
 
-// parsePurchaseOrderLineKeyID splits an `id:<row>` identity key.
 func parsePurchaseOrderLineKeyID(key string) (int64, bool) {
 	number, ok := strings.CutPrefix(key, "id:")
 	if !ok || number == "" {
@@ -41,7 +28,6 @@ func parsePurchaseOrderLineKeyID(key string) (int64, bool) {
 	return id, true
 }
 
-// lineItemKeySuffix maps a line Field to its item-key suffix.
 func lineItemKeySuffix(field string) (string, bool) {
 	switch field {
 	case "line:description":
@@ -60,8 +46,6 @@ func lineItemKeySuffix(field string) (string, bool) {
 	return "", false
 }
 
-// lineItemLabelSuffix is the human suffix for a recomputed line label. Labels
-// may track the displayed line number; keys never do (contract section 2).
 func lineItemLabelSuffix(field string) string {
 	switch field {
 	case "line:uom":
@@ -80,8 +64,6 @@ func lineItemLabelSuffix(field string) string {
 	return field
 }
 
-// purchaseOrderLineReference renders a PO line's source reference ("3" or
-// "3.1"), or nil for an extra line the Quotation never carried.
 func purchaseOrderLineReference(line PurchaseOrderItem) *string {
 	if line.QuotationItemNo == nil {
 		return nil
@@ -93,9 +75,6 @@ func purchaseOrderLineReference(line PurchaseOrderItem) *string {
 	return &reference
 }
 
-// reconciliationTaxTriple projects the persisted tax columns onto the frozen
-// TaxBasis triple. A legacy row with no tax type resolves through the same
-// legacy resolver the draft path uses; the database legacy field is untouched.
 func reconciliationTaxTriple(zone, taxType, serviceCategory, legacyCategory string) POReconciliationTaxBasis {
 	zone = strings.TrimSpace(zone)
 	taxType = strings.TrimSpace(taxType)
@@ -112,11 +91,6 @@ func reconciliationTaxTriple(zone, taxType, serviceCategory, legacyCategory stri
 	}
 }
 
-// seedReconciliationLineIdentitiesTx records the first-seen identity for every
-// current row of a new session: the editor alias where the row carries one,
-// `id:<row>` otherwise. Creation and linking are the only writers; later
-// saves only append bindings and retire removals, so a LineKey never re-keys
-// mid-session.
 func seedReconciliationLineIdentitiesTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, sessionID int64, rows []PurchaseOrderItem) error {
 	identities := make([]POReconciliationLineIdentity, 0, len(rows))
 	for _, row := range rows {
@@ -140,10 +114,6 @@ func seedReconciliationLineIdentitiesTx(ctx context.Context, q purchaseOrderQuer
 	return nil
 }
 
-// seedLinkTaxBasisItemTx persists the resolved link-time tax item for a new
-// session (contract section 6): the complete triple from the chosen basis
-// beside the source triple, with the link choice. It is read-only context
-// afterwards; the generic writer refuses any later mutation.
 func seedLinkTaxBasisItemTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, sessionID, poID int64, poTriple, sourceTriple POReconciliationTaxBasis, resolution string, actorID int64) error {
 	now := time.Now().UTC()
 	poRaw, err := json.Marshal(poTriple)
@@ -181,21 +151,6 @@ func seedLinkTaxBasisItemTx(ctx context.Context, q purchaseOrderQuerier, schema,
 	return nil
 }
 
-// syncReconciliationLineStateTx retires removed rows and records new aliases
-// after a draft save (ticket 05). It runs in the save transaction, after the
-// line upsert, and only touches a live mutable session; a draft without a
-// session (never-linked) and a frozen session need nothing.
-//
-//   - Every kept row without any identity entry gains one: the editor alias
-//     where the row carries one, `id:<row>` otherwise. First-seen wins: an
-//     existing entry is never re-keyed.
-//   - Every removed row flips its entries to Removed and resolves each of
-//     their items as line_removed, retaining keys, values and history.
-//   - A duplicate conflict cleared by a removal unblocks its survivor as
-//     match_corrected (R-08): the surviving line stays matched.
-//   - Kept lines' item labels are refreshed to the current display order.
-//     Labels may track display position; keys never do. The refresh appends
-//     no history and changes no decision.
 func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, poID int64, kept []PurchaseOrderItem, removed []int64, actorID int64) error {
 	session, sessionID, err := loadReconciliationSession(ctx, q, schema, orgID, poID)
 	if err != nil {
@@ -222,10 +177,6 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 		if _, ok := byKey[key]; ok {
 			return
 		}
-		// First-seen wins: a row already addressed by any session key keeps
-		// that key. Adopting the row-carried editor alias must not emit a
-		// second identity for the same row; the alias stays on the row for
-		// persistence addressing.
 		if len(byID[rowID]) > 0 {
 			return
 		}
@@ -258,7 +209,6 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 		}
 	}
 
-	// A duplicate conflict cleared by a removal: group the surviving claims.
 	claims := map[string]int{}
 	for _, row := range kept {
 		if reference := purchaseOrderLineReference(row); reference != nil {
@@ -330,8 +280,6 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 			ActorID:       actorID,
 			At:            now,
 		}
-		// A label-only refresh is display maintenance, not a decision: it
-		// appends no history event.
 		history := stored.History
 		if change.resolution != valueOrEmpty(stored.Resolution) || change.status != stored.Status {
 			history = append(append([]POReconciliationHistoryEvent{}, stored.History...), event)
@@ -358,8 +306,6 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 	return nil
 }
 
-// identityRowID resolves a LineKey to its persisted row through the session
-// identities. The second result is false for a key the session never recorded.
 func identityRowID(identities []POReconciliationLineIdentity, byKey map[string]int, lineKey string) (int64, bool) {
 	index, ok := byKey[lineKey]
 	if !ok || identities[index].ID == nil {
@@ -375,10 +321,6 @@ func valueOrEmpty(value *string) string {
 	return *value
 }
 
-// validateReconciliationLineItemShape checks key/field/kind/reference
-// consistency and the kind/resolution matrix for line and tax items. Header
-// items keep their existing checks; existence against identities and rows is
-// enforced on the write path, where the stored set is available.
 func validateReconciliationLineItemShape(item POReconciliationItem) error {
 	switch item.Field {
 	case "header:paymentTerms", "header:incoterms":
@@ -449,9 +391,6 @@ func validateReconciliationLineItemShape(item POReconciliationItem) error {
 		var want []string
 		switch item.Kind {
 		case POReconciliationKindDifference:
-			// line_removed retires every item of a removed line, including
-			// its field differences; the writer's removed-line rule below
-			// requires the matching Removed identity for it.
 			want = []string{POReconciliationResolutionKeptPO, POReconciliationResolutionUsedQuote, POReconciliationResolutionMatched, POReconciliationResolutionRemoved}
 		case POReconciliationKindMissingLine:
 			want = []string{POReconciliationResolutionAckMiss, POReconciliationResolutionCorrected}
@@ -470,8 +409,6 @@ func validateReconciliationLineItemShape(item POReconciliationItem) error {
 			return fmt.Errorf("%w: a duplicate match is never merely acknowledged", ErrPurchaseOrderInvalid)
 		}
 	}
-	// A recorded source reference is always canonical reference text, never
-	// display prose: values below bind decisions to it.
 	if item.SourceLineRef != nil && !isReconciliationReference(strings.TrimSpace(*item.SourceLineRef)) {
 		return fmt.Errorf("%w: item %q carries a malformed source reference", ErrPurchaseOrderInvalid, item.Key)
 	}
@@ -496,10 +433,6 @@ func containsReconciliationResolution(resolutions []string, resolution string) b
 	return false
 }
 
-// validateReconciliationLineValue checks the value shape a Field determines:
-// text, integers in stored units, the Discount object, reference strings and
-// the TaxBasis triple. Monetary and quantity values reuse the plain-integer,
-// safe-range normalization; display strings are never compared here.
 func validateReconciliationLineValue(item POReconciliationItem) error {
 	nonNull := func(raw json.RawMessage) bool {
 		trimmed := bytes.TrimSpace(raw)
@@ -620,16 +553,11 @@ func validateReconciliationLineValue(item POReconciliationItem) error {
 	return nil
 }
 
-// isReconciliationNull reports an absent or JSON-null value.
 func isReconciliationNull(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) == 0 || string(trimmed) == "null"
 }
 
-// exactReconciliationObject decodes a JSON object and requires exactly the
-// wanted member names, matched ASCII case-insensitively per Go's documented
-// field behavior, each present once. Missing, null-extra and unknown members
-// are refused; Go zero-values must never stand in for absent members.
 func exactReconciliationObject(raw json.RawMessage, what string, want ...string) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
 	opening, err := decoder.Token()
@@ -639,10 +567,6 @@ func exactReconciliationObject(raw json.RawMessage, what string, want ...string)
 	if delimiter, ok := opening.(json.Delim); !ok || delimiter != '{' {
 		return nil, fmt.Errorf("%s must be an object", what)
 	}
-	// Member names are detected at the token level BEFORE map insertion:
-	// identically spelled, mixed-case and escaped-equivalent duplicates
-	// collide even with identical values, because map decoding would
-	// collapse them with last-value-wins first.
 	folded := make(map[string]json.RawMessage)
 	for decoder.More() {
 		nameToken, err := decoder.Token()
@@ -684,9 +608,6 @@ func exactReconciliationObject(raw json.RawMessage, what string, want ...string)
 	return folded, nil
 }
 
-// asciiFoldReconciliationKey folds ASCII A-Z to a-z for member-name
-// comparison, matching the documented compatible casing. Unicode lookalikes
-// are not folded and stay unknown members.
 func asciiFoldReconciliationKey(name string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'A' && r <= 'Z' {
@@ -696,9 +617,6 @@ func asciiFoldReconciliationKey(name string) string {
 	}, name)
 }
 
-// reconciliationReferenceValue decodes a canonical source reference:
-// digits with one optional dotted part ("9", "2.1"). Display prose is never
-// a reference.
 func reconciliationReferenceValue(raw json.RawMessage) (string, error) {
 	var reference string
 	if err := json.Unmarshal(bytes.TrimSpace(raw), &reference); err != nil {
@@ -710,7 +628,6 @@ func reconciliationReferenceValue(raw json.RawMessage) (string, error) {
 	return strings.TrimSpace(reference), nil
 }
 
-// isReconciliationReference reports the canonical reference shape.
 func isReconciliationReference(value string) bool {
 	parts := strings.Split(value, ".")
 	if len(parts) < 1 || len(parts) > 2 {
@@ -729,13 +646,6 @@ func isReconciliationReference(value string) bool {
 	return true
 }
 
-// checkReconciliationLineIdentities requires every submitted line reference
-// to name a recorded session identity exactly. The server owns the mapping:
-// draft saves, links and creation record one first-seen key per row, and the
-// pane resolves its editor alias to that key before writing (the DTO rows
-// carry both ID and ClientKey for the translation). Unknown keys are refused
-// with guidance to save the draft first, so the pane cannot invent decisions
-// for rows that do not exist.
 func checkReconciliationLineIdentities(stored []POReconciliationLineIdentity, items []POReconciliationItem) error {
 	recorded := make(map[string]bool, len(stored))
 	for _, identity := range stored {
@@ -753,9 +663,6 @@ func checkReconciliationLineIdentities(stored []POReconciliationLineIdentity, it
 	return nil
 }
 
-// checkReconciliationRemovedItems enforces that an item pointing at a removed
-// line resolves as line_removed: a removed line keeps its keys, values and
-// history, and no other decision applies to it.
 func checkReconciliationRemovedItems(identities []POReconciliationLineIdentity, items []POReconciliationItem) error {
 	removed := map[string]bool{}
 	for _, identity := range identities {
@@ -776,9 +683,6 @@ func checkReconciliationRemovedItems(identities []POReconciliationLineIdentity, 
 	return nil
 }
 
-// checkReconciliationTaxItemsUnchanged protects the link-time tax basis: after
-// linking it is read-only context. The generic writer refuses any mutation
-// and never mints a tax item; omission retains the stored one.
 func checkReconciliationTaxItemsUnchanged(stored, submitted []POReconciliationItem) error {
 	byKey := make(map[string]POReconciliationItem, len(stored))
 	for _, item := range stored {
@@ -816,9 +720,6 @@ func normalizeForCompare(raw json.RawMessage) json.RawMessage {
 	return raw
 }
 
-// canonicalReconciliationLineValue renders a submitted line's value for a
-// field in the canonical stored form, so the Final Save gate can bind a
-// persisted decision to the value actually submitted.
 func canonicalReconciliationLineValue(field string, line PurchaseOrderItem) (json.RawMessage, error) {
 	switch field {
 	case "line:description":

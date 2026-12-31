@@ -1,11 +1,3 @@
-// @vitest-environment jsdom
-//
-// #735: the quotation editor on the two-tier line grid. Tier 1 is the row
-// number, the description and the ⋯ menu; tier 2 is UoM, Qty, Unit cost,
-// Margin, Discount, Profit and Sells for. These pin what staff rely on: the
-// moved actions still work by their old names, the figures are the same
-// pricing path (worked examples below, not recomputed), and paste still
-// reaches the editor.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,7 +97,6 @@ function mount(props: Props = {}): void {
 }
 
 function labelled<T extends HTMLElement = HTMLElement>(label: string): T {
-  // #747: the row menu renders in a portal on document.body.
   const found = document.querySelector<T>(`[aria-label="${label}"]`);
   if (found === null) throw new Error(`no control labelled ${label}`);
   return found;
@@ -147,7 +138,6 @@ describe("quotation line grid (#735)", () => {
       "[data-quote-sub-row]"
     );
     expect(subRow?.className).toContain(QUOTE_LINE_GRID);
-    // A sub-item's unit cost sits in the line's Unit cost column.
     const column = (label: string) =>
       labelled(label).closest<HTMLElement>(".min-w-0")?.className ?? "";
     expect(column("Unit price for line 1")).toContain("@3xl:col-start-4");
@@ -155,7 +145,6 @@ describe("quotation line grid (#735)", () => {
   });
 
   it("shows the line total profit and the sell total, with the per-unit price in a tooltip", () => {
-    // 24 × 185.000 at +20% = 24 × 222.000 = 5.328.000; cost 4.440.000.
     mount();
     const row = rowOf("Description for line 1");
     expect(row.textContent).toContain("+Rp888.000");
@@ -168,8 +157,6 @@ describe("quotation line grid (#735)", () => {
   });
 
   it("marks a row discounted below cost and keeps a quiet was-caption", () => {
-    // 16 × 275.000: +15% = 316.250 list, −20% = 253.000 sell.
-    // Sell 4.048.000, list 5.060.000, cost 4.400.000, so profit −352.000.
     mount({
       items: [
         line({
@@ -244,8 +231,6 @@ describe("quotation line grid (#735)", () => {
   });
 
   it("gives the description the full card width when the row stacks", () => {
-    // Below 48rem the number and ⋯ share the top line and the description
-    // wraps under them at full width; at the grid it keeps its span.
     mount({ items: [line({ subItems: [sub()], unitPrice: "" })] });
     for (const label of ["Description for line 1", "Description for sub-item 1 of line 1"]) {
       const cell = labelled(label).parentElement as HTMLElement;
@@ -253,7 +238,6 @@ describe("quotation line grid (#735)", () => {
       expect(cell.className).toContain("basis-full");
       expect(cell.className).toContain("@3xl:order-none");
       expect(cell.parentElement?.className).toContain("flex-wrap");
-      // DOM order stays number, description, menu, so Tab order is unchanged.
       const kids = Array.from(cell.parentElement?.children ?? []);
       expect(kids.indexOf(cell)).toBe(1);
       expect(kids[2]?.className).toContain("ml-auto");
@@ -261,8 +245,6 @@ describe("quotation line grid (#735)", () => {
   });
 
   it("#747: renders the open menu on document.body, so no later row can paint over it", () => {
-    // Rows keep the entry animation's transform, so each is its own
-    // stacking context; a menu inside a row would sit under the next row.
     mount({ items: [line(), line({ key: 1, no: 2 })] });
     const row = rowOf("Description for line 1");
     const menu = openMenu("line 1");
@@ -402,9 +384,6 @@ describe("quotation split line on the grid (#735)", () => {
     });
 
   it("summarises the sub-items: count, customer-copy switch, overall margin, profit and total", () => {
-    // 18.750.000 +18% = 22.125.000; 42.300.000 +12% = 47.376.000 −5% =
-    // 45.007.200. Sell 67.132.200, cost 61.050.000: profit 6.082.200,
-    // overall margin 9.96…% ≈ 10%.
     const onChange = vi.fn();
     mount({ items: [split()], onChange });
     const row = rowOf("Description for line 1");

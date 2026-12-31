@@ -6,8 +6,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// B4: the desktop review DTO carries the source tax triple straight through
-// from the HTTP row. Normalization happens server-side; the desktop maps.
 func TestMapPurchaseOrderSourceTripleDTO(t *testing.T) {
 	row := apicontract.PurchaseOrderReviewRow{
 		Source: apicontract.PurchaseOrderSourceRow{

@@ -1,20 +1,11 @@
-// rc5 (#733): the one "nothing matched" state for every searchable list.
-// "No <noun> match “q”." plus the way out. The list's own never-had-anything
-// empty state ("No quotations saved yet") stays the page's.
-//
-// FROZEN INTERFACE (SearchEmptyStateProps).
-
 import { Button } from "../ui";
 
 export interface SearchEmptyStateProps {
-  /** Plural noun, e.g. "quotations". */
   noun: string;
-  /** The committed search ("" when only filters narrowed the list). */
   query: string;
   onClearSearch?: () => void;
   filtersActive?: boolean;
   onClearFilters?: () => void;
-  /** "page" = list card (default), "compact" = inside a picker. */
   density?: "page" | "compact";
 }
 

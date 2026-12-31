@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { ToastProvider } from "../toast";
 import { KeyboardCard } from "./SettingsPage";
 
-// rc5 (#733): the focus-search key is rebindable from Settings > Keyboard.
 describe("Settings > Keyboard", () => {
   it("lists Focus search in the Pages group with its default key", () => {
     const html = renderToStaticMarkup(

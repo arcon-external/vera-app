@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { useState } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,12 +7,6 @@ import { AdminDashboard, adminTabForPage } from "./components/AdminDashboard";
 import { PurchaseOrderDiscardPrompt } from "./components/PurchaseOrderEditor";
 import { usePurchaseOrderLeaveGuard, type AppPage } from "./poLeaveGuard";
 import { ToastProvider } from "./toast";
-
-// Issue #491: leaving a dirty Quotation editor or a dirty Company tab asks
-// first. The harness renders the real shell, the real guard and the real
-// discard modal; only the desktop bindings are replaced. The Company case also
-// proves the dirty flag crosses from CompanyProfileCard to App through
-// onDirtyChange, rather than being assumed from a source scan.
 
 const { profileMock } = vi.hoisted(() => ({
   profileMock: vi.fn(async (..._args: unknown[]) => ({})),

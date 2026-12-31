@@ -32,20 +32,8 @@ import type { RowSelectionState } from "../selectionTree";
 import { RowMenuPopup, type RowMenuAnchor } from "./RowMenu";
 import { HoldProgress, RowRing, SlotIcon, TopLayer, ringLabelTexts, type HoldPhase } from "./RowRing";
 
-// #746: row actions (Directions E + F). Every line and sub-item row offers
-// one action set (rowActions.ts) through four doors:
-// - the grip in the left gutter: a click opens the list, a hold opens the ring;
-// - a hold anywhere on the row (fields included), right-click on the row body,
-//   Mod+. / Shift+F10 / the Menu key: the action ring (or the list, by setting);
-// - shortcuts (Alt+↑/↓, add sub-item, add description line, delete);
-// - quick add in the old ⋯ column.
-// One provider per editor owns the ring, the hold progress and the list, so
-// rows stay memoized and only one gesture is ever live.
-
-/** What a multi-row selection offers (the selection bar's batch actions). */
 export interface SelectionRowActions {
   count: number;
-  /** "2 lines", "1 line · 2 sub-items". */
   summary: string;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -64,13 +52,11 @@ interface Host {
   pointerDown: (event: React.PointerEvent<HTMLElement>, row: RowHandle, fromGrip?: boolean) => void;
   contextMenu: (event: React.MouseEvent<HTMLElement>, row: RowHandle) => void;
   keyDown: (event: React.KeyboardEvent<HTMLElement>, row: RowHandle) => void;
-  /** A hold on the grip opened the ring: its click must not open the list. */
   consumeClick: () => boolean;
 }
 
 const RowActionsContext = createContext<Host | null>(null);
 
-/** Presses on these keep their own behaviour: no hold starts there. */
 const HOLD_SKIP =
   'button, a, select, label, [role="switch"], [role="menu"], [role="menuitem"], input[type="checkbox"], input[type="radio"], [data-row-grip]';
 
@@ -107,7 +93,6 @@ interface RingState {
   rowEl: HTMLElement;
   returnFocus: HTMLElement | null;
   returnLabel: string | null;
-  /** The opening press is still down: releasing over a slot runs it. */
   pressing: boolean;
   visible: boolean;
   keyboard: boolean;
@@ -128,10 +113,6 @@ interface ProgressState {
   key: number;
 }
 
-/**
- * The editor-level host. `rowSelection` and `selection` let a ring opened on
- * a selected row act on the whole selection (hub shows the count).
- */
 export function RowActionsProvider({
   children,
   rowSelection,
@@ -159,7 +140,6 @@ export function RowActionsProvider({
 
   useEffect(() => () => cleanup.current?.(), []);
 
-  /** The set a gesture on this row acts on: the selection, when it is in it. */
   const effective = useCallback((row: RowHandle): { set: RowActionSet; hub: string } => {
     const own = row.set();
     const { rowSelection: states, selection: sel } = selectionRef.current;
@@ -204,7 +184,6 @@ export function RowActionsProvider({
       ?.focus({ preventScroll: true });
   }, []);
 
-  /** Runs an action; focus goes back to where it was unless the action moved it. */
   const runAction = useCallback(
     (action: RowAction | undefined, returnFocus: HTMLElement | null, label: string | null) => {
       if (action === undefined || action.disabled) return;
@@ -213,7 +192,6 @@ export function RowActionsProvider({
       const moved =
         active !== null && active !== document.body && active !== returnFocus;
       if (moved) return;
-      // A move re-orders the rows; the field can lose focus as React moves it.
       setTimeout(() => {
         if (document.activeElement === returnFocus) return;
         const now = document.activeElement;
@@ -315,8 +293,6 @@ export function RowActionsProvider({
     [openList, runAction]
   );
 
-  // A swallowed click: after a hold opened the ring, the release must not
-  // also select the row or move the caret.
   const swallowNextClick = useCallback(() => {
     const swallow = (event: MouseEvent) => {
       event.stopPropagation();
@@ -336,16 +312,8 @@ export function RowActionsProvider({
     );
   }, []);
 
-  /**
-   * #746: a grip press that moved past the threshold drags its row among the
-   * rows at its level (same `data-row-sibling`). The drop runs the row's own
-   * one-place moves, so a drag obeys exactly the rules Move up/down do. Esc
-   * cancels; the click that follows the release is spent.
-   */
   const startDrag = useCallback(
     (row: RowHandle, pointerId: number): ((y: number) => void) | null => {
-      // An aggregate header drags its whole block (the wrapper joins the
-      // top-level lines); every other row drags itself.
       const own = row.el();
       const el = row.rowKey.startsWith("aggregate:")
         ? (own?.closest<HTMLElement>("[data-row-block]") ?? null)
@@ -357,8 +325,6 @@ export function RowActionsProvider({
       );
       const from = siblings.indexOf(el);
       if (from === -1 || siblings.length < 2) return null;
-      // A row's block is its highest ancestor holding no other sibling: a
-      // split line's row is only its top part, its sub-items sit beside it.
       const selector = `[data-row-sibling="${group}"]`;
       const blockOf = (node: HTMLElement) => {
         let block = node;
@@ -434,8 +400,6 @@ export function RowActionsProvider({
       const startY = event.clientY;
       const startedAt = Date.now();
 
-      // Right button: a flick (≥36px, released within 400ms) runs the slot it
-      // points at without the ring ever drawing.
       if (event.button === 2 && event.pointerType === "mouse") {
         const layout = ringLayout(
           { x: startX, y: startY },
@@ -449,7 +413,6 @@ export function RowActionsProvider({
           const dy = up.clientY - startY;
           const open = ringRef.current;
           if (open !== null && open.pressing) {
-            // The ring opened on press (macOS, Linux): release = marking.
             const slot = slotAt(open.layout, up.clientX - open.layout.hub.x, up.clientY - open.layout.hub.y);
             if (slot !== null && Math.hypot(dx, dy) >= RING_DEAD_ZONE) {
               runSlot(slot, null);
@@ -461,7 +424,6 @@ export function RowActionsProvider({
           if (Date.now() - startedAt <= FLICK_MAX_MS && Math.hypot(dx, dy) >= FLICK_MIN_DISTANCE) {
             const slot = slotAt(layout, dx, dy);
             if (slot === null || slot === "more") return;
-            // Windows fires contextmenu after the release: that one is spent.
             suppressContextMenu.current = true;
             setTimeout(() => {
               suppressContextMenu.current = false;
@@ -498,7 +460,6 @@ export function RowActionsProvider({
           try {
             field.setSelectionRange(saved.start, saved.end);
           } catch {
-            // Some input types refuse a selection range.
           }
         } else if (typeof window.getSelection === "function") {
           window.getSelection()?.removeAllRanges();
@@ -543,7 +504,6 @@ export function RowActionsProvider({
         if (!opened) {
           const moved = Math.hypot(move.clientX - startX, move.clientY - startY);
           if (fromGrip && moved > DRAG_THRESHOLD) {
-            // A grip press that moves is a drag, never a hold.
             cancel();
             const update = startDrag(row, event.pointerId);
             if (update !== null) {
@@ -577,7 +537,6 @@ export function RowActionsProvider({
           runSlot(slot, null);
           return;
         }
-        // Released on the hub, or without moving: the ring stays for a click.
         setRing({ ...open, pressing: false });
       };
       const onCancel = (cancelEvent: PointerEvent) => {
@@ -594,7 +553,6 @@ export function RowActionsProvider({
 
   const contextMenu = useCallback(
     (event: React.MouseEvent<HTMLElement>, row: RowHandle) => {
-      // Fields keep the browser's own menu (copy, paste, spelling).
       if (isTypingTarget(event.target)) {
         if (ringRef.current !== null) event.preventDefault();
         return;
@@ -605,8 +563,6 @@ export function RowActionsProvider({
         return;
       }
       if (ringRef.current !== null) return;
-      // On macOS and Linux the menu event arrives on press: hold the drawing
-      // for 180ms so a flick runs without the ring ever showing.
       const pressing = (event.buttons & 2) === 2;
       openAt(row, { x: event.clientX, y: event.clientY }, {
         pressing,
@@ -745,16 +701,10 @@ export function RowActionsProvider({
   );
 }
 
-/**
- * One row's wiring: spread `rowProps` on the row container, put `grip` in
- * the lead cell and `quickAdd` in the old ⋯ column. Outside a provider (a
- * read-only preview) every door is absent and the row renders as before.
- */
 export function useRowActions(
   rowKey: string,
   set: RowActionSet,
   externalRef?: React.MutableRefObject<HTMLDivElement | null>,
-  /** #746: the rows a drag of this row moves among ("lines", "subs:3"…). */
   sibling?: string
 ) {
   const host = useContext(RowActionsContext);
@@ -765,8 +715,6 @@ export function useRowActions(
     () => ({ rowKey, el: () => rowRef.current, set: () => setRef.current }),
     [rowKey]
   );
-  // Rows nest (a PO sub-item sits inside its line's row): a row answers only
-  // the gestures that landed on itself, never ones a nested row owns.
   const owns = (event: React.SyntheticEvent<HTMLElement>) =>
     (event.target as HTMLElement | null)?.closest?.("[data-row-actions]") === event.currentTarget;
   const rowProps =
@@ -805,10 +753,6 @@ function GripIcon() {
   );
 }
 
-/**
- * The grip in the row's left gutter. A click opens the row's list (every
- * action with its shortcut); a hold without movement opens the ring.
- */
 export function RowGrip({
   label,
   set,
@@ -818,7 +762,6 @@ export function RowGrip({
   label: string;
   set: RowActionSet;
   handle: RowHandle;
-  /** The Quotation tour points here; the grip then stays visible. */
   tutorialAnchor?: string;
 }) {
   const host = useContext(RowActionsContext);
@@ -882,11 +825,6 @@ export function RowGrip({
   );
 }
 
-/**
- * Quick add in the old ⋯ column: the row's one add-a-child action (Add
- * sub-item, Add sub-sub-item, or Add description line on a plain line). It
- * shows on row hover or focus, and always on touch.
- */
 export function QuickAdd({
   action,
   label,
@@ -894,7 +832,6 @@ export function QuickAdd({
 }: {
   action: RowAction | undefined;
   label: string;
-  /** Which shortcut the title names: the child add or the description add. */
   kind: "addChild" | "addDescription";
 }) {
   const host = useContext(RowActionsContext);

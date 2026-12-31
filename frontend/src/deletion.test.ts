@@ -16,11 +16,6 @@ import {
   type DeletionState,
 } from "./deletion";
 
-// Issue #480: the deletion dialog's decisions, with no DOM. These are the rules
-// the ticket is about: scope, the typed number, the ten-letter challenge, the
-// changed chain that restarts confirmation, and what the copy promises about
-// backups.
-
 function record(overrides: Record<string, unknown> = {}) {
   return {
     Type: "purchase_order",
@@ -277,8 +272,6 @@ describe("a changed chain", () => {
     expect(state.changes.map((change) => change.Label)).toEqual(["Purchase order version"]);
     expect(state.challenge).toBeNull();
     expect(state.challengeInput).toBe("");
-    // The typed number is a confirmation of the record that was shown; it must
-    // be typed again against the new chain.
     expect(state.typedNumber).toBe("");
     expect(state.reason).toBe("entered by mistake");
     expect(state.scope).toBe("chain");

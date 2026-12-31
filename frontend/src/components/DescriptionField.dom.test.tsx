@@ -1,12 +1,3 @@
-// @vitest-environment jsdom
-//
-// #739: line and sub-item descriptions wrap instead of clipping. The field is
-// a one-row textarea that grows with its text, but the value it hands back is
-// exactly what a one-line <input> would hold: no CR or LF can ever get in.
-//
-// jsdom does no layout, so scrollHeight is always 0 there. The growth tests
-// stub HTMLTextAreaElement.prototype.scrollHeight (and the border box) and say
-// so; the real wrapping is proven by the 360/1280/1600 screenshots.
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +29,6 @@ function field(): HTMLTextAreaElement {
   return found;
 }
 
-/** Types `next` the way a browser does: set the DOM value, fire input. */
 function typeValue(el: HTMLTextAreaElement, next: string, caret = next.length): void {
   const setter = Object.getOwnPropertyDescriptor(
     HTMLTextAreaElement.prototype,
@@ -71,7 +61,6 @@ function Controlled({
   );
 }
 
-/** scrollHeight follows the text: 21px per 40 characters plus 13px padding. */
 function stubLayout(): void {
   vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockImplementation(
     function (this: HTMLTextAreaElement) {
@@ -79,8 +68,6 @@ function stubLayout(): void {
       return lines * 21 + 13;
     }
   );
-  // With no inline height the textarea is its natural one row (21 + 13); an
-  // inline height is the border box, 2px taller than the client box.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
     function (this: HTMLElement) {
       const inline = Number.parseFloat(this.style.height);
@@ -124,7 +111,6 @@ describe("DescriptionField (#739)", () => {
     act(() => root.render(<Controlled initial="AB" />));
     const el = field();
     act(() => el.focus());
-    // "x\ny" pasted between A and B: the caret sits after y in the raw text.
     typeValue(el, "Ax\nyB", 4);
     expect(el.value).toBe("AxyB");
     expect(el.selectionStart).toBe(3);
@@ -164,8 +150,6 @@ describe("DescriptionField (#739)", () => {
       field().dispatchEvent(withBreak);
       field().dispatchEvent(plain);
     });
-    // Text with a break is not cancelled (that would drop the characters):
-    // onChange strips the break instead. Only bare breaks are cancelled.
     expect(withBreak.defaultPrevented).toBe(false);
     expect(plain.defaultPrevented).toBe(false);
   });
@@ -194,10 +178,8 @@ describe("DescriptionField (#739)", () => {
     );
     act(() => root.render(view("Short")));
     const el = field();
-    // One line: today's single-row height, left to the stylesheet.
     expect(el.style.height).toBe("");
     act(() => root.render(view("x".repeat(200))));
-    // 5 lines * 21 + 13 padding + 2 border.
     expect(el.style.height).toBe(`${5 * 21 + 13 + 2}px`);
     act(() => root.render(view("")));
     expect(el.style.height).toBe("");
@@ -230,11 +212,9 @@ describe("DescriptionField (#739)", () => {
     );
     const el = field();
     expect(el.style.height).toBe(`${2 * 21 + 13 + 2}px`);
-    // A narrower column wraps the same text onto more lines.
     vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockReturnValue(4 * 21 + 13);
     act(() => observed?.([], {} as ResizeObserver));
     expect(el.style.height).toBe(`${4 * 21 + 13 + 2}px`);
-    // A web font that loads late changes the line breaks too.
     vi.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get").mockReturnValue(3 * 21 + 13);
     await act(async () => {
       releaseFonts();

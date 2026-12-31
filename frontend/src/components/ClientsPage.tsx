@@ -66,7 +66,6 @@ export function ClientsPage() {
     try {
       setClients((await ListClients()) as ManagedClient[]);
     } catch {
-      // List errors already surfaced by load(); stay silent on background refresh.
     }
   }, []);
 

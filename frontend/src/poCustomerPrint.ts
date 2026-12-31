@@ -1,15 +1,3 @@
-// Issue #654: the customer print document.
-//
-// The print is a standalone HTML string written into a new window, so it
-// carries its own stylesheet and depends on nothing in the app. It reads the
-// projection (`CustomerPORow`), never a line or a DTO: the same rows the card
-// shows are the rows the customer prints, and the totals are the purchase
-// order's own calculation, never the quotation's printed evidence.
-//
-// Everything textual is escaped before it enters the document. The document has
-// no script, no event handler and no internal figure — no supplier cost, no
-// margin, no variance, no quoted baseline, no remaining quantity.
-
 import { formatMoney, type CurrencyInfo } from "./format";
 import type { PurchaseOrderTotals } from "./purchaseOrder";
 import type {
@@ -18,15 +6,8 @@ import type {
   CustomerPORow,
 } from "./poCustomerView";
 
-/** The one placeholder for a figure the exact arithmetic refused to name. */
 const NOT_AVAILABLE = "—";
 
-/**
- * Escapes the three characters that can start markup in text content. The
- * document never interpolates a value into an attribute, so quotes need no
- * treatment; escaping them anyway would only make the printed text differ from
- * what staff typed.
- */
 export function escapeHtmlText(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -34,7 +15,6 @@ export function escapeHtmlText(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
-/** A text field, escaped, with an honest placeholder when it is empty. */
 function text(value: string | null | undefined): string {
   if (value === null || value === undefined || value.trim() === "") {
     return NOT_AVAILABLE;
@@ -46,7 +26,6 @@ function money(currency: CurrencyInfo, minor: number | null): string {
   return minor === null ? NOT_AVAILABLE : formatMoney(currency, minor);
 }
 
-/** One aggregate header row: the whole group's exact figures on one line. */
 function aggregateRowHtml(
   row: Extract<CustomerPORow, { kind: "aggregate" }>,
   currency: CurrencyInfo
@@ -66,7 +45,6 @@ function aggregateRowHtml(
   ].join("");
 }
 
-/** One child row: a priced line, a package heading, or a sub-sub bullet. */
 function leafRowHtml(row: CustomerPOLeaf, currency: CurrencyInfo): string {
   const heading = row.depth === 0 && row.quantity.trim() === "";
   const bullet = row.depth === 2;
@@ -93,12 +71,6 @@ function leafRowHtml(row: CustomerPOLeaf, currency: CurrencyInfo): string {
   return `<tr class="depth-${row.depth}">${description}${cells}</tr>`;
 }
 
-/**
- * Splits the flat rows into table bodies. An aggregate and its children are one
- * `tbody.po-group`, which the stylesheet keeps atomic across a page break, so
- * the header can never print at the bottom of one page with its children over
- * the leaf. Ungrouped rows share a plain body and may break between rows.
- */
 function lineBodies(rows: CustomerPORow[], currency: CurrencyInfo): string {
   const out: string[] = [];
   let open: "none" | "group" | "plain" = "none";
@@ -128,7 +100,6 @@ function lineBodies(rows: CustomerPORow[], currency: CurrencyInfo): string {
   return out.join("");
 }
 
-/** The order's own subtotal, PPN when charged, and grand total. */
 function totalsHtml(totals: PurchaseOrderTotals, currency: CurrencyInfo): string {
   const rows = [
     `<tr><td>Subtotal</td><td class="num">${money(currency, totals.subtotalMinor)}</td></tr>`,
@@ -176,11 +147,6 @@ tbody.po-group { break-inside: avoid; page-break-inside: avoid; }
 .totals .grand td { padding-top: 6px; border-top: 1px solid #d0d5dd; font-weight: 600; }
 `;
 
-/**
- * The whole customer document. `rows` is the projection, `totals` is the
- * purchase order's own calculation or its stored figures — the order's value,
- * never the quotation's printed evidence.
- */
 export function renderCustomerPrintHTML(
   rows: CustomerPORow[],
   header: CustomerPOHeader,

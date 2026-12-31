@@ -91,9 +91,6 @@ func TestMoneyFormattingFollowsTheFilterCurrency(t *testing.T) {
 	if got := compactMoney("IDR", -150_000_000); got != "−Rp150M" {
 		t.Errorf("negative compact money = %q", got)
 	}
-	// A two-decimal currency arrives in minor units, exactly like the tables.
-	// Compacting before applying the exponent prints "$10K" for $100: a 100x
-	// error between the axis and the same page's table.
 	if got := compactMoney("USD", 10_000); got != "$100" {
 		t.Errorf("USD compact money = %q; want $100 (10000 minor)", got)
 	}
@@ -118,8 +115,6 @@ func TestFormattingMatchesTheSharedCrossSurfaceFixture(t *testing.T) {
 			if got := formatMoney(tc.Code, tc.Minor); got != tc.Expected {
 				t.Errorf("formatMoney(%q, %d) = %q, want %q", tc.Code, tc.Minor, got, tc.Expected)
 			}
-			// The PDF prints the true minus before the symbol; magnitudes and
-			// currency affixes still come from the same shared fixture.
 			want := tc.Expected
 			if tc.Minor < 0 {
 				want = trueMinus + formatMoney(tc.Code, -tc.Minor)
@@ -241,8 +236,6 @@ func TestSignedPercentPrintsTheTrueMinus(t *testing.T) {
 	}
 }
 
-// The true minus is drawn from the embedded faces; a face without U+2212 would
-// print a blank where the sign belongs.
 func TestReportFacesCarryTheTrueMinusGlyph(t *testing.T) {
 	f, err := loadFaces(os.DirFS("../../assets"))
 	if err != nil {

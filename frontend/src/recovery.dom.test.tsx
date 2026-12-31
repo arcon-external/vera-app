@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,10 +9,6 @@ import {
 } from "./featuresTutorial";
 import { RECOVERY_DEBOUNCE_MS, parseRecoverySnapshot } from "./recovery";
 import type { CustomerPreview, InternalBreakdown } from "./preview";
-
-// Issue #537: the local recovery snapshot, driven through the real App. Only
-// the desktop bindings are replaced, so these tests exercise the production
-// sign-in load, the production banner, the debounce and every clear path.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -59,9 +54,6 @@ const mocks = vi.hoisted(() => ({
   clearRecovery: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
-// Issue #741: Home now reads its own data. This file is about another
-// workspace, so the home's reads are quiet here and every binding count below
-// stays about that workspace (HomePage.dom.test.tsx covers the home's reads).
 vi.mock("./homeSource", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./homeSource")>();
   const { quietHomeSource } = await import("./components/home/homeFixtures");
@@ -283,9 +275,6 @@ let nextIntervalID: number;
 
 beforeEach(() => {
   window.localStorage.clear();
-  // Issue #605: these cases pin the real editor's recovery debounce, so the
-  // Quotation tour must not auto-start over it and replace the editor with
-  // its practice quotation while fake timers advance.
   window.localStorage.setItem(
     featuresTutorialKey(USER.ID),
     JSON.stringify({
@@ -522,9 +511,6 @@ describe("Local recovery snapshot (#537)", () => {
     await renderApp();
     expect(recoveryBannerShown()).toBe(true);
 
-    // The user can keep typing while deciding. That edit is real work, so the
-    // debounce would otherwise fire and replace the snapshot the banner is
-    // asking about. The pending guard is what must stop it.
     await act(async () => {
       button("Open Quotation").click();
     });
@@ -567,7 +553,6 @@ describe("Local recovery snapshot (#537)", () => {
     expect(mocks.saveDraft).toHaveBeenCalledTimes(1);
     expect(mocks.clearRecovery).toHaveBeenCalledWith(USER.ID);
 
-    // The pending debounce was cancelled: a saved draft is not crash work.
     await advance(RECOVERY_DEBOUNCE_MS * 2);
     expect(mocks.saveRecovery).not.toHaveBeenCalled();
   });
@@ -590,8 +575,6 @@ describe("Local recovery snapshot (#537)", () => {
     expect(mocks.exportQuotation).toHaveBeenCalledTimes(1);
     expect(mocks.clearRecovery).toHaveBeenCalledWith(USER.ID);
 
-    // The debounce that was already running when the export succeeded must not
-    // write the just-exported quotation back as crash work.
     await advance(RECOVERY_DEBOUNCE_MS * 2);
     expect(mocks.saveRecovery).not.toHaveBeenCalled();
   });
@@ -636,8 +619,6 @@ describe("Local recovery snapshot (#537)", () => {
     mocks.restoreSession.mockResolvedValue(USER);
     await renderApp();
 
-    // The banner was answered by starting work: the editor now holds newer
-    // work than the file, and the banner must not return.
     await act(async () => {
       textButton("Discard").click();
     });
@@ -661,8 +642,6 @@ describe("Local recovery snapshot (#537)", () => {
     expect(mocks.clearRecovery).not.toHaveBeenCalled();
     expect(subjectInput()).toBeNull();
 
-    // The same user signs back in: the in-memory editor is still newer than
-    // any file, so no restore prompt appears and nothing is cleared.
     mocks.loadRecovery.mockResolvedValue(snapshotJSON());
     await signIn("admin@example.com", "correct horse");
     expect(mocks.loadRecovery).toHaveBeenCalledWith(USER.ID);

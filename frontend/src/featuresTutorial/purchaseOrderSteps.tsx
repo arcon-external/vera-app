@@ -6,19 +6,6 @@ import {
 } from "../tutorialAnchors";
 import { TUTORIAL_PAYMENT_TERMS } from "./tutorialData";
 
-// Issue #595: the Purchase Order Features Tutorial script. It is deliberately
-// workspace-shaped rather than a generic carousel: each step names a real
-// control, and the final step always lands on the workspace's Features
-// Tutorial card so replay is one click away.
-//
-// Every target is the smallest element that carries the idea. A whole card or
-// column is only used when the step is about the whole card (totals, the
-// customer document); a field, a button or a ghost is never highlighted with
-// its surrounding row.
-//
-// Issue #602: this script lives on its own so later tickets can change the
-// Purchase Order tour without touching the Quotation tour.
-
 export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
   {
     id: "po-tabs",
@@ -48,12 +35,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     ),
     advance: "click",
   },
-  // Issue #603, revised for rc3 C2: the selector is guided one real click at a
-  // time, now in two steps (quotation, then its revision). Each micro-step
-  // docks the guide, keeps the modal fully usable and waits for its own
-  // control. `onLeave` closes the selector only when the tour leaves a step
-  // *without* its action (Back, Next), so a fulfilled click keeps the modal
-  // open for the next micro-step.
   {
     id: "po-selector-quotation",
     target: '[data-tutorial="tutorial-quotation-row"]',
@@ -64,9 +45,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
         sandbox, so nothing real is touched.
       </p>
     ),
-    // The selector is a modal with its own focus. Dimming a box around it and
-    // stacking the guide on top made the two fight; the guide docks in the
-    // corner and leaves every control clickable.
     spotlight: "none",
     advance: "click",
     beaconLabel: "Select",
@@ -103,8 +81,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     id: "po-payment-terms",
     target: '[data-tutorial="po-payment-terms"]',
     page: "po",
-    // Above the field keeps the source-basis card (the blue quotation values)
-    // visible; below it the guide would cover the thing it is explaining.
     placement: "top",
     title: "Quotation values appear inline",
     body: (
@@ -121,9 +97,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     ),
     advance: "focus",
   },
-  // Issue #604: the bar is explained, then chosen from. Both of these steps
-  // carry the reveal so the bar stays open while the guide is visible — a
-  // focus-driven bar would close as soon as the guide takes focus for Next.
   {
     id: "po-quote-bar",
     target: '[data-tutorial="po-quote-bar"]',
@@ -148,7 +121,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
     id: "po-quote-choice",
     target: '[data-tutorial="po-quote-bar-actions"]',
     page: "po",
-    // Right of the action row keeps the bar's header and the field visible.
     placement: "right",
     title: "Choose the value to keep",
     body: (
@@ -179,10 +151,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
       </>
     ),
   },
-  // Issue #606, rc3 C4: the ghost is a leaf of the quotation not yet on the
-  // order. The intro explains the card, the choice waits for the real Add/Hide
-  // pair (clicking either advances), and the result explains both outcomes.
-  // The practice order is the only record involved.
   {
     id: "po-ghost",
     target: "[data-quotation-ghost]",
@@ -219,8 +187,6 @@ export const PURCHASE_ORDER_TUTORIAL_STEPS: FeaturesTutorialStep[] = [
   },
   {
     id: "po-ghost-result",
-    // Both choices settle on the line section: an added line appears here,
-    // while a hidden ghost simply leaves the list for this session.
     target: '[data-tutorial="po-lines"]',
     page: "po",
     title: "The order reflects your choice",

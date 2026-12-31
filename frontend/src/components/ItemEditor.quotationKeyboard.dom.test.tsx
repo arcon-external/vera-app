@@ -1,10 +1,3 @@
-// @vitest-environment jsdom
-//
-// #735: the quotation line grid moved to a two-tier layout. Staff type a
-// quotation from the keyboard, so the Excel-style walk through the six main
-// cells (description, UoM, qty, unit cost, margin %, discount %) must stay
-// exactly what it was before the layout change. This file was written and
-// run green against the pre-#735 layout first; it must pass unchanged after.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -142,7 +135,6 @@ describe("quotation line grid keyboard walk (#735)", () => {
     press("Enter");
     expect(focused()).toBe("Quantity for line 3");
     press("Enter");
-    // The last row clamps.
     expect(focused()).toBe("Quantity for line 3");
     press("Enter", true);
     expect(focused()).toBe("Quantity for line 2");
@@ -168,7 +160,6 @@ describe("quotation line grid keyboard walk (#735)", () => {
     mount([line(0, { marginEnabled: false }), line(1)]);
     act(() => field("Profit margin percentage for line 2").focus());
     press("ArrowUp");
-    // Column 4 is disabled on line 1, so the walk lands on column 3 first.
     expect(focused()).toBe("Unit price for line 1");
   });
 

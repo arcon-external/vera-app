@@ -1,8 +1,3 @@
--- 011_client_seed: populate the client directory with the five legacy
--- clients (codes 02-06) carried by the retired hard-coded maps. Rows that
--- already exist (e.g. code 02 upserted by past exports, with live
--- quotations) are never overwritten; primary addresses backfill only where
--- none exists. Reruns are no-ops.
 INSERT INTO {{schema}}.customers (customer_code, legal_name)
 VALUES
     (2, 'PT. Infineon Technologies Batam'),

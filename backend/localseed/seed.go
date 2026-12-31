@@ -13,14 +13,11 @@ import (
 	"vera-app/backend/store"
 )
 
-// Run modes. "created" means this invocation wrote the fixture set; "existing"
-// means a previous run marker was found and nothing was created.
 const (
 	ModeCreated  = "created"
 	ModeExisting = "existing"
 )
 
-// Fixture states reported for one manifest entry.
 const (
 	FixturePresent = "present"
 	FixtureChanged = "changed"
@@ -35,16 +32,12 @@ const (
 
 var markerVersion = strconv.Itoa(ManifestVersion)
 
-// Options is one seed invocation. Config is the already-resolved Postgres
-// configuration (VERA_POSTGRES_DSN / VERA_POSTGRES_SCHEMA or the PG* fallback);
-// Target is the operator's explicit confirmation of the database name.
 type Options struct {
 	Config     store.Config
 	Target     string
 	ActorEmail string
 }
 
-// FixtureReport is one manifest entry's state.
 type FixtureReport struct {
 	Key      string
 	Kind     string
@@ -54,8 +47,6 @@ type FixtureReport struct {
 	EntityID int64
 }
 
-// Report is what one seed run observed or created. It contains no DSN, user or
-// password: only the host, database and schema, and the fictional fixtures.
 type Report struct {
 	Target                  string
 	Mode                    string
@@ -72,11 +63,6 @@ type Report struct {
 	Notes                   []string
 }
 
-// Run validates the target, then either creates the manifest or reports the
-// existing fixture set. It never deletes a fixture and never rebuilds a
-// partial set: the run marker is written before the first fixture, so a crash
-// produces a reportable incomplete state rather than a duplicate one on the
-// next run.
 func Run(ctx context.Context, opts Options) (Report, error) {
 	manifest := MockManifest()
 	if err := manifest.Validate(); err != nil {
@@ -95,17 +81,12 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, err
 	}
 
-	// Only after both the resolved-target check and the connected-database
-	// check may anything migrate or write.
 	database, err := store.Open(ctx, opts.Config)
 	if err != nil {
 		return Report{}, fmt.Errorf("local seed: open the confirmed local store: %w", err)
 	}
 	defer database.Close()
 
-	// The seeded organization is the migration's single row. Purchase Order
-	// writes and the admin deletion lifecycle are tenant-owned and require it on
-	// the context; quotations are not, but one context serves the whole run.
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		return Report{}, fmt.Errorf("local seed: resolve the local organization: %w", err)
@@ -139,9 +120,6 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return report, err
 	}
 
-	// A preflight read before the first fixture write: client codes are
-	// immutable, and SaveRevision's customer upsert would otherwise rename an
-	// existing real client that happens to occupy a mock code.
 	if err := checkCustomerCodes(ctx, database, manifest); err != nil {
 		return Report{}, err
 	}
@@ -155,8 +133,6 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, fmt.Errorf("local seed: record the run marker: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		// Another process won the race; report its state rather than creating a
-		// second set.
 		_, markers, readErr := readMarkers(ctx, conn, target.Schema)
 		if readErr != nil {
 			return Report{}, readErr
@@ -203,9 +179,6 @@ func markerIdentifier(schema string) string {
 	return pgx.Identifier{schema, markerTable}.Sanitize()
 }
 
-// checkCustomerCodes keeps the fictional fixtures from renaming a client that
-// already occupies one of their codes. The check is a read; a refusal here
-// happens before the run marker and before any fixture write.
 func checkCustomerCodes(ctx context.Context, database *store.Store, manifest Manifest) error {
 	clients, err := database.ListClients(ctx)
 	if err != nil {
@@ -235,9 +208,6 @@ type marker struct {
 	ID          int64
 }
 
-// readMarkers reports whether any marker exists and returns all of them. Any
-// marker at all makes the run "existing": there is deliberately no partial
-// rebuild path, because a rebuild is exactly how a seed duplicates fixtures.
 func readMarkers(ctx context.Context, conn *pgx.Conn, schema string) (bool, []marker, error) {
 	rows, err := conn.Query(ctx, fmt.Sprintf(`
 		SELECT fixture_key, kind, entity_id, entity_uuid, fingerprint, state
@@ -309,9 +279,6 @@ func pickActor(ctx context.Context, database *store.Store, requestedEmail string
 	return store.AuthUser{}, fmt.Errorf("local seed: no active administrator exists; start the local API once (scripts/dev-api.sh) so it bootstraps the first admin, or pass --actor-email for an existing local admin")
 }
 
-// inspect reads every marker and reports its state. It is also the fresh-run
-// report: the callers create markers as they go, so the same code describes
-// both a completed run and an interrupted one.
 func inspect(
 	ctx context.Context,
 	database *store.Store,
@@ -482,9 +449,6 @@ func isNotFound(err error) bool {
 		errors.Is(err, store.ErrPurchaseOrderDocumentNotFound)
 }
 
-// createFixtures writes the manifest in dependency order and records a marker
-// as each fixture lands. The run marker already exists, so a failure here is
-// reportable and re-runnable without duplicate records.
 func createFixtures(
 	ctx context.Context,
 	database *store.Store,
@@ -543,9 +507,6 @@ func createFixtures(
 		}
 	}
 
-	// The former-source cases exist only after their quotations are deleted
-	// through the ordinary admin deletion lifecycle. Do this last, so every PO
-	// that needs the source has already been created and reviewed.
 	for _, spec := range manifest.SyntheticSources {
 		created := synthetic[spec.Key]
 		if err := deleteSyntheticSource(ctx, database, actor, created); err != nil {
@@ -557,9 +518,6 @@ func createFixtures(
 		}
 	}
 
-	// Releasing a deleted source bumps the surviving PO's version through the
-	// ordinary update trigger. Record the final fingerprint now, or every rerun
-	// would report the seed's own deletion as a developer edit.
 	for _, spec := range manifest.PurchaseOrders {
 		if spec.SourceState != sourceFormer {
 			continue

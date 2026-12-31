@@ -2,11 +2,6 @@ package apicontract
 
 import "testing"
 
-// TestProtectedFieldListsComeFromOneOrderedSource pins the protected-field
-// contract the API refuses by name. Both variants must read one ordered list:
-// the full list is the contract's order, and the draft variant removes exactly
-// the five source-basis names so a new protected field cannot be added to one
-// variant and silently forgotten in the other (#493 review).
 func TestProtectedFieldListsComeFromOneOrderedSource(t *testing.T) {
 	wantAll := []string{
 		"confirmationNumber",
@@ -120,7 +115,6 @@ func TestFormatQuoteNumber(t *testing.T) {
 		{6, 26, 42, "1506260042"},
 		{2, 27, 1, "1502270001"},
 		{2, 26, 9999, "1502269999"},
-		// Overflow widens to 5 digits instead of wrapping.
 		{2, 26, 10000, "15022610000"},
 		{2, 26, 10001, "15022610001"},
 	}

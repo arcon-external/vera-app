@@ -9,13 +9,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Guards for issue #383: a package whose sub-items carry discounts printed
-// 0% beside a visibly reduced price, and an undiscounted row printed an
-// em-dash instead of a percentage.
-
-// TestPackageDiscountPercent pins the derivation itself: the summed discount
-// over the summed list price, integer arithmetic, multiply before divide,
-// truncating, with a zero list sum guarded to 0.
 func TestPackageDiscountPercent(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -24,13 +17,7 @@ func TestPackageDiscountPercent(t *testing.T) {
 		want        uint16
 	}{
 		{"exact rate", 2_000_000, 100_000, 5},
-		// The reporter's document: 52.100.000 list against 46.380.000 net is
-		// 5.720.000 off, which is 10.98% -- and truncating yields 10%, not
-		// the 11% the issue sketched. The sketch rounded; the house rule
-		// truncates, so 10% is what the cell prints.
 		{"reporter figures truncate to ten", 52_100_000, 5_720_000, 10},
-		// The shared fixture's state-C package: 11.000 over 370.000 is
-		// 2.97%, which truncates to 2%.
 		{"fraction truncates", 370_000, 11_000, 2},
 		{"no discount is zero", 1_000_000, 0, 0},
 		{"zero list sum cannot divide by zero", 0, 0, 0},
@@ -45,18 +32,11 @@ func TestPackageDiscountPercent(t *testing.T) {
 	}
 }
 
-// TestPackageRollupDerivesDiscountFields pins what the rollup stores: the
-// derived percentage and flag alongside the already-derived amount, with the
-// money untouched -- and a stale parent input cleared, because the parent's
-// own discount fields are ignored once it has sub-items.
 func TestPackageRollupDerivesDiscountFields(t *testing.T) {
 	items := mustBuildItems(t, []QuotationItemInput{{
-		Description: "discounted package",
-		UoM:         "Lot",
-		Qty:         1,
-		// A stale parent discount: the editor zeroes these when sub-items
-		// are enabled, but the API and CLI take raw input, so the rollup
-		// must not let them linger.
+		Description:     "discounted package",
+		UoM:             "Lot",
+		Qty:             1,
 		DiscountEnabled: true,
 		DiscountPercent: 25,
 		SubItems: []QuotationSubItemInput{
@@ -74,7 +54,6 @@ func TestPackageRollupDerivesDiscountFields(t *testing.T) {
 	}}, "IDR")
 
 	discounted := items[0]
-	// List 2.000.000, discount 100.000, net 1.900.000: the rate is 5%.
 	if discounted.ListTotal != 2_000_000 || discounted.Total != 1_900_000 {
 		t.Errorf("package money = %d/%d; want 2000000/1900000",
 			discounted.ListTotal, discounted.Total)
@@ -86,8 +65,6 @@ func TestPackageRollupDerivesDiscountFields(t *testing.T) {
 		t.Errorf("package discount = enabled %v at %d%%; want enabled at 5%%",
 			discounted.DiscountEnabled, discounted.DiscountPercent)
 	}
-	// The stale parent input (enabled at 25%) is gone: the rate comes from
-	// the parts, never from the parent's own fields.
 	if discounted.DiscountPercent == 25 {
 		t.Error("package kept the parent input's 25%; the rate must be derived from the parts")
 	}
@@ -98,9 +75,6 @@ func TestPackageRollupDerivesDiscountFields(t *testing.T) {
 			plain.DiscountEnabled, plain.DiscountPercent, plain.DiscountAmount)
 	}
 
-	// MarginPercent is deliberately not derived: it is internal-only, never
-	// printed, and on a plain line it means "the rate that was applied" --
-	// a package has no single applied rate. See the rollup comment.
 	for i, item := range items {
 		if item.MarginPercent != 0 || item.MarginEnabled {
 			t.Errorf("item %d package margin = enabled %v at %d%%; want disabled at 0%%",
@@ -109,9 +83,6 @@ func TestPackageRollupDerivesDiscountFields(t *testing.T) {
 	}
 }
 
-// preparePackageDiscountFixture builds the reporter's state: an itemised line
-// whose sub-items carry discounts with sub-prices toggled not visible, beside
-// a package without discounts and a plain undiscounted line.
 func preparePackageDiscountFixture(t *testing.T) *Quotation {
 	t.Helper()
 	t.Setenv("VERA_NO_KEYRING", "1")
@@ -143,9 +114,6 @@ func preparePackageDiscountFixture(t *testing.T) *Quotation {
 	return q
 }
 
-// TestPackageDiscountPrintsDerivedRate pins the cell in both renderers: the
-// discounted package prints its derived 5%, and every undiscounted row prints
-// 0% -- with the em-dash nowhere in any After Disc. cell.
 func TestPackageDiscountPrintsDerivedRate(t *testing.T) {
 	q := preparePackageDiscountFixture(t)
 
@@ -153,7 +121,6 @@ func TestPackageDiscountPrintsDerivedRate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	// List 2.000.000, net 1.900.000, derived 5%, total 1.900.000.
 	assertPriceRow(t, page, "2.000.000", "1.900.000", "1.900.000")
 	assertPriceRow(t, page, "300.000", "300.000", "300.000")
 	assertPriceRow(t, page, "50.000", "50.000", "150.000")
@@ -177,8 +144,6 @@ func TestPackageDiscountPrintsDerivedRate(t *testing.T) {
 	}
 }
 
-// TestZeroListPackageCannotDivideByZero pins the guard: a package whose parts
-// carry no list price at all still prepares, with the rate at zero.
 func TestZeroListPackageCannotDivideByZero(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	q := newTestQuotation()
@@ -209,9 +174,6 @@ func TestZeroListPackageCannotDivideByZero(t *testing.T) {
 	}
 }
 
-// oldPackageEvidence is a revision exactly as stored by every export before
-// #383: a package with discounted subs whose own discount_percent column is 0,
-// because the rollup never set it.
 func oldPackageEvidence() store.RevisionEvidence {
 	return store.RevisionEvidence{
 		QuoteNumber:   "1502260001",
@@ -230,12 +192,6 @@ func oldPackageEvidence() store.RevisionEvidence {
 	}
 }
 
-// TestOldPackageRevisionStillVerifies is the proof the signature section of
-// #383 demands rather than asserts: verification re-derives from the stored
-// columns, never by re-rendering, so an old revision's stored 0 still matches
-// its own signature after the rollup starts deriving the rate. Nothing in the
-// signing path changed; this pins that an old printed code verifies on the
-// new code.
 func TestOldPackageRevisionStillVerifies(t *testing.T) {
 	key := testPrivateKey()
 	signer := NewSigner(key)
@@ -247,15 +203,10 @@ func TestOldPackageRevisionStillVerifies(t *testing.T) {
 	}
 	signature, _ := signer.SignRevision(mapped)
 
-	// The stored columns are unchanged by this change, so the same mapping
-	// verifies -- this is the path the portal takes for a printed code.
 	if !VerifyRevision(signer.publicKey, SignableFromEvidence(old), signature) {
 		t.Error("a revision stored before #383 no longer verifies; old printed codes must keep verifying")
 	}
 
-	// And the new code signs a different value for the same document -- the
-	// measured consequence, not a regression: the field was previously
-	// omitted, now it carries the derived rate.
 	q := prepareRowPriceFixture(t)
 	current := SignableFromData(q.Data)
 	if !strings.Contains(string(CanonicalRevision(current)), "item_3_discount_percent: 2") {

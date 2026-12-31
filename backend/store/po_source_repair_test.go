@@ -9,18 +9,6 @@ import (
 	"time"
 )
 
-// Issue #475: repairing a saved Purchase Order's source link.
-//
-// These tests drive the real store against a disposable schema: the admin gate,
-// the confirmation-number boundary (same customer keeps it, another customer
-// only before assignment), all #471 difference rules repeated against the new
-// source, the occupied-target race, the version CAS, the old/new source and
-// selected choices in history, and the rule that a missing record or target is
-// never recreated.
-
-// poRepairAdmin creates the actor a repair requires. Repairs are admin-only at
-// the route and re-checked here against the stored role, so this is a real admin
-// row rather than a flag a caller could set.
 func poRepairAdmin(t *testing.T, database *Store) AuthUser {
 	t.Helper()
 	user, err := database.CreateUser(context.Background(),
@@ -32,8 +20,6 @@ func poRepairAdmin(t *testing.T, database *Store) AuthUser {
 	return user
 }
 
-// customerIDByCode resolves one seeded client, so a cross-customer assertion
-// names the real row rather than a name string.
 func customerIDByCode(t *testing.T, database *Store, code int) int64 {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -49,31 +35,23 @@ func customerIDByCode(t *testing.T, database *Store, code int) int64 {
 	return id
 }
 
-// repairQuotationOptions parameterise a seeded issued revision. The defaults
-// seedRepairQuotation uses are the FTZ goods basis: no PPN, so the calculated
-// total equals the printed subtotal.
 type repairQuotationOptions struct {
-	CustomerCode    int
-	CustomerName    string
-	Subject         string
-	Address         string
-	Currency        string
-	TaxZone         string
-	TaxType         string
-	ServiceCategory string
-	UnitPrice       int64
-	// Quantity is the first line's quantity; zero keeps the historical 2.
-	Quantity int64
-	// ExtraItemNo adds a third issued line the stored record may not claim;
-	// ExtraItemQuantity defaults to 2 and ExtraItemPrice to 0.
+	CustomerCode      int
+	CustomerName      string
+	Subject           string
+	Address           string
+	Currency          string
+	TaxZone           string
+	TaxType           string
+	ServiceCategory   string
+	UnitPrice         int64
+	Quantity          int64
 	ExtraItemNo       int
 	ExtraItemQuantity int64
 	ExtraItemPrice    int64
 	PaymentTermDays   int16
 }
 
-// seedRepairQuotationWith writes one issued revision with the chosen values,
-// so a repair to it produces a reviewable difference.
 func seedRepairQuotationWith(t *testing.T, database *Store, opts repairQuotationOptions) QuotationRecord {
 	t.Helper()
 	quantity := opts.Quantity
@@ -137,12 +115,10 @@ func seedRepairQuotationWith(t *testing.T, database *Store, opts repairQuotation
 		})
 	}
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
-		CustomerCode:    int16(opts.CustomerCode),
-		CustomerName:    opts.CustomerName,
-		CustomerAddress: opts.Address,
-		RecipientName:   "Budi Santoso",
-		// The revision's recipient address is what a PO copies as its billing
-		// address, so a cross-customer repair is observable through it.
+		CustomerCode:     int16(opts.CustomerCode),
+		CustomerName:     opts.CustomerName,
+		CustomerAddress:  opts.Address,
+		RecipientName:    "Budi Santoso",
 		RecipientAddress: opts.Address,
 		Subject:          opts.Subject,
 		Incoterm:         "CIF",
@@ -173,7 +149,6 @@ func seedRepairQuotationWith(t *testing.T, database *Store, opts repairQuotation
 	return record
 }
 
-// seedRepairQuotation is the default FTZ-USD revision the repair tests use.
 func seedRepairQuotation(
 	t *testing.T,
 	database *Store,
@@ -196,9 +171,6 @@ func seedRepairQuotation(
 	})
 }
 
-// repairInput is the payload a repair submits: the record's current values as
-// the starting point, plus the chosen target and the reason. Tests change only
-// what they exercise.
 func repairInput(
 	t *testing.T,
 	order PurchaseOrder,
@@ -291,8 +263,6 @@ func TestRepairPurchaseOrderSourceKeepsAConfirmationNumberAndRecordsTheMove(t *t
 	staff := poTestUser(t, database)
 	admin := poRepairAdmin(t, database)
 	original := seedRepairQuotation(t, database, 2, "PT. Buyer", "Original", "Jl. Billing A", 100, 45)
-	// Same customer, same composition: the repair is a pure link change, so no
-	// difference choice is needed.
 	target := seedRepairQuotation(t, database, 2, "PT. Buyer", "Replacement", "Jl. Billing A", 100, 45)
 	saved := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-KEEP")
 
@@ -352,7 +322,6 @@ func TestRepairPurchaseOrderSourceKeepsAConfirmationNumberAndRecordsTheMove(t *t
 			entry.Repair.NewQuotationID, entry.Repair.NewSourceRevision,
 			entry.Repair.NewQuoteNumber, target.ID, target.RevisionNumber, target.QuoteNumber)
 	}
-	// The snapshot remains the pre-repair record: old quote number, old source.
 	if entry.QuoteNumber != original.QuoteNumber || entry.SourceRevision != original.RevisionNumber {
 		t.Errorf("snapshot says %q revision %d; want the old %q revision %d",
 			entry.QuoteNumber, entry.SourceRevision, original.QuoteNumber, original.RevisionNumber)
@@ -366,11 +335,8 @@ func TestRepairPurchaseOrderSourceMovesCustomerOnlyBeforeAssignment(t *testing.T
 	admin := poRepairAdmin(t, database)
 	original := seedRepairQuotation(t, database, 2, "PT. Buyer", "Original", "Jl. Billing A", 100, 45)
 	other := seedRepairQuotation(t, database, 4, "PT. Other", "Other source", "Jl. Billing B", 100, 45)
-	// A second free revision of the same other customer, because the first
-	// successful move occupies the first one.
 	otherAgain := seedRepairQuotation(t, database, 4, "PT. Other", "Other source again", "Jl. Billing B", 100, 45)
 
-	// Before assignment: the record may move to another customer.
 	before := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-CROSS-1")
 	moved, err := database.RepairPurchaseOrderSource(ctx,
 		repairInput(t, before, admin, other, "the PO belongs to the other legal entity"))
@@ -383,7 +349,6 @@ func TestRepairPurchaseOrderSourceMovesCustomerOnlyBeforeAssignment(t *testing.T
 	if moved.CustomerName != "PT. Other" {
 		t.Errorf("customer name = %q; want PT. Other", moved.CustomerName)
 	}
-	// The old customer's billing address must not survive on the moved record.
 	if moved.BillingAddress != "Jl. Billing B" {
 		t.Errorf("billing address = %q; want the new source's Jl. Billing B", moved.BillingAddress)
 	}
@@ -391,8 +356,6 @@ func TestRepairPurchaseOrderSourceMovesCustomerOnlyBeforeAssignment(t *testing.T
 		t.Errorf("an unassigned record gained confirmation number %v", *moved.ConfirmationNumber)
 	}
 
-	// After assignment: the number carries the old customer's code, so the
-	// move is refused and nothing is written.
 	assignedRecord := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-CROSS-2")
 	assigned, err := database.AssignPurchaseOrderConfirmationNumber(ctx, assignedRecord.ID, admin.ID)
 	if err != nil {
@@ -424,8 +387,6 @@ func TestRepairPurchaseOrderSourceMovesToAQuotationWithAnotherPO(t *testing.T) {
 	target := seedRepairQuotation(t, database, 2, "PT. Buyer", "Target", "Jl. Billing A", 100, 45)
 	saved := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-OCCUPIED")
 	before := readAllocations(t, database, ctx, saved.ID)
-	// #651 removed the one-active-record rule: the target may already have a
-	// draft (or saved record) and still receive another PO.
 	existing := createFinalizeDraft(t, database, ctx, staff, target)
 
 	repaired, err := database.RepairPurchaseOrderSource(ctx,
@@ -456,8 +417,6 @@ func TestRepairPurchaseOrderSourceMovesToAQuotationWithAnotherPO(t *testing.T) {
 		t.Error("the repair removed the target quotation's existing draft")
 	}
 
-	// #651 B2: the source_repair correction keeps the old quotation's frozen
-	// allocation picture before the live rows are replaced.
 	var correctionID int64
 	if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT id FROM %s.purchase_order_corrections
@@ -523,10 +482,6 @@ func TestRepairPurchaseOrderSourceMovesToAQuotationWithAnotherPO(t *testing.T) {
 	}
 }
 
-// TestRepairPurchaseOrderSourceConcurrentMovesHaveOneWinner proves the version
-// CAS still bounds two admins moving one saved record at once. Both take the
-// quotation pairs in ascending order, then the PO; the loser sees the moved
-// version instead of a deadlock or a silent overwrite.
 func TestRepairPurchaseOrderSourceConcurrentMovesHaveOneWinner(t *testing.T) {
 	database := openTestSchema(t, "vera_po_475_race")
 	ctx := poContext(t, database)
@@ -608,8 +563,6 @@ func TestRepairPurchaseOrderSourceRequiresTheLoadedVersionAndAnExistingTarget(t 
 		t.Fatalf("missing revision error = %v; want ErrPurchaseOrderSourceNotFound", err)
 	}
 
-	// Deleted after the review was opened: refused as not found, never
-	// recreated under the same identity or source.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -652,8 +605,6 @@ func TestRepairPurchaseOrderSourceRecordsTheSelectedDifferences(t *testing.T) {
 	}
 
 	applied := repairInput(t, saved, admin, target, "the order followed the right revision")
-	// The review's "Use Quotation" choices are applied to the working copy by
-	// the caller before the save, exactly as a final save does.
 	for index := range applied.Items {
 		if applied.Items[index].QuotationItemNo != nil && *applied.Items[index].QuotationItemNo == 1 {
 			applied.Items[index].UnitPriceMinor = 150
@@ -691,7 +642,6 @@ func TestRepairPurchaseOrderSourceRecordsTheSelectedDifferences(t *testing.T) {
 		chosen["line:1:unitPrice"] != PurchaseOrderChoiceQuotation {
 		t.Errorf("recorded decisions = %v; want both quotation choices", chosen)
 	}
-	// The snapshot keeps the old values, not a recomputation of the new ones.
 	if history[0].PaymentTerms != "45 days" {
 		t.Errorf("snapshot payment terms = %q; want the old 45 days", history[0].PaymentTerms)
 	}
@@ -706,8 +656,6 @@ func TestRepairPurchaseOrderSourceKeepsTheStrictAcknowledgementGate(t *testing.T
 	target := seedRepairQuotation(t, database, 2, "PT. Buyer", "Target", "Jl. Billing A", 100, 45)
 	saved := savedPurchaseOrder(t, database, ctx, staff, original, "PO-475-STRICT-ACK")
 
-	// Dropping source line 3 makes it a missing line the admin must explicitly
-	// acknowledge; repair stays on the strict gate.
 	input := repairInput(t, saved, admin, target, "drop the zero-value line")
 	input.Items = input.Items[:1]
 	if _, err := database.RepairPurchaseOrderSource(ctx, input); !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
@@ -770,8 +718,6 @@ func TestListPOSourceQuotationsShowsPartialQuotationsAsSelectable(t *testing.T) 
 	staff := poTestUser(t, database)
 	first := seedRepairQuotation(t, database, 2, "PT. Buyer", "First", "Jl. Billing A", 100, 45)
 	second := seedRepairQuotation(t, database, 4, "PT. Other", "Second", "Jl. Billing B", 100, 45)
-	// Buy one of the first quotation's two priced units: the quotation stays
-	// partial and selectable even though it already has a saved PO.
 	firstDraft := createFinalizeDraft(t, database, ctx, staff, first)
 	firstUpdate := PurchaseOrderUpdate{
 		ID:               firstDraft.ID,
@@ -814,8 +760,6 @@ func TestListPOSourceQuotationsShowsPartialQuotationsAsSelectable(t *testing.T) 
 	for _, row := range rows {
 		byID[row.ID] = row
 	}
-	// #651: a quotation with a saved PO is still selectable while it has
-	// remaining leaves. The repaired record's own quotation is no exception.
 	if row, ok := byID[first.ID]; !ok || row.AllBought || row.RemainingLeafCount == 0 {
 		t.Errorf("the repaired record's quotation = %+v; want a selectable partial row", row)
 	}
@@ -826,8 +770,6 @@ func TestListPOSourceQuotationsShowsPartialQuotationsAsSelectable(t *testing.T) 
 		t.Errorf("the draft quotation = %+v; want a selectable partial row with one draft", row)
 	}
 
-	// Normal entry sees the same selectable rows: excludePOID is no longer an
-	// occupancy exemption because occupancy is not the rule.
 	rows, _, err = database.ListPOSourceQuotations(ctx, 1, "", false, 0)
 	if err != nil {
 		t.Fatalf("normal selector: %v", err)
@@ -843,11 +785,6 @@ func TestListPOSourceQuotationsShowsPartialQuotationsAsSelectable(t *testing.T) 
 	}
 }
 
-// Issue #481: repairing a saved record whose source Quotation was permanently
-// deleted. The record is not a new draft and nothing about it may be erased:
-// its own values, its customer PO number and an assigned confirmation number
-// are the starting point, the former link stays readable until the repair
-// commits, and the history records what the link moved from.
 func TestRepairSourceMissingPurchaseOrderLinksTheSurvivorAndKeepsItsIdentity(t *testing.T) {
 	database := openTestSchema(t, "vera_po_481_missing_repair")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Survives", "PO-481-SURVIVES")
@@ -878,8 +815,6 @@ func TestRepairSourceMissingPurchaseOrderLinksTheSurvivorAndKeepsItsIdentity(t *
 		t.Errorf("readable values drifted: %+v", missing)
 	}
 
-	// The archive finds it by the former number and by the independent
-	// source-missing predicate while it is waiting for a new source.
 	searched, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{
 		Search: quotation.QuoteNumber, Page: 1,
 	})
@@ -963,8 +898,6 @@ func TestRepairSourceMissingPurchaseOrderLinksTheSurvivorAndKeepsItsIdentity(t *
 			history[0].Repair, quotation.ID, quotation.QuoteNumber, target.ID, target.QuoteNumber)
 	}
 
-	// The former reference belongs to the missing state only: the repaired row
-	// is a live link again, and the archive follows the new source.
 	var formerCleared bool
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -1000,9 +933,6 @@ func TestRepairSourceMissingPurchaseOrderLinksTheSurvivorAndKeepsItsIdentity(t *
 	}
 }
 
-// The #475 eligibility rules are repeated for a source-missing record: an
-// occupied target, a cross-customer move after assignment and a stale editor
-// are all refused without writing anything or erasing the missing state.
 func TestRepairSourceMissingPurchaseOrderRepeatsTheSavedEligibilityRules(t *testing.T) {
 	database := openTestSchema(t, "vera_po_481_missing_eligibility")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Survives", "PO-481-ELIGIBLE")
@@ -1019,7 +949,6 @@ func TestRepairSourceMissingPurchaseOrderRepeatsTheSavedEligibilityRules(t *test
 		t.Fatalf("read the source-missing record: %v", err)
 	}
 
-	// A target that already has a PO is allowed now; the existing record stays.
 	occupied := seedRepairQuotation(t, database, 2, "PT. Survives", "Occupied target", "Jl. Billing 1", 100, 45)
 	existing := savedPurchaseOrder(t, database, ctx, staff, occupied, "PO-481-OCCUPIED")
 	repaired, err := database.RepairPurchaseOrderSource(ctx,
@@ -1035,14 +964,12 @@ func TestRepairSourceMissingPurchaseOrderRepeatsTheSavedEligibilityRules(t *test
 	}
 	missing = repaired
 
-	// A different customer is refused after the number exists.
 	other := seedRepairQuotation(t, database, 4, "PT. Other", "Other customer", "Jl. Billing B", 100, 45)
 	if _, err := database.RepairPurchaseOrderSource(ctx,
 		repairInput(t, missing, admin, other, "move to another customer")); !errors.Is(err, ErrPurchaseOrderConfirmationCustomerLocked) {
 		t.Fatalf("cross-customer error = %v; want ErrPurchaseOrderConfirmationCustomerLocked", err)
 	}
 
-	// A stale editor is a named conflict, never an overwrite.
 	stale := repairInput(t, missing, admin, seedRepairQuotation(t, database, 2, "PT. Survives", "Fresh target", "Jl. Billing 1", 100, 45), "stale editor")
 	stale.ExpectedVersion = missing.Version - 1
 	var conflict *PurchaseOrderVersionConflictError
@@ -1050,8 +977,6 @@ func TestRepairSourceMissingPurchaseOrderRepeatsTheSavedEligibilityRules(t *test
 		t.Fatalf("stale repair error = %v; want a version conflict", err)
 	}
 
-	// Every refusal left the record exactly where it was: still source missing,
-	// with the assigned number and the same version.
 	after, err := database.GetPurchaseOrder(ctx, saved.ID)
 	if err != nil {
 		t.Fatalf("read after refused repairs: %v", err)

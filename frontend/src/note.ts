@@ -1,16 +1,3 @@
-// The frontend mirror of backend/note (#540).
-//
-// The note is one signed string, stored as the restricted Markdown subset:
-// bold (**text**), italic (*text* or _text_), bullet items (- text), numbered
-// items (1. text), paragraphs separated by blank lines, and line breaks inside
-// a paragraph. Everything else -- headings, links, images, tables, underline,
-// strikethrough, code, raw HTML -- is text, escaped where it is rendered.
-//
-// One parser decides what the source means, exactly as the Go parser does, so
-// the editor's contenteditable, the HTML card and the native PDF renderer
-// cannot disagree about it. This module is pure except for the DOM helpers
-// (domToMarkdown, sanitizePastedHTML), which take the nodes they read.
-
 export const NOTE_MAX_LENGTH = 1000;
 
 export interface NoteSpan {
@@ -21,9 +8,7 @@ export interface NoteSpan {
 
 export interface NoteBlock {
   kind: "paragraph" | "bullets" | "numbers";
-  /** First source number for a numbered list; 1 for every other block. */
   start: number;
-  /** item -> line -> spans. */
   items: NoteSpan[][][];
 }
 
@@ -31,11 +16,6 @@ export interface NoteDocument {
   blocks: NoteBlock[];
 }
 
-/**
- * Parses a note source into its block structure. Outer blank lines and
- * whitespace-only lines are ignored; CRLF is normalized to LF. This is the
- * TypeScript port of backend/note.Parse, case for case.
- */
 export function parseNote(source: string): NoteDocument {
   const normalized = source.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
@@ -90,14 +70,12 @@ export function parseNote(source: string): NoteDocument {
   return { blocks };
 }
 
-/** Recognizes "- text", including an empty item written as "-". */
 function bulletText(line: string): string | null {
   if (line === "-") return "";
   if (!line.startsWith("- ")) return null;
   return line.slice(2).trim();
 }
 
-/** Recognizes "1. text"; the number is kept as the list's start. */
 function numberedText(line: string): { number: number; text: string } | null {
   let i = 0;
   while (i < line.length && line[i] >= "0" && line[i] <= "9") i++;
@@ -110,12 +88,6 @@ function numberedText(line: string): { number: number; text: string } | null {
   return { number, text: line.slice(i + 1).trim() };
 }
 
-/**
- * Turns one line into styled spans. Bold is checked before italic so
- * "**text**" is never read as two empty italic runs. An unmatched marker is
- * literal text, and an underscore only emphasises at a word boundary, so a
- * plain-text value such as snake_case_name survives.
- */
 function parseInline(text: string): NoteSpan[] {
   const spans: NoteSpan[] = [];
   const add = (value: string, bold: boolean, italic: boolean): void => {
@@ -168,10 +140,6 @@ function parseInline(text: string): NoteSpan[] {
   return spans;
 }
 
-/**
- * A marker pair whose content starts or ends with whitespace is literal text,
- * which keeps "2 * 3 * 4" and "a ** b ** c" printing as typed.
- */
 function emphasizable(content: string): boolean {
   return content !== "" && content === content.trim();
 }
@@ -196,17 +164,10 @@ const HTML_ESCAPES: Record<string, string> = {
   "'": "&#39;",
 };
 
-/** Escapes text exactly as Go's html.EscapeString does. */
 function escapeHTML(text: string): string {
   return text.replace(/[&<>"']/g, (character) => HTML_ESCAPES[character]);
 }
 
-/**
- * Renders a note source to the safe markup the quotation card prints. Every
- * text span is escaped first; the only tags in the output are the ones this
- * function writes. An empty document renders as an empty string, so a
- * whitespace-only note adds no card.
- */
 export function noteToHTML(source: string): string {
   const document = parseNote(source);
   let html = "";
@@ -232,7 +193,6 @@ export function noteToHTML(source: string): string {
   return html;
 }
 
-/** One item's lines, separated by <br>. */
 function renderItem(item: NoteSpan[][]): string {
   return item
     .map((line) =>
@@ -264,7 +224,6 @@ interface NoteStyle {
 
 const PLAIN: NoteStyle = { bold: false, italic: false };
 
-/** Block tags that start a new line inside a contenteditable block. */
 const BLOCK_BOUNDARY = new Set([
   "p",
   "div",
@@ -297,7 +256,6 @@ const BLOCK_BOUNDARY = new Set([
   "figcaption",
 ]);
 
-/** Elements whose content is never note text. */
 const DROPPED_CONTENT = new Set([
   "script",
   "style",
@@ -321,12 +279,6 @@ const DROPPED_CONTENT = new Set([
   "button",
 ]);
 
-/**
- * Collects a node's inline content into lines. A <br> or a block boundary
- * starts a new line; bold/italic wrappers set the style of everything inside
- * them. Trailing empty lines (the filler <br> a browser leaves in an empty
- * block) are dropped.
- */
 function collectLines(node: Node, style: NoteStyle): InlineToken[][] {
   const lines: InlineToken[][] = [];
   let current: InlineToken[] = [];
@@ -390,7 +342,6 @@ function isEmptyLine(line: InlineToken[]): boolean {
   return line.every((token) => token.text.trim() === "");
 }
 
-/** Merges adjacent runs that share a style, then wraps each styled core. */
 function renderLine(tokens: InlineToken[]): string {
   const merged: InlineToken[] = [];
   for (const token of tokens) {
@@ -411,8 +362,6 @@ function renderLine(tokens: InlineToken[]): string {
         leading.length,
         token.text.length - trailing.length
       );
-      // A marker pair whose content starts or ends with whitespace would be
-      // literal text, so the spaces stay outside the markers.
       if (core === "") return token.text;
       const marker = token.bold ? "**" : "*";
       return `${leading}${marker}${core}${marker}${trailing}`;
@@ -425,12 +374,6 @@ type SerializedBlock =
   | { kind: "bullets"; items: string[] }
   | { kind: "numbers"; start: number; items: string[] };
 
-/**
- * Serializes a contenteditable tree to the note source. Browsers produce a
- * handful of shapes for the same intent (<div> per line, <p> per block, <b>
- * or <strong> for bold), so the serializer reads structure, not one browser's
- * exact markup. It never emits a tag: the output is the restricted source.
- */
 export function domToMarkdown(root: HTMLElement): string {
   const blocks: SerializedBlock[] = [];
   let inline: Node[] = [];
@@ -444,11 +387,6 @@ export function domToMarkdown(root: HTMLElement): string {
     pushParagraph(blocks, collectLines(wrapper, PLAIN));
   };
 
-  // A contenteditable wraps a toolbar-created list in a block:
-  // "<div><ul><li>…</li></ul></div>". A block that contains a list is a
-  // container, not one paragraph; recursing keeps the list structure instead
-  // of flattening its items into plain lines (the #550 bug). Every other
-  // block is still one paragraph, so a plain <div> or <p> is unchanged.
   const walk = (node: Node): void => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === ELEMENT_NODE) {
@@ -514,11 +452,6 @@ function serializeList(element: HTMLElement): SerializedBlock | null {
   return { kind: "numbers", start, items };
 }
 
-/**
- * Turns plain clipboard text into note source. Line endings are normalized
- * and outer blank lines are dropped; internal line breaks are content and
- * stay. Plain prose is valid note source exactly as typed.
- */
 export function plainTextToMarkdown(text: string): string {
   const lines = text
     .replace(/\r\n/g, "\n")
@@ -541,13 +474,6 @@ const ALLOWED_TAGS = new Set([
   "em",
 ]);
 
-/**
- * Sanitizes pasted HTML to the supported subset and returns note source, or
- * null when the paste carries no usable text. Scripts, styles, links, images
- * and every other tag are dropped (link labels and unknown inline text are
- * kept); only the allowlisted tags survive, so the result is source, never
- * raw HTML.
- */
 export function sanitizePastedHTML(html: string): string | null {
   if (typeof DOMParser === "undefined") return null;
   let parsed: Document;
@@ -595,8 +521,6 @@ function copyPasteNode(source: Node, target: Node, document: Document): void {
   }
 
   if (BLOCK_BOUNDARY.has(tag)) {
-    // An unsupported block (a heading, a table cell) keeps its text but not
-    // its identity: it becomes a plain block so the words do not run together.
     const copy = document.createElement("div");
     for (const child of Array.from(element.childNodes)) {
       copyPasteNode(child, copy, document);
@@ -605,13 +529,11 @@ function copyPasteNode(source: Node, target: Node, document: Document): void {
     return;
   }
 
-  // Unknown inline markup (a link, a span, a font tag): keep the words.
   for (const child of Array.from(element.childNodes)) {
     copyPasteNode(child, target, document);
   }
 }
 
-/** Rune count, not UTF-16 units: the server counts code points too. */
 export function noteLength(source: string): number {
   return Array.from(source).length;
 }

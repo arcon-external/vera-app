@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,7 +120,6 @@ function byLabel<T extends Element = HTMLElement>(label: string): T {
   return found;
 }
 
-/** A button's label without its keycap hint (the bar shows Esc and Delete keys). */
 function ownLabel(node: Element): string {
   const clone = node.cloneNode(true) as Element;
   clone.querySelectorAll("kbd").forEach((cap) => cap.remove());
@@ -576,7 +574,6 @@ describe("PurchaseOrderSelectionBar", () => {
     expect(bar.getAttribute("role")).toBe("toolbar");
     expect(bar.getAttribute("aria-label")).toBe("Selection actions");
     expect(bar.className).toContain("sticky");
-    // #746: below the measured shell header, never under it (was top-2).
     expect(bar.className).toContain("top-[calc(var(--shell-header-h,64px)+0.5rem)]");
     expect(bar.className).toContain("z-20");
     expect(bar.className).toContain("rounded-xl");

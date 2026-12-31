@@ -1,41 +1,10 @@
 package gpdf
 
-// Guard for the totals stack: the totals card hugs its own rows and the
-// decoration below it flexes into the footer row's leftover, the same shape as
-// the metadata stack above it.
-//
-// Without it the card was stretched to the footer row and the surplus shared
-// across its rows (`align-content: stretch`), so a quotation with no PPN row
-// spread two rows across a four-row-tall card. There was no test that would
-// catch a filler in one renderer and not the other, and the equivalence
-// comparison renders the 2-row shape -- its numeric DiscountAmount/PpnAmount
-// are 0, so neither conditional row prints there either -- which is why the
-// PPN, discount and combined shapes are pinned here instead.
-//
-// The footer row counts the whole stack -- card plus gap plus the decoration's
-// border-box floor -- mirroring infoHeight's `maxF(recv, metaHeight +
-// metaStackGap + metaDecorFloor)`. Counting only the taller card put the closing 12px apart
-// between the two renderers in the 4-row state: the browser's row grows past
-// the terms card while the native row stayed.
-//
-// sampleInput carries three term strings, while production always renders
-// four (termsLines emits the four fixed terms, matching the template),
-// so the three-row shapes below use fourTerms: with the sample's three terms
-// the terms card is shorter than any real document's, which is what once made
-// a three-row card look filler-free here while real documents painted one.
-
 import (
 	"math"
 	"testing"
 )
 
-// fourTerms is the production terms shape: the four fixed one-line terms the
-// template hard-codes (template-fixed.html) and termsLines emits. Each wraps
-// to one line at the terms track width, so the terms card is 98.4pt.
-//
-// The lead time term is the composed sentence, not a bare number: "60 Days"
-// for a day-only lead time, exactly what the application hands both
-// renderers.
 func fourTerms() []string {
 	return []string{
 		"1. Payment terms agreed for this quotation is 90 days.",
@@ -45,8 +14,6 @@ func fourTerms() []string {
 	}
 }
 
-// noPPNInput is the PPH23 / FTZ shape: services carry no PPN row, so the
-// totals card is two rows (Sub Total, Grand Total) beside a taller terms card.
 func noPPNInput() Input {
 	in := sampleInput()
 	in.Terms = fourTerms()
@@ -56,20 +23,12 @@ func noPPNInput() Input {
 	return in
 }
 
-// ppnInput is the three-row PPN shape beside the production terms card: the
-// sample fixture carries a non-zero PpnAmount, so the PPN row prints -- the
-// condition reads the numeric, the same value the template's
-// {{if .PpnAmount}} tests (issue #377) -- and no whole-quotation discount
-// means no discount row.
 func ppnInput() Input {
-	in := sampleInput() // PpnAmount 76592203: the PPN row prints.
+	in := sampleInput()
 	in.Terms = fourTerms()
 	return in
 }
 
-// ppnDiscountInput is the four-row state: a whole-quotation discount plus PPN
-// beside the production terms card. The card plus the stack gap already
-// exceeds the terms card here, so the row is decided by the stack.
 func ppnDiscountInput() Input {
 	in := ppnInput()
 	in.DiscountAmount = 5000000
@@ -78,7 +37,6 @@ func ppnDiscountInput() Input {
 	return in
 }
 
-// footerBoxes runs drawFooterCards alone on a fresh page and returns its boxes.
 func footerBoxes(e *Engine, in Input, m metrics, top float64) []box {
 	p := &page{}
 	e.drawFooterCards(p, in, m, top)
@@ -91,7 +49,6 @@ func footerBoxes(e *Engine, in Input, m metrics, top float64) []box {
 	return out
 }
 
-// footerRuns runs drawFooterCards alone on a fresh page and returns its runs.
 func footerRuns(e *Engine, in Input, m metrics, top float64) []run {
 	p := &page{}
 	e.drawFooterCards(p, in, m, top)
@@ -113,9 +70,6 @@ func baselineOf(runs []run, text string) (float64, bool) {
 	return 0, false
 }
 
-// TestTotalsCardHugsItsContent pins the derive half: with no PPN row the card
-// is its content height, not the terms card's, and the decoration is the row's
-// leftover after the card and the stack gap.
 func TestTotalsCardHugsItsContent(t *testing.T) {
 	e := testEngine(t)
 	in := noPPNInput()
@@ -134,10 +88,6 @@ func TestTotalsCardHugsItsContent(t *testing.T) {
 		t.Errorf("totals card %.3fpt fills the %.3fpt footer row: no gap case to fill",
 			m.footerTotalsH, m.footerCardsH)
 	}
-	// The row height counts the whole stack -- card plus gap plus the
-	// decoration's floor -- mirroring infoHeight. The terms card dominates
-	// here, so the value is the terms card either way; the formula is what
-	// keeps the 4-row state from staying behind.
 	tncH := e.tncHeight(in, m.footerTncW)
 	if want := maxF(tncH, content+totalsStackGap+totalsDecorFloor); m.footerCardsH != want {
 		t.Errorf("footer row is %.3fpt, max of the terms card and the stack is %.3fpt: pagination moved",
@@ -160,8 +110,6 @@ func TestTotalsCardHugsItsContent(t *testing.T) {
 		m.footerTotalsH, m.footerCardsH, m.footerTotalsDecorH, float64(totalsStackGap))
 }
 
-// TestTotalsFillerClosesTheRow pins the drawing half: the filler starts below
-// the card plus the gap and ends exactly at the footer row's bottom edge.
 func TestTotalsFillerClosesTheRow(t *testing.T) {
 	e := testEngine(t)
 	in := noPPNInput()
@@ -210,9 +158,6 @@ func TestTotalsFillerClosesTheRow(t *testing.T) {
 		filler.y, filler.h, filler.y+filler.h, top+m.footerCardsH)
 }
 
-// TestTotalsFillerIsTheMetadataFillersTwin pins the shape contract: same gap,
-// same border, same radius, same gradient stops. The brand theme drives both
-// through the same tokens, so a rebrand cannot split them.
 func TestTotalsFillerIsTheMetadataFillersTwin(t *testing.T) {
 	if totalsStackGap != metaStackGap {
 		t.Errorf("totals stack gap %.3fpt != metadata stack gap %.3fpt",
@@ -250,10 +195,6 @@ func TestTotalsFillerIsTheMetadataFillersTwin(t *testing.T) {
 	}
 }
 
-// TestTotalsRowsDrawAtNaturalPitch pins the stretch removal: the rows sit at
-// the stylesheet's own pitch with no surplus shared across them. The old code
-// added ~15pt of stretch per row in the no-PPN fixture, so this trips on any
-// return of the spreading.
 func TestTotalsRowsDrawAtNaturalPitch(t *testing.T) {
 	e := testEngine(t)
 	in := noPPNInput()
@@ -269,8 +210,6 @@ func TestTotalsRowsDrawAtNaturalPitch(t *testing.T) {
 	if !ok {
 		t.Fatal(`no "Grand Total" run drawn`)
 	}
-	// One body line box, the row gap, the grand rule and its top padding: the
-	// stylesheet's own pitch, with both baselines carrying the same offset.
 	want := px(bodyPx)*bodyLH + px(totalsGap) + px(2) + px(grandPadTop)
 	if got := grand - sub; math.Abs(got-want) > 0.01 {
 		t.Errorf("Sub Total -> Grand Total spans %.3fpt, natural pitch is %.3fpt: rows are spreading",
@@ -278,11 +217,6 @@ func TestTotalsRowsDrawAtNaturalPitch(t *testing.T) {
 	}
 }
 
-// TestTotalsWithPPNLeavesAFiller pins the three-row production shape: with
-// the template's four terms the PPN card is shorter than the terms card, so
-// the leftover after the card and the gap is positive and a filler draws.
-// The sample fixture's three terms made this look filler-free; real documents
-// were never that shape.
 func TestTotalsWithPPNLeavesAFiller(t *testing.T) {
 	e := testEngine(t)
 	in := ppnInput()
@@ -329,12 +263,6 @@ func TestTotalsWithPPNLeavesAFiller(t *testing.T) {
 		m.footerTotalsH, m.footerCardsH, m.footerTotalsDecorH)
 }
 
-// TestTotalsWithPPNAndDiscountLeavesFloorFiller pins the four-row state, the
-// one that split the renderers: PPN plus a whole-quotation discount makes the
-// card plus the gap taller than the terms card, so the row is the stack's and
-// the decoration is exactly its border-box floor -- a 2px sliver, drawn in
-// both renderers. Dropping the gap or the floor from the row formula puts the
-// row back at the terms card and the closing 12px apart again.
 func TestTotalsWithPPNAndDiscountLeavesFloorFiller(t *testing.T) {
 	e := testEngine(t)
 	in := ppnDiscountInput()
@@ -391,17 +319,6 @@ func TestTotalsWithPPNAndDiscountLeavesFloorFiller(t *testing.T) {
 		m.footerTotalsH, m.footerCardsH, m.footerTotalsDecorH)
 }
 
-// TestTotalsPPNRowFollowsTheNumeric pins issue #377: the PPN row is decided
-// by the numeric PpnAmount -- the value the template's {{if .PpnAmount}}
-// tests -- never by the display string's emptiness. A caller handing the
-// engine a stray "0" display string with no PPN charged must not draw a
-// "PPN 11% Rp0" row the browser never prints; under the old condition
-// (DisplayPpn != "") it did, and the two renderers could disagree with no
-// code path in the app to catch it.
-//
-// Both engine outputs are checked: the totalsRows list, which the layout
-// derives its heights from, and the runs drawFooterCards paints, which is
-// what reaches the page.
 func TestTotalsPPNRowFollowsTheNumeric(t *testing.T) {
 	e := testEngine(t)
 
@@ -427,7 +344,7 @@ func TestTotalsPPNRowFollowsTheNumeric(t *testing.T) {
 	t.Run("no PPN charged draws no row even with a display string", func(t *testing.T) {
 		in := sampleInput()
 		in.PpnAmount = 0
-		in.DisplayPpn = "0" // the stray string: it must not decide anything
+		in.DisplayPpn = "0"
 		rows := e.totalsRows(in)
 		if len(rows) != 2 {
 			t.Errorf("totals card has %d rows, want 2 (Sub Total, Grand Total)", len(rows))
@@ -441,7 +358,7 @@ func TestTotalsPPNRowFollowsTheNumeric(t *testing.T) {
 	})
 
 	t.Run("PPN charged draws the row", func(t *testing.T) {
-		in := sampleInput() // PpnAmount 76592203, as a quotation with PPN carries
+		in := sampleInput()
 		rows := e.totalsRows(in)
 		if len(rows) != 3 {
 			t.Errorf("totals card has %d rows, want 3 (Sub Total, PPN 11%%, Grand Total)", len(rows))

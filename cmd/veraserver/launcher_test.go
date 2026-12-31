@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// TestDevAPILauncherWiresFlagLoopbackAndEnv is the executable wiring guard for
-// the reported repro. A fake `go` records its arguments and the environment the
-// server would inherit, so no build, server, or database runs. The test fails
-// if the guard flag is dropped, the loopback bind stops being forced, or a
-// server-owned .env stops being sourced.
 func TestDevAPILauncherWiresFlagLoopbackAndEnv(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -23,8 +18,6 @@ func TestDevAPILauncherWiresFlagLoopbackAndEnv(t *testing.T) {
 		t.Fatalf("read launcher: %v", err)
 	}
 
-	// Hermetic copy: the real script is executed byte-for-byte, but from a
-	// temporary tree so a developer's ignored .env cannot influence the test.
 	tree := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(tree, "scripts"), 0o755); err != nil {
 		t.Fatalf("create scripts dir: %v", err)

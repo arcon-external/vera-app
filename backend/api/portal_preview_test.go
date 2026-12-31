@@ -13,18 +13,10 @@ import (
 	"vera-app/backend/theme"
 )
 
-// previewHandler drives the preview handler directly, the way
-// company_mirrors_test.go drives updateCompanyProfile: an unconfigured store,
-// an admin user already on the context, and no middleware. That keeps these
-// checks about the handler's own behaviour — surface, colours, headers,
-// template — runnable everywhere, and leaves the route's gates to
-// TestPreviewRouteIsAdminOnly, which needs a real session.
 func previewHandler(t *testing.T, server *Server, path string) (int, string, http.Header) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	recorder := httptest.NewRecorder()
-	// The server's own echo instance: context.Render resolves the renderer
-	// from the echo that owns the context, and a fresh one has none.
 	context := server.echo.NewContext(request, recorder)
 	context.Set("user", store.AuthUser{Role: "admin"})
 	if err := server.portalPreview(context); err != nil {
@@ -33,14 +25,10 @@ func previewHandler(t *testing.T, server *Server, path string) (int, string, htt
 	return recorder.Code, recorder.Body.String(), recorder.Header()
 }
 
-// previewServer builds a server whose store is deliberately unconfigured: the
-// handler's one database read (the issuer name) then fails, which is a path it
-// must survive by falling back to the template's default issuer.
 func previewServer() *Server {
 	return NewServer(&store.Store{}, nil, nil)
 }
 
-// previewPathWith adds parameters to a client-built preview path.
 func previewPathWith(verdict, extra string) string {
 	path := backend.PortalPreviewPath(verdict, "#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
 	if extra == "" {
@@ -49,9 +37,6 @@ func previewPathWith(verdict, extra string) string {
 	return path + "&" + extra
 }
 
-// verdictMarks are the template's per-state verdict labels. They are unique to
-// a state, unlike the verdict-* class names, which the stylesheet defines for
-// all five in every page.
 var verdictMarks = map[string]string{
 	verdictValid:       "Verified",
 	verdictSuperseded:  "Superseded",
@@ -60,10 +45,6 @@ var verdictMarks = map[string]string{
 	verdictUnavailable: "Unavailable",
 }
 
-// goSources returns every non-test Go source in this package, for the marker
-// test. Test files are excluded because this file carries the marker by
-// necessity: what must not carry it is the production code, which is what
-// would let a hand-built markup copy pass as the real template.
 func goSources(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(".")
@@ -85,10 +66,6 @@ func goSources(t *testing.T) []string {
 	return sources
 }
 
-// TestPreviewAcceptsTheClientPath pins the two sides of one surface: the
-// exported client builder and the endpoint's accepted parameters. A name that
-// drifts on either side fails here as a 400 rather than silently falling back
-// to the default palette.
 func TestPreviewAcceptsTheClientPath(t *testing.T) {
 	code, body, _ := previewHandler(t, previewServer(), previewPathWith(verdictValid, ""))
 	if code != http.StatusOK {
@@ -96,10 +73,6 @@ func TestPreviewAcceptsTheClientPath(t *testing.T) {
 	}
 }
 
-// TestPreviewRefusesUnknownParameters keeps the surface closed. A company
-// edits four colours and a verdict; anything else in the query is refused
-// rather than ignored, so the endpoint cannot quietly accept a fifth editable
-// thing about the portal.
 func TestPreviewRefusesUnknownParameters(t *testing.T) {
 	server := previewServer()
 	for _, extra := range []string{
@@ -115,8 +88,6 @@ func TestPreviewRefusesUnknownParameters(t *testing.T) {
 	}
 }
 
-// TestPreviewRefusesUnknownVerdicts proves the toggle cannot name a state the
-// template has no class for.
 func TestPreviewRefusesUnknownVerdicts(t *testing.T) {
 	server := previewServer()
 	path := backend.PortalPreviewPath("tampered", "#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
@@ -126,10 +97,6 @@ func TestPreviewRefusesUnknownVerdicts(t *testing.T) {
 	}
 }
 
-// TestPreviewRendersEveryState proves the five states render, that each
-// carries its own verdict class and headline, and that the document shown is
-// identical across them — the toggle switches the verdict, never the data,
-// which is what makes the five states comparable.
 func TestPreviewRendersEveryState(t *testing.T) {
 	server := previewServer()
 	wantClass := map[string]string{
@@ -149,9 +116,6 @@ func TestPreviewRendersEveryState(t *testing.T) {
 		if !strings.Contains(body, wantClass[verdict]) {
 			t.Errorf("preview(%s) carries no %s class", verdict, wantClass[verdict])
 		}
-		// The card shows this state's mark and no other state's. The stylesheet
-		// defines every verdict class in every page, so the class names cannot
-		// prove which state was chosen — the mark can.
 		if !strings.Contains(body, verdictMarks[verdict]) {
 			t.Errorf("preview(%s) does not show the %q mark", verdict, verdictMarks[verdict])
 		}
@@ -168,9 +132,6 @@ func TestPreviewRendersEveryState(t *testing.T) {
 			t.Errorf("two verdicts share the headline %q", headline)
 		}
 		seenHeadline[headline] = true
-		// The three states that carry a record show the same document; the two
-		// that do not (not found, unavailable) must show none of it — a page
-		// with no document behind it has no fields to print.
 		hasRecord := verdict == verdictValid || verdict == verdictSuperseded || verdict == verdictMismatch
 		for _, want := range constant {
 			if hasRecord && !strings.Contains(body, want) {
@@ -183,9 +144,6 @@ func TestPreviewRendersEveryState(t *testing.T) {
 	}
 }
 
-// TestPreviewBrandColoursMoveEveryState proves a colour change is visible in
-// every state, including the negative ones — a rebrand that only showed on the
-// valid page would hide exactly the states a customer reads in a hurry.
 func TestPreviewBrandColoursMoveEveryState(t *testing.T) {
 	server := previewServer()
 	const brand = "#0B3D91"
@@ -201,13 +159,8 @@ func TestPreviewBrandColoursMoveEveryState(t *testing.T) {
 	}
 }
 
-// TestPreviewStatusColoursNeverMove is the criterion that matters most: a
-// brand colour must not be able to restyle a verdict, because a page that
-// cannot be mistaken for a verdict it is not is the whole product. The status
-// set is literal in the template, so it must survive every brand colour.
 func TestPreviewStatusColoursNeverMove(t *testing.T) {
 	server := previewServer()
-	// A brand set chosen to sit close to the status hues.
 	for _, brand := range []string{"#1B7F3B", "#B3261E", "#9A6100", "#5b6478"} {
 		_, body, _ := previewHandler(t, server, backend.PortalPreviewPath(verdictValid, brand, brand, brand, brand))
 		for _, want := range []string{
@@ -222,9 +175,6 @@ func TestPreviewStatusColoursNeverMove(t *testing.T) {
 	}
 }
 
-// TestPreviewBadColourFallsBackRatherThanBreaking proves a non-hex value
-// cannot reach the template as an empty colour, which would drop the page's
-// borders. The rule mirrors theme.fallback on the write path.
 func TestPreviewBadColourFallsBackRatherThanBreaking(t *testing.T) {
 	server := previewServer()
 	for _, bad := range []string{"", "red", "#12345", "#12345g", "javascript:alert(1)", "%23zzz"} {
@@ -241,9 +191,6 @@ func TestPreviewBadColourFallsBackRatherThanBreaking(t *testing.T) {
 	}
 }
 
-// TestPreviewIsFrameableAndTheLivePortalIsNot is the header rule, asserted in
-// both directions. The preview has to load inside the settings iframe; a
-// customer-facing verification page must never be framed by anyone.
 func TestPreviewIsFrameableAndTheLivePortalIsNot(t *testing.T) {
 	server := previewServer()
 	_, _, previewHeaders := previewHandler(t, server, previewPathWith(verdictValid, ""))
@@ -257,7 +204,6 @@ func TestPreviewIsFrameableAndTheLivePortalIsNot(t *testing.T) {
 		t.Error("preview CSP still carries the live page's frame-ancestors 'none'")
 	}
 
-	// The live page, rendered through the shared helper with no database.
 	request := httptest.NewRequest(http.MethodGet, "/v/0123456789abcdef", nil)
 	recorder := httptest.NewRecorder()
 	liveContext := server.echo.NewContext(request, recorder)
@@ -272,8 +218,6 @@ func TestPreviewIsFrameableAndTheLivePortalIsNot(t *testing.T) {
 	}
 }
 
-// TestPreviewIsNotCached: a preview is a judgement aid, and a cached one
-// would show a colour the company has already moved past.
 func TestPreviewIsNotCached(t *testing.T) {
 	_, _, headers := previewHandler(t, previewServer(), previewPathWith(verdictValid, ""))
 	if got := headers.Get("Cache-Control"); !strings.Contains(got, "no-store") {
@@ -281,12 +225,6 @@ func TestPreviewIsNotCached(t *testing.T) {
 	}
 }
 
-// TestPreviewRendersTheRealTemplate is the "verified by changing the template,
-// not by inspection" criterion made permanent. The marker is read from
-// verify_template.html itself and asserted to be present in the response and
-// absent from every Go source: a preview that stopped executing the template
-// — a hand-built markup copy, a React port — loses the marker and fails here,
-// and so does anyone who moves it into Go.
 func TestPreviewRendersTheRealTemplate(t *testing.T) {
 	templateSource, err := os.ReadFile("verify_template.html")
 	if err != nil {
@@ -307,11 +245,6 @@ func TestPreviewRendersTheRealTemplate(t *testing.T) {
 	}
 }
 
-// TestPreviewSharesTheViewBuilderWithTheLivePortal pins the other half of "the
-// real template": both consumers build their view through verifyDisplay, so a
-// field the portal shows is a field the preview shows. The rendered preview
-// must therefore carry exactly the document fields the live page carries for
-// the same evidence shape.
 func TestPreviewSharesTheViewBuilderWithTheLivePortal(t *testing.T) {
 	server := previewServer()
 	_, body, _ := previewHandler(t, server, previewPathWith(verdictValid, ""))
@@ -332,9 +265,6 @@ func TestPreviewSharesTheViewBuilderWithTheLivePortal(t *testing.T) {
 	}
 }
 
-// previewRouteRequest goes through the router with a bearer token, so the
-// middleware runs. It reads only the status: the body is a whole HTML
-// document, which doJSON would try to decode as JSON.
 func previewRouteRequest(t *testing.T, server *Server, token, path string) int {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodGet, path, nil)
@@ -346,10 +276,6 @@ func previewRouteRequest(t *testing.T, server *Server, token, path string) int {
 	return recorder.Code
 }
 
-// TestPreviewRouteIsAdminOnly gates the route the way the other company
-// routes are gated: no session at all is a 401, a signed-in non-admin is a
-// 403, and the admin gets the page. The preview shows a company's own brand
-// colours on a customer-facing document, so it is not a public surface.
 func TestPreviewRouteIsAdminOnly(t *testing.T) {
 	server, _, token := adminTestSetup(t, "vera_api_portal_preview_auth")
 	path := backend.PortalPreviewPath(verdictValid, "#1A237E", "#284AF3", "#D6E4FF", "#1a1a1a")
@@ -366,9 +292,6 @@ func TestPreviewRouteIsAdminOnly(t *testing.T) {
 	}
 }
 
-// TestPreviewOwnsItsRateLimitBudget proves the preview's limiter is not the
-// public verifier's: a rebranding admin must not be able to starve the
-// customers scanning real quotations from the same office address.
 func TestPreviewOwnsItsRateLimitBudget(t *testing.T) {
 	server := previewServer()
 	if server.previewLimiter == server.verifyLimiter {
@@ -380,7 +303,6 @@ func TestPreviewOwnsItsRateLimitBudget(t *testing.T) {
 	if code != http.StatusTooManyRequests {
 		t.Errorf("second preview over the budget = %d; want 429", code)
 	}
-	// The public budget is untouched by it.
 	request := httptest.NewRequest(http.MethodGet, "/v/0123456789abcdef", nil)
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)

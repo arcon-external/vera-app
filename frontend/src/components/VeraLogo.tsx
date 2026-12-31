@@ -1,7 +1,3 @@
-// VeraLogo is the official Vera brand mark, inlined so it renders identically
-// in the desktop WebView and plain-browser dev with no asset pipeline. Paths
-// track build/vera-logo.svg, minus its white backdrop (transparent here so
-// no white tile shows in headers and login screens).
 export function VeraLogo({ className = "h-7 w-auto" }: { className?: string }) {
   return (
     <svg viewBox="90 64 312 341" fill="none" xmlns="http://www.w3.org/2000/svg" className={className} aria-hidden="true">

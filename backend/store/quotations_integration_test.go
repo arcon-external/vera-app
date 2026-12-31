@@ -19,10 +19,6 @@ func revisionList(revisions []int16) string {
 	return strings.Join(parts, ",")
 }
 
-// assertRevisionSubItems verifies a persisted revision carries its package
-// composition exactly as it was saved: two parts, keyed and ordered, with
-// sides intact. A revision is immutable, so the read-back must equal the
-// snapshot rather than a recomputation of it.
 func assertRevisionSubItems(t *testing.T, label string, record QuotationRecord) {
 	t.Helper()
 	if len(record.Items) != 1 {
@@ -52,7 +48,6 @@ func assertRevisionSubItems(t *testing.T, label string, record QuotationRecord) 
 		t.Errorf("%s: sub 2 margin enabled; it was saved without margin", label)
 	}
 
-	// Detail lines ride along with their parent sub on every revision read.
 	details := subItems[0].SubSubItems
 	if len(details) != 2 {
 		t.Fatalf("%s: sub 1 detail count = %d, want 2", label, len(details))
@@ -71,8 +66,6 @@ func assertRevisionSubItems(t *testing.T, label string, record QuotationRecord) 
 	}
 }
 
-// resetTestSequences clears counter state so sequence tests are hermetic:
-// reruns on a warm database observe the same allocations as a fresh one.
 func resetTestSequences(t *testing.T, database *Store) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -115,10 +108,6 @@ func TestQuotationRevisionPersistence(t *testing.T) {
 		DiscountPercent:  0,
 		TaxZone:          "FTZ",
 		TaxRateBps:       0,
-		// The line is written as a coherent package: the parent is the rollup
-		// of its two parts (cost 80.000 + 20.000 = 100.000; sell 100.000 +
-		// 20.000 = 120.000), so the invariants the application holds survive
-		// storage and come back intact.
 		Items: []RevisionItem{{
 			ItemNo:                1,
 			Description:           "Test package",
@@ -144,7 +133,6 @@ func TestQuotationRevisionPersistence(t *testing.T) {
 					UnitPrice:     100000,
 					MarginAmount:  20000,
 					Total:         100000,
-					// Detail lines carry no values: the composition of the part.
 					SubSubItems: []RevisionSubSubItem{
 						{
 							SubSubNo:    1,
@@ -217,11 +205,6 @@ func TestQuotationRevisionPersistence(t *testing.T) {
 	}
 	assertRevisionSubItems(t, "latest", latest)
 
-	// The verification portal reads evidence, not the record: the canonical
-	// payload recomputed there must carry the same sub block the export signed,
-	// or every itemized document would verify as tampered.
-	// GetQuotation does not select short_id, so derive the handle the way the
-	// export did: the uuid plus the revision number.
 	evidence, err := database.GetRevisionEvidenceByShortID(ctx, ShortIDForRevision(first.UUID, 1))
 	if err != nil {
 		t.Fatalf("get revision evidence: %v", err)
@@ -260,7 +243,6 @@ func TestQuotationRevisionPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list quotations: %v", err)
 	}
-	// The archive shows one row per quotation at its newest revision.
 	if len(list) != 1 || list[0].RevisionNumber != 1 {
 		t.Fatalf("list = %#v; want a single row at revision 1", list)
 	}
@@ -327,7 +309,6 @@ func TestQuoteSequencesArePerCustomerPerYear(t *testing.T) {
 	database := openTestSchema(t, "vera_test_cycles")
 	resetTestSequences(t, database)
 
-	// Infineon at 0777 does not move Datalec: A,B,A allocates 1,1,2.
 	if got, _, err := database.NextQuoteSequence(ctx, 1, 26); err != nil || got != 1 {
 		t.Fatalf("Datalec first = %d, %v; want 1, nil", got, err)
 	}
@@ -337,11 +318,9 @@ func TestQuoteSequencesArePerCustomerPerYear(t *testing.T) {
 	if got, _, err := database.NextQuoteSequence(ctx, 1, 26); err != nil || got != 2 {
 		t.Fatalf("Datalec second = %d, %v; want 2, nil", got, err)
 	}
-	// A new year restarts at 1.
 	if got, _, err := database.NextQuoteSequence(ctx, 1, 27); err != nil || got != 1 {
 		t.Fatalf("Datalec new year = %d, %v; want 1, nil", got, err)
 	}
-	// Out-of-scope inputs are rejected, not allocated.
 	if _, _, err := database.NextQuoteSequence(ctx, 0, 26); err == nil {
 		t.Error("customer code 0 allocated; want error")
 	}
@@ -407,8 +386,6 @@ func TestQuoteNumberCompositeUniqueness(t *testing.T) {
 		`DELETE FROM %s.customers WHERE customer_code IN (11, 12)`, schema)); err != nil {
 		t.Fatalf("clean customers: %v", err)
 	}
-	// Identical numbers across different customers are accepted: the guard
-	// is composite on (customer_id, quote_number), not global.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`INSERT INTO %s.customers (customer_code, legal_name) VALUES (11, 'Uniq A'), (12, 'Uniq B')
 		 ON CONFLICT DO NOTHING`, schema)); err != nil {

@@ -11,7 +11,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// ErrLastAdmin is returned when an operation would remove the final admin.
 const ErrLastAdmin = "cannot remove the last active admin"
 
 func sessionUser(context echo.Context) store.AuthUser {
@@ -33,12 +32,8 @@ func (s *Server) changePassword(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid or expired session"})
 	}
-	// First-setup accounts (must-change flag) prove identity with the invite;
-	// everyone else must supply the current password.
 	if !stored.MustChangePassword {
 		if err := auth.VerifyPassword(stored.PasswordHash, request.CurrentPassword); err != nil {
-			// A distinct code, not the session vocabulary: a wrong current
-			// password is a refusal, and the desktop must keep the session.
 			return context.JSON(http.StatusUnauthorized, map[string]string{
 				"error": "current password is incorrect", "code": "current_password_incorrect",
 			})
@@ -51,7 +46,6 @@ func (s *Server) changePassword(context echo.Context) error {
 	if err := s.database.UpdatePassword(context.Request().Context(), me.ID, hash); err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "change password"})
 	}
-	// Keep the session that performed the change; sign out every other one.
 	token, _ := bearerToken(context.Request())
 	if err := s.database.RevokeOtherUserSessions(context.Request().Context(), me.ID, auth.HashSessionToken(token)); err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "revoke sessions"})
@@ -85,8 +79,6 @@ func (s *Server) requestDeletion(context echo.Context) error {
 	return context.JSON(http.StatusAccepted, map[string]any{"id": record.ID, "status": record.Status})
 }
 
-// myDeletionRequests returns the signed-in user's own deletion requests,
-// newest first, including decided ones so staff can follow outcomes.
 func (s *Server) myDeletionRequests(context echo.Context) error {
 	me := sessionUser(context)
 	requests, err := s.database.ListUserDeletionRequests(context.Request().Context(), me.ID)

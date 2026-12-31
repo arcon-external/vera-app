@@ -8,10 +8,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #469: the desktop reaches the PO archive through this binding. The API
-// integration suite proves server behaviour; this proves the wrapper sends the
-// promised query and maps every field the list renders.
-
 func TestListPurchaseOrdersSendsTheFiltersAndMapsThePage(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/v1/purchase-orders" {

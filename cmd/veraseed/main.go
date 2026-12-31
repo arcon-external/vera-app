@@ -1,10 +1,3 @@
-// Command veraseed fills a developer's confirmed local Postgres database with
-// the fictional Quotation and Purchase Order set from issue #500.
-//
-// It is not part of veraserver: the deployed API never exposes it, and it has
-// no HTTP route. It reads the server-owned VERA_POSTGRES_DSN (or the PG*
-// fallback), refuses anything but one explicitly confirmed local database, and
-// only then migrates and writes. See docs/local-seed.md.
 package main
 
 import (

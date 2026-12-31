@@ -1,10 +1,3 @@
-// Issue #641/#642: one selected month, six vertical metrics. The actual,
-// future-dated recorded and estimated quantities are separate blocks; the
-// estimate alone gets the muted/hatched treatment and an accessible label, so
-// a reader never mistakes it for recorded evidence. The server owns every
-// figure and every percentage. The card composition reuses this same vertical
-// table instead of introducing a parallel per-month implementation.
-
 import type { CurrencyInfo } from "../format";
 import {
   monthLabel,
@@ -34,9 +27,7 @@ export interface PurchaseOrderReportMonthTableProps {
 export interface PurchaseOrderReportMonthCardProps {
   readout: PurchaseOrderMonthReadout;
   entry: CurrencyInfo | null;
-  /** The focused comparison card; arrows move this in subset/All-Individual. */
   active?: boolean;
-  /** Only the first visible table carries the chart's period anchor. */
   anchor?: boolean;
   onRetry: () => void;
 }
@@ -207,7 +198,6 @@ function EstimateBlock({
   );
 }
 
-/** The section's own scope, as-of, currency and snapshot provenance. */
 function MonthScope({ readout }: { readout: PurchaseOrderMonthReadout }) {
   return (
     <p
@@ -226,11 +216,6 @@ function MonthScope({ readout }: { readout: PurchaseOrderMonthReadout }) {
   );
 }
 
-/**
- * The vertical six-metric table plus its truthful loading/error/zero/estimate
- * states. `anchor` is true for the one table the chart's `#report-period-table`
- * link targets; in a comparison grid only the first card carries it.
- */
 function MonthReadoutBody({
   readout,
   entry,
@@ -368,11 +353,7 @@ function MonthReadoutBody({
   );
 }
 
-/**
- * #641's standalone single-month browser. It stays callable directly by
- * fixture/harness callers and keeps its own heading, scope, navigation and
- * chart anchor.
- */
+
 export function PurchaseOrderReportMonthTable({
   readout,
   entry,
@@ -421,11 +402,6 @@ export function PurchaseOrderReportMonthTable({
   );
 }
 
-/**
- * One comparison card: the same vertical metric table, headed by its own month
- * and carrying its own scope/provenance. It is the unit the comparison grid
- * arranges; no second table implementation exists.
- */
 export function PurchaseOrderReportMonthCard({
   readout,
   entry,

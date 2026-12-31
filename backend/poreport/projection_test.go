@@ -235,9 +235,6 @@ func hm(month string, poCount, amount, costed, capital int64) HistoryMonth {
 	}
 }
 
-// hmExtra is one month whose amount includes a pass-through extra expense. The
-// costed amount is the non-extra portion and uncosted is zero: the line has no
-// supplier cost, but it is not unknown cost either.
 func hmExtra(month string, poCount, amount, extra, costed, capital int64) HistoryMonth {
 	monthMetrics := hm(month, poCount, amount, costed, capital)
 	monthMetrics.ExtraExpenseMinor = extra
@@ -245,10 +242,6 @@ func hmExtra(month string, poCount, amount, extra, costed, capital int64) Histor
 	return monthMetrics
 }
 
-// TestProjectTreatsAnExtraExpenseMonthAsFullyCosted is #655's projection gate:
-// a month whose amount includes a pass-through extra is fully costed on its
-// non-extra portion. Before the gate was corrected, costed < amount made every
-// forecast unavailable with incomplete_cost_basis.
 func TestProjectTreatsAnExtraExpenseMonthAsFullyCosted(t *testing.T) {
 	t.Parallel()
 
@@ -267,17 +260,12 @@ func TestProjectTreatsAnExtraExpenseMonthAsFullyCosted(t *testing.T) {
 
 	projection := Project(history, query, at(2026, 7, 15), 6)
 
-	// Six complete months pass the monthly guard; the yearly series needs
-	// twelve, so this test asserts the monthly sample-size and cost gates.
 	if monthly := projection.Monthly; monthly.Status != ProjectionStatusAvailable {
 		t.Errorf("monthly = %s/%s; want available: an extra expense is not missing cost",
 			monthly.Status, monthly.Reason)
 	}
 }
 
-// TestProjectStillWithholdsAForecastForLegacyUncostedRevenue keeps the guard
-// from becoming a rubber stamp: revenue that genuinely has no source cost still
-// makes the forecast unavailable.
 func TestProjectStillWithholdsAForecastForLegacyUncostedRevenue(t *testing.T) {
 	t.Parallel()
 

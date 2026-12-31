@@ -1,43 +1,18 @@
 package gpdf
 
-// Responsiveness tests.
-//
-// The layout is written for one template at one paper size, so the question worth
-// asking is not "is it responsive" but "what happens when a field is longer than
-// the sample document made it". A field that wraps grows its box; a field that is
-// drawn as a single positioned run does not, and runs off the side.
-//
-// These tests walk every field the template has, put an overlong value in it, and
-// check the same two things each time:
-//
-//   - nothing is drawn outside the page. This is a hard failure. Ink off the paper
-//     is a rendering bug whatever produced it.
-//   - a field that wraps grows its box, and a field that does not wrap is
-//     reported with the distance it would escape by. That is a hard failure only
-//     where the field is data-driven and can be arbitrarily long.
-//
-// The distinction matters: an unbounded customer name is a different problem from
-// an unbounded date, and the tests say which is which rather than lumping them
-// together.
-
 import (
 	"strings"
 	"testing"
 )
 
-// overlong is comfortably longer than any of the sample's values and still a
-// single unbreakable-looking token where that matters, so a field that cannot
-// wrap cannot hide behind a lucky break.
 const overlong = "Komp. Ruko Legenda Gemilang Blok D NO 12 Baloi Permai Batam"
 
-// drawn is every text run the engine emits, resolved to page points.
 type drawn struct {
 	page               int
 	x, right, baseline float64
 	text               string
 }
 
-// collect lays the document out and returns every text run it drew.
 func collect(t *testing.T, in Input) []drawn {
 	t.Helper()
 	e := testEngine(t)
@@ -55,11 +30,8 @@ func collect(t *testing.T, in Input) []drawn {
 	return all
 }
 
-// TestNothingIsDrawnOffThePaper is the hard guarantee, over every field at once.
-// Whatever a field's overflow policy turns out to be, ink on the floor is a bug.
 func TestNothingIsDrawnOffThePaper(t *testing.T) {
 	in := sampleInput()
-	// Every field, overlong, at once: the worst case rather than each alone.
 	in.CompanyName = overlong
 	in.CompanyAddress = []string{overlong, overlong, overlong}
 	in.RecipientName = overlong
@@ -93,8 +65,6 @@ func TestNothingIsDrawnOffThePaper(t *testing.T) {
 	}
 }
 
-// TestWrappedFieldsGrowTheirBox covers the fields the engine re-flows. Each one
-// has to make its box taller, not just draw further down the page.
 func TestWrappedFieldsGrowTheirBox(t *testing.T) {
 	e := testEngine(t)
 	base := sampleInput()
@@ -103,9 +73,7 @@ func TestWrappedFieldsGrowTheirBox(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*Input)
-		// height reports the field's own box height under the base input and
-		// under the mutated one, so the test can say the box grew.
-		boxes func(e *Engine, in Input) (float64, float64)
+		boxes  func(e *Engine, in Input) (float64, float64)
 	}{
 		{
 			name:   "recipient address",
@@ -127,9 +95,6 @@ func TestWrappedFieldsGrowTheirBox(t *testing.T) {
 		{
 			name: "item sub-items",
 			mutate: func(in *Input) {
-				// Added to the existing list, not swapped for it: a shorter
-				// replacement legitimately makes a shorter row, and the test is
-				// about growth.
 				in.Items[0].SubItems = append(in.Items[0].SubItems,
 					strings.Repeat(overlong+" ", 4))
 			},
@@ -177,9 +142,6 @@ func TestWrappedFieldsGrowTheirBox(t *testing.T) {
 	}
 }
 
-// TestSubjectGrowsWithItsValue covers the subject strip, which is a grid with no
-// height of its own and so is as tall as its value wraps to. Treating it as a
-// fixed 30pt box pushed the table down over the last line of a long subject.
 func TestSubjectGrowsWithItsValue(t *testing.T) {
 	e := testEngine(t)
 	short := sampleInput()
@@ -194,9 +156,6 @@ func TestSubjectGrowsWithItsValue(t *testing.T) {
 		t.Errorf("a grown subject did not push the table down: %.2f -> %.2f", m0.tableTop, m1.tableTop)
 	}
 
-	// Every line of the wrapped value sits inside the strip it grew into, and the
-	// block is centred in it, so the first and last baselines straddle the middle
-	// by half a block each way.
 	lines := e.Wrap(long.Subject, px(bodyPx), subjectValueW(m1), true)
 	stripTop, stripBot := m1.subjectY, m1.subjectY+m1.subjectH
 	mid := (stripTop + stripBot) / 2
@@ -211,22 +170,11 @@ func TestSubjectGrowsWithItsValue(t *testing.T) {
 	}
 }
 
-// TestDecorationTracksTheRecipientCard is the requirement that the decoration
-// below the metadata card grows when the recipient card does. It is a consequence
-// of the row being the taller of the two and the decoration being the leftover,
-// and it is worth a test because the leftover is easy to break by accident: any
-// code that takes the row from one card alone puts the difference in the wrong
-// place.
 func TestDecorationTracksTheRecipientCard(t *testing.T) {
 	e := testEngine(t)
 	base := sampleInput()
 	mm := e.derive(base)
 
-	// The fixture's own address fits on one line, and a one-line address leaves
-	// the metadata stack taller than the recipient card, so the row is the stack's
-	// and there is nothing over for the decoration to flex into. That is the
-	// stylesheet, and it is the zero case. The growth case needs an address that
-	// wraps.
 	base.RecipientAddress = "Komp. Ruko Legenda Gemilang, Blok D. NO 12, Baloi Permai, Batam\n" +
 		"Kota, Kota Batam, Provinsi Kepulauan Riau, 29431, Indonesia"
 
@@ -254,9 +202,6 @@ func TestDecorationTracksTheRecipientCard(t *testing.T) {
 	_ = mm
 }
 
-// TestShortAddressLeavesTheDecorationSmall is the other direction. When the
-// recipient is short the leftover is small, and the test says so rather than
-// leaving the size to be discovered on a live quotation.
 func TestShortAddressLeavesTheDecorationSmall(t *testing.T) {
 	e := testEngine(t)
 	for _, c := range []struct{ label, addr string }{
@@ -277,9 +222,6 @@ func TestShortAddressLeavesTheDecorationSmall(t *testing.T) {
 	}
 }
 
-// TestMetadataValueWrapping covers the collision the fixed 180pt track invites:
-// a label on the left and a right-aligned value in the same row grow towards each
-// other. A value too long wraps and the card grows.
 func TestMetadataValueWrapping(t *testing.T) {
 	e := testEngine(t)
 	base := sampleInput()
@@ -295,7 +237,6 @@ func TestMetadataValueWrapping(t *testing.T) {
 	}
 	t.Logf("  card grows %.2f -> %.2f (+%.2f, one extra line)", shortH, longH, longH-shortH)
 
-	// And the value's lines must not run back over their label.
 	rows := e.metaRows(long)
 	valueX := m.infoRightW - px(1) - px(metaPadX)
 	valueW := valueX - px(1) - px(metaPadX) - e.Width(longestLabel(rows), px(bodyPx), true)
@@ -309,8 +250,6 @@ func TestMetadataValueWrapping(t *testing.T) {
 	}
 }
 
-// TestPaginationUnderLoad checks the two things pagination has to get right when
-// the content grows: no page overflows the paper, and no row is silently lost.
 func TestPaginationUnderLoad(t *testing.T) {
 	e := testEngine(t)
 

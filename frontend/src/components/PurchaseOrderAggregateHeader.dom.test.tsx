@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,7 +80,6 @@ function box(label: string): HTMLInputElement {
 }
 
 function button(label: string): HTMLButtonElement {
-  // #747: menu items render in a portal on document.body.
   const found = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   if (found === null) throw new Error(`no button labelled ${label}`);
   return found;
@@ -131,11 +129,9 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     expect(row.className).toContain("@3xl:grid");
 
     const collapse = button("Collapse Combined items");
-    // The chevron owns the lead column, where line rows show their number.
     expect(collapse.className).toContain("@3xl:col-start-1");
     expect(collapse.getAttribute("aria-expanded")).toBe("true");
 
-    // Σ now marks the Aggregate chip itself rather than a column of its own.
     const sigma = host.querySelector<HTMLElement>("[data-aggregate-sigma]");
     expect(sigma?.textContent?.trim()).toBe("Σ");
     expect(sigma?.getAttribute("aria-hidden")).toBe("true");
@@ -152,8 +148,6 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
       '[data-aggregate-display-summary="0"]'
     );
     expect(summary?.textContent?.trim()).toBe("2 Lot × $140.00");
-    // UoM → Unit price, right-aligned to the unit price figures, with the
-    // item count beside it so the title keeps the description column.
     const summaryCell = summary?.parentElement;
     expect(summaryCell?.className).toContain("@3xl:col-start-3");
     expect(summaryCell?.className).toContain("@3xl:col-end-6");
@@ -228,7 +222,6 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
 
     const trigger = menuTrigger();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    // The same three-dot glyph as every line row's menu.
     expect(trigger.querySelectorAll("svg circle")).toHaveLength(3);
 
     const secondRow = host.querySelector<HTMLElement>("[data-customer-display]");
@@ -239,7 +232,6 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
     const menu = document.querySelector<HTMLElement>('[role="menu"]');
     if (menu === null) throw new Error("no open menu");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    // #747: every row menu is named "Actions for …"; its ⋯ trigger "More actions for …".
     expect(menu.getAttribute("aria-label")).toBe("Actions for Combined items");
     const labels = menuItems().map((item) => item.textContent?.trim());
     expect(labels).toEqual(["Customer display…", "Ungroup"]);
@@ -306,7 +298,6 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
       );
     });
     expect(document.querySelector('[role="menu"]')).toBeNull();
-    // #747: the shared row menu returns focus to ⋯ on Tab, as on Esc.
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -395,9 +386,6 @@ describe("PurchaseOrderAggregateHeader compact grid redesign", () => {
   });
 });
 
-// #747: the aggregate header's ⋯ is the shared row menu, so a split line or
-// aggregate that sits last in the document opens its menu above the page,
-// flipped upward, instead of in-flow where the page edge clips it.
 describe("PurchaseOrderAggregateHeader shared row menu (#747)", () => {
   it("renders the menu in a portal on document.body, outside the header", () => {
     render();

@@ -9,11 +9,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629's day bucket and the elapsed-day sample behind the current-period
-// projection. The store returns one continuous calendar day per requested day
-// and only the elapsed days of the current month as daily history; it never
-// invents a forecast of its own.
-
 func TestPurchaseOrderReportDayBucketAndDailyHistory(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_day_bucket")
 	ctx := poContext(t, database)
@@ -101,9 +96,6 @@ func TestPurchaseOrderReportDailyHistoryRecomputesAsPOsArrive(t *testing.T) {
 		t.Fatalf("before daily = %+v; want one 500 day", before.Daily)
 	}
 
-	// A second, larger PO on a later day must change both the observed-day
-	// count and the sample total; this is the input the projection recomputes
-	// from, and the store never caches it.
 	second := seedReportQuotation(t, database, 3, "PT. Buyer Two", "Second day PO", "IDR", "FTZ",
 		[]reportQuotationLine{{Description: "Second line", UoM: "Pc", Qty: 4, Cost: 100, Sell: 250}})
 	finalizeReportPO(t, database, ctx, user, second, "PO-REPORT-DAY-RECOMPUTE-2", "2026-11-03",

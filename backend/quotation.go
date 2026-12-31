@@ -25,17 +25,10 @@ import (
 	"vera-app/backend/theme"
 )
 
-// QuotationInput is the data contract between the frontend and the backend.
-// The frontend sends this struct via Wails bindings when calling Prepare.
 type QuotationInput struct {
-	Incoterm      string
-	Subject       string
-	RecipientName string
-	// Note is the optional quotation-level note. Its source is the restricted
-	// Markdown subset defined by backend/note (**bold**, *italic*, "- "
-	// bullets, "1. " numbered items, paragraphs and line breaks); other markup
-	// prints literally. Prepare trims its outer whitespace, preserves internal
-	// line breaks, and refuses more than apicontract.MaxNoteLength characters.
+	Incoterm        string
+	Subject         string
+	RecipientName   string
 	Note            string
 	TaxZone         string
 	TaxCategory     string
@@ -44,26 +37,14 @@ type QuotationInput struct {
 	Items           []QuotationItemInput
 	DiscountPercent uint8
 	PaymentTerm     uint8
-	// LeadTimeYears, LeadTimeMonths, LeadTimeWeeks and LeadTimeDays are the
-	// four units a lead time is stated in, each 0..255, all zero meaning no
-	// lead time is stated at all. Lead time is optional now: a quotation may
-	// have none, which is what zero means and why nothing rejects it.
-	LeadTimeYears  uint8
-	LeadTimeMonths uint8
-	LeadTimeWeeks  uint8
-	LeadTimeDays   uint8
-	CustomerID     uint8
-	Validity       uint8
+	LeadTimeYears   uint8
+	LeadTimeMonths  uint8
+	LeadTimeWeeks   uint8
+	LeadTimeDays    uint8
+	CustomerID      uint8
+	Validity        uint8
 }
 
-// QuotationSubItemInput is one priced part of a modular line item. Sub-items
-// carry their own cost, quantity and margin; the parent line's price is the
-// sum of theirs, so a parent with sub-items never prices itself.
-//
-// SubSubItems are its scope lines -- description-only detail stating what the
-// part includes. They have no standalone values and no life of their own: the
-// linkage is structural, because the only way to send one is inside a
-// sub-item.
 type QuotationSubItemInput struct {
 	Description     string
 	UoM             string
@@ -73,45 +54,20 @@ type QuotationSubItemInput struct {
 	DiscountPercent uint16
 	DiscountEnabled bool
 	MarginEnabled   bool
-	// No is the part's stable identity inside its parent line, preserved
-	// across revisions. Zero means a new part and the backend assigns a
-	// number above every preserved one; removals leave gaps rather than
-	// shifting the parts that remain (#648).
-	No          uint32
-	SubSubItems []QuotationSubSubItemInput
+	No              uint32
+	SubSubItems     []QuotationSubSubItemInput
 }
 
-// QuotationSubSubItemInput is one detail line beneath a priced sub-item. It
-// has no standalone values -- no quantity, no cost, no margin -- it is linked
-// to the sub-item it sits under and numbers as X.Y.Z.
 type QuotationSubSubItemInput struct {
 	Description string
 }
 
-// QuotationItemInput is a single line item from the frontend.
-// UnitPrice is in raw IDR.
-//
-// SubItems turns the line into a modular package: each sub-item is priced on
-// its own and the parent becomes the rollup (Qty 1, UoM Lot, price = Σ subs).
-// ShowSubPrices chooses the customer view -- true prints each sub as a priced
-// row beneath a title-only parent (state C), false keeps the parent as the
-// full-value row and prints the subs as unpriced scope rows (state B). Either
-// way the pricing is identical; only what the customer sees differs.
 type QuotationItemInput struct {
-	// Pointer-bearing fields first: strings and the sub-item slice lead, so
-	// the collector's scan window is short and the struct stays at its 80-byte
-	// size floor (see struct_alignment_test.go).
-	Description string
-	UoM         string
-	SubItems    []QuotationSubItemInput
-	UnitPrice   uint64
-	Qty         uint32
-	// No is the line's stable identity, preserved across revisions. Zero
-	// means a new line and the backend assigns a number above every
-	// preserved one; removals leave gaps rather than shifting the lines
-	// that remain. Item and sub numbers are what bought quantity, Unsold
-	// and ghost rows point at (#648), so they must never be reassigned to
-	// a different product.
+	Description     string
+	UoM             string
+	SubItems        []QuotationSubItemInput
+	UnitPrice       uint64
+	Qty             uint32
 	No              uint32
 	MarginPercent   uint16
 	DiscountPercent uint16
@@ -120,12 +76,6 @@ type QuotationItemInput struct {
 	ShowSubPrices   bool
 }
 
-// QuotationSubItem is one priced part of a prepared package line, with the
-// display strings the customer template renders. The margin fields describe
-// how the part was priced; nothing renders them into customer output.
-//
-// SubSubItems are the part's scope lines, numbered X.Y.Z; they carry no
-// pricing and contribute nothing to any total.
 type QuotationSubItem struct {
 	Description         string
 	SubNo               string
@@ -148,35 +98,13 @@ type QuotationSubItem struct {
 	DiscountEnabled     bool
 	MarginEnabled       bool
 	Qty                 uint32
-	// No is the part's stable identity inside its parent line; SubNo is the
-	// printed label derived from it and the parent's number. Kept numeric so
-	// the revision draft stores identity, not a string to parse back (#648).
-	No uint32
+	No                  uint32
 }
 
-// QuotationSubSubItem is one detail line beneath a priced sub-item. It has no
-// values of its own and no printed label: it is a plain bullet under its sub,
-// identified by position alone (storage keeps the ordering).
 type QuotationSubSubItem struct {
 	Description string
 }
 
-// QuotationItem is a prepared line item with computed display fields
-// ready for template rendering.
-//
-// SubItems is populated only for modular lines; the template renders them as
-// their own rows beneath the parent, priced (state C) or as plain scope rows
-// (state B) depending on ShowSubPrices.
-//
-// DescriptionLines is populated only for plain lines carrying "- " bullet
-// lines in the raw description. Each line renders as its own full-width
-// sub-row numbered X.Y under the main row, which keeps its own values: the
-// lines are presentation, never pricing, and the raw Description, the totals
-// and the signed payload never see them.
-//
-// Field order is chosen for memory layout: every string and the slice lead,
-// word-sized numerics follow, and the flags and counts close. See
-// struct_alignment_test.go.
 type QuotationItem struct {
 	Description              string
 	DisplayDesc              template.HTML
@@ -207,66 +135,38 @@ type QuotationItem struct {
 	Qty                      uint32
 }
 
-// QuotationData is the full template data bag.
-// It combines static template assets (set once at startup by readTemplate)
-// with business data (set per-export by Prepare).
 type QuotationData struct {
-	HtmlTemplate *template.Template
-	// The item table always prints both price columns -- the list Unit Price
-	// and the After Disc. net price -- on every quotation, so there is no
-	// flag to pick a column set by and no span to precompute for the merged
-	// package rows (Description through Total is always six columns).
-	DisplayDiscountAmount string
-	TaxZone               string
-	LogoBase64            string
-	SignatureBase64       string
-	FontRegularBase64     string
-	FontBoldBase64        string
-	Date                  string
-	ValidUntil            string
-	CompanyName           string
-	Incoterm              string
-	// Currency is the normalized company code (unknown reads as IDR). It
-	// decides the exponent and symbol of every Display string Prepare builds,
-	// and the template reads CurrencyPrefix/CurrencySuffix around the totals
-	// plus Currency itself in the item-table headers.
-	Currency       string
-	CurrencyPrefix string
-	CurrencySuffix string
-	// Labels is the document's effective wording: every customer-visible label
-	// resolved to its override or its built-in default (see backend/labels).
-	// The HTML template interpolates it and renderInput hands the same struct
-	// to the native renderer, so the preview, the snapshot and the PDF print
-	// one wording rather than two that happen to agree.
-	Labels       labels.DocumentLabels
-	ThemeQDeep   string
-	ThemeQAccent string
-	ThemeQSoft   string
-	ThemeQInk    string
-	// Palette is the theme resolved to every colour the document paints
-	// with: the four bases above plus each derived role. It is refreshed
-	// wherever the bases are set (readTemplate at startup, refreshCustomCSS
-	// after Prepare) so the stylesheet always executes against the current
-	// brand. See backend/theme for the derivation.
-	Palette          theme.Palette
-	RecipientName    string
-	RecipientCompany string
-	RecipientAddress string
-	QuoteNumber      string
-	QuoteUUID        string
-	VerifyURL        string
-	VerifyQRBase64   string
-	VerifyShortID    string
-	ServiceCategory  string
-	Subject          string
-	// Note is the optional quotation-level note as entered (outer whitespace
-	// trimmed, internal line breaks preserved). It is printed once under the
-	// line items (#534) and signed only when non-empty. The source is the
-	// restricted Markdown subset defined by backend/note (#540).
-	Note string
-	// NoteHTML is Note rendered to the safe markup the template prints. The
-	// parser escapes every text span and emits only <p>, <br>, <strong>, <em>,
-	// <ul>, <ol> and <li>, so raw HTML in the source is text.
+	HtmlTemplate              *template.Template
+	DisplayDiscountAmount     string
+	TaxZone                   string
+	LogoBase64                string
+	SignatureBase64           string
+	FontRegularBase64         string
+	FontBoldBase64            string
+	Date                      string
+	ValidUntil                string
+	CompanyName               string
+	Incoterm                  string
+	Currency                  string
+	CurrencyPrefix            string
+	CurrencySuffix            string
+	Labels                    labels.DocumentLabels
+	ThemeQDeep                string
+	ThemeQAccent              string
+	ThemeQSoft                string
+	ThemeQInk                 string
+	Palette                   theme.Palette
+	RecipientName             string
+	RecipientCompany          string
+	RecipientAddress          string
+	QuoteNumber               string
+	QuoteUUID                 string
+	VerifyURL                 string
+	VerifyQRBase64            string
+	VerifyShortID             string
+	ServiceCategory           string
+	Subject                   string
+	Note                      string
 	NoteHTML                  template.HTML
 	DisplaySubTotal           string
 	TaxType                   string
@@ -295,29 +195,17 @@ type QuotationData struct {
 	TaxRateBps                uint16
 	RevisionID                uint16
 	DiscountPercent           uint8
-	// LeadTime is the composed lead time sentence the terms line prints
-	// ("2 Years, 10 Months, 4 Weeks, and 5 Days"), "-" when none is stated.
-	// Composed once here by FormatLeadTime, like DisplayPpnAmount, so the
-	// HTML template and the native renderer print the same words.
-	LeadTime string
-	// Terms is the four terms-and-conditions sentences with the label set's
-	// placeholders substituted. The HTML template prints these and renderInput
-	// hands the same strings to the native renderer, so a reworded sentence
-	// reaches both or neither (issue #339).
-	Terms []string
-	// The four stated units, kept beside it so the signed payload, the stored
-	// revision and the archive detail all carry the figures as entered.
-	LeadTimeYears  uint8
-	LeadTimeMonths uint8
-	LeadTimeWeeks  uint8
-	LeadTimeDays   uint8
-	PaymentTerm    uint8
-	CustomerID     uint8
-	Validity       uint8
+	LeadTime                  string
+	Terms                     []string
+	LeadTimeYears             uint8
+	LeadTimeMonths            uint8
+	LeadTimeWeeks             uint8
+	LeadTimeDays              uint8
+	PaymentTerm               uint8
+	CustomerID                uint8
+	Validity                  uint8
 }
 
-// Quotation is the Wails-bound application struct.
-// It owns the Wails context and the full data bag for rendering.
 type Quotation struct {
 	ctx                context.Context
 	store              *store.Store
@@ -328,60 +216,26 @@ type Quotation struct {
 	customerDirectory  []ManagedClient
 	lastInput          QuotationInput
 	Data               QuotationData
-	// units is the company's unit-of-measure list, value → label, resolved
-	// once per Prepare from the company identity (issue #337). It decides
-	// what a line may carry and what each stored value prints as.
-	units map[string]string
-	// canonicalUoM is the unit a package (sub-item) line is quoted in,
-	// replacing the hardcoded "Lot". It is a member of units; Prepare falls
-	// back to "Lot" when the resolved identity carries none.
-	canonicalUoM    string
-	archiveRevision uint16
-	prepared        bool
-	// activeDraftID is the draft the editor currently holds, 0 when the
-	// quotation is not a resumed draft. It is sent with the export so the
-	// server can consume the draft as part of the same request: a draft that
-	// has become a quotation has nothing left to be, and doing it there means
-	// a crash cannot leave a stale copy behind.
-	activeDraftID int64
+	units              map[string]string
+	canonicalUoM       string
+	archiveRevision    uint16
+	prepared           bool
+	activeDraftID      int64
 }
 
-// CompanyIdentity is the quotation-relevant slice of the company profile:
-// name and address are the only profile values the template prints.
 type CompanyIdentity struct {
-	Name    string
-	Address string
-	// Currency is the company's ISO 4217 code, normalized to a catalogue
-	// entry by Prepare (unknown or empty reads as IDR). It decides the
-	// exponent and symbol every Display string on the document uses.
-	Currency string
-	// CanonicalUoM is the unit a package (sub-item) line is quoted in,
-	// replacing the hardcoded "Lot". Empty reads as "Lot".
+	Name         string
+	Address      string
+	Currency     string
 	CanonicalUoM string
-	// Units is the company's unit-of-measure list, value → label, in the
-	// order the editor shows it. It decides what a quotation may carry and
-	// what each stored value prints as. Empty falls back to the seeds.
-	Units map[string]string
-	// Theme carries the quotation brand colors. Empty values are valid and
-	// mean "use the stylesheet default" (the template guards each one).
+	Units        map[string]string
 	ThemeQDeep   string
 	ThemeQAccent string
 	ThemeQSoft   string
 	ThemeQInk    string
-	// Labels is the document's effective wording. It is resolved, not raw:
-	// the store and the API both hand back a complete set, so a caller never
-	// has to know which labels are overridden and which are defaults. An empty
-	// field falls back to its built-in default on the way through
-	// completeIdentity, so an offline or stale cache prints the default
-	// wording rather than a blank one.
-	Labels labels.DocumentLabels
+	Labels       labels.DocumentLabels
 }
 
-// defaultUnitsMap is the shipped unit list, value = label, in the order the
-// editor's dropdown showed it before the list became a company setting (the
-// exact UOM_OPTIONS catalog frontend/src/App.tsx used to carry). Migration
-// 026 seeds the database with these, and this is the offline fallback for the
-// desktop cache and for unit tests exercising Prepare without a store.
 func defaultUnitsMap() map[string]string {
 	return map[string]string{
 		"Lot":     "Lot",
@@ -401,14 +255,6 @@ func defaultUnitsMap() map[string]string {
 	}
 }
 
-// completeIdentity fills the unit fields a caller may leave empty: the
-// shipped seed list and the canonical default "Lot". A hand-built identity
-// (unit tests) and a stale offline cache both rely on the fallback; the
-// authoritative path always carries both, so this never overrides real data.
-//
-// The label set is completed the same way and for a sharper reason: an empty
-// label field is what a cleared override looks like, and a cleared override
-// must print the built-in default rather than nothing.
 func completeIdentity(identity CompanyIdentity) CompanyIdentity {
 	if len(identity.Units) == 0 {
 		identity.Units = defaultUnitsMap()
@@ -420,24 +266,15 @@ func completeIdentity(identity CompanyIdentity) CompanyIdentity {
 	return identity
 }
 
-// DefaultCompanyIdentity is the last-resort header when the stored profile
-// is unreachable (offline desktop with an empty cache). It is a fallback,
-// never data: reachable paths always print stored values.
 func DefaultCompanyIdentity() CompanyIdentity {
 	return CompanyIdentity{
-		Name:    "PT Arcon Penta Persada",
-		Address: "Perkantoran Graha Kadin Blk C no. 6 Jl. Engku Putri, Kel. Belian, Kec. Batam, Kota Batam 29433, Indonesia",
-		// CanonicalUoM and Units are the same seeds the database starts
-		// from, so the offline path validates exactly what an online one
-		// would.
+		Name:         "PT Arcon Penta Persada",
+		Address:      "Perkantoran Graha Kadin Blk C no. 6 Jl. Engku Putri, Kel. Belian, Kec. Batam, Kota Batam 29433, Indonesia",
 		CanonicalUoM: "Lot",
 		Units:        defaultUnitsMap(),
 	}
 }
 
-// RefreshCompanyIdentity reloads the cached company profile from the
-// server. The Company form calls it after every save so the next preview
-// prints fresh values without a restart.
 func (q *Quotation) RefreshCompanyIdentity() error {
 	if err := q.requireUser(q.ctx); err != nil {
 		return err
@@ -460,12 +297,6 @@ func (q *Quotation) RefreshCompanyIdentity() error {
 	for _, unit := range units.Units {
 		unitMap[unit.Value] = unit.Label
 	}
-	// The wording travels beside the profile because the desktop renders its
-	// own PDFs: a label changed on the server has to reach the render here,
-	// not only the one in veraserver. The endpoint serves the effective set, so
-	// resolving it again is a no-op; a server that predates it answers 404 and
-	// leaves the built-in defaults in place -- the document is still valid, it
-	// is simply worded the way it always was.
 	var labelResponse struct {
 		Labels []CompanyLabelEntry `json:"labels"`
 	}
@@ -489,9 +320,6 @@ func (q *Quotation) RefreshCompanyIdentity() error {
 		ThemeQInk:    profile.ThemeQInk,
 		Labels:       effective,
 	}
-	// The desktop preview renders from this instance's template data, so it
-	// needs the uploaded artwork too — otherwise previews would show the
-	// baked logo while server PDFs show the upload.
 	if profile.HasLogo {
 		var artwork struct {
 			LogoBase64 string `json:"logoBase64"`
@@ -508,10 +336,6 @@ func (q *Quotation) RefreshCompanyIdentity() error {
 	return nil
 }
 
-// resolveCompanyIdentity maps the stored profile to header values. The
-// server path resolves via the store (authoritative, fresh every render);
-// the desktop path uses the cache, fetching once when empty and falling
-// back to built-in defaults only when unreachable.
 func (q *Quotation) resolveCompanyIdentity() (CompanyIdentity, error) {
 	if q.store != nil {
 		profile, err := q.store.GetCompanyProfile(q.context())
@@ -526,10 +350,6 @@ func (q *Quotation) resolveCompanyIdentity() (CompanyIdentity, error) {
 		for _, unit := range units {
 			unitMap[unit.Value] = unit.Label
 		}
-		// The store resolves the wording to a complete set, exactly like the
-		// identity endpoint does for the desktop: one rule everywhere, so a
-		// document printed by the server and one printed by the desktop carry
-		// the same words.
 		effective, err := q.store.GetCompanyLabels(q.context())
 		if err != nil {
 			return CompanyIdentity{}, err
@@ -563,13 +383,10 @@ func (q *Quotation) SetStore(database *store.Store) {
 	q.store = database
 }
 
-// SetAuthService attaches the authentication service used to gate methods.
 func (q *Quotation) SetAuthService(service *auth.Service) {
 	q.auth = service
 }
 
-// requireUser denies callers without a signed-in user. Auth enforcement is
-// nil-safe in tests: methods using it must set the service in production.
 func (q *Quotation) requireUser(ctx context.Context) error {
 	if q.auth != nil {
 		_, err := q.auth.RequireUser(ctx)
@@ -581,16 +398,6 @@ func (q *Quotation) requireUser(ctx context.Context) error {
 	return nil
 }
 
-// requireAdmin denies callers without an admin role.
-//
-// On the API server the auth service answers from the request's own session.
-// The desktop builds &backend.Quotation{} with no auth service (main.go:23),
-// and the bindings that use this — the report exports and the company template
-// previews — make no report or settings call of their own, so there is no
-// endpoint to return 403. A stored token therefore proves only that someone
-// signed in, never that they are an admin: without a local auth service the
-// role is read from /v1/auth/me, and a refused, unreachable or non-admin answer
-// is a refusal.
 func (q *Quotation) requireAdmin(ctx context.Context) error {
 	if q.auth != nil {
 		_, err := q.auth.RequireAdmin(ctx)
@@ -599,11 +406,6 @@ func (q *Quotation) requireAdmin(ctx context.Context) error {
 	return requireAdminSession()
 }
 
-// requireAdminSession confirms with the server that the signed-in user is an
-// admin. It is the desktop's admin gate: the role is the server's answer, not
-// an assumption carried by token presence. CurrentUser is the same binding the
-// desktop already uses to learn who is signed in, so this adds no second
-// notion of a session.
 func requireAdminSession() error {
 	if SessionToken() == "" {
 		return fmt.Errorf("not signed in")
@@ -618,8 +420,6 @@ func requireAdminSession() error {
 	return nil
 }
 
-// SetRevisionContext tells Export whether this is a new quotation or the
-// next immutable revision of an archived quotation.
 func (q *Quotation) SetRevisionContext(quoteNumber string, revision uint16) error {
 	if err := q.requireUser(q.ctx); err != nil {
 		return err
@@ -634,8 +434,6 @@ func (q *Quotation) SetRevisionContext(quoteNumber string, revision uint16) erro
 	return nil
 }
 
-// SetDraftContext records the draft the editor is working from, so a
-// successful export consumes it on the server. Zero clears it.
 func (q *Quotation) SetDraftContext(draftID int64) error {
 	if err := q.requireUser(q.ctx); err != nil {
 		return err
@@ -644,8 +442,6 @@ func (q *Quotation) SetDraftContext(draftID int64) error {
 	return nil
 }
 
-// ClearDraftContext forgets the active draft without touching the server,
-// for when the user navigates away or starts a new quotation.
 func (q *Quotation) ClearDraftContext() {
 	q.activeDraftID = 0
 }
@@ -657,9 +453,6 @@ func (q *Quotation) ClearRevisionContext() {
 	q.Data.RevisionID = 0
 }
 
-// Startup initialises the Quotation struct at app launch.
-// It stores the Wails context (required for runtime.SaveFileDialog)
-// and loads all static template assets (CSS, HTML, fonts, logo, signature).
 func Startup(quotation *Quotation, ctx context.Context) error {
 	quotation.ctx = ctx
 
@@ -671,8 +464,6 @@ func Startup(quotation *Quotation, ctx context.Context) error {
 	return nil
 }
 
-// ListCustomers fetches the server-owned client directory for the editor
-// dropdown and caches it for Prepare resolution.
 func (q *Quotation) ListCustomers() ([]ManagedClient, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return nil, err
@@ -694,10 +485,6 @@ func (q *Quotation) ListCustomers() ([]ManagedClient, error) {
 	return response.Clients, nil
 }
 
-// resolveCustomer maps a client code to display name and default address.
-// The server path resolves via the store (authoritative); the desktop path
-// resolves from the cached directory, refreshing once on a miss (a client
-// added on another device after sign-in).
 func (q *Quotation) resolveCustomer(id uint8) (company, address string, err error) {
 	if q.store != nil {
 		ref, err := q.store.GetCustomerByCode(q.context(), int(id))
@@ -726,17 +513,10 @@ func (q *Quotation) resolveCustomer(id uint8) (company, address string, err erro
 	return "", "", fmt.Errorf("invalid customer ID: %d", id)
 }
 
-// FormatQuoteNumber renders a plain-digit quotation number for a customer,
-// issue year, and sequence. It is the shared implementation used by desktop
-// export and the API server; the canonical format lives in apicontract so
-// store can build numbers without an import cycle.
 func FormatQuoteNumber(cusID uint8, yy uint8, seq int64) string {
 	return apicontract.FormatQuoteNumber(int(cusID), int(yy), seq)
 }
 
-// NewQuotationForRequest builds a request-scoped quotation wired with the
-// store, the caller's identity, and preloaded template assets. The API server
-// uses one instance per request because Quotation carries mutable state.
 func NewQuotationForRequest(database *store.Store, user store.AuthUser, templates *Quotation) *Quotation {
 	quotation := &Quotation{}
 	quotation.SetStore(database)
@@ -753,11 +533,6 @@ func NewQuotationForRequest(database *store.Store, user store.AuthUser, template
 	return quotation
 }
 
-// refreshCustomCSS re-executes the parsed stylesheet against the current
-// data so theme values set by Prepare reach the CSS. The palette resolves
-// first, so the executed stylesheet always carries the current brand's full
-// role set, not just its four bases. A nil parsed template (tests that never
-// ran Startup) leaves the CSS untouched.
 func (q *Quotation) refreshCustomCSS() error {
 	if q.cssTemplate == nil {
 		return nil
@@ -771,8 +546,6 @@ func (q *Quotation) refreshCustomCSS() error {
 	return nil
 }
 
-// resolvePalette derives the document's full colour set from the four stored
-// brand values. Empty or malformed values fall back per field (see theme).
 func (q *Quotation) resolvePalette() {
 	q.Data.Palette = theme.Theme{
 		Deep:   q.Data.ThemeQDeep,
@@ -782,9 +555,6 @@ func (q *Quotation) resolvePalette() {
 	}.Resolve()
 }
 
-// DraftRevision builds the immutable archive draft for prepared data. The
-// caller supplies the rendered HTML snapshot and optional PDF bytes/path;
-// PDF attachment may arrive later via the document endpoint.
 func (q *Quotation) DraftRevision(htmlSnapshot string, pdfData []byte, pdfPath string) (store.RevisionDraft, error) {
 	if !q.prepared {
 		return store.RevisionDraft{}, fmt.Errorf("no prepared quotation: call Prepare first")
@@ -792,14 +562,10 @@ func (q *Quotation) DraftRevision(htmlSnapshot string, pdfData []byte, pdfPath s
 	return q.revisionDraft(htmlSnapshot, pdfData, pdfPath), nil
 }
 
-// CustomerID returns the prepared quotation's customer ID.
 func (q *Quotation) CustomerID() uint8 {
 	return q.Data.CustomerID
 }
 
-// SetVerifyURL records the public verification address and renders its QR
-// image for the document. It is set once the revision's verification handle
-// exists — after the server has allocated the revision.
 func (q *Quotation) SetVerifyURL(url string) error {
 	trimmed := strings.TrimSpace(url)
 	if trimmed == "" {
@@ -818,43 +584,15 @@ func (q *Quotation) SetVerifyURL(url string) error {
 	return nil
 }
 
-// VerifyURL returns the verification address currently bound to the
-// document, if any.
 func (q *Quotation) VerifyURL() string { return q.Data.VerifyURL }
 
-// SetQuoteNumber assigns an allocated quote number and revision, used by the
-// API server which allocates sequences itself instead of showing a dialog.
 func (q *Quotation) SetQuoteNumber(quoteNumber string, revision uint16) {
 	q.Data.QuoteNumber = quoteNumber
 	q.Data.RevisionID = revision
 }
 
-// uoMMaxLen is the longest a unit of measure may be.
-//
-// This is a bound, not an allowlist, and the distinction matters. The obvious
-// rule -- the UoM must be one of the five values in the editor's UOM_OPTIONS --
-// was tried and is wrong: the test fixtures carry "Month" for a monthly
-// maintenance line and "Unit" for several others, neither of which the editor
-// offers, so a staff member preparing a service quotation cannot set them
-// through the UI at all. Enforcing the five here would reject legitimate work on
-// the server while fixing nothing the editor does not already prevent.
-//
-// So the backend checks the one thing it can check without inventing policy: that
-// the value is shaped like a unit label rather than like a sentence. That is the
-// actual harm. A pasted description whose cell contained a tab arrives as two
-// columns and its tail was stored as the UoM, then printed in the customer
-// PDF's UoM column, where it overflowed into the unit price beside it. A unit
-// label is a short token; "Repair leaking pipe 2 inch RO reject at toilet block
-// 1" is not.
 const uoMMaxLen = 12
 
-// plausibleUoM reports whether s could be a unit of measure: a short token of
-// letters and digits, allowing the punctuation units legitimately use ("m2",
-// "linear-m", "pack/6").
-//
-// A UoM that is not plausible is a value that no unit label would take, and the
-// only way one arrives is a field mix-up — so it is refused rather than printed
-// on a document a customer sees.
 func plausibleUoM(s string) bool {
 	if s == "" || len(s) > uoMMaxLen {
 		return false
@@ -870,13 +608,6 @@ func plausibleUoM(s string) bool {
 	return true
 }
 
-// unitIsAccepted reports whether a unit value may be used on a quotation: it
-// must fold (case-insensitively) onto a member of the company's unit list or
-// one of the legacy spellings every historical quotation may carry ("Unit",
-// "PC", "Meter"). Folding, not exact match, is deliberate: "lot", "LOT" or
-// whitespace-padded values from a paste climb the same path as the exact
-// spelling, and the stored value keeps whatever spelling arrived, exactly as
-// it always has.
 func unitIsAccepted(uom string, units map[string]string) bool {
 	folded := strings.TrimSpace(uom)
 	for _, legacy := range []string{"unit", "pc", "meter"} {
@@ -892,42 +623,14 @@ func unitIsAccepted(uom string, units map[string]string) bool {
 	return false
 }
 
-// unitMatches reports whether a unit value is the canonical unit,
-// case-insensitively, so "lot" from a paste still climbs the package path the
-// exact spelling does.
 func unitMatches(uom, canonical string) bool {
 	return strings.EqualFold(strings.TrimSpace(uom), strings.TrimSpace(canonical))
 }
 
-// MaxMarginPercent is the highest profit margin a line may carry.
-//
-// 1000% means selling at eleven times cost, which is ordinary for a low-cost
-// fitting on a service visit — the previous ceiling of 100% capped those at
-// double cost, which is not enough to build a quote around.
-//
-// It is exported because the editor clamps to the same number, and a limit that
-// exists in two places without a shared name is a limit that eventually
-// disagrees with itself. Discount percentage is a different setting and keeps
-// its own, much lower, ceiling of 100.
 const MaxMarginPercent = 1000
 
-// MaxDiscountPercent is the ceiling on a per-row discount and on the
-// whole-quotation discount. 100% is a free line, which is a real thing to
-// quote, and nothing above it is a price rather than a discount.
 const MaxDiscountPercent = 100
 
-// validateSubItems checks one item's priced sub-items and returns them
-// normalized, ready for the builder.
-//
-// A line with sub-items is a package: the parent stops being a priceable row
-// and becomes the rollup of its parts. That is why the parent's quantity and
-// unit are pinned to 1 and the canonical unit (the parent's price IS the sum,
-// so a second lot would double-count), why the parent's own margin is refused
-// (the parts carry the margin now), and why description bullets are refused
-// (the sub rows replace them; keeping both would print the scope twice).
-// ShowSubPrices with no sub-items is a contradiction and is refused rather
-// than ignored, because a flag the code silently drops today is a bug it ships
-// tomorrow.
 func (q *Quotation) validateSubItems(item QuotationItemInput, itemNo int) ([]QuotationSubItemInput, error) {
 	if len(item.SubItems) == 0 {
 		if item.ShowSubPrices {
@@ -936,10 +639,6 @@ func (q *Quotation) validateSubItems(item QuotationItemInput, itemNo int) ([]Quo
 		return nil, nil
 	}
 
-	// 1 exactly, so the parent contributes its price once; the canonical unit,
-	// because a package is quoted in the company's package unit. Any value
-	// folding onto the canonical -- "lot" from a paste included -- is accepted
-	// and normalized to the canonical spelling below (Prepare).
 	if item.Qty != 1 {
 		return nil, fmt.Errorf("item %d: a line with sub-items must have quantity 1 (the package is the rollup of its parts)", itemNo)
 	}
@@ -986,11 +685,6 @@ func (q *Quotation) validateSubItems(item QuotationItemInput, itemNo int) ([]Quo
 		sub.Description = description
 		sub.UoM = uom
 
-		// Sub-sub-items spell out what one priced part includes. They carry
-		// no values of their own -- no quantity, no cost, no margin -- and
-		// exist only through their parent sub-item, which is also why the
-		// structure itself (a field on the sub) enforces the linkage: there
-		// is no way to send one that is not attached to a sub.
 		normalizedSubSubs := make([]QuotationSubSubItemInput, 0, len(sub.SubSubItems))
 		for k, low := range sub.SubSubItems {
 			lowDescription := strings.TrimSpace(low.Description)
@@ -1010,10 +704,6 @@ func (q *Quotation) validateSubItems(item QuotationItemInput, itemNo int) ([]Quo
 	return normalized, nil
 }
 
-// Prepare validates user input and populates the QuotationData business fields.
-// It does not generate the quote number — that is deferred to Export to avoid
-// consuming a sequence number if the user never saves. Returns an error
-// describing the first validation failure, or nil on success.
 func (q *Quotation) Prepare(input QuotationInput) error {
 	if err := q.requireUser(q.ctx); err != nil {
 		return err
@@ -1023,12 +713,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 		return err
 	}
 
-	// Resolve the company identity once, before the item loop: the unit list
-	// decides what each line may carry, and the profile decides the header,
-	// so validation and rendering draw on one snapshot rather than two reads
-	// of a list that could change between them. Both land on the Quotation
-	// (q.units, q.canonicalUoM) for the whole of Prepare and the rendering
-	// paths that print what was validated.
 	identity, err := q.resolveCompanyIdentity()
 	if err != nil {
 		return err
@@ -1049,15 +733,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 			return fmt.Errorf("item quantity must be greater than zero")
 		}
 
-		// The UoM is the one field the editor cannot render an arbitrary value
-		// into -- a <select> bound to the stored value shows something else when
-		// the value is not one of the options -- so a value that slipped through
-		// used to reach the customer PDF silently, printed in the UoM column and
-		// overflowing into the unit price beside it. plausibleUoM rejects the
-		// paste-bug shape (a sentence where a label belongs); unitIsAccepted
-		// then checks the value against the company's own list, so a plausible
-		// label that is not a unit this company uses is refused here and now,
-		// with the unit named, instead of arriving on a customer document.
 		uom := strings.TrimSpace(item.UoM)
 		if uom == "" {
 			return fmt.Errorf("item %d: unit of measure is required", i+1)
@@ -1082,9 +757,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 		}
 		input.Items[i].SubItems = normalized
 		if len(normalized) > 0 {
-			// A package is quoted in the canonical unit by definition;
-			// canonicalize instead of letting "lot", "LOT" or "Lot " reach
-			// the customer document.
 			input.Items[i].UoM = q.canonicalUoM
 		}
 	}
@@ -1093,11 +765,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 		return fmt.Errorf("subject is required")
 	}
 
-	// One optional note for the whole quotation. Outer whitespace is trimmed
-	// once here so the printed document, the stored revision and the signed
-	// payload all carry the same text; internal line breaks are presentation
-	// and survive (flattened only for signing). The limit is counted in
-	// characters, matching the migration's CHECK and the editor's counter.
 	note := strings.TrimSpace(input.Note)
 	if utf8.RuneCountInString(note) > apicontract.MaxNoteLength {
 		return fmt.Errorf("note cannot be longer than %d characters", apicontract.MaxNoteLength)
@@ -1116,13 +783,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 		return fmt.Errorf("payment term must be greater than zero")
 	}
 
-	// Lead time carries no rule of its own: the four units are uint8, so the
-	// JSON decode already pins each to 0..255, and zero means "no lead time
-	// stated" -- a legitimate quotation, not a missing field.
-
-	// #652: new quotations are row-only. Historical revisions keep their stored
-	// header discount in the archive; no new revision may write one. This
-	// replaces the old 0..100 ceiling for the header field entirely.
 	if input.DiscountPercent != 0 {
 		return store.ErrQuotationHeaderDiscountRetired
 	}
@@ -1132,9 +792,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	}
 	taxType, serviceCategory := input.TaxType, input.ServiceCategory
 	if taxType == "" {
-		// Old clients send only TaxCategory; map it forward so mixed-version
-		// rollouts keep working. Old FTZ sends nothing at all: it is goods.
-		// An old category alongside FTZ stays rejected, as before.
 		if input.TaxZone == TaxZoneFTZ {
 			if input.TaxCategory != "" {
 				return fmt.Errorf("FTZ must not have a tax category")
@@ -1170,14 +827,7 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	q.Data.ThemeQAccent = identity.ThemeQAccent
 	q.Data.ThemeQSoft = identity.ThemeQSoft
 	q.Data.ThemeQInk = identity.ThemeQInk
-	// The wording travels with the rest of the letterhead: it is resolved once
-	// here so the preview, the snapshot and the PDF all print the same words,
-	// and both renderers read them off the seam rather than baking their own
-	// (issue #339).
 	q.Data.Labels = identity.Labels
-	// Unknown or empty codes render as the default rather than breaking a
-	// document: this is the second fallback, after the store's write-time
-	// validation.
 	q.Data.Currency = currency.Normalize(identity.Currency)
 	q.Data.CurrencyPrefix, q.Data.CurrencySuffix = currency.Affixes(q.Data.Currency)
 
@@ -1199,9 +849,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	q.Data.ServiceCategory = serviceCategory
 	q.Data.Incoterm = input.Incoterm
 
-	// The four terms sentences, substituted once here: the template prints them
-	// and renderInput hands the same strings to the native renderer, so a
-	// reworded sentence reaches both documents or neither (issue #339).
 	q.Data.Terms = q.termsLines()
 
 	items, err := buildItems(input.Items, q.Data.Currency)
@@ -1248,9 +895,6 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	q.lastInput = input
 	q.prepared = true
 
-	// Theme values are set above; re-execute the stylesheet so they reach
-	// the CSS. A render without Startup (unit tests) keeps whatever CSS it
-	// already holds.
 	if err := q.refreshCustomCSS(); err != nil {
 		return err
 	}
@@ -1258,13 +902,8 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	return nil
 }
 
-// saveFileDialog opens the native save dialog. It is a variable so tests can
-// substitute a stub; production uses the Wails runtime dialog.
 var saveFileDialog = runtime.SaveFileDialog
 
-// PickDirectory opens a native folder picker for the Settings export
-// default. An empty string means the user cancelled; callers treat it as
-// "keep the current setting".
 func (q *Quotation) PickDirectory() (string, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return "", err
@@ -1274,11 +913,6 @@ func (q *Quotation) PickDirectory() (string, error) {
 	})
 }
 
-// exportFilename previews the Arcon_Quotation name for the save dialog.
-// Archive re-exports already know their number; new quotations peek the next
-// full number (server owns the format) without consuming it. Any failure
-// falls back to quotation.pdf so export always proceeds; the server
-// allocates authoritatively at export.
 func (q *Quotation) exportFilename() string {
 	if q.archiveQuoteNumber != "" {
 		return BuildExportFilename(q.archiveQuoteNumber, q.archiveRevision, q.lastInput.Subject)
@@ -1298,15 +932,6 @@ func (q *Quotation) exportFilename() string {
 	return BuildExportFilename(number, 0, q.lastInput.Subject)
 }
 
-// Export opens a native save file dialog, persists the revision through the
-// API server (which allocates the quote number), builds the PDF locally,
-// writes it to the chosen path, and uploads the bytes back to the server.
-// The quote number is only consumed after the user confirms the save dialog,
-// preventing wasted sequence increments on cancellation. defaultDir is the
-// caller's preferred starting folder (the Settings export default); blank
-// or missing folders fall back to the OS default silently.
-// Export opens the desktop's save dialog and writes the quotation where the
-// user chose. The dialog is the only part of exporting that needs a window.
 func (q *Quotation) Export(defaultDir string) error {
 	options := runtime.SaveDialogOptions{
 		Title:           "Save Quotation",
@@ -1329,13 +954,6 @@ func (q *Quotation) Export(defaultDir string) error {
 	return q.ExportTo(filePath)
 }
 
-// ExportTo runs one export against a path the caller already chose: ask the
-// server for a number and store the signed revision, render the document here,
-// write it, and attach it to the revision it belongs to.
-//
-// Split out of Export so the CLI drives the identical sequence with --out in
-// place of a dialog. One implementation is what stops the document a script
-// produces from drifting from the one the desktop produces.
 func (q *Quotation) ExportTo(filePath string) error {
 	if err := q.requireUser(q.ctx); err != nil {
 		return err
@@ -1355,9 +973,6 @@ func (q *Quotation) ExportTo(filePath string) error {
 		payload["quoteNumber"] = q.archiveQuoteNumber
 		payload["revision"] = q.archiveRevision
 	}
-	// A resumed draft is consumed by the export itself. The server deletes it
-	// only after the revision is stored, so a failed export always leaves the
-	// draft intact.
 	if q.activeDraftID > 0 {
 		payload["draftId"] = q.activeDraftID
 	}
@@ -1365,8 +980,6 @@ func (q *Quotation) ExportTo(filePath string) error {
 	if err := client.Post("/v1/quotations/export", payload, &exported); err != nil {
 		return err
 	}
-	// The draft is gone server-side now; forget it locally so a later export
-	// in the same session cannot try to consume it a second time.
 	q.activeDraftID = 0
 	if exported.QuoteNumber == "" {
 		return fmt.Errorf("export quotation: empty quote number from server")
@@ -1375,9 +988,6 @@ func (q *Quotation) ExportTo(filePath string) error {
 	q.Data.QuoteUUID = exported.UUID
 	q.Data.RevisionID = uint16(exported.Revision)
 
-	// Bind the printed document to its verification address. The server
-	// already rendered the same link into the stored snapshot, so the PDF
-	// this client builds and the archived copy agree.
 	if exported.ShortID != "" {
 		if err := q.SetVerifyURL(client.BaseURL() + "/v/" + exported.ShortID); err != nil {
 			return fmt.Errorf("build verification code: %w", err)
@@ -1409,12 +1019,6 @@ func (q *Quotation) ExportTo(filePath string) error {
 	return nil
 }
 
-// RenderPDF renders the prepared quotation as a PDF without storing anything.
-//
-// Export does this in the middle of its work; the CLI needs it on its own for
-// `vera quotations render`, and for tests that want the document without a
-// revision attached to it. Rendering is pure Go, so this needs no browser and no
-// display.
 func (q *Quotation) RenderPDF() ([]byte, error) {
 	return q.build()
 }
@@ -1520,12 +1124,6 @@ func (q *Quotation) revisionDraft(htmlSnapshot string, pdfData []byte, pdfPath s
 	}
 }
 
-// uomLabel resolves a unit's printed label: the exact company-list match,
-// or the raw value when the value is not on the list. Legacy spellings
-// ("Unit", "PC", "Meter") and units removed from the list after a quotation
-// was prepared are both absent from the map, and both print as they always
-// have -- the label lookup must never turn a stored value that is not on the
-// list into a blank cell or a guess.
 func (q *Quotation) uomLabel(value string) string {
 	if label, ok := q.units[value]; ok {
 		return label
@@ -1533,24 +1131,8 @@ func (q *Quotation) uomLabel(value string) string {
 	return value
 }
 
-// displayData returns the quotation data with every item and sub-item UoM
-// resolved to its printed label. Value is what stores, signs and validates;
-// the label is what the customer document prints (issue #337).
-//
-// The copy is defensive: it never mutates q.Data, because the signed payload
-// and the stored revision read the raw values (SignableFromData and
-// revisionDraft), and a template execution must not change what gets signed
-// or stored. A shallow copy is not enough -- item := q.Data.Items[i] shares
-// the underlying sub-item slice, so resolving a sub's UoM in place would
-// corrupt q.Data -- hence the deep copy of every SubItems slice.
 func (q *Quotation) displayData() QuotationData {
 	data := q.Data
-	// The note is normalized here as well as in Prepare: the template is
-	// executed against this copy, and a caller that builds the data bag
-	// directly (the renderer equivalence fixture, the template sample) must
-	// print the same document the native renderer is handed. Trimming is
-	// idempotent, and a whitespace-only note therefore prints nothing in
-	// both renderers rather than an empty card in one of them.
 	data.Note = strings.TrimSpace(q.Data.Note)
 	data.NoteHTML = template.HTML(notepkg.HTML(data.Note))
 	data.Items = make([]QuotationItem, len(q.Data.Items))
@@ -1561,25 +1143,12 @@ func (q *Quotation) displayData() QuotationData {
 			sub.UoM = q.uomLabel(sub.UoM)
 			item.SubItems[j] = sub
 		}
-		// The lines are display-final already (numbered in buildItems from
-		// the raw description), but the slice is still copied: the template
-		// execution must not be able to alias the signed data's backing
-		// array, the same reason SubItems is copied above.
 		item.DescriptionLines = append([]quotation.DescriptionLine(nil), q.Data.Items[i].DescriptionLines...)
 		data.Items[i] = item
 	}
 	return data
 }
 
-// termsLines builds the four terms sentences from the data bag: the label set
-// with the fixed placeholders substituted.
-//
-// It is called twice -- once to fill the data bag the HTML template reads, and
-// once to fill the seam the native renderer reads -- because the two documents
-// have to carry the same words, and a pure function over the same values cannot
-// make them differ. Before #339 the template held the sentences as markup and
-// the native renderer composed its own four, which is why a reworded sentence
-// could reach one and not the other.
 func (q *Quotation) termsLines() []string {
 	return q.Data.Labels.WithDefaults().Terms(labels.TermsValues{
 		PaymentTerm: q.Data.PaymentTerm,
@@ -1589,11 +1158,6 @@ func (q *Quotation) termsLines() []string {
 	})
 }
 
-// build renders the customer PDF through the application's selected renderer.
-//
-// The choice itself lives in backend/render, in one line, and is a compile-time
-// edit rather than a setting. This function's whole job is to hand the renderer
-// a renderer-neutral view of the quotation and get bytes back.
 func (q *Quotation) build() ([]byte, error) {
 	in, err := q.renderInput()
 	if err != nil {
@@ -1602,17 +1166,7 @@ func (q *Quotation) build() ([]byte, error) {
 	return render.Active.Render(q.ctx, in)
 }
 
-// renderInput builds the renderer's view of this quotation.
-//
-// The HTML template is executed here rather than inside the browser renderer,
-// because executing it is a job of the application -- the renderer is handed a
-// document, not a template. It also means the browser renderer reads exactly
-// one field of the result, which is what keeps the two implementations from
-// drifting into sharing a convention that only one of them honours.
 func (q *Quotation) renderInput() (quotation.Input, error) {
-	// Every reader of this function -- the HTML template here and the seam
-	// items below -- sees the display copy, with UoMs resolved to their
-	// labels; q.Data itself keeps the raw values that sign and store.
 	data := q.displayData()
 
 	var body bytes.Buffer
@@ -1641,11 +1195,6 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 			for _, low := range sub.SubSubItems {
 				bullets = append(bullets, low.Description)
 			}
-			// The item table prints two prices: the list unit price
-			// (marginalised, before the row's own discount) under Unit Price
-			// IDR, and the net unit price under After Disc. IDR. The After
-			// Disc. cell is one line: the row's discount percentage no longer
-			// prints (issue #398).
 			parts = append(parts, quotation.SubItem{
 				SubNo:       sub.SubNo,
 				Description: sub.Description,
@@ -1671,12 +1220,6 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 		})
 	}
 
-	// The template prints the PPN line only when a PPN was actually charged
-	// ({{if .PpnAmount}}), and both renderers now decide the row from that
-	// numeric -- the seam carries it as PpnAmount for exactly that reason.
-	// This display-string bridge is kept as belt-and-braces on top of it: a
-	// zero-tax zone still presents an empty display amount, so a stray "0"
-	// cannot render as the row's value anywhere either.
 	displayPpn := ""
 	if q.Data.PpnAmount > 0 {
 		displayPpn = q.Data.DisplayPpnAmount
@@ -1698,8 +1241,6 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 		CompanyName:    q.Data.CompanyName,
 		CompanyAddress: q.Data.CompanyAddress,
 
-		// The currency travels on the seam so the native renderer prints the
-		// same headers and totals the template renders from the same code.
 		Currency: q.Data.Currency,
 
 		Subject:          q.Data.Subject,
@@ -1713,23 +1254,12 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 		ValidUntil:  q.Data.ValidUntil,
 		RevisionID:  q.Data.RevisionID,
 
-		Validity:    q.Data.Validity,
-		PaymentTerm: q.Data.PaymentTerm,
-		// The seam carries the composed sentence, not the four numerics: the
-		// native renderer prints the same words the template does, so the two
-		// documents cannot disagree about what the lead time says (the #377
-		// lesson -- a renderer reading its own copy of a value is a renderer
-		// reading it differently).
+		Validity:        q.Data.Validity,
+		PaymentTerm:     q.Data.PaymentTerm,
 		DisplayLeadTime: q.Data.LeadTime,
 		Incoterm:        q.Data.Incoterm,
 		ServiceCategory: q.Data.ServiceCategory,
 
-		// The wording, and the four terms sentences with the label set's
-		// placeholders substituted. Substitution happens here, once, because
-		// the template used to hold the sentences as markup with
-		// {{.PaymentTerm}} inside them: the tokens are the same values, and
-		// doing it on the application side means neither renderer can reword a
-		// sentence on its own.
 		Labels: q.Data.Labels.WithDefaults(),
 		Terms:  q.termsLines(),
 
@@ -1743,17 +1273,12 @@ func (q *Quotation) renderInput() (quotation.Input, error) {
 		DisplayGrandTotal: q.Data.DisplayGrandTotal,
 		DiscountPercent:   q.Data.DiscountPercent,
 
-		// The after-discount column is unconditional now: every quotation
-		// prints both price columns, so the seam flag is always on. It stays
-		// on the seam type because the renderers still read it; removing it
-		// would touch both renderer packages.
 		ShowLineDiscounts: true,
 
 		VerificationCode: q.Data.VerifyShortID,
 	}, nil
 }
 
-// decodeDataURL turns an embedded data URL or bare base64 payload into bytes.
 func decodeDataURL(s string) ([]byte, error) {
 	if s == "" {
 		return nil, nil

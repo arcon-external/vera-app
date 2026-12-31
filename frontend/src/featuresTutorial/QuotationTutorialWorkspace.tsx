@@ -26,20 +26,6 @@ export interface QuotationTutorialWorkspaceProps {
   taxTypeOptions: readonly { value: string; label: string }[];
 }
 
-/**
- * Issue #605: the Quotation tour's practice editor. It composes the real
- * DetailsPanel, ItemEditor and SummaryRail -- so staff practise on the same
- * controls and the same pricing path -- over local state that never leaves
- * this component. Issue #624 adds the real editor's QuotationHero above them,
- * mirroring the same practice state, so the tour matches the workspace it
- * teaches.
- *
- * The sandbox mirrors App's line-item handlers rather than reaching into the
- * real editor: the real draft, the archive and the client directory are
- * untouched by construction, and unmounting is the whole teardown. The one
- * deliberate difference is that clipboard grid parsing is not imported here;
- * a paste into the practice fields falls through to the browser's own paste.
- */
 export function QuotationTutorialWorkspace({
   currency,
   canonicalUnit,
@@ -57,12 +43,6 @@ export function QuotationTutorialWorkspace({
     tutorialQuotationItems(canonicalUnit)
   );
 
-  // These line handlers deliberately mirror App's handlers rather than import
-  // them: App's are entangled with the draft, recovery and paste state, and
-  // sharing them would either drag that state into the sandbox or force a
-  // refactor of the real editor. The duplication is the price of unmounting as
-  // the whole teardown. Both paths edit the same EditorItem shape, so a change
-  // to one set of handlers must be made to the other in the same change.
   const changeDetails = useCallback((patch: Partial<DetailsState>) => {
     setDetails((current) => ({ ...current, ...patch }));
   }, []);
@@ -286,8 +266,6 @@ export function QuotationTutorialWorkspace({
     []
   );
 
-  // Issue #622: the practice hero and rail share one pricing computation, the
-  // same way App's editor does, so the card and the rail can never disagree.
   const pricing = useMemo(
     () =>
       computePricing(
@@ -315,8 +293,6 @@ export function QuotationTutorialWorkspace({
       className="mx-auto flex w-full max-w-[1280px] flex-col gap-6"
       data-tutorial-practice="quotation"
     >
-      {/* Issue #627: the practice notice sits above the grid, full width, as
-          the PO editor's banners do. */}
       <StatusBanner tone="info">
         <span>
           <strong>Practice quotation.</strong> This is a sandbox with made-up
@@ -327,13 +303,6 @@ export function QuotationTutorialWorkspace({
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-6">
-          {/* Issue #624: the real editor's hero, over the practice values. The
-              practice quotation is never issued, so it is always a draft: no
-              quotation number, no revision pair, and the sandbox status line in
-              place of "Save draft stores it". It is read-only; every control on
-              this surface stays in the form below. Issue #627: it is the left
-              column's first child, level with the Summary rail, exactly as the
-              real editor's hero is. */}
           <QuotationHero
             customerName={customerName}
             details={details}

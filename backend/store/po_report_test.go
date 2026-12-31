@@ -11,16 +11,7 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629: the purchase-order report aggregate against disposable Postgres.
-// These tests seed real issued revisions and finalize real saved records, then
-// read the report through the store seam. The point is the arithmetic and the
-// invariants staff rely on, not SQL text: a report that foots, keeps cost and
-// sell apart, rounds capital once per PO, never turns an unknown cost into
-// profit, and isolates organization, currency, category and date.
-
 func reportNow() time.Time {
-	// Fixed so partial/in-progress flags and the projection basis are stable.
-	// 05:00 UTC is noon in the company's WIB calendar, 2026-11-19.
 	return time.Date(2026, 11, 19, 5, 0, 0, 0, time.UTC)
 }
 
@@ -45,11 +36,6 @@ type reportQuotationLine struct {
 	SubItems        []reportQuotationSub
 }
 
-// seedReportQuotation writes one issued revision with the exact cost and sell
-// fields the report must tell apart: unit_price is the pre-margin cost, while
-// list/marginalized_unit_price is what the customer paid. A package parent's
-// own cost is deliberately not used by the PO line mapping, so sub-items carry
-// their own unit_cost.
 func seedReportQuotation(
 	t *testing.T,
 	database *Store,
@@ -138,9 +124,6 @@ func seedReportQuotation(
 	return record
 }
 
-// finalizeReportPO creates a draft from a real revision, finalizes it at an
-// explicit received date and category, and lets the test change the entered
-// lines before the final save (quantity and row discount are the two levers).
 func finalizeReportPO(
 	t *testing.T,
 	database *Store,
@@ -214,10 +197,6 @@ func mustReport(t *testing.T, database *Store, ctx context.Context, query porepo
 	return report
 }
 
-// TestPurchaseOrderReportUsesPinnedCostAtThePOQuantity is the core formula
-// pin: amount is the customer sell total excluding PPN, costed is the same
-// lines' net, and capital is the source revision's pre-margin cost multiplied by
-// the PO's entered quantity. The source sell field must never become capital.
 func TestPurchaseOrderReportUsesPinnedCostAtThePOQuantity(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_cost")
 	ctx := poContext(t, database)
@@ -227,8 +206,6 @@ func TestPurchaseOrderReportUsesPinnedCostAtThePOQuantity(t *testing.T) {
 	saved := finalizeReportPO(t, database, ctx, user, quotation, "PO-REPORT-COST", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, nil)
 
-	// #573 retired the whole-order discount and adjustment: a current save
-	// writes zero, which is what lets the amount formula stay simple.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -272,11 +249,6 @@ func TestPurchaseOrderReportUsesPinnedCostAtThePOQuantity(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportRoundsCapitalOncePerPO pins the two different
-// rounding rules: within one PO the lines sum before the single division and
-// round, while across POs each PO's capital is rounded first and the rounded
-// values are summed. Rounding per line would turn two half units into 2 instead
-// of 1; rounding across POs would turn two half-unit POs into 1 instead of 2.
 func TestPurchaseOrderReportRoundsCapitalOncePerPO(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_rounding")
 	ctx := poContext(t, database)
@@ -303,8 +275,6 @@ func TestPurchaseOrderReportRoundsCapitalOncePerPO(t *testing.T) {
 			report.Totals.CapitalMinor)
 	}
 
-	// A second PO in the same month carries the same half unit. Its own capital
-	// rounds to 1, and the report sums the rounded PO figures: 2, not 1.
 	single := seedReportQuotation(t, database, 3, "PT. Buyer Two", "Half PO", "IDR", "FTZ",
 		[]reportQuotationLine{{Description: "Half", UoM: "Pc", Qty: 1, Cost: 1, Sell: 10}})
 	finalizeReportPO(t, database, ctx, user, single, "PO-REPORT-HALF-TWO", "2026-03-10",
@@ -322,9 +292,6 @@ func TestPurchaseOrderReportRoundsCapitalOncePerPO(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency proves cost comes
-// from the exact revision the PO followed, not the quotation's latest one, and
-// that a revision in another currency is not converted into this report.
 func TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_pinning")
 	ctx := poContext(t, database)
@@ -334,8 +301,6 @@ func TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency(t *testing.T) {
 	saved := finalizeReportPO(t, database, ctx, user, rev0, "PO-REPORT-PIN", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, nil)
 
-	// The quotation moves on. A report that joined the latest revision would use
-	// the 700 cost or the 900 sell; the PO must keep the 100 cost and 300 sell.
 	if _, err := database.SaveRevision(context.Background(), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Buyer",
@@ -377,8 +342,6 @@ func TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency(t *testing.T) {
 		t.Errorf("costed = %d; want the pinned revision's sell 300 x 2", report.Totals.CostedMinor)
 	}
 
-	// A PO whose source revision is in another currency has no resolvable cost
-	// in this partition. It must not be converted, and its revenue stays.
 	foreign := seedReportQuotation(t, database, 3, "PT. Foreign", "Foreign currency", "USD", "FTZ",
 		[]reportQuotationLine{{Description: "Dollar line", UoM: "Pc", Qty: 1, Cost: 400, Sell: 900}})
 	foreignPO := finalizeReportPO(t, database, ctx, user, foreign, "PO-REPORT-FOREIGN", "2026-03-11",
@@ -407,10 +370,6 @@ func TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency(t *testing.T) {
 	_ = saved
 }
 
-// TestPurchaseOrderReportKeepsDeletedSourceCostFromAllocation proves that a
-// surviving allocated PO keeps its frozen cost snapshot after its Quotation is
-// permanently deleted. The old model lost the cost with the source; the
-// allocation is now the historical basis, so revenue, cost and margin survive.
 func TestPurchaseOrderReportKeepsDeletedSourceCostFromAllocation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_deleted_source")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Survives", "PO-REPORT-DELETED")
@@ -456,10 +415,6 @@ func TestPurchaseOrderReportKeepsDeletedSourceCostFromAllocation(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportCountsACorrectionOnceAtItsCurrentValues covers the
-// correction rule: the live row is the report row, so a corrected order is one
-// PO at its new value and may move to another period, never two POs and never
-// its old value.
 func TestPurchaseOrderReportCountsACorrectionOnceAtItsCurrentValues(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_correction")
 	ctx := poContext(t, database)
@@ -519,8 +474,6 @@ func TestPurchaseOrderReportCountsACorrectionOnceAtItsCurrentValues(t *testing.T
 	}
 }
 
-// TestPurchaseOrderReportExcludesDraftsAndDatesHalfOpen pins the population
-// boundary: a draft is not an order, From is included and To is excluded.
 func TestPurchaseOrderReportExcludesDraftsAndDatesHalfOpen(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_population")
 	ctx := poContext(t, database)
@@ -557,10 +510,6 @@ func TestPurchaseOrderReportExcludesDraftsAndDatesHalfOpen(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportFillsContinuousPeriodsAndProgress proves the report
-// is a complete calendar axis: empty months stay present as zeros, clipping the
-// first or last bucket marks it partial, and the bucket holding the as-of date
-// is in progress.
 func TestPurchaseOrderReportFillsContinuousPeriodsAndProgress(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_periods")
 	ctx := poContext(t, database)
@@ -599,8 +548,6 @@ func TestPurchaseOrderReportFillsContinuousPeriodsAndProgress(t *testing.T) {
 		t.Errorf("March = %+v; want the Mar 1 PO in a complete last bucket", march.Metrics)
 	}
 
-	// While March is the current company month, it is marked in progress; April
-	// is still included as an actual zero bucket but is not in progress.
 	marchNow := time.Date(2026, 3, 15, 5, 0, 0, 0, time.UTC)
 	inProgress, err := database.ReportPurchaseOrders(ctx,
 		reportQuery("2026-01-01", "2026-05-01", poreport.BucketMonth, poreport.CategoryAll, "IDR"),
@@ -616,10 +563,6 @@ func TestPurchaseOrderReportFillsContinuousPeriodsAndProgress(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportFiltersCategoriesUnassignedAndFacets covers the
-// category selector and the facets that must not move with it: All includes
-// legacy Unassigned records, a single code filters to exactly that row, the
-// currency facet is date-scoped and the unassigned flag ignores the category.
 func TestPurchaseOrderReportFiltersCategoriesUnassignedAndFacets(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_categories")
 	ctx := poContext(t, database)
@@ -641,8 +584,6 @@ func TestPurchaseOrderReportFiltersCategoriesUnassignedAndFacets(t *testing.T) {
 		PurchaseOrderBusinessCategoryOthers, nil)
 	finalizeReportPO(t, database, ctx, user, usd, "PO-REPORT-USD", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, nil)
-	// A record saved before #628 carries the empty category: Unassigned is a
-	// real row, never inferred and never dropped from All.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -700,8 +641,6 @@ func TestPurchaseOrderReportFiltersCategoriesUnassignedAndFacets(t *testing.T) {
 		t.Errorf("UNASSIGNED filter = %+v; want one 300 PO", unassignedOnly.Totals)
 	}
 
-	// The currency facet ignores the category selector but not the date: a PO
-	// outside the range must not offer its currency.
 	outside := mustReport(t, database, ctx,
 		reportQuery("2026-05-01", "2026-06-01", poreport.BucketMonth, poreport.CategoryAll, "IDR"))
 	if len(outside.AvailableCurrencies) != 1 || outside.AvailableCurrencies[0] != "IDR" {
@@ -712,10 +651,6 @@ func TestPurchaseOrderReportFiltersCategoriesUnassignedAndFacets(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportKeepsLossesDiscountsAndPPNOutOfTheFigures proves three
-// independently locked rules: a negotiated price below cost can make PO margin
-// negative, PPN is excluded from amount, costed, capital and margin, and the
-// signed figures stay signed rather than clamping at zero.
 func TestPurchaseOrderReportKeepsLossesDiscountsAndPPNOutOfTheFigures(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_loss_ppn")
 	ctx := poContext(t, database)
@@ -724,9 +659,6 @@ func TestPurchaseOrderReportKeepsLossesDiscountsAndPPNOutOfTheFigures(t *testing
 		[]reportQuotationLine{{
 			Description: "Negotiated below cost", UoM: "Pc", Qty: 1, Cost: 100, Sell: 120,
 		}})
-	// #653: the variance is the negotiated price against the quotation, not a
-	// hidden row discount. A PO at 60 against a 120 quote and a 100 cost is a
-	// real price loss of 60 and a margin of -40.
 	saved := finalizeReportPO(t, database, ctx, user, loss, "PO-REPORT-LOSS", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, func(input *PurchaseOrderFinalize) {
 			input.Items[0].UnitPriceMinor = 60
@@ -759,8 +691,6 @@ func TestPurchaseOrderReportKeepsLossesDiscountsAndPPNOutOfTheFigures(t *testing
 		t.Errorf("margin bps = %v; want -4000", before.Totals.MarginBps)
 	}
 
-	// Change only the PPN snapshot. No report figure may move, because PPN is
-	// collected for the state and is not part of any PO performance number.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -782,10 +712,6 @@ func TestPurchaseOrderReportKeepsLossesDiscountsAndPPNOutOfTheFigures(t *testing
 	}
 }
 
-// TestPurchaseOrderReportUsesSubItemCostWithoutFanout proves a package PO line
-// resolves the sub-item's unit_cost once, at the PO's quantity, and that the
-// parent reference does not multiply the row across its sub-items. The parent's
-// own item cost is deliberately absurd: it must never be used.
 func TestPurchaseOrderReportUsesSubItemCostWithoutFanout(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_package")
 	ctx := poContext(t, database)
@@ -833,9 +759,6 @@ func TestPurchaseOrderReportUsesSubItemCostWithoutFanout(t *testing.T) {
 	if report.Totals.MarginMinor != 700 {
 		t.Errorf("margin = %d; want 1000 - 300 = 700", report.Totals.MarginMinor)
 	}
-	// #653: the package's priced parts are the variance leaves. Buying two of
-	// each part leaves nothing Unsold and earns one extra unit of each part:
-	// 300 + 200 at the quoted baseline, less 100 + 50 of frozen cost.
 	if report.Pipeline.UnsoldAmountMinor != 0 || report.Pipeline.UnsoldMarginMinor != 0 {
 		t.Errorf("package pipeline = %d/%d; want 0/0",
 			report.Pipeline.UnsoldAmountMinor, report.Pipeline.UnsoldMarginMinor)
@@ -852,9 +775,6 @@ func TestPurchaseOrderReportUsesSubItemCostWithoutFanout(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportIsOrganizationScoped proves the report never crosses
-// the #465 tenant boundary, including through the source-cost join and the
-// facets.
 func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_org")
 	ctx := poContext(t, database)
@@ -874,10 +794,6 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 		database.configSchema())).Scan(&otherOrg); err != nil {
 		t.Fatalf("create second organization: %v", err)
 	}
-	// A second issued revision gives the other tenant a real source cost. Its PO
-	// is inserted directly because the normal path is organization-scoped: this
-	// fixture exists precisely to prove the other organization's rows are
-	// invisible to the caller's report.
 	otherQuotation := seedReportQuotation(t, database, 3, "PT. Other Tenant", "Other tenant source",
 		"IDR", "FTZ", []reportQuotationLine{{
 			Description: "Tenant line", UoM: "Pc", Qty: 1, Cost: 100, Sell: 200,
@@ -935,10 +851,6 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportFailsClosedAboveTheExactRange proves aggregate
-// overflow is a typed refusal, not a wrapped figure. Two POs each at
-// MaxExactMinor sum above the exact JSON range while every row is individually
-// valid.
 func TestPurchaseOrderReportFailsClosedAboveTheExactRange(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_overflow")
 	ctx := poContext(t, database)
@@ -971,10 +883,6 @@ func TestPurchaseOrderReportFailsClosedAboveTheExactRange(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportReportsLegacyAdjustmentsAsAResidual records what a
-// restored pre-#573 dataset looks like: the amount keeps the retired field, the
-// snapshot counts it, and the caller can disclose it rather than call it
-// supplier cost.
 func TestPurchaseOrderReportReportsLegacyAdjustmentsAsAResidual(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_legacy_adjustment")
 	ctx := poContext(t, database)
@@ -1015,11 +923,6 @@ func TestPurchaseOrderReportReportsLegacyAdjustmentsAsAResidual(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportMultipliesTheCostAsNumeric proves the cost x scaled
-// quantity product is evaluated exactly before the division. 9,007,199,254,740,991
-// cost for one unit is valid on each side, but its scaled product overflows
-// int64; Postgres numeric carries it and the per-PO capital lands exactly at the
-// allowed bound instead of wrapping or rounding through a float.
 func TestPurchaseOrderReportMultipliesTheCostAsNumeric(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_exact_product")
 	ctx := poContext(t, database)
@@ -1049,10 +952,6 @@ func TestPurchaseOrderReportMultipliesTheCostAsNumeric(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportMigrationCreatesThePartialIndex pins the performance
-// shape issue #629 asked for: org and received date, saved rows only. A new
-// migration must not replace it with a full-table index that drafts maintain on
-// every edit.
 func TestPurchaseOrderReportMigrationCreatesThePartialIndex(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_index")
 	pool, err := database.poolOrError()
@@ -1084,11 +983,6 @@ func TestPurchaseOrderReportMigrationCreatesThePartialIndex(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportKeepsActualsWhenHistoryAmountExceedsTheExactRange is
-// the Judge regression: two individually valid historical POs sum above the
-// exact JSON range in January 2025. That month is not an actual figure for the
-// March 2026 report, so the actual snapshot must survive and only the forecast
-// is suppressed with value_out_of_range and the truthful basis.
 func TestPurchaseOrderReportKeepsActualsWhenHistoryAmountExceedsTheExactRange(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_history_amount_overflow")
 	ctx := poContext(t, database)
@@ -1138,10 +1032,6 @@ func TestPurchaseOrderReportKeepsActualsWhenHistoryAmountExceedsTheExactRange(t 
 	}
 }
 
-// TestPurchaseOrderReportKeepsAnEmptyActualRangeWhenHistoryAmountExceedsTheExactRange
-// is the same defect with no actual PO at all: the report is still a valid
-// empty report, not a 422. The forecast states value_out_of_range rather than
-// no_data_in_range because the stored history it would have used is corrupt.
 func TestPurchaseOrderReportKeepsAnEmptyActualRangeWhenHistoryAmountExceedsTheExactRange(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_history_amount_overflow_empty")
 	ctx := poContext(t, database)
@@ -1184,13 +1074,6 @@ func TestPurchaseOrderReportKeepsAnEmptyActualRangeWhenHistoryAmountExceedsTheEx
 	}
 }
 
-// TestPurchaseOrderReportDoesNotComputeUnusedHistoryRatios is the ratio half of
-// the Judge regression. A restored whole-order discount makes January 2025's
-// amount 1 against a costed MaxExactMinor; every stored money field is exact,
-// but the unused coverage percentage would overflow. The history the projection
-// actually reads is amount/costed/capital, so the actual report and the sample
-// must remain usable. A forecast-derived ratio that genuinely overflows is
-// still caught by the domain projection, not here.
 func TestPurchaseOrderReportDoesNotComputeUnusedHistoryRatios(t *testing.T) {
 	database := openTestSchema(t, "vera_po_report_history_ratio_overflow")
 	ctx := poContext(t, database)
@@ -1217,8 +1100,6 @@ func TestPurchaseOrderReportDoesNotComputeUnusedHistoryRatios(t *testing.T) {
 		WHERE id = $1`, database.configSchema()), ratioPO.ID); err != nil {
 		t.Fatalf("restore legacy whole-order discount: %v", err)
 	}
-	// The line net is an exact history value; only the coverage percentage
-	// derived from amount=1 and costed=MaxExactMinor is out of range.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_items SET net_minor = $2 WHERE purchase_order_id = $1`,
 		database.configSchema()), ratioPO.ID, poreport.MaxExactMinor); err != nil {

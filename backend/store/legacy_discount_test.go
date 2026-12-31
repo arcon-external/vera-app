@@ -8,23 +8,6 @@ import (
 	"testing"
 )
 
-// TestOldRevisionItemsReadBackAsNoRowDiscount is the migration story for
-// #274, tested at the layer that can actually break it.
-//
-// Migration 020 added discount_enabled, discount_percent and list_unit_price
-// to quotation_revision_items. Every revision written before it carries no row
-// discount and its signature was computed over canonical bytes that never
-// mentioned one, so two things have to hold for the printed codes out there to
-// keep verifying:
-//
-//  1. an old row reads back as "no discount", and the store still hands the
-//     verifier exactly the priced figures it did before; and
-//  2. the derived discount money is zero rather than negative -- list_unit_price
-//     defaults to 0 on those rows, so deriving unconditionally would produce
-//     0 - unit, a figure that never meant anything.
-//
-// If this fails, do NOT bump CanonicalPrefix to make it pass -- that stops every
-// code already printed from verifying. Find what started emitting the field.
 func TestOldRevisionItemsReadBackAsNoRowDiscount(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -84,8 +67,6 @@ func TestOldRevisionItemsReadBackAsNoRowDiscount(t *testing.T) {
 		t.Fatalf("save legacy-shaped revision: %v", err)
 	}
 
-	// Rewrite the item row to exactly the shape migration 020 left behind on
-	// production data: the new columns present, at their defaults.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revision_items
 		SET discount_enabled = FALSE, discount_percent = 0, list_unit_price = 0
@@ -114,13 +95,10 @@ func TestOldRevisionItemsReadBackAsNoRowDiscount(t *testing.T) {
 	if item.ListUnitPrice != 0 {
 		t.Errorf("list_unit_price = %d; want the migration default of 0", item.ListUnitPrice)
 	}
-	// The bug this test exists for: list 0 minus unit 18000000 is a negative
-	// "discount" on every quotation ever issued.
 	if item.DiscountAmount != 0 {
 		t.Errorf("derived discount amount = %d on a row with no discount; want 0 "+
 			"(list_unit_price defaults to 0 on old rows)", item.DiscountAmount)
 	}
-	// And the priced figures the verifier signs over must be untouched.
 	if item.MarginalizedUnitPrice != 18000000 || item.MarginalizedTotal != 36000000 {
 		t.Errorf("item = %d/%d; want 18000000/36000000, unchanged by the migration",
 			item.MarginalizedUnitPrice, item.MarginalizedTotal)

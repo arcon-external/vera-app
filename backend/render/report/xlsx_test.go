@@ -15,11 +15,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #683: the Excel export. The workbook is built from the same validated
-// ExportDocument as the PDF, so these tests drive the public RenderXLSX seam
-// only: they open the produced bytes with a real spreadsheet reader, read cells
-// back, and inspect the chart parts. No test reaches inside the builder.
-
 func renderXLSXSnapshot(t *testing.T, snapshot poreport.Report) []byte {
 	t.Helper()
 	raw, err := RenderXLSX(ExportDocument{Legacy: &snapshot})
@@ -38,8 +33,6 @@ func renderXLSXView(t *testing.T, view ViewEnvelope) []byte {
 	return raw
 }
 
-// rowNumberWithFirstCell returns the 1-based row whose first cell starts with
-// prefix. Period rows are keyed by their ISO period start.
 func rowNumberWithFirstCell(t *testing.T, workbook *excelize.File, sheet, prefix string) int {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -65,9 +58,6 @@ func openWorkbook(t *testing.T, raw []byte) *excelize.File {
 	return workbook
 }
 
-// workbookParts reads every zip entry. It is the raw evidence for the parts a
-// workbook must carry (worksheets, charts) and for the absence of cached
-// formula errors.
 func workbookParts(t *testing.T, raw []byte) map[string]string {
 	t.Helper()
 	reader, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -101,9 +91,6 @@ func chartParts(parts map[string]string) []string {
 	return names
 }
 
-// rowWithLabel finds the row whose first cell is exactly label. Summary and
-// Forecast are label/value tables, so this keeps the assertions independent of
-// row numbers that formatting changes could shift.
 func rowWithLabel(t *testing.T, workbook *excelize.File, sheet, label string) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -119,8 +106,6 @@ func rowWithLabel(t *testing.T, workbook *excelize.File, sheet, label string) []
 	return nil
 }
 
-// rowWithFirstCellContaining finds a row by a prefix, for the period rows whose
-// first cell is the ISO period start.
 func rowWithFirstCellContaining(t *testing.T, workbook *excelize.File, sheet, prefix string) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -143,9 +128,6 @@ func cellAt(row []string, index int) string {
 	return strings.TrimSpace(row[index])
 }
 
-// rawCell reads the stored value rather than the display text. A numeric cell
-// with a currency format reads back as "Rp1,234,567,890" through GetRows; the
-// stored number is the figure the report owns.
 func rawCell(t *testing.T, workbook *excelize.File, sheet string, row, column int) string {
 	t.Helper()
 	name, err := excelize.ColumnNumberToName(column + 1)
@@ -169,7 +151,6 @@ func numberAt(t *testing.T, workbook *excelize.File, sheet string, row, column i
 	return value
 }
 
-// labelNumber reads the value column of the Summary's label/value rows.
 func labelNumber(t *testing.T, workbook *excelize.File, label string) float64 {
 	t.Helper()
 	return numberAt(t, workbook, "Summary", rowNumberWithLabel(t, workbook, "Summary", label), 1)
@@ -195,7 +176,6 @@ func assertSheetList(t *testing.T, workbook *excelize.File, want []string) {
 	}
 }
 
-// rowNumberWithLabel returns the 1-based row whose first cell is exactly label.
 func rowNumberWithLabel(t *testing.T, workbook *excelize.File, sheet, label string) int {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -211,10 +191,6 @@ func rowNumberWithLabel(t *testing.T, workbook *excelize.File, sheet, label stri
 	return 0
 }
 
-// cellNumberFormat reads the stored format code of a cell. It is the real
-// evidence for the workbook's display contract: Excel applies this code, and a
-// test that only compared raw values could not tell 0 from "-" or a loss from a
-// gain.
 func cellNumberFormat(t *testing.T, workbook *excelize.File, sheet, cell string) string {
 	t.Helper()
 	styleID, err := workbook.GetCellStyle(sheet, cell)
@@ -236,10 +212,6 @@ func summaryValue(t *testing.T, workbook *excelize.File, label string) []string 
 	return rowWithLabel(t, workbook, "Summary", label)
 }
 
-// The Summary sheet is the answer page. Its figures are the frozen
-// server totals, its percentages are fractions (percent formats) and its money
-// is the currency's own exponent, so IDR prints whole rupiah and USD prints
-// cents. A nil ratio is a dash, never zero percent.
 func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 	snapshot := sampleReport()
 	snapshot.Pipeline = poreport.PipelineSummary{
@@ -277,8 +249,6 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 		t.Errorf("summary as-of = %q", got)
 	}
 
-	// The totals are the fixture's own figures, computed independently by the
-	// fixture builder: 12 months of 100,000,000 plus December's 134,567,890.
 	assertNumber(t, "PO count", labelNumber(t, workbook, "PO count"), 24)
 	assertNumber(t, "PO amount", labelNumber(t, workbook, "PO amount"), 1_234_567_890)
 	assertNumber(t, "Costed amount", labelNumber(t, workbook, "Costed amount"), 910_000_000)
@@ -310,9 +280,6 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 	}
 	assertNumber(t, "Source-missing POs", labelNumber(t, workbook, "Source-missing POs"), 2)
 
-	// The stored formats are the display contract: the currency's own symbol
-	// and exponent, a parenthesised loss, a dash for zero, and a two-decimal
-	// percent.
 	amountFormat := cellNumberFormat(t, workbook, "Summary",
 		fmt.Sprintf("B%d", rowNumberWithLabel(t, workbook, "Summary", "PO amount")))
 	if !strings.Contains(amountFormat, `"Rp"#,##0`) || strings.Contains(amountFormat, ".00") {
@@ -326,8 +293,6 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 		t.Errorf("percent format = %q", got)
 	}
 
-	// An exponent-2 currency stores cents: the same minor figures become major
-	// units and the format gains two decimals.
 	usd := snapshot
 	usd.Filter.Currency = "USD"
 	usdBook := openWorkbook(t, renderXLSXSnapshot(t, usd))
@@ -339,9 +304,6 @@ func TestRenderXLSXSummaryCarriesTheServerFiguresAndFormats(t *testing.T) {
 	}
 }
 
-// The evidence pages. Period and category rows are the server's rows,
-// and the workbook carries native charts — not pictures — so the reader can
-// retitle, restyle or re-range them in Excel.
 func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 	raw := renderXLSXSnapshot(t, sampleReport())
 	workbook := openWorkbook(t, raw)
@@ -431,8 +393,6 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 		t.Errorf("no margin-%% line chart in %v", charts)
 	}
 
-	// The whole workbook is value-only: a cached formula error anywhere would
-	// mean a figure Excel could not evaluate, which this export never emits.
 	for name, content := range parts {
 		for _, marker := range []string{"#REF!", "#VALUE!", "#DIV/0!"} {
 			if strings.Contains(content, marker) {
@@ -442,11 +402,6 @@ func TestRenderXLSXPeriodsAndCategoriesCarryRowsAndNativeCharts(t *testing.T) {
 	}
 }
 
-// The Forecast sheet keeps the current-period projection in its own place and
-// never mixes it into the actual tables. When the projection is available the
-// workbook carries a projection chart of the low/base/high band; when it is
-// not, the sheet states the stable reason in plain words and draws no forecast
-// chart at all.
 func TestRenderXLSXForecastWritesBucketsAndTheProjectionChart(t *testing.T) {
 	raw := renderXLSXSnapshot(t, currentYearReport())
 	workbook := openWorkbook(t, raw)
@@ -476,7 +431,6 @@ func TestRenderXLSXForecastWritesBucketsAndTheProjectionChart(t *testing.T) {
 	assertNumber(t, "forecast capital", numberAt(t, workbook, "Forecast", december, 4), 70_000_000)
 	assertNumber(t, "forecast margin", numberAt(t, workbook, "Forecast", december, 5), 30_000_000)
 	assertNumber(t, "forecast margin %", numberAt(t, workbook, "Forecast", december, 6), 0.4286)
-	// The month-mode current-month actual/remainder block is clearly labelled.
 	if row := rowWithLabel(t, workbook, "Forecast", "Month to date"); len(row) < 2 {
 		t.Errorf("Forecast has no current-month actual row")
 	}
@@ -539,9 +493,6 @@ func TestRenderXLSXUnavailableForecastWritesTheReasonAndNoChart(t *testing.T) {
 	}
 }
 
-// The same validated export document feeds both renderers: a version-1 view is
-// accepted and its overview snapshot owns the workbook, exactly as it owns the
-// PDF. An invalid document is refused before a workbook exists.
 func TestRenderXLSXAcceptsAValidatedViewAndRefusesInvalidDocuments(t *testing.T) {
 	view := validPastMonthView(t)
 	raw := renderXLSXView(t, view)
@@ -565,8 +516,6 @@ func TestRenderXLSXAcceptsAValidatedViewAndRefusesInvalidDocuments(t *testing.T)
 	}
 }
 
-// An empty report is a valid report. It must still open: every sheet states the
-// empty shape and no chart is anchored to an empty range.
 func TestRenderXLSXRendersAnEmptyReportWithoutCharts(t *testing.T) {
 	snapshot := unavailableProjectionReport()
 	snapshot.Periods = nil
@@ -591,10 +540,6 @@ func TestRenderXLSXRendersAnEmptyReportWithoutCharts(t *testing.T) {
 	}
 }
 
-// The period table stops where the PDF stops: a current-month/day report
-// materializes future days as zero buckets, and those are forecast territory,
-// never actual rows. Printing them would claim a zero actual for a day that has
-// not happened.
 func TestRenderXLSXPeriodTableStopsAtTheAsOfDay(t *testing.T) {
 	raw := renderXLSXSnapshot(t, dayReport())
 	workbook := openWorkbook(t, raw)
@@ -619,9 +564,6 @@ func TestRenderXLSXPeriodTableStopsAtTheAsOfDay(t *testing.T) {
 		}
 	}
 }
-
-// The workbook is a real zip with the five named sheets and the notes
-// the snapshot carries. A reader can find the notes by name, not by position.
 
 func TestRenderXLSXWritesTheFiveSheetWorkbook(t *testing.T) {
 	raw := renderXLSXSnapshot(t, sampleReport())
@@ -654,9 +596,6 @@ func TestRenderXLSXWritesTheFiveSheetWorkbook(t *testing.T) {
 	}
 }
 
-// canonicalPeriodKey maps a human period label ("Jan 2026", "1 Nov 2026",
-// "2026") to the canonical ISO period start. Aggregate labels ("Jan",
-// "Dec (no recorded POs)") have no year and do not map.
 func canonicalPeriodKey(label string) (string, bool) {
 	for _, layout := range []string{"2 Jan 2006", "Jan 2006", "2006"} {
 		if parsed, err := time.Parse(layout, label); err == nil {
@@ -666,9 +605,6 @@ func canonicalPeriodKey(label string) (string, bool) {
 	return "", false
 }
 
-// datedRows returns the canonical ISO period key of every dated row on a
-// sheet. The cells themselves print human labels ("Jan 2026", "1 Nov 2026");
-// this helper lets the earlier scope tests compare fixture dates.
 func datedRows(t *testing.T, workbook *excelize.File, sheet string) []string {
 	t.Helper()
 	rows, err := workbook.GetRows(sheet)
@@ -684,10 +620,6 @@ func datedRows(t *testing.T, workbook *excelize.File, sheet string) []string {
 	return dates
 }
 
-// Issue #683, F2. The Forecast sheet is projection territory: its chart plots
-// the current-projection buckets only. A future day is never a zero actual, and
-// one row never carries both a daily actual and a monthly forecast, because the
-// sheet has no actual series at all. The Periods sheet carries the actual chart.
 func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -723,8 +655,6 @@ func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 				}
 			}
 
-			// The old actual-versus-forecast block lived in J:N with a blank
-			// first cell. Nothing may sit past the bucket table any more.
 			rows, err := workbook.GetRows("Forecast")
 			if err != nil {
 				t.Fatalf("read Forecast rows: %v", err)
@@ -768,9 +698,6 @@ func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 			if strings.Contains(content, "Actual") {
 				t.Errorf("forecast chart still names an actual series")
 			}
-			// An actual series that read the Periods sheet would reintroduce the
-			// collision the old combo chart had: one row whose category is a
-			// month start carrying both a daily actual and a monthly forecast.
 			if strings.Contains(content, "Periods!") {
 				t.Errorf("forecast chart plots actual rows from the Periods sheet")
 			}
@@ -778,10 +705,8 @@ func TestRenderXLSXForecastChartPlotsOnlyTheProjectedBuckets(t *testing.T) {
 	}
 }
 
-// Issue #683, F3. The workbook is the PDF's document: a view that selects one
-// month prints one period row, not the overview's whole range.
 func TestRenderXLSXViewPrintsTheSelectedMonths(t *testing.T) {
-	view := validPastMonthView(t) // October 2026 only
+	view := validPastMonthView(t)
 	workbook := openWorkbook(t, renderXLSXView(t, view))
 
 	got := datedRows(t, workbook, "Periods")
@@ -801,8 +726,6 @@ func TestRenderXLSXViewPrintsTheSelectedMonths(t *testing.T) {
 		}
 	}
 
-	// The one-calendar-year aggregate reads its twelve rows from its own
-	// annual source and labels them exactly as the PDF's aggregate table does.
 	source := annualViewReport(2025, "2025-12-20", nil)
 	aggregate := annualAggregateView(source)
 	aggregateBook := openWorkbook(t, renderXLSXView(t, aggregate))
@@ -812,8 +735,6 @@ func TestRenderXLSXViewPrintsTheSelectedMonths(t *testing.T) {
 	}
 }
 
-// periodLabels returns column A of the Periods sheet's month rows: everything
-// below the header up to, but not including, the total row.
 func periodLabels(t *testing.T, workbook *excelize.File) []string {
 	t.Helper()
 	rows, err := workbook.GetRows("Periods")
@@ -839,9 +760,6 @@ func periodLabels(t *testing.T, workbook *excelize.File) []string {
 	return labels
 }
 
-// Issue #683, F3. A category selection prints exactly those rows in the
-// source's supplied order, and a subset carries no total that would read as the
-// subset's own.
 func TestRenderXLSXViewPrintsOnlyTheSelectedCategories(t *testing.T) {
 	codes := []string{poreport.CategorySupplyGeneral, poreport.CategoryOthers}
 	view := categoryComparisonView(t, ViewLayoutIndividual, codes, false)
@@ -884,8 +802,6 @@ func TestRenderXLSXViewPrintsOnlyTheSelectedCategories(t *testing.T) {
 		}
 	}
 
-	// The aggregate layout is the whole supplied row set, so it keeps the
-	// source's own server total under an honest label.
 	all := viewCodes(categoryComparisonSource(t))
 	aggregate := categoryComparisonView(t, ViewLayoutAggregate, all, false)
 	aggregateBook := openWorkbook(t, renderXLSXView(t, aggregate))
@@ -906,9 +822,6 @@ func TestRenderXLSXViewPrintsOnlyTheSelectedCategories(t *testing.T) {
 	}
 }
 
-// Issue #683, F3. An explicit empty selection prints an empty section. It must
-// not fall back to the overview's full months or categories, because the PDF
-// prints none of them either.
 func TestRenderXLSXViewEmptySelectionPrintsTheEmptySections(t *testing.T) {
 	overview := currentYearReport()
 	view := ViewEnvelope{
@@ -949,7 +862,6 @@ func TestRenderXLSXViewEmptySelectionPrintsTheEmptySections(t *testing.T) {
 	}
 }
 
-// sheetSays reports whether any cell on the sheet contains text.
 func sheetSays(rows [][]string, text string) bool {
 	for _, row := range rows {
 		for _, cell := range row {
@@ -961,9 +873,6 @@ func sheetSays(rows [][]string, text string) bool {
 	return false
 }
 
-// Issue #683, F3. The current month's row is the server's actual-to-date
-// readout, not the annual month row that may also carry future-dated records;
-// a future month with no recorded purchase order has no actual row at all.
 func TestRenderXLSXViewCurrentAndFutureMonthsFollowThePdfEvidence(t *testing.T) {
 	overview := yearMonthFixture(t)
 	current := individualMonthsView(t, []string{"2026-11"})
@@ -980,9 +889,6 @@ func TestRenderXLSXViewCurrentAndFutureMonthsFollowThePdfEvidence(t *testing.T) 
 	assertNumber(t, "current month amount", numberAt(t, workbook, "Periods", row, 2), float64(actual.AmountMinor))
 	assertNumber(t, "current month PO count", numberAt(t, workbook, "Periods", row, 1), float64(actual.PoCount))
 
-	// December 2026 is a future month with a zero annual row and no recorded
-	// purchase order: the PDF prints a dashed card, the workbook prints no
-	// actual row and says so, rather than a zero.
 	future := individualMonthsView(t, []string{"2026-12"})
 	futureBook := openWorkbook(t, renderXLSXView(t, future))
 	if rows := datedRows(t, futureBook, "Periods"); len(rows) != 0 {
@@ -1005,12 +911,8 @@ func TestRenderXLSXViewCurrentAndFutureMonthsFollowThePdfEvidence(t *testing.T) 
 	}
 }
 
-// Issue #683, aggregate blocker. The PDF's aggregate table prints all twelve
-// months of the year, and a month with no recorded purchase order keeps its own
-// labelled row: the label says "no recorded POs" and no figure is printed. The
-// workbook must print that same table, not drop the month.
 func TestRenderXLSXAggregatePeriodsPrintEveryMonthLikeThePdf(t *testing.T) {
-	source := currentYearReport() // as of 2026-11-19; December has no POs
+	source := currentYearReport()
 	workbook := openWorkbook(t, renderXLSXView(t, annualAggregateView(source)))
 
 	want := []string{
@@ -1027,8 +929,6 @@ func TestRenderXLSXAggregatePeriodsPrintEveryMonthLikeThePdf(t *testing.T) {
 		}
 	}
 
-	// December is printed, and every figure cell on it is empty: no amount, no
-	// count and no zero standing in for evidence.
 	december := rowNumberWithFirstCell(t, workbook, "Periods", "Dec (no recorded POs)")
 	for column := 1; column <= 8; column++ {
 		if got := rawCell(t, workbook, "Periods", december, column); got != "" {
@@ -1036,17 +936,13 @@ func TestRenderXLSXAggregatePeriodsPrintEveryMonthLikeThePdf(t *testing.T) {
 		}
 	}
 
-	// A recorded month prints the annual source's own row.
 	november := rowNumberWithFirstCell(t, workbook, "Periods", "Nov (recorded)")
 	assertNumber(t, "November PO count", numberAt(t, workbook, "Periods", november, 1), 2)
 	assertNumber(t, "November amount", numberAt(t, workbook, "Periods", november, 2), 100_000_000)
 }
 
-// Issue #683, aggregate blocker. The aggregate's one total is the annual
-// source's own server total under the PDF's "Recorded total" label, even when
-// the view carries several sources and the overview is a different one.
 func TestRenderXLSXAggregateTotalIsTheAggregateSourceTotal(t *testing.T) {
-	aggregateSource := currentYearReport() // 22 POs, Rp1,100,000,000
+	aggregateSource := currentYearReport()
 	overview := annualViewReport(2025, "2026-11-19", nil)
 	view := ViewEnvelope{
 		Version:  ViewVersion,
@@ -1059,8 +955,6 @@ func TestRenderXLSXAggregateTotalIsTheAggregateSourceTotal(t *testing.T) {
 	}
 	workbook := openWorkbook(t, renderXLSXView(t, view))
 
-	// The overview's own totals are 2 POs and Rp100,000,000, so a total taken
-	// from the overview instead of the aggregate source cannot pass this.
 	assertNumber(t, "summary PO count", labelNumber(t, workbook, "PO count"), 2)
 
 	total := rowNumberWithLabel(t, workbook, "Periods", "Recorded total")
@@ -1071,9 +965,6 @@ func TestRenderXLSXAggregateTotalIsTheAggregateSourceTotal(t *testing.T) {
 	assertNumber(t, "aggregate total amount", numberAt(t, workbook, "Periods", total, 2), 1_100_000_000)
 }
 
-// Issue #683, aggregate blocker. The current month in an aggregate table is the
-// annual source's recorded row, exactly as the PDF prints it. It is not the
-// month-to-date readout an individual selection prints.
 func TestRenderXLSXAggregateCurrentMonthIsRecordedNotMonthToDate(t *testing.T) {
 	source := currentYearReport()
 	workbook := openWorkbook(t, renderXLSXView(t, annualAggregateView(source)))

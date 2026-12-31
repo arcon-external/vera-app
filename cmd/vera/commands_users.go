@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// User is one account as the server lists it.
-//
-// A reset does not set a password: it issues a fresh invite token, which the
-// user redeems themselves. That is deliberate -- an admin never chooses someone
-// else's password, so no admin can sign in as staff.
 type User struct {
 	ID                 int64  `json:"id"`
 	Email              string `json:"email"`
@@ -113,9 +108,6 @@ func usersAddCommand() *command {
 			}, &created); err != nil {
 				return err
 			}
-			// The create response carries no token, so ask for one right away.
-			// Without it the account exists but nobody can sign in, and the
-			// admin would have to run a second command to find out.
 			var invite struct {
 				Token string `json:"token"`
 			}

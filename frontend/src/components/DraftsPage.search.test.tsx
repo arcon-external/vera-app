@@ -5,8 +5,6 @@ import { ToastProvider } from "../toast";
 import type { PagedListState } from "../usePagedList";
 import { DraftsView } from "./DraftsPage";
 
-// rc5 (#733): Quotation Drafts adopts the shared search pattern.
-
 const ROW = {
   ID: 1,
   DisplayName: "Cooling tower repair",

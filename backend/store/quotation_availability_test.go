@@ -9,11 +9,6 @@ import (
 	"time"
 )
 
-// Issue #651: one quotation may produce many purchase orders. Bought state is
-// derived from saved allocations across revisions; drafts are advisory. These
-// tests drive the normal workspace flow: a partial first PO leaves a ghost, a
-// second PO exhausts it, and the server refuses a third.
-
 func availabilityFor(t *testing.T, database *Store, ctx context.Context, quotationID int64) QuotationAvailability {
 	t.Helper()
 	availability, err := database.GetQuotationAvailability(ctx, quotationID)
@@ -34,9 +29,6 @@ func availabilityItem(t *testing.T, availability QuotationAvailability, itemNo i
 	return QuotationAvailabilityItem{}
 }
 
-// finalizeAvailabilityQuantity creates a PO for the whole quotation, changes its
-// single line to quantity, and finalizes it. It is the ordinary partial-order
-// path: staff edit the prefilled quantity before the final save.
 func finalizeAvailabilityQuantity(
 	t *testing.T,
 	database *Store,
@@ -108,7 +100,6 @@ func TestQuotationAvailabilityOneToManyBoughtState(t *testing.T) {
 			item, fresh.AllBought)
 	}
 
-	// First PO buys four of ten.
 	finalizeAvailabilityQuantity(t, database, ctx, user, quotation, "PO-651-A", 4*QuantityScale)
 	afterFirst := availabilityFor(t, database, ctx, quotation.ID)
 	item = availabilityItem(t, afterFirst, 1)
@@ -124,7 +115,6 @@ func TestQuotationAvailabilityOneToManyBoughtState(t *testing.T) {
 			afterFirst.AllBought, afterFirst.SavedPOCount)
 	}
 
-	// Second PO takes the remaining six.
 	second, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: quotation.RevisionNumber,
@@ -155,7 +145,6 @@ func TestQuotationAvailabilityOneToManyBoughtState(t *testing.T) {
 			afterSecond.AllBought, afterSecond.SavedPOCount)
 	}
 
-	// The third create is refused by the server, not just the UI.
 	if _, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
 		RevisionNumber: quotation.RevisionNumber,
@@ -209,12 +198,8 @@ func TestQuotationAvailabilityAcrossRevisions(t *testing.T) {
 			{Description: "Removed line", UoM: "Pc", Qty: 5, Cost: 50, Sell: 80},
 		})
 
-	// Buy four of the first line in revision zero.
 	finalizeAvailabilityQuantity(t, database, ctx, user, revisionZero, "PO-651-REV", 4*QuantityScale)
 
-	// Revision one changes the kept line's quantity and price, removes the
-	// second line, and adds a third. Bought state follows item/sub identity, so
-	// the four bought units stay bought against the new quantity.
 	if _, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode: 2, CustomerName: "PT. Revision", CustomerAddress: "Jl. Report Billing 1",
 		RecipientName: "Budi Santoso", RecipientAddress: "Jl. Report Recipient 9",
@@ -266,7 +251,6 @@ func TestQuotationAvailabilityAcrossRevisions(t *testing.T) {
 			added.QuotedQuantityScaled, added.BoughtQuantityScaled, added.RemainingQuantityScaled)
 	}
 
-	// The price change does not rewrite the saved allocation's frozen baseline.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -328,7 +312,6 @@ func TestFinalizeRefusesAnItemExhaustedByAConcurrentSave(t *testing.T) {
 			Description: "Race line", UoM: "Pc", Qty: 10, Cost: 100, Sell: 250,
 		}})
 
-	// Both drafts were created while the quotation still had all ten units.
 	first, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID: quotation.ID, RevisionNumber: quotation.RevisionNumber, CreatedBy: user.ID,
 	})
@@ -386,10 +369,6 @@ func TestFinalizeRefusesAnItemExhaustedByAConcurrentSave(t *testing.T) {
 	}
 }
 
-// TestDraftSaveRewritesAllocationsAndSnapshotsOverwrite pins the advisory
-// contract: every draft save rewrites its allocation, so "in drafts" is never
-// stale, and an explicit overwrite keeps the replaced allocation picture beside
-// the replaced lines.
 func TestDraftSaveRewritesAllocationsAndSnapshotsOverwrite(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_draft_save")
 	ctx := poContext(t, database)
@@ -469,10 +448,6 @@ func TestDraftSaveRewritesAllocationsAndSnapshotsOverwrite(t *testing.T) {
 	}
 }
 
-// Issue #651 NB1: a split package's priced sub-items are the orderable leaves.
-// Buying 2.1 alone leaves 2.2 as the next ghost; buying 2.2 exhausts the
-// package. This is the QuotationSubNo != nil path through availability,
-// explicit creation and finalize.
 func TestQuotationAvailabilitySplitPackageBoughtBySubItem(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_subitems")
 	ctx := poContext(t, database)
@@ -508,7 +483,6 @@ func TestQuotationAvailabilitySplitPackageBoughtBySubItem(t *testing.T) {
 			firstLeaf.QuotedQuantityScaled, secondLeaf.QuotedQuantityScaled)
 	}
 
-	// Buy only 2.1.
 	firstPick := PurchaseOrderCreateItem{QuotationItemNo: 1, QuotationSubNo: intPointer(1)}
 	firstDraft, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
@@ -548,7 +522,6 @@ func TestQuotationAvailabilitySplitPackageBoughtBySubItem(t *testing.T) {
 		t.Error("buying 2.1 alone marked the split package All bought")
 	}
 
-	// Buy the remaining 2.2 in a second PO.
 	secondPick := PurchaseOrderCreateItem{QuotationItemNo: 1, QuotationSubNo: intPointer(2)}
 	secondDraft, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID:    quotation.ID,
@@ -582,8 +555,6 @@ func TestQuotationAvailabilitySplitPackageBoughtBySubItem(t *testing.T) {
 	}
 }
 
-// Issue #651 NB3: a later revision that lowers the quantity below what is
-// already bought clamps remaining to zero and reports the excess as over-bought.
 func TestQuotationAvailabilityRevisionReductionIsOverBought(t *testing.T) {
 	database := openTestSchema(t, "vera_po_651_overbought")
 	ctx := poContext(t, database)
@@ -636,10 +607,6 @@ func TestQuotationAvailabilityRevisionReductionIsOverBought(t *testing.T) {
 	}
 }
 
-// Issue #656: closure and expiry are quotation-level facts the selector, the
-// workspace and the report all read through this one shape. A closed quotation
-// reports who/when/why; an open one reports the latest revision's last valid
-// day and whether it has passed in the company's WIB calendar.
 func TestQuotationAvailabilityReportsClosure(t *testing.T) {
 	database := openTestSchema(t, "vera_po_656_availability_closure")
 	ctx := poContext(t, database)
@@ -680,9 +647,6 @@ func TestQuotationAvailabilityReportsClosure(t *testing.T) {
 	}
 }
 
-// TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary pins the calendar
-// arithmetic with an injected clock: the last valid day itself is still valid,
-// the next WIB day is not, and 17:00 UTC is already tomorrow in Jakarta.
 func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 	database := openTestSchema(t, "vera_po_656_availability_expiry")
 	ctx := poContext(t, database)
@@ -694,8 +658,6 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	// 2026-03-11 00:30 WIB, so the issue date is 2026-03-11 and the 30-day
-	// validity ends on 2026-04-10.
 	issuedAt := time.Date(2026, 3, 10, 17, 30, 0, 0, time.UTC)
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revisions SET created_at = $2 WHERE quotation_id = $1`,
@@ -703,7 +665,6 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 		t.Fatalf("age the issued revision: %v", err)
 	}
 
-	// 2026-04-10 23:59 WIB: the boundary day is still valid.
 	boundary, err := database.quotationAvailabilityAt(ctx, quotation.ID, -1,
 		time.Date(2026, 4, 10, 16, 59, 0, 0, time.UTC))
 	if err != nil {
@@ -717,7 +678,6 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 		t.Error("the last valid day is already reported expired")
 	}
 
-	// 2026-04-11 00:00 WIB: one WIB day later, not one UTC day.
 	expired, err := database.quotationAvailabilityAt(ctx, quotation.ID, -1,
 		time.Date(2026, 4, 10, 17, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -727,8 +687,6 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 		t.Error("the day after the last valid day is not reported expired")
 	}
 
-	// Closing an expired quotation stops it from reading as expired-unclosed:
-	// the loss decision has been made, so the badge must not still ask for one.
 	admin := quotationClosureAdmin(t, database)
 	if _, err := database.CloseQuotation(ctx, quotation.ID, "customer cancelled", admin.ID); err != nil {
 		t.Fatalf("CloseQuotation: %v", err)
@@ -744,10 +702,6 @@ func TestQuotationAvailabilityExpiresOnTheWIBCalendarBoundary(t *testing.T) {
 	}
 }
 
-// TestQuotationAvailabilityExpiryFollowsTheLatestIssuedRevision proves a new
-// revision resets the validity clock, and that asking for an older revision
-// still answers with the latest revision's expiry: a quotation is not expired
-// while its reissued document is valid.
 func TestQuotationAvailabilityExpiryFollowsTheLatestIssuedRevision(t *testing.T) {
 	database := openTestSchema(t, "vera_po_656_availability_expiry_latest")
 	ctx := poContext(t, database)

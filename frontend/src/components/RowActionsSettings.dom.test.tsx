@@ -1,6 +1,3 @@
-// @vitest-environment jsdom
-// #746: Settings > Keyboard carries the row actions' two preferences: the
-// list instead of the ring, and the hold duration (Quick / Normal / Relaxed).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";

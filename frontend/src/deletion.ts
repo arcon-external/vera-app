@@ -1,14 +1,6 @@
-// Issue #480: the deletion dialog's decisions, kept out of the DOM.
-//
-// The rules live here so they are checkable without a browser: which scope is
-// selected, when the typed number and the ten-letter challenge are complete,
-// what a changed chain does to the confirmation, and the exact payload the
-// server receives. The JSX only renders this state and forwards events.
-
 export type DeletionTargetType = "quotation" | "purchase_order";
 export type DeletionScope = "record" | "chain";
 
-/** A-Z without I, L and O, case-insensitive. */
 export const DELETION_CHALLENGE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ";
 export const DELETION_CHALLENGE_LENGTH = 10;
 
@@ -129,7 +121,6 @@ export type DeletionAction =
   | { type: "succeeded"; outcome: DeletionOutcomeDTO }
   | { type: "failed"; message: string };
 
-/** What deletion keeps in backups, stated once so every surface says it. */
 export const DELETION_BACKUP_NOTICE =
   "This removes the record from the live database immediately. Vera keeps only a minimal audit entry: who deleted it, when, which document, which source it followed, and your reason. Backups follow the operator's retention schedule, so a copy may exist in a backup until it expires; backups are never used to reinstate a deleted record automatically.";
 
@@ -164,7 +155,6 @@ function availableScope(
   return record ? "record" : preferred;
 }
 
-/** The selected scope's plan, or null before the preview arrives. */
 export function selectedDeletionScope(
   state: DeletionState
 ): DeletionScopeDTO | null {
@@ -301,7 +291,6 @@ export interface DeletionConfirmErrors {
   challenge?: string;
 }
 
-/** Everything still missing before a confirmation may be submitted. */
 export function deletionConfirmErrors(
   state: DeletionState
 ): DeletionConfirmErrors {
@@ -374,11 +363,6 @@ export function buildDeletionConfirmInput(
   };
 }
 
-/**
- * The consequences of the selected scope in the words the modal shows. It reads
- * the plan rather than re-deriving the chain: the server is the authority on
- * what a deletion removes.
- */
 export function deletionScopeConsequences(state: DeletionState): string[] {
   const plan = selectedDeletionScope(state);
   const preview = state.preview;
@@ -424,8 +408,6 @@ export function deletionScopeConsequences(state: DeletionState): string[] {
       "Confirmation counters are never rewound: any issued confirmation number stays consumed."
     );
   }
-  // A scope that is not offered is explained rather than hidden: the admin must
-  // know why whole-chain deletion is missing from the choice.
   for (const other of preview.Scopes) {
     if (!other.Available && other.UnavailableReason !== "") {
       lines.push(other.UnavailableReason);
@@ -434,11 +416,6 @@ export function deletionScopeConsequences(state: DeletionState): string[] {
   return lines;
 }
 
-/**
- * The challenge expiry in the company's commercial time (WIB), matching the
- * numbering contract's date context. An unparseable value is shown as-is rather
- * than as "Invalid Date".
- */
 export function formatChallengeExpiry(value: string): string {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
@@ -453,7 +430,6 @@ function countLabel(count: number, singular: string): string {
   return `${count} ${singular}${count === 1 ? "" : "s"}`;
 }
 
-/** The preview's document number in the modal's title area. */
 export function deletionTitle(preview: DeletionPreviewDTO | null): string {
   if (preview === null) return "Delete a record";
   if (preview.TargetType === "quotation") {

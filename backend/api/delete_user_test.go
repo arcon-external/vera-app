@@ -38,7 +38,6 @@ func TestDeleteUserRemovesRowAndSessions(t *testing.T) {
 	if _, err := database.GetUserByEmail(context.Background(), "gone-staff@example.com"); err == nil {
 		t.Error("deleted user still resolvable by email")
 	}
-	// Sessions died with the row: the old token no longer authenticates.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/auth/me", ""); code != http.StatusUnauthorized {
 		t.Errorf("old session = %d; want 401 after hard delete", code)
 	}

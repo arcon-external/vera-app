@@ -16,13 +16,11 @@ const (
 	argonThreads = 4
 	argonKeyLen  = 32
 	saltLen      = 16
-	maxMemory    = 1024 * 1024 // KiB (1 GiB)
+	maxMemory    = 1024 * 1024
 	maxTime      = 16
 	maxThreads   = 16
 )
 
-// HashPassword hashes a password with Argon2id and returns the PHC-encoded
-// string. The plaintext password is never stored.
 func HashPassword(password string) (string, error) {
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
@@ -35,8 +33,6 @@ func HashPassword(password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(hash)), nil
 }
 
-// VerifyPassword reports whether the password matches the stored hash using a
-// constant-time comparison.
 func VerifyPassword(encodedHash, password string) error {
 	salt, hash, memory, iterations, threads, err := decodeHash(encodedHash)
 	if err != nil {
@@ -49,8 +45,6 @@ func VerifyPassword(encodedHash, password string) error {
 	return nil
 }
 
-// NeedsRehash reports whether a stored hash uses different Argon2 parameters.
-// An invalid hash cannot be verified and is treated as needing replacement.
 func NeedsRehash(encoded string) bool {
 	_, _, memory, iterations, threads, err := decodeHash(encoded)
 	return err != nil || memory != argonMemory || iterations != argonTime || threads != argonThreads

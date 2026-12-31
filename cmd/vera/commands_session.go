@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// sessionCommands are the commands about being signed in: who you are, and the
-// account operations that belong to you rather than to an admin.
 func sessionCommands() []*command {
 	return []*command{
 		loginCommand(),
@@ -20,11 +18,6 @@ func sessionCommands() []*command {
 	}
 }
 
-// loginCommand signs in and stores the token.
-//
-// `--password-stdin` exists because it is the only form that is both
-// non-interactive and safe: a --password flag would put the password in the
-// process list and the shell history, and a prompt cannot be scripted.
 func loginCommand() *command {
 	var email string
 	var passwordStdin bool
@@ -66,7 +59,6 @@ func loginCommand() *command {
 			if err := checkTransport(base, a.insecure); err != nil {
 				return err
 			}
-			// Signing in is the one thing that cannot require a session.
 			client, err := a.anonClient()
 			if err != nil {
 				return err
@@ -133,9 +125,6 @@ func logoutCommand() *command {
 			if err := a.requireArgs(0, "no arguments"); err != nil {
 				return err
 			}
-			// Best effort on the server: a token the server has already
-			// forgotten should still leave the local file gone, or the next
-			// command fails with a session nobody can clear.
 			if session := a.loadSession(); session != nil && session.Token != "" {
 				if client, err := a.client(); err == nil {
 					if everywhere {
@@ -196,8 +185,6 @@ func whoamiCommand() *command {
 	}
 }
 
-// redeemCommand accepts an invite token, which is how an account created by an
-// admin becomes usable.
 func redeemCommand() *command {
 	var passwordStdin bool
 	return &command{
@@ -218,13 +205,10 @@ func redeemCommand() *command {
 			if len(password) < 10 {
 				return usagef(a.cmd, "the password must be at least 10 characters")
 			}
-			// Redeeming is how an account becomes usable: no session exists yet.
 			client, err := a.anonClient()
 			if err != nil {
 				return err
 			}
-			// The server calls this field newPassword; there is no "password"
-			// on this route.
 			if err := client.Post("/v1/auth/redeem", map[string]string{
 				"token": a.args[0], "newPassword": password,
 			}, nil); err != nil {
@@ -239,8 +223,6 @@ func redeemCommand() *command {
 	}
 }
 
-// readNewPassword centralises the password input rule the three password-taking
-// commands share.
 func (a *app) readNewPassword(fromStdin bool) (string, error) {
 	if fromStdin {
 		return readPassword()
@@ -339,8 +321,6 @@ func profileCommand() *command {
 					result["displayName"] = displayName
 				}
 				if email != "" {
-					// A change of address is a change of identity, so the server
-					// queues it for an admin rather than applying it.
 					if err := client.Post("/v1/auth/email-change-request",
 						map[string]string{"email": email}, nil); err != nil {
 						return err
@@ -373,9 +353,6 @@ func accountCommand() *command {
 				if err := a.requireArgs(0, "no arguments"); err != nil {
 					return err
 				}
-				// The route insists on an explicit confirm, and there is no
-				// reason field to send: asking for deletion is the whole
-				// message.
 				client, err := a.client()
 				if err != nil {
 					return err
@@ -400,8 +377,6 @@ func accountCommand() *command {
 				if err := a.requireArgs(0, "no arguments"); err != nil {
 					return err
 				}
-				// This one answers with a bare array; the email one below wraps
-				// its rows. The two shapes are the server's, not ours to unify.
 				client, err := a.client()
 				if err != nil {
 					return err
@@ -474,7 +449,6 @@ func accountCommand() *command {
 	)
 }
 
-// promptPassword reads a password without echoing it.
 func promptPassword(prompt string) (string, error) {
 	return readPasswordMasked(prompt)
 }

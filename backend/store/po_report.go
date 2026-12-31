@@ -13,142 +13,28 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629: the purchase-order performance report. One organization-scoped
-// aggregate answers what the business asks about its saved orders: how many
-// arrived in a period, what they were worth, what they cost, and what margin
-// they made, split by calendar bucket and business category.
-//
-// # What the query owns
-//
-// The report is read-only and nothing is materialized. A single statement
-// reads the saved population, resolves each PO line's cost against the exact
-// pinned source revision and currency, and returns every actual aggregate the
-// response needs: totals, calendar buckets, categories, the category series,
-// the projection history and the facet flags. No raw purchase order or line
-// row reaches Go, so a report cannot turn into an N+1 read, and the arithmetic
-// stays in Postgres numeric where a cost times a scaled quantity cannot wrap.
-//
-// # The formulas, once
-//
-//	amount    = subtotal_minor - discount_minor + adjustment_minor  (ex PPN)
-//	costed    = SUM(net_minor) of lines whose exact source cost resolved
-//	extra     = SUM(net_minor) of explicit extra expense lines
-//	capital   = round_half_away(SUM(cost_unit * quantity_scaled) / 10000)
-//	            rounded once per PO, left unrounded across a PO's lines
-//	margin    = costed - capital                                   (signed)
-//	uncosted  = amount - costed - extra
-//	coverage  = costed / (amount - extra)
-//
-// An extra line (#655) is a pass-through: its amount is real revenue, but it has
-// no supplier cost and no margin, so it is neither costed nor uncosted. It is
-// reported in its own Extra Expense bucket and subtracted from the coverage
-// denominator. A record whose only line is an extra therefore has a zero
-// denominator and null coverage, never 0% or 100% profit.
-//
-// Capital's division happens after the lines are summed, so two half-unit
-// lines round together rather than becoming zeros separately. The per-PO
-// rounded capital is then summed into a period or category, which is why the
-// table foots. Cost is the pinned revision's cost field only: the line's
-// pre-margin unit_price for a matched item, the sub-item's unit_cost for a
-// matched sub-item, multiplied by the PO's quantity (never the quotation's).
-// A source whose revision currency differs from the PO's is not a cost: the
-// report never converts one currency into another.
-//
-// # Unknown cost is disclosed, never profit
-//
-// A line whose cost does not resolve contributes revenue to `amount` but no
-// money to `costed` or `capital`; the difference is `uncosted`. A deleted or
-// unreachable source therefore keeps its revenue and reports zero margin,
-// because zero capital and zero costed means zero known margin -- not the
-// whole amount as profit. Nothing is allocated proportionally.
-//
-// # Retired whole-order adjustments
-//
-// Migration 031's whole-order discount and signed adjustment are retired
-// inputs: every current save writes zero (#573), and production was verified
-// to hold only zeros. The amount formula still adds them, because a restored
-// backup must not silently change what an old order was worth. If a nonzero
-// one is present the snapshot reports `LegacyAdjustmentPoCount`, and the API
-// attaches an explicit legacy_order_adjustment note; the residual is never
-// misdescribed as unknown supplier cost.
-
-// PurchaseOrderReportSnapshot is the complete actual-report snapshot from one
-// SQL statement. The domain projection is deliberately absent: the API caller
-// derives it from History with the same as-of instant, so the actual figures and
-// the forecast share one clock.
 type PurchaseOrderReportSnapshot struct {
-	// AsOf is the company's date for the report (midnight UTC of the WIB
-	// calendar day), not the server's local date. Partial and in-progress
-	// buckets and the projection basis are all computed against it.
-	AsOf time.Time
-	// Totals carries ratios derived from the exact aggregate numerators.
-	Totals poreport.Metrics
-	// Pipeline is the open Unsold remaining, valued at the row-discounted
-	// quotation baseline. It is never added to Totals.
-	Pipeline poreport.PipelineSummary
-	// Variance is the realized quantity and price comparison, plus the open
-	// Unsold mirror. It is never added to Totals.
-	Variance poreport.VarianceSummary
-	// Periods are continuous calendar buckets covering the requested range,
-	// including zero rows for gaps.
-	Periods []poreport.Period
-	// Categories are the fixed code order for All, or the selected category.
-	Categories []poreport.Category
-	// CategorySeries carries each category's margin percentage aligned to
-	// Periods. It is present for an All report only, and an all-null series is
-	// omitted.
-	CategorySeries []poreport.CategorySeries
-	// History is the continuous monthly history before the complete-month
-	// cutoff. Zeros are observations, not invented pre-Vera history. It is
-	// empty when HistoryOutOfRange is true: a truncated sample must never reach
-	// the projection.
-	History []poreport.HistoryMonth
-	// HistoryOutOfRange reports that a stored history aggregate could not be
-	// represented exactly. The actual report is unaffected; the caller renders
-	// the forecast unavailable/value_out_of_range from HistoryBasis instead of
-	// projecting a corrupted sample.
-	HistoryOutOfRange bool
-	// Daily is the current month's observed days through the as-of date. It is
-	// the elapsed-day sample for the current-period projection. Days with no
-	// orders are absent and are filled as zeros by the domain; it is empty when
-	// DailyOutOfRange is true.
-	Daily []poreport.HistoryDay
-	// DailyOutOfRange reports that a current-month daily aggregate could not be
-	// represented exactly. Only the current-period projection is suppressed.
-	DailyOutOfRange bool
-	// HistoryBasis is the complete-month window and sample count behind the
-	// history. It is populated even when HistoryOutOfRange is true, so the
-	// unavailable forecast can state the sample it would have used.
-	HistoryBasis poreport.ProjectionBasis
-	// AvailableCurrencies is date-scoped and ignores the selected currency and
-	// category. The selected currency is always present.
-	AvailableCurrencies []string
-	// HasUnassigned is date- and currency-scoped and ignores the category
-	// filter, so the All option can state whether an unassigned row exists.
-	HasUnassigned bool
-	// SourceMissingPoCount is the number of POs in the filtered population
-	// whose source quotation was deleted.
-	SourceMissingPoCount int64
-	// LegacyAdjustmentPoCount is the number of filtered POs carrying a retired
-	// nonzero whole-order discount or adjustment.
-	LegacyAdjustmentPoCount int64
-	// UnallocatedPoCount is the number of saved POs in the report currency with
-	// no allocation row at all. It ignores the date and category filters: the
-	// population's allocation health is not a property of the shown range.
-	UnallocatedPoCount int64
-	// LegacyFallbackPoCount is the number of saved POs in the report currency
-	// with at least one quotation-kind line that names no quotation leaf. Extra
-	// lines name none by design and are not counted.
-	LegacyFallbackPoCount int64
-	// ExpiredUnclosedQuotationCount is the number of quotations in the report
-	// currency whose latest issued revision's offer has lapsed in the company's
-	// WIB calendar and that are not closed. The last valid day is still valid.
+	AsOf                          time.Time
+	Totals                        poreport.Metrics
+	Pipeline                      poreport.PipelineSummary
+	Variance                      poreport.VarianceSummary
+	Periods                       []poreport.Period
+	Categories                    []poreport.Category
+	CategorySeries                []poreport.CategorySeries
+	History                       []poreport.HistoryMonth
+	HistoryOutOfRange             bool
+	Daily                         []poreport.HistoryDay
+	DailyOutOfRange               bool
+	HistoryBasis                  poreport.ProjectionBasis
+	AvailableCurrencies           []string
+	HasUnassigned                 bool
+	SourceMissingPoCount          int64
+	LegacyAdjustmentPoCount       int64
+	UnallocatedPoCount            int64
+	LegacyFallbackPoCount         int64
 	ExpiredUnclosedQuotationCount int64
 }
 
-// reportCategoryOrder is the fixed wire order of an All category breakdown.
-// Unassigned comes last so every real business line reads before the bucket
-// that exists for records saved before the category feature.
 var reportCategoryOrder = []string{
 	poreport.CategoryFm,
 	poreport.CategoryFab,
@@ -157,9 +43,6 @@ var reportCategoryOrder = []string{
 	poreport.CategoryUnassigned,
 }
 
-// reportCategoryLabels is the workbook vocabulary the screen, the chart legend
-// and the later PDF all print. The code stays the stable key; the label is the
-// human wording.
 var reportCategoryLabels = map[string]string{
 	poreport.CategoryFm:            "Facility Management",
 	poreport.CategoryFab:           "Fabrication",
@@ -168,16 +51,6 @@ var reportCategoryLabels = map[string]string{
 	poreport.CategoryUnassigned:    "Unassigned",
 }
 
-// ReportPurchaseOrders computes the actual purchase-order report snapshot for
-// one normalized query. now is the caller's clock; the store resolves the
-// company's WIB calendar day from it once, so period progress and the
-// projection basis cannot disagree.
-//
-// The query is normalized again here rather than trusted: the desktop reaches
-// this through the API, but the store is also called directly by tests and by
-// any future server-side caller. An invalid query is ErrInvalid, which the API
-// maps to 400; an aggregate outside the exact JSON range is ErrValueOutOfRange,
-// which the API maps to 422.
 func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, now time.Time) (PurchaseOrderReportSnapshot, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -202,9 +75,6 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 	asOf := companyToday(now)
 	historyTo := reportHistoryCutoff(to, asOf)
 
-	// The actual aggregate and the pipeline/variance aggregate are two reads,
-	// so they run inside one REPEATABLE READ snapshot. The report must never
-	// pair an Actual figure with a bought quantity from a later transaction.
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
@@ -338,12 +208,6 @@ func (s *Store) ReportPurchaseOrders(ctx context.Context, query poreport.Query, 
 	}, nil
 }
 
-// reportTotalsJSON is the exact totals object Postgres returns. Every money
-// field is a json.Number because the SQL sum is numeric: a 10,000-PO report can
-// exceed int64's comfortable range only after the fact, and the caller must see
-// a typed range refusal rather than a wrapped figure. The three population
-// counts ride here because they are single-row facts beside the grand total;
-// they are counts, never amounts.
 type reportTotalsJSON struct {
 	PoCount                       int64       `json:"poCount"`
 	AmountMinor                   json.Number `json:"amountMinor"`
@@ -391,10 +255,6 @@ type reportHistoryJSON struct {
 	CapitalMinor      json.Number `json:"capitalMinor"`
 }
 
-// reportExactNumber reads one JSON numeric aggregate as an int64 that a
-// JavaScript number can name exactly. big.Rat accepts the exact decimal text
-// Postgres emits, rejects a fractional result, and keeps the bound check in the
-// domain's one CheckExact rule.
 func reportExactNumber(value json.Number, field string) (int64, error) {
 	if value == "" {
 		return 0, fmt.Errorf("%w: %s is missing", poreport.ErrValueOutOfRange, field)
@@ -415,9 +275,6 @@ func reportExactNumber(value json.Number, field string) (int64, error) {
 	return result, nil
 }
 
-// reportExactBigInt is reportExactNumber for a derived value that was computed
-// exactly in big.Int first. It refuses a value whose int64 or exact-JSON bound
-// would lose a digit rather than letting a later projection see a truncated one.
 func reportExactBigInt(value *big.Int, field string) (int64, error) {
 	if !value.IsInt64() {
 		return 0, fmt.Errorf("%w: %s = %s does not fit an int64",
@@ -430,14 +287,6 @@ func reportExactBigInt(value *big.Int, field string) (int64, error) {
 	return result, nil
 }
 
-// reportMetrics derives the full metrics shape from exact aggregate numerators.
-// Ratios are computed from the aggregate pair (weighted), never averaged from
-// row percentages, and are nil rather than zero when the denominator is not
-// positive.
-// reportOptionalExact is reportExactNumber for a grouped row that legitimately
-// does not exist: a gap month or a category with no orders is an actual zero,
-// not a missing aggregate. The totals object never uses this helper, so a broken
-// totals shape still fails rather than silently reading zero.
 func reportOptionalExact(value json.Number, field string) (int64, error) {
 	if value == "" {
 		return 0, nil
@@ -458,9 +307,6 @@ func reportMetrics(poCount, amount, costed, capital, extra int64) (poreport.Metr
 		}
 	}
 	margin := costed - capital
-	// An extra line is a pass-through charge, not an unknown cost: it leaves
-	// uncosted and the coverage denominator, so a record whose only line is an
-	// extra reads 0% uncovered rather than 100% profit.
 	uncosted := amount - costed - extra
 	if err := poreport.CheckExact(margin); err != nil {
 		return poreport.Metrics{}, fmt.Errorf("margin: %w", err)
@@ -489,12 +335,6 @@ func reportMetrics(poCount, amount, costed, capital, extra int64) (poreport.Metr
 	}, nil
 }
 
-// reportPeriods turns the grouped rows into continuous ordered calendar
-// buckets. A gap in the data is an actual zero period, not a missing one: the
-// table and chart must foot across the whole requested range. Partial marks a
-// bucket clipped by the report's half-open range; InProgress marks the bucket
-// containing the as-of date, which is the one comparison a reader must not make
-// against a complete period.
 func reportPeriods(raw []byte, from, to, asOf time.Time, bucket string) ([]poreport.Period, error) {
 	var rows []reportBucketJSON
 	if err := json.Unmarshal(raw, &rows); err != nil {
@@ -540,10 +380,6 @@ func reportPeriods(raw []byte, from, to, asOf time.Time, bucket string) ([]porep
 	return periods, nil
 }
 
-// reportCategories materializes the breakdown in its fixed wire order. All
-// carries the four business codes and then Unassigned, including zero rows, so
-// a category that had no orders in the range still occupies its axis slot; a
-// filtered report carries exactly the selected row.
 func reportCategories(raw []byte, filter string) ([]poreport.Category, error) {
 	var rows []reportCategoryJSON
 	if err := json.Unmarshal(raw, &rows); err != nil {
@@ -590,11 +426,6 @@ func reportCategories(raw []byte, filter string) ([]poreport.Category, error) {
 	return categories, nil
 }
 
-// reportCategorySeries aligns each category's margin percentage to the actual
-// periods. It only exists for All: a filtered report is already one line, and
-// repeating it as a series would draw the same value twice. A series whose
-// every period has zero capital is omitted entirely; a period with zero capital
-// inside a live series stays null, which is "unknown", not "0%".
 func reportCategorySeries(raw []byte, periods []poreport.Period, filter string, categories []poreport.Category) ([]poreport.CategorySeries, error) {
 	if filter != poreport.CategoryAll {
 		return []poreport.CategorySeries{}, nil
@@ -653,29 +484,12 @@ func reportCategorySeries(raw []byte, periods []poreport.Period, filter string, 
 	return series, nil
 }
 
-// reportHistorySample is the projection input plus the facts that survive an
-// unrepresentable aggregate. The basis is built from the month labels and
-// counts, never from money, so it stays truthful when a stored total is outside
-// the exact JSON range.
 type reportHistorySample struct {
 	months     []poreport.HistoryMonth
 	basis      poreport.ProjectionBasis
 	outOfRange bool
 }
 
-// reportHistory turns grouped history months into the continuous sequence the
-// domain projection consumes: from the first observed month (an observed month
-// counts even if Vera's data began mid-month) through the last complete month
-// before the cutoff. Months with no orders stay present as zeros. Nothing
-// earlier than the first observed month is invented, because pre-Vera history
-// is not evidence of zero sales.
-//
-// Only the fields Project reads are populated. History is not a wire object, so
-// its margin and percentages are deliberately not computed: a ratio overflow on
-// an unused value must never fail an actual report. When a money value itself is
-// outside the exact range, the sample is withheld and the basis is returned with
-// outOfRange set, so the caller can mark only the forecast unavailable. Values
-// are never clamped or zeroed and then projected.
 func reportHistory(raw []byte, historyTo, asOf time.Time) (reportHistorySample, error) {
 	var rows []reportHistoryJSON
 	if err := json.Unmarshal(raw, &rows); err != nil {
@@ -767,9 +581,6 @@ func reportHistory(raw []byte, historyTo, asOf time.Time) (reportHistorySample, 
 	return reportHistorySample{months: history, basis: basis}, nil
 }
 
-// reportDailySample is the current month's observed days through the as-of
-// date. It is the elapsed-day input to the current-period projection; it is
-// deliberately not a wire object.
 type reportDailySample struct {
 	days       []poreport.HistoryDay
 	outOfRange bool
@@ -784,10 +595,6 @@ type reportDailyJSON struct {
 	CapitalMinor      json.Number `json:"capitalMinor"`
 }
 
-// reportDaily decodes the current month's daily rows. Days with no orders are
-// absent: the domain fills them as zero observations so an average is over
-// calendar days. A malformed or out-of-range value withholds the sample and
-// suppresses only the current-period forecast, never the actual report.
 func reportDaily(raw []byte, asOf time.Time) (reportDailySample, error) {
 	var rows []reportDailyJSON
 	if err := json.Unmarshal(raw, &rows); err != nil {
@@ -850,9 +657,6 @@ func reportDaily(raw []byte, asOf time.Time) (reportDailySample, error) {
 	return reportDailySample{days: days}, nil
 }
 
-// reportCurrencies decodes the date-scoped facet and guarantees the selected
-// currency is offered even when no saved order in the range used it. The
-// selector must never lose the currency currently on screen.
 func reportCurrencies(raw []byte, selected string) ([]string, error) {
 	var currencies []string
 	if err := json.Unmarshal(raw, &currencies); err != nil {
@@ -875,10 +679,6 @@ func reportCurrencies(raw []byte, selected string) ([]string, error) {
 	return currencies, nil
 }
 
-// reportHistoryCutoff is the exclusive first day of the first month that is not
-// complete history: the earlier of the report's final month and the as-of
-// month. Everything before it is a complete month for projection purposes; the
-// current month never is, even when the report range ends later.
 func reportHistoryCutoff(to, asOf time.Time) time.Time {
 	reportMonth := time.Date(to.Year(), to.Month(), 1, 0, 0, 0, 0, time.UTC)
 	asOfMonth := time.Date(asOf.Year(), asOf.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -888,9 +688,6 @@ func reportHistoryCutoff(to, asOf time.Time) time.Time {
 	return reportMonth
 }
 
-// reportPeriodStarts lists every calendar bucket start the half-open range
-// touches, in order. The final included day is To-1, so a range ending exactly
-// on a bucket boundary does not add the empty bucket after it.
 func reportPeriodStarts(from, to time.Time, bucket string) []time.Time {
 	lastIncluded := to.AddDate(0, 0, -1)
 	start := reportBucketStart(from, bucket)
@@ -928,9 +725,6 @@ func reportNextPeriod(start time.Time, bucket string) time.Time {
 	}
 }
 
-// reportPipelineJSON is the exact pipeline/variance object Postgres returns.
-// Every money field is a json.Number so a value outside the exact JSON range is
-// refused rather than wrapped.
 type reportPipelineJSON struct {
 	UnsoldAmountMinor              json.Number `json:"unsoldAmountMinor"`
 	UnsoldMarginMinor              json.Number `json:"unsoldMarginMinor"`
@@ -945,9 +739,6 @@ type reportPipelineJSON struct {
 	NetRealizedVarianceMarginMinor json.Number `json:"netRealizedVarianceMarginMinor"`
 }
 
-// reportPipelineAndVariance decodes the one pipeline/variance object. Closed
-// loss is real since #656: an explicit quotation close moves the unbought
-// remainder out of Unsold and into a realized loss the net subtracts.
 func reportPipelineAndVariance(raw []byte) (poreport.PipelineSummary, poreport.VarianceSummary, error) {
 	var row reportPipelineJSON
 	if err := json.Unmarshal(raw, &row); err != nil {
@@ -1019,24 +810,6 @@ func reportPipelineAndVariance(raw []byte) (poreport.PipelineSummary, poreport.V
 		}, nil
 }
 
-// purchaseOrderPipelineSQL is the second read in the report snapshot. It
-// expands each quotation's latest issued revision into its priced leaves and
-// joins the cross-revision saved allocations by leaf, so:
-//
-//   - Unsold is the quoted quantity not yet bought on an open quotation, at the
-//     row-discounted quotation baseline;
-//   - closed loss is the same remainder once an admin closes the quotation
-//     (#656): it leaves Unsold and becomes a realized loss the net subtracts;
-//   - quantity extra income is the over-bought quantity at that same baseline
-//     (and its frozen cost);
-//   - price variance is the actual allocation revenue compared with the
-//     baseline revenue already recorded in the allocation.
-//
-// Unknown supplier cost is zero for the capital side rather than profit, the
-// same honesty rule the Actual report uses. The query deliberately does not
-// filter by the report's date or category: bought state spans revisions and
-// categories, so a date-filtered half-answer would misstate what is still
-// orderable.
 func purchaseOrderPipelineSQL(schema string) string {
 	return fmt.Sprintf(`
 WITH latest_revision AS (
@@ -1188,19 +961,6 @@ FROM classified
 `, schema)
 }
 
-// purchaseOrderReportSQL is the one aggregate statement behind the report. It
-// returns eight values in one row: the exact totals object, the period,
-// category, category-period, history and current-month daily arrays, the
-// date-scoped currency facet, and the unassigned flag. Both the actual
-// population and the projection samples share the same cost resolution, so the
-// two can never disagree about what a PO cost.
-//
-// The actual figures come from one CUBE pass: the grand total, the period rows,
-// the category rows and the category-period series are four grouping sets over
-// the same scanned rows, so four aggregates no longer rescan a materialized
-// population. The currency facet and the unassigned flag share one grouped scan
-// as well; the flag is category-independent by contract, which is why it can
-// ride with the currency rollup.
 func purchaseOrderReportSQL(schema string) string {
 	return fmt.Sprintf(`
 WITH base_population AS (

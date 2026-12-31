@@ -18,11 +18,6 @@ import {
   validateAggregateLayout,
 } from "./poAggregate";
 
-// Issue #654: the PO-only aggregate line is presentation over the flat priced
-// rows. This suite holds the arithmetic and the grouping rules the editor, the
-// customer projection and the save payload all share, at the exact scale the
-// store uses (4-decimal quantity, currency minor units).
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -128,23 +123,18 @@ function editorState(
 
 describe("aggregate line net arithmetic (#654)", () => {
   it("computes the exact quantity x price net with half-away rounding", () => {
-    // 2.5 x $10.00 = $25.00 exactly.
     expect(lineNetMinor(line({ quantity: "2.5", unitPrice: "$10.00" }), USD)).toBe(2500);
-    // 0.5 x $0.01 = 0.5 minor units, rounded half away from zero to 1.
     expect(lineNetMinor(line({ quantity: "0.5", unitPrice: "$0.01" }), USD)).toBe(1);
-    // 0.4999 x $0.01 is below a half unit and rounds to 0.
     expect(lineNetMinor(line({ quantity: "0.4999", unitPrice: "$0.01" }), USD)).toBe(0);
   });
 
   it("subtracts the row discount with the store's truncation, and nothing else", () => {
-    // 1.53 x $1.00 = $1.53; 10% truncates to 15 minor units; net 138.
     expect(
       lineNetMinor(
         line({ quantity: "1.53", unitPrice: "$1.00", discountEnabled: true, discountPercent: "10" }),
         USD
       )
     ).toBe(138);
-    // A disabled discount never applies even when a percentage is present.
     expect(
       lineNetMinor(
         line({ quantity: "1.53", unitPrice: "$1.00", discountEnabled: false, discountPercent: "90" }),
@@ -173,21 +163,15 @@ describe("aggregate line net arithmetic (#654)", () => {
 
 describe("aggregate derived display unit price (#654)", () => {
   it("divides the total by the display quantity exactly, half away from zero", () => {
-    // 288 minor units over 2 Lot = 144 each.
     expect(aggregateDisplayUnitPriceMinor(288, 20000)).toBe(144);
-    // 1 over 2 = 0.5, rounded half away from zero to 1.
     expect(aggregateDisplayUnitPriceMinor(1, 20000)).toBe(1);
-    // 1 over 3 = 0.333..., below a half and rounded to 0.
     expect(aggregateDisplayUnitPriceMinor(1, 30000)).toBe(0);
-    // 2 over 3 = 0.666..., above a half and rounded to 1.
     expect(aggregateDisplayUnitPriceMinor(2, 30000)).toBe(1);
   });
 
   it("is null when the exact value cannot be named in the safe range", () => {
     const max = Number.MAX_SAFE_INTEGER;
-    // The total itself fits...
     expect(aggregateDisplayUnitPriceMinor(max, 10000)).toBe(max);
-    // ...but a display quantity below one unit doubles it past the bound.
     expect(aggregateDisplayUnitPriceMinor(max, 5000)).toBeNull();
   });
 
@@ -228,8 +212,6 @@ describe("aggregate total (#654)", () => {
 
 describe("quantity input sanitizing (#648)", () => {
   it("keeps digits and one decimal separator, accepting a comma as the decimal point", () => {
-    // The office types both separators; the field shows the value the parser
-    // reads, so a comma becomes the dot rather than being dropped.
     expect(sanitizeQuantityInput("2,5")).toBe("2.5");
     expect(sanitizeQuantityInput("1.23456")).toBe("1.2345");
     expect(sanitizeQuantityInput("1..2")).toBe("1.2");
@@ -515,4 +497,3 @@ describe("aggregate save payload (#654)", () => {
     );
   });
 });
-

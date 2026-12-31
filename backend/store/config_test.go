@@ -72,9 +72,6 @@ func TestLoadConfigRejectsUnsafeSchema(t *testing.T) {
 	}
 }
 
-// Issue #658: VERA_PO_ALLOCATIONS_STRICT is the one switch that flips the
-// allocation cutover. Its zero value must stay compatibility mode, so every
-// store a test builds with Config{DSN, Schema} behaves like today's server.
 func TestLoadConfigParsesStrictPOAllocations(t *testing.T) {
 	for _, testCase := range []struct {
 		value string
@@ -109,8 +106,6 @@ func TestLoadConfigParsesStrictPOAllocations(t *testing.T) {
 	}
 }
 
-// A typo in the cutover flag must stop the server, not silently leave it in
-// compatibility mode while the operator believes strict is on.
 func TestLoadConfigRefusesAnUnknownStrictPOAllocationsValue(t *testing.T) {
 	_, err := LoadConfig(func(key string) string {
 		switch key {

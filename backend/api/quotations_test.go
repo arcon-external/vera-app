@@ -19,7 +19,6 @@ import (
 func testQuotationServer(t *testing.T, identity string) (*Server, string) {
 	t.Helper()
 	ctx := context.Background()
-	// See adminTestSetup: bootstrapping needs a clone with no users yet.
 	database := openTestDatabaseStore(t, identity)
 
 	templates := &backend.Quotation{}
@@ -108,13 +107,9 @@ func TestPrepareEndpointPricesQuotation(t *testing.T) {
 	}
 	customer, _ := body["customer"].(map[string]any)
 	internal, _ := body["internal"].(map[string]any)
-	// List: 2x120000 + 1x50000 = 290000; both rows are 10% off, so the
-	// row-only grand is 261000. New revisions carry no whole-order discount.
 	if customer["GrandTotal"] != 261000.0 {
 		t.Errorf("customer grand = %v; want 261000", customer["GrandTotal"])
 	}
-	// A discount cuts the price only: the cost side is undiscounted at
-	// 2x100000 + 1x50000 = 250000, so the FTZ nett profit is 261000 - 250000.
 	if internal["NettProfit"] != 11000.0 {
 		t.Errorf("nett profit = %v; want 11000", internal["NettProfit"])
 	}
@@ -167,9 +162,6 @@ func TestExportSnapshotCarriesVerificationQR(t *testing.T) {
 	if !strings.Contains(snapshot, "or enter code ") {
 		t.Error("stored snapshot has no verification code line")
 	}
-	// The code printed in the snapshot must be the handle the portal serves
-	// for this revision — never a handle derived from anywhere else. This is
-	// the assertion that would have caught production's mismatched row.
 	printed := snapshot
 	if idx := strings.Index(printed, "or enter code "); idx >= 0 {
 		printed = printed[idx+len("or enter code ") : idx+len("or enter code ")+16]
@@ -177,13 +169,10 @@ func TestExportSnapshotCarriesVerificationQR(t *testing.T) {
 	if printed != shortID {
 		t.Errorf("snapshot prints handle %q; want the stored %q", printed, shortID)
 	}
-	// The stored snapshot must never carry the scanned signature image: the
-	// verification code replaces it.
 	if strings.Contains(snapshot, `class="signature"`) {
 		t.Error("snapshot still renders the old signature block")
 	}
 
-	// The printed code must resolve: the same handle the portal serves.
 	request := httptest.NewRequest(http.MethodGet, "/v/"+shortID, nil)
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)
@@ -213,8 +202,6 @@ func TestRevisionReusesQuotationVerificationIdentity(t *testing.T) {
 	secondShort, _ := revised["shortId"].(string)
 	secondUUID, _ := revised["uuid"].(string)
 
-	// A revision is the same quotation: same external identity, different
-	// verification handle (one handle per revision).
 	if secondUUID != firstUUID {
 		t.Errorf("revision uuid = %q; want the quotation's %q", secondUUID, firstUUID)
 	}
@@ -388,8 +375,6 @@ func TestDeleteRequiresAdmin(t *testing.T) {
 	}
 }
 
-// staffLogin creates a staff user directly in the test schema and returns a
-// bearer token for it.
 func staffLogin(t *testing.T, server *Server, identity string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -420,10 +405,6 @@ func TestAttachDocumentAfterExport(t *testing.T) {
 	id, _ := exported["id"].(float64)
 	quotePath := "/v1/quotations/" + strconv.Itoa(int(id))
 
-	// The detail endpoint answers the same question the attach response does,
-	// and now answers it from the record GetQuotation already scanned rather
-	// than a second query. Both halves are asserted, so the two cannot quietly
-	// disagree about whether a document is attached.
 	code, before := doJSON(t, server, http.MethodGet, quotePath, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("detail before attach = %d; want 200", code)
@@ -468,7 +449,6 @@ func TestNextSequencePreviewsWithoutConsuming(t *testing.T) {
 		t.Errorf("warn = true; want false on a fresh cycle")
 	}
 
-	// A second preview observes the same number: nothing was consumed.
 	code, again := doAdminRequest(t, server, token, http.MethodGet, "/v1/quotations/next-sequence?customerId=2", "")
 	if code != http.StatusOK {
 		t.Fatalf("second next-sequence = %d; want 200", code)
@@ -477,7 +457,6 @@ func TestNextSequencePreviewsWithoutConsuming(t *testing.T) {
 		t.Errorf("second preview = %v; want stable %v", again["number"], body["number"])
 	}
 
-	// Peek is per-customer: another customer starts at its own 1.
 	code, other := doAdminRequest(t, server, token, http.MethodGet, "/v1/quotations/next-sequence?customerId=4", "")
 	if code != http.StatusOK {
 		t.Fatalf("other customer next-sequence = %d; want 200", code)

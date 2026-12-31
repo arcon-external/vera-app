@@ -6,15 +6,6 @@ import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderDTO } from "../purchaseOrder";
 import { PurchaseOrderSavedView } from "./PurchaseOrderFinalize";
 
-// #518: the saved record's read-only reconciliation history.
-//
-// The saved record keeps everything #471/#473/#475 gave it and adds one
-// read-only surface: the current saved session plus every earlier generation.
-// This suite renders the composition without a DOM, so it proves what exists
-// in the markup — the trigger, the rail, the exact state sentences, the
-// saved-only filters and the return control — and that no editor action leaks
-// into a saved record. Interaction and focus live in the jsdom suite.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -175,26 +166,19 @@ describe("PurchaseOrderSavedView reconciliation history (#518)", () => {
         reconciliationInitial={READ}
       />
     );
-    // The saved surface exists at both widths: a rail region (shown >=1024)
-    // and the same panel's trigger (shown below it).
     expect(html).toContain('aria-label="Reconciliation"');
     expect(html).toContain('aria-label="Reconciliation, read-only. Open panel."');
     expect(html).toContain("Read-only");
     expect(html).toContain("Saved session · revision 2 · generation 1");
     expect(html).toContain("2 resolved");
-    // Saved-only filters: All and Resolved, never Unresolved.
     expect(html).toContain("All");
     expect(html).toContain("Resolved");
     expect(html).not.toContain("Unresolved");
-    // The exact return control (the baseline said "Back to purchase orders").
     expect(html).toContain("Back to archive");
     expect(html).not.toContain("Back to purchase orders");
-    // A saved record exposes no reconciliation decision or editor control.
     expect(html).not.toContain("Keep PO");
     expect(html).not.toContain("Use Quotation");
     expect(html).not.toContain("Acknowledge");
-    // The current generation is not duplicated as history, and a lone older
-    // generation is disclosed.
     expect(html).toContain("Session history (1)");
   });
 
@@ -258,7 +242,6 @@ describe("PurchaseOrderSavedView reconciliation history (#518)", () => {
     expect(html).toContain("No differences were recorded for this session.");
     expect(html).toContain("0 resolved");
     expect(html).toContain("Recorded when this purchase order was finalized.");
-    // No filters and no history when there is nothing to filter.
     expect(html).not.toContain('role="tablist"');
     expect(html).not.toContain("Session history");
   });
@@ -274,9 +257,6 @@ describe("PurchaseOrderSavedView reconciliation history (#518)", () => {
         reconciliationInitial={READ}
       />
     );
-    // Layout B: the stacked read-only list is the sub-720 presentation, the
-    // table returns at 720 of *container* width, and the table no longer
-    // demands a 720px minimum that would force a sideways scroll at 1024.
     expect(html).toContain("@min-[720px]:hidden");
     expect(html).toContain("hidden @min-[720px]:block");
     expect(html).toContain("Line 1");

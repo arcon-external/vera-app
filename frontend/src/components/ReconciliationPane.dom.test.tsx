@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import * as React from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,12 +8,6 @@ import {
   type ReconciliationPaneHandle,
 } from "./ReconciliationPane";
 import type { ReconciliationItem } from "../poReconciliation";
-
-// Ticket 04: the pane as staff see it. Every case drives the presentational
-// props directly with literals: empty/loading/error/no-source states, the
-// All/Unresolved/Resolved filters with roving tabindex, newest-first order,
-// keep/use resolution, the single keep confirmation, and keyboard + focus
-// behaviour. The commit state machine itself is pinned in poReconciliation.
 
 function item(overrides: Partial<ReconciliationItem> = {}): ReconciliationItem {
   return {
@@ -133,7 +126,6 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
     expect(document.body.textContent).toContain("Save draft still works.");
     buttonWithText("Try again").click();
     expect(onRetry).toHaveBeenCalledTimes(1);
-    // Round-2: an error shows no count at all, never a zero resolved count.
     expect(document.querySelector('[aria-label$="to fix"]')).toBeNull();
     expect(document.querySelector('[aria-label$="for reports"]')).toBeNull();
     expect(document.body.textContent?.includes("Nothing to fix")).toBe(false);
@@ -185,13 +177,9 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
       )
     ).map((node) => node.textContent);
     expect(labels).toEqual(["Incoterms", "Payment terms", "Whole-PO discount"]);
-    // U10: the count is state, not a live region — announcements come from
-    // the single workbench live region instead. Under D4 these two
-    // unresolved differences are advisory evidence, not work to resolve.
     expect(document.querySelector('[role="status"]')).toBeNull();
     expect(document.body.textContent).toContain("2 for reports");
     expect(document.body.textContent).not.toContain("to resolve");
-    // Header/footer of the pane name the state, not a warning colour.
     expect(document.body.textContent).toContain("Unresolved");
     expect(document.body.textContent).toContain("Kept PO");
   });
@@ -248,7 +236,6 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
     expect(count).not.toBeNull();
     expect(count?.textContent).toBe("2 to fix · 3 for reports");
     expect(document.body.textContent).not.toContain("to resolve");
-    // Advisory difference card is labelled for reports, not unresolved work.
     expect(document.body.textContent).toContain("For reports");
   });
 
@@ -264,7 +251,6 @@ describe("ReconciliationPaneContent states (ticket 04)", () => {
     expect(document.body.textContent).toContain("No resolved items yet");
     buttonWithText("Show all").click();
     expect(onShowAll).toHaveBeenCalledTimes(1);
-    // Roving tabindex: only the active tab stops.
     const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
     expect(tabs.map((tab) => tab.getAttribute("tabindex"))).toEqual(["-1", "-1", "0"]);
   });
@@ -300,14 +286,12 @@ describe("ReconciliationPaneContent keep and use (ticket 04)", () => {
     });
     button("Keep PO entry for Payment terms").click();
     expect(onRequestKeep).toHaveBeenCalledWith("header:paymentTerms");
-    // The parent owns the step state; the pane renders the open step.
     await renderPane({
       session: { ...BASE.session, Items: sessionItems },
       onRequestKeep,
       onConfirmKeep,
       keepConfirmKey: "header:paymentTerms",
     });
-    // The pane asks for the decision inline, never as a modal.
     expect(document.body.textContent).toContain("Is this correct?");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
@@ -347,8 +331,6 @@ describe("ReconciliationPaneContent keep and use (ticket 04)", () => {
       },
       actorNameFor: (id: number) => (id === 7 ? "Rina" : null),
     });
-    // The summary row names the decision and its attribution; values stay
-    // hidden until expanded.
     expect(document.body.textContent).toContain("Used Quotation");
     expect(document.body.textContent).toContain("Rina");
     const summary = button("Payment terms, Used Quotation. Show values");
@@ -383,7 +365,6 @@ describe("ReconciliationPaneContent keep and use (ticket 04)", () => {
       },
     });
     expect(document.body.textContent).toContain("Tax basis · linked at revision 2");
-    // No Keep/Use/Delete actions anywhere: filter tabs are the only buttons.
     expect(
       document.querySelector(
         'button[aria-label^="Keep PO"], button[aria-label^="Use Quotation"], button[aria-label^="Delete"]'
@@ -430,7 +411,6 @@ describe("ReconciliationPaneContent focus contract (ticket 04)", () => {
       );
     });
     ref.current?.focusCount();
-    // U10: the count is focusable state, not a live region.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "1 item for reports"
     );
@@ -503,8 +483,6 @@ describe("ReconciliationSheetTrigger (ticket 04)", () => {
     const trigger = document.querySelector("button.sticky");
     if (trigger === null) throw new Error("no sticky sheet trigger");
     const tokens = trigger.className.split(/\s+/);
-    // Round-2 U4: the trigger sticks below the measured shell header, not a
-    // fixed 64px guess, so a wrapped two-row header cannot cover it.
     expect(tokens).toContain("top-[var(--shell-header-h,64px)]");
   });
 });
@@ -694,7 +672,6 @@ describe("ReconciliationPaneContent tax basis (ticket 05)", () => {
     expect(document.body.textContent).toContain("Tax basis · linked at revision 2");
     expect(document.body.textContent).toContain("FTZ · Goods");
     expect(document.body.textContent).toContain("Protected");
-    // No Keep/Use/Delete actions anywhere: filter tabs are the only buttons.
     expect(
       document.querySelector(
         'button[aria-label^="Keep PO"], button[aria-label^="Use Quotation"], button[aria-label^="Delete"]'
@@ -726,8 +703,6 @@ describe("ReconciliationPaneContent focus, count and context (U6-U10)", () => {
     button("Use Quotation value for Payment terms").click();
     expect(onUse).toHaveBeenCalledWith("header:paymentTerms");
     await act(async () => {});
-    // The mock leaves the session unchanged, so focus moves to the next
-    // unresolved action rather than falling to the body.
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Keep PO entry for Incoterms"
     );

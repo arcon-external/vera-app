@@ -12,10 +12,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #650: a quotation-backed PO line owns exactly one allocation, and the
-// report resolves cost from that allocation before falling back to the legacy
-// quotation-reference join.
-
 type storedAllocation struct {
 	QuotationID          int64
 	SourceRevision       int16
@@ -120,19 +116,12 @@ func TestCreateFromQuotationWritesOneAllocationPerLine(t *testing.T) {
 		if allocation.CostUnitMinor != test.cost {
 			t.Errorf("%s cost = %d; want %d", test.key, allocation.CostUnitMinor, test.cost)
 		}
-		// The allocation revenue is the PO line's own net, not the quotation's
-		// list total: the final save may change quantity or price.
 		if allocation.RevenueMinor <= 0 {
 			t.Errorf("%s revenue = %d; want a positive stored line net", test.key,
 				allocation.RevenueMinor)
 		}
 	}
 
-	// The database, not the writer, enforces one allocation per line and one
-	// source leaf per PO. Each attempt below is a direct fixture INSERT, so
-	// deleting either unique index makes this test fail: the assertions are the
-	// SQLSTATE and the exact constraint, not a count of rows the writer chose
-	// not to add.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -163,8 +152,6 @@ func TestCreateFromQuotationWritesOneAllocationPerLine(t *testing.T) {
 		}
 	}
 
-	// 1. A second allocation on the same PO line. The source number is changed
-	// too, so only po_allocations_item_uidx can refuse it.
 	refuse(fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_allocations (
 			org_id, purchase_order_id, purchase_order_item_id,
@@ -180,16 +167,12 @@ func TestCreateFromQuotationWritesOneAllocationPerLine(t *testing.T) {
 		WHERE purchase_order_item_id = $1`, database.configSchema()),
 		"po_allocations_item_uidx", firstLine.ID)
 
-	// Free the spare line so the source index, not the line index, decides the
-	// next two attempts.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
 		`DELETE FROM %s.purchase_order_allocations WHERE purchase_order_item_id = $1`,
 		database.configSchema()), spareLine.ID); err != nil {
 		t.Fatalf("free the spare line allocation: %v", err)
 	}
 
-	// 2. A different line naming the same (item 1, null sub) leaf. The two null
-	// sub-items are one leaf because the index is NULLS NOT DISTINCT.
 	refuse(fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_allocations (
 			org_id, purchase_order_id, purchase_order_item_id,
@@ -206,7 +189,6 @@ func TestCreateFromQuotationWritesOneAllocationPerLine(t *testing.T) {
 		WHERE purchase_order_item_id = $1`, database.configSchema()),
 		"po_allocations_po_source_uidx", firstLine.ID, spareLine.ID)
 
-	// 3. The same duplicate for a non-null sub-item.
 	refuse(fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_allocations (
 			org_id, purchase_order_id, purchase_order_item_id,
@@ -276,9 +258,6 @@ func TestReportUsesAllocationRevenueNotQuotationPrice(t *testing.T) {
 	saved := finalizeReportPO(t, database, ctx, user, quotation,
 		"PO-ALLOC-REPORT", "2026-11-15", PurchaseOrderBusinessCategoryOthers, nil)
 
-	// Make the stored allocation deliberately different from the quotation's
-	// sell price. The report must use the allocation revenue and cost snapshot,
-	// not re-price the line from the quotation.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -315,9 +294,6 @@ func TestReportUsesAllocationRevenueNotQuotationPrice(t *testing.T) {
 	}
 }
 
-// correctionFromSavedOrder builds the payload a saved-record correction carries:
-// every editable header and line as stored, with the current version as the
-// optimistic base. Tests then change only the field they exercise.
 func correctionFromSavedOrder(order PurchaseOrder, user AuthUser, reason string) PurchaseOrderCorrectionInput {
 	items := make([]PurchaseOrderItem, len(order.Items))
 	copy(items, order.Items)
@@ -388,10 +364,6 @@ func readCorrectionAllocations(
 	return result
 }
 
-// TestCorrectionSnapshotsAndRewritesAllocationsAtomically proves the correction
-// path keeps the old allocation picture beside the immutable correction while
-// replacing the live allocations with the corrected lines, and that a refused
-// correction rolls both back with no partial snapshot.
 func TestCorrectionSnapshotsAndRewritesAllocationsAtomically(t *testing.T) {
 	database := openTestSchema(t, "vera_po_alloc_correction")
 	quotation := seedPOQuotation(t, database, "PT. Correction Buyer", "Correction allocation")
@@ -415,7 +387,6 @@ func TestCorrectionSnapshotsAndRewritesAllocationsAtomically(t *testing.T) {
 		t.Fatalf("allocations before correction = %d; want 3", len(before))
 	}
 
-	// A correction that changes only one quantity.
 	correction := correctionFromSavedOrder(saved, user, "customer increased the order")
 	correction.Items[0].QuantityScaled = 25000
 	corrected, err := database.CorrectPurchaseOrder(ctx, correction)
@@ -438,8 +409,6 @@ func TestCorrectionSnapshotsAndRewritesAllocationsAtomically(t *testing.T) {
 		t.Errorf("corrected allocation revenue = %d; want the corrected line net %d",
 			rewritten.RevenueMinor, corrected.Items[0].NetMinor)
 	}
-	// The other lines were not part of the correction's changed value and keep
-	// their allocation exactly.
 	for _, key := range []string{"2.1", "2.2"} {
 		if after[key] != before[key] {
 			t.Errorf("untouched allocation %s changed: %+v -> %+v", key, before[key], after[key])
@@ -467,9 +436,6 @@ func TestCorrectionSnapshotsAndRewritesAllocationsAtomically(t *testing.T) {
 			snapshot[0], oldLine)
 	}
 
-	// A duplicate source leaf is refused by the shared allocation guard, after
-	// the correction row and snapshot were written inside the transaction. The
-	// refusal must roll all of it back.
 	bad := correctionFromSavedOrder(corrected, user, "duplicate leaf")
 	firstNo := *bad.Items[0].QuotationItemNo
 	bad.Items[1].QuotationItemNo = &firstNo
@@ -507,10 +473,6 @@ func TestCorrectionSnapshotsAndRewritesAllocationsAtomically(t *testing.T) {
 	}
 }
 
-// TestFinalizeAndCorrectionStoreActualRevenueAgainstTheBaseline pins #653's
-// allocation contract: the negotiated revenue moves with the PO, while the
-// frozen row-discounted quotation baseline does not. The badge/report can then
-// compute the price variance from stored facts instead of re-pricing history.
 func TestFinalizeAndCorrectionStoreActualRevenueAgainstTheBaseline(t *testing.T) {
 	database := openTestSchema(t, "vera_po_alloc_revenue_baseline")
 	quotation := seedPOQuotation(t, database, "PT. Baseline Buyer", "Baseline revenue")

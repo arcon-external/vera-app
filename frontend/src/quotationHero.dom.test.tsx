@@ -1,19 +1,8 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { ToastProvider } from "./toast";
-
-// Issue #623: the Quotation editor opens with a dark, read-only hero that
-// mirrors the editor. These cases drive the real top-level App with only the
-// desktop bindings replaced, so what is asserted is the production wiring:
-// customer/terms/tax selections reach the hero, a line prices through the same
-// computePricing call the Summary rail uses, Save draft changes the status,
-// and opening an issued revision shows the current/next revision pair.
-//
-// What this cannot show: pixel placement (jsdom has no layout) and the browser
-// rendering at 360/1280, which the UI snapshot harness covers.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -365,7 +354,6 @@ function heroTotal(): string {
   );
 }
 
-/** The Summary rail's own "Grand total" figure, read from the rail it rendered. */
 function railGrandTotal(): string {
   const text =
     document.querySelector<HTMLElement>('[data-tutorial="quotation-totals"]')
@@ -406,10 +394,6 @@ describe("Quotation hero (issue #623)", () => {
     );
     expect(heroTotal()).toBe("Rp0");
 
-    // Issue #627: the hero sits in the left column of the PO editor's grid,
-    // not above it. It is the column's first child, the details and lines
-    // follow it, and the Summary rail is the grid's second column, so the rail
-    // starts level with the hero from lg rather than under the whole form.
     const heroColumn = hero().parentElement;
     const grid = heroColumn?.parentElement;
     const details = document.querySelector<HTMLElement>(
@@ -449,13 +433,8 @@ describe("Quotation hero (issue #623)", () => {
   });
 
   it("keeps the Prepare status banner above the grid, full width", async () => {
-    // Issue #627: the PO editor's banners sit above its grid, full width; the
-    // Quotation editor's Prepare status now does the same, so a failure is not
-    // squeezed into the left column beside the rail.
     await openQuotationEditor();
 
-    // Prepare is gated on a renderable line, and a refused Prepare is the
-    // only status that stays on screen long enough to read its placement.
     typeInto(input("Description for line 1"), "Banner layout");
     mocks.prepare.mockRejectedValueOnce(new Error("server said no"));
     act(() => textButton("Prepare").click());
@@ -482,8 +461,6 @@ describe("Quotation hero (issue #623)", () => {
     pickRadio("Tax zone", "Non-FTZ");
     typeInto(input("Unit price for line 1"), "1000000");
 
-    // 1,000,000 cost, no margin, 11% PPN on top: the customer-facing total,
-    // not the sell subtotal the internal rail starts from.
     expect(heroTotal()).toBe("Rp1.110.000");
     expect(heroText()).toContain("Includes PPN");
 
@@ -496,9 +473,6 @@ describe("Quotation hero (issue #623)", () => {
   });
 
   it("shows the same customer total as the Summary rail, live", async () => {
-    // Issue #622: App prices once and hands the object to both surfaces. This
-    // is the behavioural half of that: whatever the editor is showing, the
-    // hero figure and the rail figure are the same figure.
     await openQuotationEditor();
 
     expect(heroTotal()).toBe(railGrandTotal());
@@ -566,7 +540,6 @@ describe("Quotation hero (issue #623)", () => {
     expect(heroText()).toContain(
       "Revision 02 stays as issued. Export creates revision 03."
     );
-    // The issued revision's own terms arrive through the editor state.
     expect(heroText()).toContain("DAP · IDR");
     expect(heroText()).toContain("45 days");
   });

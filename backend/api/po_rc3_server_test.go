@@ -9,9 +9,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// v0.24.0-rc3: the Staff draft link refuses a closed or fully bought target
-// with the same typed HTTP codes the create path uses, so a blank draft cannot
-// be linked into a state it can never be saved from.
 func TestDraftLinkRefusesClosedAndFullyBoughtTargetsOverHTTP(t *testing.T) {
 	server, adminToken := testQuotationServer(t, "vera_api_po_rc3_link_safe")
 	seedStaff(t, server.database, "safe-link-staff@example.com", "staff-password")

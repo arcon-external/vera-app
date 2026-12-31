@@ -4,10 +4,6 @@ import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderHistoryEntry } from "../poCorrection";
 import { PurchaseOrderHistoryPanel } from "./PurchaseOrderHistoryPanel";
 
-// Issue #473: the readable history panel. Every value is the snapshot's, not the
-// live record's: reason, actor, time, attachment version and the replaced
-// header, lines and totals.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -108,8 +104,6 @@ const DRAFT_OVERWRITE: PurchaseOrderHistoryEntry = {
   Attachment: null,
 };
 
-// Issue #654: one snapshot that grouped two runs of lines, with a leading
-// ungrouped line. The groups array is deliberately not in display order.
 const GROUPED: PurchaseOrderHistoryEntry = {
   ...CORRECTION,
   ID: 4,
@@ -220,8 +214,6 @@ describe("PurchaseOrderHistoryPanel (issue #473)", () => {
   });
 
   it("gives the Previous values disclosure a visible focus ring", () => {
-    // Issue #524: the disclosure is keyboard-focusable, so it must show the
-    // same visible ring as every other control in the saved view.
     const html = markup([CORRECTION]);
     expect(html).toMatch(
       /<summary[^>]*focus-visible:ring-2[^>]*>Previous values<\/summary>/
@@ -229,10 +221,6 @@ describe("PurchaseOrderHistoryPanel (issue #473)", () => {
   });
 
   it("renders every retained header value, not just the handful it once showed", () => {
-    // Wave 2 of #473: a correction that changed only the billing address, the
-    // ship-to code, the contact details or a date must be understandable from
-    // this panel. Each value below is distinct, so an omitted field cannot be
-    // satisfied by another field's text.
     const html = markup([CORRECTION]);
     for (const [surface, value] of [
       ["quote number", "1502260044"],
@@ -326,7 +314,6 @@ describe("PurchaseOrderHistoryPanel source-less snapshots (issue #496)", () => {
 
 });
 
-/** The visible text of one markup fragment, tags removed. */
 function textOf(fragment: string): string {
   return fragment
     .replace(/<[^>]*>/g, " ")

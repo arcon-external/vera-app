@@ -130,8 +130,6 @@ describe("draft payloads", () => {
   });
 
   it("opens a draft written before identity existed with unnumbered rows (#648)", () => {
-    // The caller numbers those rows; the parser must not invent a number and
-    // silently attach an old draft's line to a bought quotation item.
     const legacy = parseDraftPayload(
       JSON.stringify({
         items: [
@@ -157,9 +155,6 @@ describe("draft payloads", () => {
   });
 
   it("reissues row keys so they never collide with the live editor", () => {
-    // The payload stores whatever keys the editor happened to be using. Two
-    // rows saved under the same key, or keys left over from another
-    // quotation, would otherwise edit each other when restored.
     const collided = sampleItems();
     collided[0].key = 5;
     collided[1].key = 5;
@@ -168,9 +163,6 @@ describe("draft payloads", () => {
   });
 
   it("reissues sub-item ids per line without colliding", () => {
-    // Ids only need to be unique within a line, and the editor addresses a
-    // sub-item by (line key, sub id) -- so per-line numbering is correct and a
-    // shared counter would be wrong.
     const shared = sampleItems();
     shared[1].subItems[1].id = 1;
     const restored = roundTrip(shared);
@@ -178,10 +170,6 @@ describe("draft payloads", () => {
   });
 
   it("fills in defaults for fields an older build did not write", () => {
-    // A draft written by a previous version must still open into something
-    // usable. Missing fields fall back to what a new row would carry -- which
-    // is how a draft saved before per-row discounts existed reads back as "no
-    // discount on any row".
     const restored = parseDraftPayload(
       JSON.stringify({ items: [{ description: "Legacy line" }], customerId: 3 })
     );
@@ -211,10 +199,6 @@ describe("draft payloads", () => {
   });
 
   it("maps a pre-unit draft's single lead time into the days segment", () => {
-    // Drafts written before per-unit lead times carried one days-only figure
-    // under `leadTime`. It restores into days so old work keeps its duration;
-    // the other segments read as unstated, and the legacy key is dropped
-    // rather than re-saved alongside the new shape.
     const restored = parseDraftPayload(
       JSON.stringify({
         items: [],
@@ -231,8 +215,6 @@ describe("draft payloads", () => {
   });
 
   it("prefers the four segments over a stale legacy lead time", () => {
-    // A draft carrying both (saved across the migration) restores the units
-    // as entered; the legacy figure must not overwrite the days segment.
     const restored = parseDraftPayload(
       JSON.stringify({
         items: [],
@@ -257,8 +239,6 @@ describe("draft payloads", () => {
   });
 
   it("ignores fields of the wrong type rather than storing them", () => {
-    // The editor controls are bound to strings and selects. A number where a
-    // string belongs would render as nothing at all and fail on export.
     const restored = parseDraftPayload(
       JSON.stringify({
         items: [
@@ -282,8 +262,6 @@ describe("draft payloads", () => {
   });
 
   it("refuses a payload that is not an object", () => {
-    // Returning null is what lets the editor say so, rather than silently
-    // blanking the quotation the user was about to keep typing into.
     expect(parseDraftPayload("")).toBeNull();
     expect(parseDraftPayload("not json at all")).toBeNull();
     expect(parseDraftPayload("null")).toBeNull();
@@ -293,7 +271,6 @@ describe("draft payloads", () => {
   });
 
   it("opens a draft that has nothing in it yet", () => {
-    // The common case: someone hit save on an empty editor.
     const restored = parseDraftPayload("{}");
     expect(restored).not.toBeNull();
     expect(restored!.items).toEqual([]);
@@ -308,8 +285,6 @@ describe("draft payloads", () => {
   });
 
   it("opens a draft written before the note existed with an empty note", () => {
-    // The payload is the editor's own state stored verbatim: a pre-#535 draft
-    // has no note key at all, and must not open as undefined.
     const restored = parseDraftPayload(
       JSON.stringify({
         items: [],
@@ -346,8 +321,6 @@ describe("countDraftItems", () => {
   });
 
   it("counts a line whose only content is its sub-items", () => {
-    // A split line often has an empty main description: everything real is in
-    // the parts. It is still a line worth saving and listing.
     const items = sampleItems();
     items[0].description = "";
     items[0].bullets = [];
@@ -405,8 +378,6 @@ describe("currencyEditBlockMessage", () => {
       name: "Roof works",
     });
     expect(message).not.toBeNull();
-    // Both codes, so the reader knows which stored currency contradicts
-    // which live one -- and raw codes only, never a formatted figure.
     expect(message!).toContain("IDR");
     expect(message!).toContain("USD");
     expect(message!).toContain("Roof works");
@@ -430,8 +401,6 @@ describe("currencyEditBlockMessage", () => {
   });
 
   it("reads a missing code as the default rather than blocking", () => {
-    // A draft or revision that predates the currency column carries nothing;
-    // that is the default it was written in, not a mismatch.
     expect(
       currencyEditBlockMessage("", "IDR", { kind: "draft", name: "" })
     ).toBeNull();

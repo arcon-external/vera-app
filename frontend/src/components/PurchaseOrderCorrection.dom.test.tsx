@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,15 +7,6 @@ import {
   PurchaseOrderEditorPage,
   type POEditorShellActions,
 } from "./PurchaseOrderEditor";
-
-// Issue #473: the correction editor and its version warning in a real DOM.
-// These are the interactions the SSR suite cannot reach: the required reason,
-// Cancel keeping the unsaved working copy, Overwrite rechecking the version and
-// refreshing when a second save intervened, and the absence of every protected
-// identifier from the correction payload.
-//
-// The bindings are replaced at their module boundary, which is what the desktop
-// provides; the editor, the dialog and the reducer are real.
 
 const { correctMock, updateMock, documentStateMock } = vi.hoisted(() => ({
   correctMock: vi.fn(),
@@ -324,8 +314,6 @@ describe("correction editor (issue #473)", () => {
     await act(async () => {
       button("Overwrite").click();
     });
-    // The second intervening save is not silently applied: the warning now
-    // names Dewi and version 6, and the working copy is untouched.
     expect(document.body.textContent).toContain("This purchase order changed");
     expect(document.body.textContent).toContain("Dewi");
     expect(document.body.textContent).toContain("version 6");
@@ -353,7 +341,6 @@ describe("correction editor (issue #473)", () => {
     correctMock.mockResolvedValue({ Order: order({ Version: 5 }), Conflict: null });
     render("correction");
 
-    // The confirmation number is visible as text, never as an editable field.
     expect(document.body.textContent).toContain("2302260001");
     for (const label of ["Confirmation number", "Customer", "Quotation", "Currency", "Source revision"]) {
       expect(
@@ -462,8 +449,6 @@ describe("draft overwrite (issue #473)", () => {
   });
 
   it("never promises a draft overwrite when the record is already saved", async () => {
-    // The exact wave-2 finding: the conflict response says `saved`, yet the
-    // dialog promised an Overwrite that the server refuses by design.
     updateMock.mockResolvedValue({
       Order: null,
       Conflict: { ...CONFLICT_BUDI, CurrentState: "saved" },
@@ -491,8 +476,6 @@ describe("draft overwrite (issue #473)", () => {
     await act(async () => {
       button("Correct saved record").click();
     });
-    // The transition keeps the working copy and opens the correction form; it
-    // has not written anything yet, because a reason is still required.
     expect(document.body.textContent).not.toContain("This purchase order changed");
     expect(
       document.querySelector('textarea[aria-label="Correction reason"]')
@@ -519,9 +502,6 @@ describe("draft overwrite (issue #473)", () => {
   });
 
   it("keeps the work and offers the correction when Overwrite races into po_not_draft", async () => {
-    // The refusal arrives after Overwrite was chosen: the draft was finalized
-    // in the meantime, so the server answered po_not_draft. A dead end would
-    // discard the working copy; the same correction transition keeps it.
     updateMock
       .mockResolvedValueOnce({ Order: null, Conflict: { ...CONFLICT_BUDI, CurrentState: "draft" } })
       .mockResolvedValueOnce({ Order: null, Conflict: null, SavedRecord: true });

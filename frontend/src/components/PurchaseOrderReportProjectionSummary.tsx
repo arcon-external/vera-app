@@ -1,11 +1,3 @@
-// Issue #638: the compact current-period summary under the performance chart.
-//
-// The summary is a readout of the server's forecast, never a second
-// calculation. It shows a low/base/high range only when the server says the
-// projection is available, names the basis in days or months, and states the
-// stable reason when a guard refused the forecast. "Updates as data arrives"
-// is the only promise made about recomputation; no value is extrapolated here.
-
 import type { CurrencyInfo } from "../format";
 import { reportMoney } from "../poReportSigned";
 import type {
@@ -24,20 +16,11 @@ import { Badge } from "./ui";
 export interface PurchaseOrderReportProjectionSummaryProps {
   report: PurchaseOrderReportData;
   currency: CurrencyInfo | null;
-  /**
-   * Issue #644: render as disclosure content without a nested card. The
-   * default keeps the standalone summary's panel styling for every existing
-   * caller.
-   */
   plain?: boolean;
 }
 
 export interface PurchaseOrderReportProjectionStatusProps {
   report: PurchaseOrderReportData;
-  /**
-   * Issue #724: the chart legend supplies the "Forecast" row label in its own
-   * column, so the status omits its inline one.
-   */
   hideLabel?: boolean;
 }
 
@@ -164,11 +147,6 @@ function remainderRange(
   );
 }
 
-/**
- * Issue #644: the one compact forecast readout the overview keeps visible. It
- * carries the server's status, mode and stable reason; every basis, method,
- * range and update sentence stays in the full summary inside Details.
- */
 export function PurchaseOrderReportProjectionStatus({
   report,
   hideLabel = false,

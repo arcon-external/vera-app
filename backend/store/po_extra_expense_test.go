@@ -7,15 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #655: an extra line is a pass-through expense. Its amount is real
-// revenue on the PO, so it belongs to Actual, but it has no supplier cost and
-// no margin: it is reported in its own Extra Expense bucket, never as uncosted
-// revenue, and it is subtracted from the cost-coverage denominator. It never
-// enters the quotation population, so Pipeline, Unsold and price variance are
-// identical with or without it.
-
-// extraLine is the submitted extra the tests append to a real quotation draft:
-// two units of freight at 500.000, charged through at zero margin.
 func extraLine() PurchaseOrderItem {
 	return PurchaseOrderItem{
 		Description:    "Freight surcharge",
@@ -26,10 +17,6 @@ func extraLine() PurchaseOrderItem {
 	}
 }
 
-// TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense is the dedicated
-// bucket proof: the quoted line keeps its cost, capital and margin exactly, the
-// extra adds amount and nothing else, uncosted stays zero, and coverage is
-// computed on the non-extra amount.
 func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_report_bucket")
 	ctx := poContext(t, database)
@@ -60,8 +47,6 @@ func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T)
 	if totals.ExtraExpenseMinor != 1_000_000 {
 		t.Errorf("extra expense = %d; want 2 x 500.000 = 1.000.000", totals.ExtraExpenseMinor)
 	}
-	// The quoted line's cost, capital and margin must be exactly what they are
-	// without the extra.
 	if totals.CostedMinor != 50_000 {
 		t.Errorf("costed = %d; want the quoted line's 50.000", totals.CostedMinor)
 	}
@@ -75,7 +60,6 @@ func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T)
 	if totals.UncostedMinor != 0 {
 		t.Errorf("uncosted = %d; want 0: the extra is expense, not unknown cost", totals.UncostedMinor)
 	}
-	// Coverage is costed / (amount - extra) = 50.000 / 50.000, not 50.000 / 1.050.000.
 	if totals.CoverageBps == nil || *totals.CoverageBps != 10000 {
 		t.Errorf("coverage = %v; want 10000 bps on the non-extra amount", totals.CoverageBps)
 	}
@@ -83,8 +67,6 @@ func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T)
 		t.Errorf("margin bps = %v; want 20.000 / 30.000 = 6667", totals.MarginBps)
 	}
 
-	// Every grouped row foots to the total, so the bucket is not only a totals
-	// figure that the period and category tables cannot explain.
 	period := reportPeriod(t, report, "2026-03-01")
 	if period.ExtraExpenseMinor != 1_000_000 || period.AmountMinor != 1_050_000 ||
 		period.CostedMinor != 50_000 || period.UncostedMinor != 0 {
@@ -96,8 +78,6 @@ func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T)
 		t.Errorf("category FM = %+v; want the same extra split as totals", category.Metrics)
 	}
 
-	// The quotation was fully bought: the extra does not invent or consume a
-	// leaf, and no variance is attributed to it.
 	if report.Pipeline.UnsoldAmountMinor != 0 || report.Pipeline.UnsoldMarginMinor != 0 {
 		t.Errorf("pipeline = %+v; want no unsold quantity", report.Pipeline)
 	}
@@ -107,10 +87,6 @@ func TestPurchaseOrderReportBucketsAnExtraLineAsPassThroughExpense(t *testing.T)
 	}
 }
 
-// TestPurchaseOrderReportExtraLineLeavesPipelineUnchanged keeps the open Unsold
-// remainder of a partially bought quotation: buying 3 of 5 leaves 2 Pc and
-// 20.000 / 8.000 unsold whether or not a pass-through extra rides on the same
-// purchase order.
 func TestPurchaseOrderReportExtraLineLeavesPipelineUnchanged(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_report_pipeline")
 	ctx := poContext(t, database)
@@ -152,10 +128,6 @@ func TestPurchaseOrderReportExtraLineLeavesPipelineUnchanged(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportExtraOnlyPeriodHasNoCoverage is the zero-denominator
-// case: a record whose only line is an extra has amount == extra, no cost, no
-// capital, zero margin, and null coverage. It must never report 0% or 100%
-// profit.
 func TestPurchaseOrderReportExtraOnlyPeriodHasNoCoverage(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_report_extra_only")
 	ctx := poContext(t, database)
@@ -170,8 +142,6 @@ func TestPurchaseOrderReportExtraOnlyPeriodHasNoCoverage(t *testing.T) {
 			input.Items = append(input.Items, extraLine())
 			input.AcknowledgedExtra = []int{2}
 		})
-	// Removing the quoted line in a correction leaves a saved record that is
-	// only the pass-through expense.
 	correction := correctionFromSavedOrder(saved, user, "the customer dropped the quoted line")
 	correction.Items = correction.Items[1:]
 	if _, err := database.CorrectPurchaseOrder(ctx, correction); err != nil {
@@ -206,10 +176,6 @@ func TestPurchaseOrderReportExtraOnlyPeriodHasNoCoverage(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportCarriesExtraThroughHistoryAndDaily proves the field is
-// threaded through the two projection inputs as well as the wire tables: a
-// complete history month and the current month's daily sample each keep the
-// pass-through amount in Extra Expense rather than in uncosted.
 func TestPurchaseOrderReportCarriesExtraThroughHistoryAndDaily(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_report_samples")
 	ctx := poContext(t, database)
@@ -269,10 +235,6 @@ func TestPurchaseOrderReportCarriesExtraThroughHistoryAndDaily(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderReportDecomposesAnExtraInsideAnAggregate keeps the #654
-// behaviour: an aggregate header is presentation only, so grouping a quoted
-// child with an extra child changes no report figure, and the group total
-// includes the pass-through amount.
 func TestPurchaseOrderReportDecomposesAnExtraInsideAnAggregate(t *testing.T) {
 	database := openTestSchema(t, "vera_po_655_report_group")
 	ctx := poContext(t, database)

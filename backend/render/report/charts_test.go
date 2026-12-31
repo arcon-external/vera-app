@@ -5,10 +5,6 @@ import (
 	"testing"
 )
 
-// TestNegativeMarginDrawsBelowTheZeroBaseline pins the one chart rule that is
-// easiest to get wrong: a signed margin column grows from zero in both
-// directions, so a discounted-below-cost period is a bar below the baseline,
-// not a small positive bar or an absolute value.
 func TestNegativeMarginDrawsBelowTheZeroBaseline(t *testing.T) {
 	renderer, err := testReportRenderer(sampleReport())
 	if err != nil {
@@ -145,7 +141,6 @@ func TestGhostBarsAndWhiskersAreDrawn(t *testing.T) {
 	if ghostColumns < 11*3 {
 		t.Errorf("ghost columns = %d; want three ghost series for each of the 11 future days", ghostColumns)
 	}
-	// Each of the 11 ghosts draws a vertical whisker plus two caps.
 	if whiskerLines < 11 {
 		t.Errorf("vertical whisker lines = %d; want at least one per future day", whiskerLines)
 	}
@@ -169,9 +164,6 @@ func TestCurrentMonthDrawsTheStackedGhostColumnsAndLegend(t *testing.T) {
 			}
 		}
 	}
-	// Three stacked remainder columns in November and three ghost columns in
-	// December. A chart that drew only the future month, or only one series,
-	// fails this count.
 	if bandRects < 6 {
 		t.Errorf("ghost columns = %d; want the November remainder and December ghost for amount, capital and margin", bandRects)
 	}
@@ -180,9 +172,6 @@ func TestCurrentMonthDrawsTheStackedGhostColumnsAndLegend(t *testing.T) {
 		"Future months are hatched ghosts; the current month stacks its actual columns with the ghost remainder.")
 }
 
-// TestUnknownMarginPercentLeavesAGapInTheLine pins that a nil percentage is a
-// gap: the line is drawn as one segment between each pair of adjacent known
-// periods, and no segment jumps across the unknown June value.
 func TestUnknownMarginPercentLeavesAGapInTheLine(t *testing.T) {
 	renderer, err := testReportRenderer(sampleReport())
 	if err != nil {
@@ -205,8 +194,6 @@ func TestUnknownMarginPercentLeavesAGapInTheLine(t *testing.T) {
 			}
 		}
 	}
-	// Twelve periods, June unknown: January-May is four segments and
-	// July-December is five. A line across the gap would make ten.
 	if segments != 9 {
 		t.Errorf("margin %% line has %d segments, want 9 with one unknown month", segments)
 	}

@@ -8,12 +8,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// PO reconciliation workbench (#502, ticket 04): the retained header
-// difference review. Keys are exact PascalCase with explicit nulls and [] for
-// empty arrays, per docs/po-reconciliation-contract.md section 5. Timestamps
-// are UTC RFC3339 strings; values are JSON (text, integer minor units and
-// scaled quantities, Discount/TaxBasis objects, or null).
-
 type POReconciliationSession struct {
 	ID                int64
 	PurchaseOrderID   int64
@@ -99,16 +93,12 @@ func anyToRaw(value any) json.RawMessage {
 	return raw
 }
 
-// POReconciliationSessions is the #518 archive read: every generation recorded
-// for one saved record, plus the version it currently carries. The nested
-// Session is the unchanged, frozen session shape.
 type POReconciliationSessions struct {
 	PurchaseOrderID int64
 	POVersion       int64
 	Sessions        []POReconciliationSessionRecord
 }
 
-// POReconciliationSessionRecord is one generation in the archive.
 type POReconciliationSessionRecord struct {
 	Generation         int
 	SourceAvailable    bool
@@ -256,9 +246,6 @@ func (q *Quotation) LoadPOReconciliation(poID string) (POReconciliationSession, 
 	return mapPOReconciliationSession(response), nil
 }
 
-// ListPOReconciliationSessions reads every reconciliation generation recorded
-// for one purchase order. It is a read: an older server that does not know this
-// endpoint returns a visible error, never a false "no sessions" answer.
 func (q *Quotation) ListPOReconciliationSessions(poID string) (POReconciliationSessions, error) {
 	if err := q.requireUser(q.ctx); err != nil {
 		return POReconciliationSessions{}, err

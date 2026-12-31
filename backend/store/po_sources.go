@@ -12,29 +12,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// ErrPOSourceNotFound reports a Quotation that does not exist (or was deleted).
-// The selector turns it into a 404; validation reports it as an invalid pair
-// rather than an error, because "gone" is an answer a confirm screen renders.
 var ErrPOSourceNotFound = errors.New("purchase order source quotation not found")
 
-// ErrPOSourceInvalid reports a selector query that cannot be expressed: today,
-// a page whose offset overflows a signed 64-bit integer (issue #483). It is
-// malformed input, so the handler answers 400 — not ErrPOSourceNotFound's 404.
 var ErrPOSourceInvalid = errors.New("purchase order source query is invalid")
 
-// POSourcePageSize is the selector's fixed page size (issue #467): fifteen
-// Quotations per page, scrollable, so a large archive stays usable. It is part
-// of the API contract, not a caller preference.
 const POSourcePageSize = 15
 
-// POSourceQueueAwaiting is the only queue selector the source list accepts
-// (issue #741): the quotations still waiting for a purchase order.
 const POSourceQueueAwaiting = "awaiting"
 
-// posSourceAwaitingPredicate is the one definition of "waiting for a purchase
-// order": an issued quotation that is still open, has at least one leaf left
-// to buy, and has no draft purchase order in hand. The queue's page and total
-// share this predicate, and nothing else may re-derive the population.
 const posSourceAwaitingPredicate = `q.closed_at IS NULL
 	AND COALESCE(ss.remaining_leaf_count, 0) > 0
 	AND COALESCE(po_counts.draft_count, 0) = 0`
@@ -47,79 +32,53 @@ type posSourceListQuery struct {
 	awaiting    bool
 }
 
-// POSourceActivePO is the active Purchase Order occupying a Quotation: its id
-// and whether it is still a draft or already saved (issue #468). The selector
-// offers "Open draft" for a draft and keeps a saved record disabled.
 type POSourceActivePO struct {
 	ID    int64
 	State string
 }
 
-// POSourceOccupancy is the archived Quotation detail's narrow question (issue
-// #499): does this Quotation already have its one PO, and is that record a
-// draft or finalized? It is about the Quotation, never a single revision --
-// the one-PO-per-Quotation rule spans every issued revision. A nil ActivePO is
-// a free Quotation. The answer is advisory: the create transaction re-checks
-// occupancy, so a stale read can only change the label, never bypass the rule.
 type POSourceOccupancy struct {
-	ActivePO    *POSourceActivePO
-	QuotationID int64
-	// Bought state (#651): a quotation with remaining leaves may produce
-	// another PO even when ActivePO already names a draft or saved record.
+	ActivePO             *POSourceActivePO
+	QuotationID          int64
 	AllBought            bool
 	RemainingLeafCount   int
 	SavedPOCount         int
 	DraftPOCount         int
 	LegacyHeaderDiscount bool
-	// Closure and expiry (#656). Closed means Create PO must be refused and the
-	// remainder is Closed Loss, not Unsold. ExpiredUnclosed is an advisory badge
-	// only: expiry alone never becomes a loss.
-	Closed          bool
-	ClosedAt        *time.Time
-	ClosedReason    string
-	ClosedByName    string
-	ValidUntil      *time.Time
-	ExpiredUnclosed bool
+	Closed               bool
+	ClosedAt             *time.Time
+	ClosedReason         string
+	ClosedByName         string
+	ValidUntil           *time.Time
+	ExpiredUnclosed      bool
 }
 
-// POSourceQuotation is one row of the selector's first step. It describes the
-// latest issued revision, because that is the revision a PO starts against by
-// default; the caller can still choose an older revision in the second step.
 type POSourceQuotation struct {
-	QuoteNumber         string
-	Subject             string
-	CustomerName        string
-	ActivePO            *POSourceActivePO
-	ID                  int64
-	LatestRevision      int16
-	IssuedRevisionCount int
-	// Bought-state badges (#651). LeafCount and RemainingLeafCount describe the
-	// latest revision; SavedPOCount/DraftPOCount are advisory. AllBought is the
-	// selector's disable rule; LegacyHeaderDiscount warns that the revision
-	// must be reissued before a new PO may follow it.
+	QuoteNumber          string
+	Subject              string
+	CustomerName         string
+	ActivePO             *POSourceActivePO
+	ID                   int64
+	LatestRevision       int16
+	IssuedRevisionCount  int
 	LeafCount            int
 	RemainingLeafCount   int
 	SavedPOCount         int
 	DraftPOCount         int
 	AllBought            bool
 	LegacyHeaderDiscount bool
-	// Closure and expiry (#656), from the quotation row and its latest issued
-	// revision. A closed row stays visible with a badge; it is never hidden by
-	// hideUsed, which is about "nothing left to buy".
-	Closed          bool
-	ClosedAt        *time.Time
-	ClosedReason    string
-	ValidUntil      *time.Time
-	ExpiredUnclosed bool
+	Closed               bool
+	ClosedAt             *time.Time
+	ClosedReason         string
+	ValidUntil           *time.Time
+	ExpiredUnclosed      bool
 }
 
-// POSourceRevision is one issued revision of a selected Quotation.
 type POSourceRevision struct {
 	IssuedAt time.Time
 	Revision int16
 }
 
-// POSourceQuotationDetail is the second step's data.
 type POSourceQuotationDetail struct {
 	QuoteNumber  string
 	Subject      string
@@ -128,9 +87,6 @@ type POSourceQuotationDetail struct {
 	Revisions    []POSourceRevision
 }
 
-// POSourceValidation is the confirm-time answer. Valid is false with a reason
-// when the pair no longer exists; an infrastructure failure is returned as an
-// error instead, so a broken database is never mistaken for a deleted source.
 type POSourceValidation struct {
 	Quotation      POSourceQuotation
 	Reason         string
@@ -138,36 +94,11 @@ type POSourceValidation struct {
 	Valid          bool
 }
 
-// Reasons the selector reports on a failed revalidation. They are stable
-// strings because both PO entry paths render them.
 const (
 	POSourceReasonQuotationNotFound = "quotation_not_found"
 	POSourceReasonRevisionNotFound  = "revision_not_found"
 )
 
-// ListPOSourceQuotations lists issued Quotations for the PO source selector,
-// newest first, one row per Quotation carrying its latest issued revision and
-// its issued revision count. Unsaved drafts are absent by construction: they
-// live in quotation_drafts and never become a quotation until export.
-//
-// Search is case-insensitive and covers the Quotation number, the customer
-// name, and the subject plus item and sub-item descriptions of every issued
-// revision. Every revision is selectable in step two, so every revision's text
-// must be findable: an item that only revision 0 ever carried still locates
-// its Quotation. The row itself keeps showing the latest issued revision. The
-// total is the unpaged match count, computed from the same predicate as the
-// page.
-//
-// Occupancy is answered by the real purchase_orders table since #468, scoped
-// to the caller's organization. A draft and a saved record both occupy the
-// Quotation, so hideUsed filters on the joined row in the same predicate the
-// page uses.
-//
-// excludePOID is the repair mode #475 adds: the one record being repaired is
-// not "another active PO", so its own Quotation stays selectable while every
-// other occupied Quotation remains disabled. Zero is the ordinary entry path.
-// A non-zero id that is not an active PO of this organization is refused,
-// never silently treated as "nothing to exclude".
 func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search string, hideUsed bool, excludePOID int64) ([]POSourceQuotation, int, error) {
 	return s.listPOSourceQuotations(ctx, posSourceListQuery{
 		page:        page,
@@ -177,11 +108,6 @@ func (s *Store) ListPOSourceQuotations(ctx context.Context, page int, search str
 	})
 }
 
-// ListAwaitingPOSourceQuotations lists the queue=awaiting population (issue
-// #741) — issued quotations that are not closed, have remaining leaves and no
-// draft purchase order — lapsed offers first with the oldest validUntil first,
-// then validUntil ascending (NULLs last), then newest issue first. Search and
-// pagination share the same predicate, so total is the full awaiting count.
 func (s *Store) ListAwaitingPOSourceQuotations(ctx context.Context, page int, search string) ([]POSourceQuotation, int, error) {
 	return s.listPOSourceQuotations(ctx, posSourceListQuery{
 		page:     page,
@@ -225,13 +151,6 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	if page < 1 {
 		page = 1
 	}
-	// PostgreSQL's OFFSET is a signed 64-bit integer and the offset is
-	// (page-1)*POSourcePageSize. Validate before multiplying: the product
-	// wraps for a page this function otherwise accepts, and the negative
-	// offset that reaches Postgres is a database error, not a malformed query
-	// (issue #483). This mirrors the PO archive's guard (#469), adapted to the
-	// selector's own sentinel: the HTTP handler maps ErrPOSourceInvalid to 400,
-	// and the desktop binding sends its page through that same endpoint.
 	if int64(page-1) > math.MaxInt64/POSourcePageSize {
 		return nil, 0, fmt.Errorf(
 			"%w: page %d is past the largest representable offset", ErrPOSourceInvalid, page)
@@ -239,10 +158,6 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	offset := int64(page-1) * POSourcePageSize
 	now := time.Now()
 
-	// The latest revision supplies the row's subject and badges. Bought state is
-	// derived from allocations across every revision, exactly as the
-	// availability read does, so the selector's Open / Partial / All bought
-	// label cannot disagree with the workspace.
 	availability := fmt.Sprintf(`
 		WITH latest AS (
 			SELECT DISTINCT ON (quotation_id)
@@ -327,16 +242,8 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 			GROUP BY quotation_id
 		) po_counts ON po_counts.quotation_id = q.id`, schema)
 
-	// hideUsed now means "hide a quotation that is fully bought"; a partial
-	// quotation stays selectable. The repaired record's own id no longer
-	// changes occupancy: a target may already carry other POs.
-	// #656: a closed quotation is a historical record, so the used filter keeps
-	// it visible (and disabled by the client): the filter is about "nothing
-	// left to buy", while a closed row still explains where the remainder went.
 	where := " WHERE (NOT $1 OR NOT COALESCE(ss.all_bought, FALSE) OR q.closed_at IS NOT NULL)"
 	if query.awaiting {
-		// $1 stays in the statement so the shared CTE/parameter layout does
-		// not change; the helper refuses a conflicting hideUsed above.
 		where = " WHERE ($1 IS FALSE) AND " + posSourceAwaitingPredicate
 	}
 	args := []any{hideUsed, org.ID, excludePOID}
@@ -457,15 +364,11 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 	return quotations, total, nil
 }
 
-// escapeLike neutralises the LIKE wildcards in a user's search term, so a
-// subject containing "%" is searched literally rather than matching everything.
 func escapeLike(term string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(term)
 }
 
-// ListPOSourceRevisions returns the issued revisions of one Quotation, newest
-// first. Every stored revision is issued: drafts never reach this table.
 func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (POSourceQuotationDetail, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -516,10 +419,6 @@ func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (P
 	return detail, nil
 }
 
-// ValidatePOSource answers whether an exact Quotation + revision pair still
-// exists and is issued. It is the selector's confirm gate: the pair is checked
-// again after the user has spent time choosing, so a deletion or a stale list
-// cannot create a link to a source that is gone.
 func (s *Store) ValidatePOSource(ctx context.Context, quotationID int64, revision int16) (POSourceValidation, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -576,11 +475,6 @@ func (s *Store) ValidatePOSource(ctx context.Context, quotationID int64, revisio
 	return validation, nil
 }
 
-// GetPOSourceOccupancy answers the archived detail page's bought-state
-// question for one Quotation (#499, #651): how much is still orderable, how
-// many POs exist, and the newest record the page may offer to reopen. It is a
-// read; creation and finalization re-check the remaining quantity under the
-// quotation lock, so a stale answer can only change the label.
 func (s *Store) GetPOSourceOccupancy(ctx context.Context, quotationID int64) (POSourceOccupancy, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {

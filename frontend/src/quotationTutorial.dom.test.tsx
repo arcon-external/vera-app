@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,17 +7,6 @@ import {
   TUTORIAL_CUSTOMER,
   TUTORIAL_SUBJECT,
 } from "./featuresTutorial/tutorialData";
-
-// Issue #605: the Quotation tour runs on a client-only practice quotation.
-// These cases drive the real App with only the desktop bindings replaced, so
-// what is asserted is the production wiring: the practice panel replaces the
-// real editor on first open, the real rail computes its totals, the shell
-// Save/Prepare/Export handlers refuse without touching a binding, and
-// leaving or replaying the tour drops every practice edit.
-//
-// What this cannot show: pixel placement (jsdom has no layout) and the
-// browser's own paste behaviour inside the practice fields, which is left to
-// the browser on purpose and is not asserted here.
 
 const mocks = vi.hoisted(() => ({
   restoreSession: vi.fn((..._args: unknown[]): unknown => undefined),
@@ -216,8 +204,6 @@ function buttonWithText(label: string): HTMLButtonElement {
   return found;
 }
 
-/** The app settles the session check asynchronously; poll for the control
- * rather than assuming one flush is enough under a loaded suite. */
 async function waitForButton(label: string): Promise<HTMLButtonElement> {
   const started = Date.now();
   while (Date.now() - started < 8000) {
@@ -252,7 +238,6 @@ function input(ariaLabel: string): HTMLInputElement {
   return found;
 }
 
-/** The Subject field carries a visible label, not an aria-label. */
 function subjectInput(): HTMLInputElement {
   const found = document.querySelector<HTMLInputElement>(
     'input[placeholder="Supply and installation of electrical and mechanical systems"]'
@@ -315,7 +300,6 @@ function practiceHeroTotal(): string {
   return found.textContent?.trim() ?? "";
 }
 
-/** The practice details panel renders its tax basis as a radio group. */
 function pickTaxZone(label: string): void {
   const group = document.querySelector<HTMLElement>(
     '[role="radiogroup"][aria-label="Tax zone"]'
@@ -338,7 +322,6 @@ async function openQuotationTour(): Promise<void> {
   await waitFor(650);
 }
 
-/** The active tour step, as the guide itself names it. */
 function tutorialStep(): string | null {
   return (
     document.querySelector<HTMLElement>("[data-features-tutorial]")?.dataset
@@ -346,7 +329,6 @@ function tutorialStep(): string | null {
   );
 }
 
-/** Walks the guide with Next until it reaches the named step. */
 async function advanceTutorialTo(stepId: string): Promise<void> {
   const started = Date.now();
   while (Date.now() - started < 25000) {
@@ -378,9 +360,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       expect(
         document.body.textContent
       ).toContain("This is a sandbox with made-up lines");
-      // The tour's Quotation steps must keep resolving inside the practice
-      // composition, and to exactly one target each -- a hidden real editor
-      // carrying the same anchors would make the guide measure the wrong one.
       for (const anchor of [
         "quotation-customer",
         "quotation-line-cost",
@@ -395,8 +374,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       }
       expect(subjectInput().value).toBe(TUTORIAL_SUBJECT);
       expect(customerLabel()).toContain(TUTORIAL_CUSTOMER);
-      // The practice customer is a local option, never a row the client
-      // directory supplied: the real directory row does not leak in.
       expect(customerLabel()).not.toContain(REAL_CUSTOMER);
       expect(input("Description for line 1").value).toBe(
         "Tutorial installation service (MOCK)"
@@ -405,17 +382,11 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
         "Tutorial equipment package (MOCK)"
       );
 
-      // Worked example, independent of computePricing:
-      // line 1: 2 x (5.000.000 + 15%) = 11.500.000 sell / 10.000.000 cost
-      // split:  (2 x 2.750.000) + (1.750.000 - 5%) = 7.162.500 sell / 6.750.000 cost
-      // FTZ goods: no PPN, so the customer grand is the sell subtotal.
       const rail = railText();
       expect(rail).toContain("Rp16.750.000");
       expect(rail).toContain("Rp18.662.500");
       expect(rail).toContain("Rp1.912.500");
 
-      // Editing the practice line reprices the real rail. Qty 4 makes the
-      // first line 23.000.000, so the grand becomes 30.162.500.
       typeInto(input("Quantity for line 1"), "4");
       await flush();
       expect(railText()).toContain("Rp30.162.500");
@@ -429,10 +400,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
     "mounts the practice workspace even when the currency catalogue cannot resolve the profile",
     { timeout: 20000 },
     async () => {
-      // A USD company whose entry is missing from the catalogue resolves to
-      // "currency unknown". The tour must still replace the real editor: the
-      // practice lines are sandbox data, and showing the real editor under
-      // the guide would let a practice step point at real controls.
       mocks.getCompany.mockResolvedValue({ ...PROFILE, Currency: "USD" });
       mocks.getCurrencyCatalogue.mockResolvedValue([]);
       await openQuotationTour();
@@ -442,8 +409,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       expect(document.body.textContent).toContain(
         "This is a sandbox with made-up lines"
       );
-      // The fallback entry still renders money: it is the denomination every
-      // stored integer was written in, and the practice data is not stored.
       expect(railText()).toContain("Rp18.662.500");
 
       act(() => button("Skip Features Tutorial").click());
@@ -457,9 +422,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
     async () => {
       await openQuotationTour();
 
-      // In tutorial mode the shell actions are pressable on purpose: the
-      // point is that staff learn where they are and that the data is
-      // practice, not that the buttons are dead.
       act(() => buttonWithText("Save draft").click());
       await flush();
       act(() => buttonWithText("Prepare").click());
@@ -493,9 +455,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await flush();
       expect(input("Quantity for line 1").value).toBe("4");
 
-      // Leaving mid-tour unmounts the sandbox without marking it seen. The
-      // next entry starts the tour again -- on fresh practice data, never on
-      // the values that were edited here.
       act(() => button("Back to Home").click());
       await flush();
       expect(practiceWorkspace()).toBeNull();
@@ -505,12 +464,10 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       });
       await flush();
       await waitFor(650);
-      // The tour restarts because leaving did not mark it seen.
       expect(practiceWorkspace()).not.toBeNull();
       expect(subjectInput().value).toBe(TUTORIAL_SUBJECT);
       expect(input("Quantity for line 1").value).toBe("2");
 
-      // Finish the tour for real, then replay from Quotation settings.
       act(() => button("Skip Features Tutorial").click());
       await flush();
       expect(practiceWorkspace()).toBeNull();
@@ -539,7 +496,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
     "never touches a real draft that was already in the editor",
     { timeout: 20000 },
     async () => {
-      // Mark the tour seen first so the editor underneath stays real.
       await openQuotationTour();
       act(() => button("Skip Features Tutorial").click());
       await flush();
@@ -550,7 +506,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await flush();
       expect(subjectInput().value).toBe("REAL DRAFT 605");
 
-      // Replay starts the practice panel over that real draft.
       await openMenuItem("Quotation settings");
       act(() => button("Replay Features Tutorial").click());
       await flush();
@@ -569,8 +524,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       act(() => button("Skip Features Tutorial").click());
       await flush();
 
-      // The real draft is exactly as it was: its own subject, its own line,
-      // its own quantity -- no practice value survived the tour.
       expect(practiceWorkspace()).toBeNull();
       expect(subjectInput().value).toBe("REAL DRAFT 605");
       expect(input("Description for line 1").value).toBe("REAL LINE 605");
@@ -587,8 +540,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
     "guards Update draft too, while a real save still reaches the binding",
     { timeout: 20000 },
     async () => {
-      // Leave the tour, then save a real draft so the shell label becomes
-      // "Update draft" -- the same handler, a different label.
       await openQuotationTour();
       act(() => button("Skip Features Tutorial").click());
       await flush();
@@ -601,7 +552,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
         "Update draft"
       );
 
-      // Replay the tour over that draft: Update draft must now refuse.
       await openMenuItem("Quotation settings");
       act(() => button("Replay Features Tutorial").click());
       await flush();
@@ -615,7 +565,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
 
       act(() => button("Skip Features Tutorial").click());
       await flush();
-      // The draft context itself is untouched and still reads "Update draft".
       expect(buttonWithText("Update draft").textContent?.trim()).toBe(
         "Update draft"
       );
@@ -629,8 +578,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await openQuotationTour();
       await advanceTutorialTo("quotation-note");
 
-      // The practice note starts with its toolbar hidden; the step's action
-      // is focusing the note, which is what reveals it.
       expect(
         document.querySelector('[data-tutorial="quotation-note-toolbar"]')
       ).toBeNull();
@@ -653,7 +600,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
           toolbar?.querySelector(`button[aria-label="${label}"]`)
         ).not.toBeNull();
       }
-      // The read-only step explains the toolbar rather than asking for a click.
       expect(document.querySelector("[data-tutorial-beacon]")).toBeNull();
 
       await advanceTutorialTo("quotation-subject");
@@ -674,21 +620,13 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await openQuotationTour();
       await advanceTutorialTo("quotation-line-cost");
 
-      // The step says to type the cost and then press Next. Its cue is Type,
-      // but it never advances on a keystroke: the sell price updates in place
-      // while the guide stays put.
       expect(
         document.querySelector("[data-tutorial-beacon]")?.textContent
       ).toContain("Type");
 
       typeInto(input("Unit price for line 1"), "7500000");
-      // Give the guide the full leave window: if a keystroke advanced the
-      // step, the id would have changed by now.
       await waitFor(700);
       expect(tutorialStep()).toBe("quotation-line-cost");
-      // Worked example: 2 x (7.500.000 + 15%) = 17.250.000 for line 1, plus
-      // the split line's 7.162.500. FTZ goods carry no PPN, so the customer
-      // grand total is that sum.
       expect(railText()).toContain("Rp24.412.500");
 
       await act(async () => button("Next step").click());
@@ -710,7 +648,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
           .querySelector('[data-tutorial="quotation-line-margin"]')
           ?.getAttribute("aria-checked")
       ).toBe("false");
-      // Margin off: 2 x 7.500.000 = 15.000.000, plus the split line.
       expect(railText()).toContain("Rp22.162.500");
 
       const discount = document.querySelector<HTMLButtonElement>(
@@ -726,17 +663,12 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
           .querySelector('[data-tutorial="quotation-line-discount"]')
           ?.getAttribute("aria-checked")
       ).toBe("true");
-      // The row carries 10% ready: 15.000.000 less 10% = 13.500.000, plus the
-      // split line's 7.162.500.
       expect(railText()).toContain("Rp20.662.500");
 
-      // #735: Split lives in the first line's ⋯ menu. The step explains it
-      // and waits for Next; opening the menu must not move the guide on.
       const splitMenu = document.querySelector<HTMLElement>(
         '[data-tutorial="quotation-line-split"]'
       );
       if (splitMenu === null) throw new Error("no first-line row menu");
-      // #746: the anchor is the grip itself.
       const trigger = splitMenu.matches('button[aria-haspopup="menu"]')
         ? (splitMenu as HTMLButtonElement)
         : splitMenu.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
@@ -744,7 +676,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       act(() => trigger.click());
       await waitFor(650);
       expect(tutorialStep()).toBe("quotation-line-split");
-      // #747: the open menu renders in a portal on document.body.
       const split = Array.from(
         document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
       ).find((item) => item.textContent?.trim() === "Split into sub-items");
@@ -761,9 +692,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       expect(
         row?.querySelector('[aria-label="Description for sub-item 1 of line 1"]')
       ).not.toBeNull();
-      // The line now prices its parts. The converted scope line carries no
-      // cost yet, so line 1 contributes nothing and the split package's
-      // 7.162.500 is the whole customer total.
       expect(railText()).toContain("Rp7.162.500");
       expect(railText()).not.toContain("Rp20.662.500");
 
@@ -779,9 +707,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
       await openQuotationTour();
       await advanceTutorialTo("quotation-actions");
 
-      // The actions step is read-only: the spotlight marks the controls, but
-      // there is no beacon because the guide is not asking for a press. It
-      // advances with Next and never invokes either control.
       expect(
         document.querySelector('[data-tutorial-spotlight="target"]')
       ).not.toBeNull();
@@ -804,12 +729,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
     }
   );
 
-  // Issue #624: the practice quotation renders the same dark hero the real
-  // editor opens with, over its own local values. These cases drive the real
-  // App, so what is asserted is the production wiring: the practice customer,
-  // details and tax basis reach the hero, the practice lines price through the
-  // same computePricing call the Summary rail uses, and no real quotation is
-  // read or written to get there.
   describe("practice hero (issue #624)", () => {
     it(
       "mirrors the practice quotation with draft semantics and a live total",
@@ -819,10 +738,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
 
         const workspace = practiceWorkspace();
         if (workspace === null) throw new Error("no practice workspace");
-        // Issue #627: the hero lives inside the practice sandbox, in the left
-        // column of the PO editor's grid -- not above it, where the real
-        // editor's hero used to be -- so the whole card is practice data by
-        // construction and the rail starts level with it.
         expect(workspace.contains(practiceHero())).toBe(true);
         const heroColumn = practiceHero().parentElement;
         const grid = heroColumn?.parentElement;
@@ -848,8 +763,6 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
           )
         ).toBe(true);
 
-        // The practice notice stays above the grid, full width, as the PO
-        // editor's banners do.
         const practiceBanner = Array.from(
           workspace.querySelectorAll<HTMLElement>('[role="status"]')
         ).find((node) => node.textContent?.includes("Practice quotation."));
@@ -860,16 +773,12 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
             Node.DOCUMENT_POSITION_FOLLOWING
         ).not.toBe(0);
 
-        // Draft semantics: the practice quotation has never been issued, and
-        // nothing in the tour can issue one.
         const hero = practiceHeroText();
         expect(hero).toContain("DRAFT");
         expect(hero).toContain("New quotation");
         expect(hero).not.toContain("CURRENT REV");
         expect(hero).not.toContain("NEXT REV");
 
-        // Practice values, and never the real client directory's row: the
-        // hero names the fixture customer the panel itself offers.
         expect(hero).toContain(TUTORIAL_CUSTOMER);
         expect(hero).not.toContain(REAL_CUSTOMER);
         expect(hero).toContain("30 days");
@@ -877,28 +786,18 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
         expect(hero).toContain("EXW · IDR");
         expect(hero).toContain("FTZ · Goods");
 
-        // Worked example, independent of computePricing (the same figures the
-        // rail case uses above): line 1 is 2 x (5.000.000 + 15%) = 11.500.000,
-        // the split package is 7.162.500, and FTZ goods charge no PPN, so the
-        // customer total is their sum.
         expect(practiceHeroTotal()).toBe("Rp18.662.500");
         expect(hero).not.toContain("Includes PPN");
 
-        // The sandbox says so in the hero too: Save draft refuses in the tour,
-        // so the hero must not promise that saving stores the work.
         expect(hero).toContain(
           "Features Tutorial practice: nothing is saved to your workspace."
         );
         expect(hero).not.toContain("Save draft stores it");
 
-        // Read-only mirror: the practice form stays the only editing surface.
         expect(
           practiceHero().querySelectorAll("input, button, select, textarea")
         ).toHaveLength(0);
 
-        // The workspace is capped at the real editor's 1280px and the hero is
-        // the first child of the left column above the details, lines and
-        // summary.
         expect(workspace.className).toContain("max-w-[1280px]");
         const details = document.querySelector('[data-tutorial="quotation-details"]');
         if (details === null) throw new Error("no practice details panel");
@@ -907,24 +806,15 @@ describe("Quotation tutorial practice (issues #605, #607)", () => {
             Node.DOCUMENT_POSITION_FOLLOWING
         ).not.toBe(0);
 
-        // Live: editing the practice line reprices the hero through the same
-        // pricing path as the rail. Qty 4 makes line 1 23.000.000, so the
-        // customer total becomes 30.162.500 -- and the rail agrees.
         typeInto(input("Quantity for line 1"), "4");
         await flush();
         expect(practiceHeroTotal()).toBe("Rp30.162.500");
         expect(railText()).toContain("Rp30.162.500");
 
-        // The practice details are live too: validity, payment and tax basis
-        // reach the hero without touching a real quotation.
         typeInto(input("Validity"), "45");
         await flush();
         expect(practiceHeroText()).toContain("45 days");
 
-        // Non-FTZ goods charge 11% PPN on top, so the hero's customer total
-        // includes it. The line is still at qty 4, so the subtotal is
-        // 30.162.500 and PPN adds 3.317.875: 33.480.375. The card says PPN is
-        // included, exactly as the real editor's hero would.
         pickTaxZone("Non-FTZ");
         await flush();
         expect(practiceHeroText()).toContain("Non-FTZ · Goods");

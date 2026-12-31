@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,11 +13,6 @@ import {
 } from "../purchaseOrder";
 import { usePurchaseOrderWorkspace } from "../poWorkspace";
 import { PurchaseOrderWorkspacePage } from "./PurchaseOrderWorkspace";
-
-// rc3 C1: the Editor tab opens the blank editor immediately. Opening creates
-// nothing; the first Save draft (or link) creates once and adopts the returned
-// id, so every later save updates that same row. Final Save on a blank draft
-// blocks on the quotation link and focuses that control.
 
 const {
   createMock,
@@ -263,9 +257,6 @@ describe("blank-first PO editor (rc3 C1)", () => {
     });
     await flush();
     await flush();
-    // The blank editor remounted on the saved row (key 0 -> key 41); the
-    // second save is an update against the version the first returned and
-    // never creates another row.
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(updateMock).toHaveBeenCalledTimes(2);
     const second = updateMock.mock.calls[1][0] as PurchaseOrderUpdateInput;
@@ -276,7 +267,6 @@ describe("blank-first PO editor (rc3 C1)", () => {
 
   it("blocks Final Save on a blank draft, names the link and focuses Link quotation", async () => {
     await render();
-    // #749: a blocked click opens the checklist; its first item jumps to the link.
     await act(async () => {
       button("Final Save").click();
     });

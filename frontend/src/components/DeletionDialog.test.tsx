@@ -9,12 +9,6 @@ import {
 } from "../deletion";
 import { DeletionDialogView, type DeletionDialogViewProps } from "./DeletionDialog";
 
-// Issue #480: the deletion dialog's visible states. The suite runs on node with
-// no DOM (see vitest.config.ts), so the view is rendered to a string and
-// asserted on as markup. It proves which scope options, connected records,
-// confirmations and warnings can appear; clicks, focus and the three API calls
-// are the DOM suite's job.
-
 function record(overrides: Record<string, unknown> = {}) {
   return {
     Type: "purchase_order",

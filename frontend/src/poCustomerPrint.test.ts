@@ -8,18 +8,6 @@ import {
 } from "./poCustomerView";
 import { renderCustomerPrintHTML } from "./poCustomerPrint";
 
-// Issue #654: the customer print document.
-//
-// The print is a standalone HTML string written into a new window: no server,
-// no app stylesheet, no scripts. It carries the order the customer reads — PO
-// number, customer, dates, quotation reference, payment terms and incoterms,
-// then description / qty / unit / unit price / amount, then the purchase
-// order's own subtotal, PPN (only when charged) and grand total.
-//
-// Everything textual is escaped. Nothing internal — supplier cost, margin,
-// variance, the quoted baseline or the remaining quantity — may reach the
-// document.
-
 const USD: CurrencyInfo = {
   code: "USD",
   exponent: 2,
@@ -136,8 +124,6 @@ describe("renderCustomerPrintHTML: the order", () => {
 
   it("never shows a quantity or amount the purchase order did not calculate", () => {
     const html = render([leaf()]);
-    // The totals section is the only place a code-side sum may appear; the
-    // line amount comes from the projected row.
     expect(html).toContain("$20.00");
     expect(html).not.toContain("$9,999");
   });
@@ -149,8 +135,6 @@ describe("renderCustomerPrintHTML: aggregates", () => {
     expect(html).toContain("Combined items");
     expect(html).toContain("$22.25");
     expect(html).toContain("$44.50");
-    // Title only means the child descriptions are absent from the whole
-    // document, not merely hidden.
     expect(html).not.toContain("Widget");
     expect(html).not.toContain("Panel");
     expect(html).toContain('class="aggregate"');
@@ -283,8 +267,6 @@ describe("renderCustomerPrintHTML: safety", () => {
   });
 
   it("contains no supplier cost, margin, variance, quoted baseline or remaining quantity", () => {
-    // The stylesheet legitimately names the CSS `margin` property, so the
-    // guard reads the document without it: a leaked field lives in the text.
     const document = html()
       .replace(/<style>[\s\S]*?<\/style>/i, "")
       .toLowerCase();

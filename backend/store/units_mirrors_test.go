@@ -8,20 +8,6 @@ import (
 	"testing"
 )
 
-// unitColumnList is the single declaration of the company_uom columns the
-// store reads and writes (backend/store/units.go). A column list written
-// twice is a column list that drifts, and a CompanyUnit field with no column
-// anywhere is silently never persisted: loss, not a wipe, and nobody notices
-// until someone reads the field back and finds it empty. This guard pins the
-// const to the struct by reflection — one direction ("every field has a
-// column") catches a field added without its column; the other ("every column
-// has a field") catches a renamed field leaving an orphan column behind.
-
-// unitFieldColumn is the mechanical snake_case a Go field name maps to: the
-// column names in the migration are lower_snake_case of the struct fields
-// (Value -> value, Label -> label, SortOrder -> sort_order), declared once in
-// 026_company_uom.sql and written down here so the guard can derive without
-// guessing.
 func unitFieldColumn(field string) string {
 	var b strings.Builder
 	for i, r := range field {

@@ -12,7 +12,6 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 
-	// Register BMP decoder required for Windows application icon
 	_ "golang.org/x/image/bmp"
 )
 
@@ -22,17 +21,11 @@ var assets embed.FS
 func main() {
 	quotationApp := &backend.Quotation{}
 
-	// The desktop never touches Postgres directly. All data flows through
-	// veraserver. The endpoint is chosen by build mode (see apibase_*.go):
-	// packaged builds always use production, development builds read the
-	// loopback VERA_API_URL from the environment or the project .env.
 	apiBase, err := apiBaseURL()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "configure API endpoint: %v\n", err)
 		os.Exit(1)
 	}
-	// No "any 401 clears the token" hook: only the typed session check's
-	// session-end path and a manual sign-out may end a session (issue #531).
 	client := apiclient.New(apiBase, backend.SessionToken)
 	backend.ConfigureAPI(client)
 	authAPI := backend.NewAuthAPI()

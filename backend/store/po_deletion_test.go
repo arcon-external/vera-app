@@ -12,12 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Issue #480: permanent deletion of one record or its document chain.
-//
-// These tests drive the real store against a disposable schema. They assert the
-// externally observable outcome: what is gone, what survives, what the audit
-// says, which counters moved, and which refusals stop an unconfirmed cascade.
-
 func deletionUser(t *testing.T, database *Store, role string) AuthUser {
 	t.Helper()
 	user, err := database.CreateUser(context.Background(),
@@ -29,8 +23,6 @@ func deletionUser(t *testing.T, database *Store, role string) AuthUser {
 	return user
 }
 
-// savedDeletionPO seeds one issued revision, creates its draft and finalizes it
-// under a unique customer number. It returns the quotation and the saved record.
 func savedDeletionPO(t *testing.T, database *Store, customerName, number string) (QuotationRecord, PurchaseOrder, AuthUser, context.Context) {
 	t.Helper()
 	user := poTestUser(t, database)
@@ -205,8 +197,6 @@ func TestDeletePurchaseOrderRecordKeepsTheQuotationAndTheCounter(t *testing.T) {
 	}
 	assertCountersUnchanged(t, counterBefore, counterValues(t, database))
 
-	// The number is released: a new PO for the same quotation and customer may
-	// use the same customer number again. There is no replacement link.
 	replacementDraft, err := database.CreatePurchaseOrderDraft(ctx, PurchaseOrderCreate{
 		QuotationID: quotation.ID, RevisionNumber: quotation.RevisionNumber, CreatedBy: user.ID,
 	})
@@ -250,8 +240,6 @@ func TestDeleteQuotationRecordKeepsItsPOAsSourceMissingAndReadable(t *testing.T)
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Survives", "PO-480-SURVIVES")
 	admin := deletionUser(t, database, "admin")
 
-	// A document and a correction must be removed with the quotation chain;
-	// the PO's own evidence stays because the PO survives.
 	if _, err := database.AttachPurchaseOrderDocument(ctx, PurchaseOrderDocumentUpload{
 		PurchaseOrderID: saved.ID,
 		Filename:        "customer-po.pdf",
@@ -324,8 +312,6 @@ func TestDeleteQuotationRecordKeepsItsPOAsSourceMissingAndReadable(t *testing.T)
 		t.Error("the surviving purchase order lost its own customer PDF")
 	}
 
-	// The archive sees it as source missing, and the filter contract (#469)
-	// now has a row that can match.
 	only, err := database.ListPurchaseOrders(ctx, PurchaseOrderListQuery{
 		SourceMissing: PurchaseOrderSourceMissingOnly, Page: 1,
 	})
@@ -339,8 +325,6 @@ func TestDeleteQuotationRecordKeepsItsPOAsSourceMissingAndReadable(t *testing.T)
 		t.Errorf("list quote number = %q; want the former number", only.Rows[0].QuoteNumber)
 	}
 
-	// The quotation is gone, so a chain deletion is no longer offered for the
-	// surviving record.
 	poPreview := previewFor(t, database, admin, DeletionTargetPurchaseOrder, saved.ID)
 	if plan := chainScope(t, poPreview); plan.Available {
 		t.Errorf("chain scope = %+v; want unavailable when the source is gone", plan)
@@ -355,9 +339,6 @@ func TestDeleteQuotationRecordKeepsItsPOAsSourceMissingAndReadable(t *testing.T)
 	}
 }
 
-// deleteQuotationRecordWithFreshPreview removes only the quotation, leaving the
-// connected Purchase Order source-missing. It is the setup both regressions
-// below need.
 func deleteQuotationRecordWithFreshPreview(t *testing.T, database *Store, admin AuthUser, ctx context.Context, quotation QuotationRecord) {
 	t.Helper()
 	preview := previewFor(t, database, admin, DeletionTargetQuotation, quotation.ID)
@@ -374,7 +355,6 @@ func deleteQuotationRecordWithFreshPreview(t *testing.T, database *Store, admin 
 	}
 }
 
-// assertDeletionChange names one canonical fingerprint key and its new value.
 func assertDeletionChange(t *testing.T, changes []DeletionChange, field, after string) {
 	t.Helper()
 	for _, change := range changes {
@@ -389,11 +369,6 @@ func assertDeletionChange(t *testing.T, changes []DeletionChange, field, after s
 	t.Errorf("changes = %+v; want %q named", changes, field)
 }
 
-// TestSourceMissingDeletionFingerprintCoversADocumentUploadedAfterPreview is the
-// Judge's #480 reproduction: the quotation is deleted first, the surviving
-// Purchase Order is previewed, and a customer PDF arrives before the
-// confirmation. The old fingerprint omitted the record's own attachment count
-// whenever the source was missing, so confirming it deleted the new file too.
 func TestSourceMissingDeletionFingerprintCoversADocumentUploadedAfterPreview(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_source_missing_document")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Late PDF", "PO-480-LATE-PDF")
@@ -442,8 +417,6 @@ func TestSourceMissingDeletionFingerprintCoversADocumentUploadedAfterPreview(t *
 		t.Fatalf("audits = %d; want 0 after a refused confirmation", n)
 	}
 
-	// The fresh confirmation covers the file the admin has now been shown and
-	// removes it with the record.
 	if _, err := database.ConfirmDeletion(ctx, DeletionConfirmInput{
 		TargetType:          DeletionTargetPurchaseOrder,
 		TargetID:            saved.ID,
@@ -460,9 +433,6 @@ func TestSourceMissingDeletionFingerprintCoversADocumentUploadedAfterPreview(t *
 	}
 }
 
-// TestSourceMissingDeletionFingerprintCoversHistoryAddedAfterPreview is the same
-// hole for the history count: a correction snapshot that arrives after the
-// preview must invalidate the confirmation, not be deleted unconfirmed.
 func TestSourceMissingDeletionFingerprintCoversHistoryAddedAfterPreview(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_source_missing_history")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Late History", "PO-480-LATE-HISTORY")
@@ -520,11 +490,6 @@ func TestSourceMissingDeletionFingerprintCoversHistoryAddedAfterPreview(t *testi
 	}
 }
 
-// insertDeletionHistoryRow appends one correction snapshot directly. While a
-// record is source missing the store refuses every write that needs the frozen
-// source revision (#481 reopens that surface), so the row is arranged at the
-// table level: the fingerprint guard must cover the count however the row
-// arrives.
 func insertDeletionHistoryRow(t *testing.T, database *Store, id int64) {
 	t.Helper()
 	schema := database.configSchema()
@@ -548,10 +513,6 @@ func insertDeletionHistoryRow(t *testing.T, database *Store, id int64) {
 	}
 }
 
-// TestDeletionRefusesAQuotationFollowedByAnotherOrganization covers the
-// residual the Judge recorded: the quotation is invisible to this
-// organization's chain, so the foreign key used to abort the deletion as a
-// generic failure after rollback. The refusal is now named before any write.
 func TestDeletionRefusesAQuotationFollowedByAnotherOrganization(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_cross_org")
 	user := poTestUser(t, database)
@@ -632,8 +593,6 @@ func TestDeletionRequiresAReasonAndTheTypedNumber(t *testing.T) {
 	if countRows(t, database, "purchase_orders", "id = $1", saved.ID) != 1 {
 		t.Fatal("a refused confirmation deleted the record")
 	}
-	// Nothing was audited and the quotation is untouched: a refusal is not a
-	// partial deletion.
 	if n := countRows(t, database, "deletion_audits", ""); n != 0 {
 		t.Errorf("audits = %d; want 0 after refusals", n)
 	}
@@ -649,8 +608,6 @@ func TestDeletionStopsWhenTheRecordMovedSinceThePreview(t *testing.T) {
 	preview := previewFor(t, database, admin, DeletionTargetPurchaseOrder, saved.ID)
 	originalFingerprint := preview.Fingerprint
 
-	// An ordinary correction moves the record's version, which is exactly the
-	// change the confirmation is bound to.
 	correction := finalizeInput(saved, user, saved.PONumber)
 	if _, err := database.CorrectPurchaseOrder(ctx, PurchaseOrderCorrectionInput{
 		PurchaseOrderUpdate: correction.PurchaseOrderUpdate,
@@ -788,9 +745,6 @@ func TestDeleteQuotationChainNeedsTheChallengeAndRemovesEverything(t *testing.T)
 		t.Error("the used challenge was not consumed")
 	}
 
-	// Replaying the consumed challenge cannot delete anything twice. The
-	// target is already gone, so the refusal may be either the missing target
-	// or the dead challenge; both stop a second removal.
 	if _, err := database.ConfirmDeletion(ctx, confirm); err == nil {
 		t.Fatal("replayed confirmation succeeded; want a refusal")
 	}
@@ -811,9 +765,6 @@ func TestDeleteChainStopsWhenTheChainChangedAndRenewsTheChallenge(t *testing.T) 
 		t.Fatalf("create challenge: %v", err)
 	}
 
-	// A correction moves the connected PO's version after the challenge was
-	// issued. The typed confirmation is now bound to a chain that no longer
-	// exists, so the deletion must stop and name what moved.
 	correction := finalizeInput(saved, user, saved.PONumber)
 	correction.DeliveryAddress = "Jl. Changed 7"
 	if _, err := database.CorrectPurchaseOrder(ctx, PurchaseOrderCorrectionInput{
@@ -857,7 +808,6 @@ func TestDeleteChainStopsWhenTheChainChangedAndRenewsTheChallenge(t *testing.T) 
 		t.Error("the stale challenge was consumed by a refused confirmation")
 	}
 
-	// The renewal path: preview again, take a fresh challenge, confirm.
 	renewed := previewFor(t, database, admin, DeletionTargetQuotation, quotation.ID)
 	fresh, err := database.CreateDeletionChallenge(ctx, DeletionChallengeInput{
 		TargetType: DeletionTargetQuotation, TargetID: quotation.ID,
@@ -914,9 +864,6 @@ func TestDeletionChallengesExpire(t *testing.T) {
 	}
 }
 
-// expireDeletionChallenge moves a challenge's life into the past without
-// deleting it, which is the state a challenge is in when it has outlived its
-// fifteen minutes.
 func expireDeletionChallenge(t *testing.T, database *Store, id string) {
 	t.Helper()
 	if _, err := database.pool.Exec(context.Background(), fmt.Sprintf(
@@ -926,9 +873,6 @@ func expireDeletionChallenge(t *testing.T, database *Store, id string) {
 	}
 }
 
-// assertNoChallengeFingerprintNames proves no challenge row still quotes one of
-// the deleted values. A fingerprint is a snapshot of a chain, so retaining one
-// after the chain is gone keeps the deleted document's number and counts alive.
 func assertNoChallengeFingerprintNames(t *testing.T, database *Store, values ...string) {
 	t.Helper()
 	rows, err := database.pool.Query(context.Background(), fmt.Sprintf(
@@ -959,13 +903,6 @@ func assertNoChallengeFingerprintNames(t *testing.T, database *Store, values ...
 	}
 }
 
-// TestExpiredChallengeIsRemovedWhenAnotherChallengeDeletesTheChain is the
-// Judge's reproduction of the retention defect: challenge A expires, challenge
-// B is issued for the same chain, and B deletes it. A used to survive with its
-// full fingerprint -- the deleted quotation number, revisions and record counts
-// -- because cleanup only ran on later challenge creation and only for rows
-// expired over a day. A successful deletion must leave no challenge that names
-// a record it removed.
 func TestExpiredChallengeIsRemovedWhenAnotherChallengeDeletesTheChain(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_expired_sibling")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Sibling", "PO-480-SIBLING")
@@ -988,9 +925,6 @@ func TestExpiredChallengeIsRemovedWhenAnotherChallengeDeletesTheChain(t *testing
 	stale := createChallenge()
 	expireDeletionChallenge(t, database, stale.ID)
 
-	// Issuing B is itself a path that observes A's expiry, so A must already be
-	// gone here; the deletion below is the second, stronger path. This is not
-	// fatal so the run still reaches the deletion assertions on a regression.
 	fresh := createChallenge()
 	if n := countRows(t, database, "deletion_challenges", "id = $1", stale.ID); n != 0 {
 		t.Errorf("expired challenge A survived the creation of challenge B (%d row)", n)
@@ -1020,11 +954,6 @@ func TestExpiredChallengeIsRemovedWhenAnotherChallengeDeletesTheChain(t *testing
 		quotation.QuoteNumber, quotation.UUID, saved.PONumber)
 }
 
-// TestDeletionRemovesEveryChallengeItsOwnWriteInvalidated keeps the other
-// sibling: a challenge issued against the quotation and one issued against the
-// purchase order. Deleting the chain through the purchase order spends that
-// challenge and must take the quotation's still-usable one with it, because the
-// record it named is gone.
 func TestDeletionRemovesEveryChallengeItsOwnWriteInvalidated(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_sibling_challenge")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. Both", "PO-480-BOTH")
@@ -1069,10 +998,6 @@ func TestDeletionRemovesEveryChallengeItsOwnWriteInvalidated(t *testing.T) {
 	}
 }
 
-// TestExpiredChallengesArePurgedByEveryDeletionObservation pins the retention
-// contract: a challenge row is removed by the next preview, the next challenge
-// issuance, or the confirmation that observes it as expired -- not merely by a
-// later challenge for one target, and not only after an extra day.
 func TestExpiredChallengesArePurgedByEveryDeletionObservation(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_expired_paths")
 	quotation, _, _, ctx := savedDeletionPO(t, database, "PT. Paths", "PO-480-PATHS")
@@ -1092,7 +1017,6 @@ func TestExpiredChallengesArePurgedByEveryDeletionObservation(t *testing.T) {
 		return challenge
 	}
 
-	// A preview observes the expiry.
 	observedByPreview := createChallenge(preview.Fingerprint)
 	expireDeletionChallenge(t, database, observedByPreview.ID)
 	preview = previewFor(t, database, admin, DeletionTargetQuotation, quotation.ID)
@@ -1100,7 +1024,6 @@ func TestExpiredChallengesArePurgedByEveryDeletionObservation(t *testing.T) {
 		t.Fatal("a preview left an expired challenge in place")
 	}
 
-	// Issuing the next challenge observes it too.
 	observedByIssue := createChallenge(preview.Fingerprint)
 	expireDeletionChallenge(t, database, observedByIssue.ID)
 	renewed := createChallenge(preview.Fingerprint)
@@ -1108,7 +1031,6 @@ func TestExpiredChallengesArePurgedByEveryDeletionObservation(t *testing.T) {
 		t.Fatal("challenge issuance left an expired challenge in place")
 	}
 
-	// The confirmation that is refused for expiry removes the row it refused.
 	expireDeletionChallenge(t, database, renewed.ID)
 	_, err := database.ConfirmDeletion(ctx, DeletionConfirmInput{
 		TargetType: DeletionTargetQuotation, TargetID: quotation.ID,
@@ -1134,7 +1056,6 @@ func TestDeletePurchaseOrderChainRemovesTheSourceAndEveryRevision(t *testing.T) 
 	database := openTestSchema(t, "vera_po_delete_po_chain")
 	quotation, saved, _, ctx := savedDeletionPO(t, database, "PT. From PO", "PO-480-FROM-PO")
 	admin := deletionUser(t, database, "admin")
-	// A second issued revision makes "all revisions" observable.
 	if _, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode: 2, CustomerName: "PT. From PO", CustomerAddress: "Jl. Billing 1",
 		RecipientName: "Budi Santoso", RecipientAddress: "Jl. Recipient 9",
@@ -1218,9 +1139,6 @@ func TestDeleteQuotationRecordKeepsADraftAsSourceMissing(t *testing.T) {
 	if !surviving.SourceMissing || surviving.State != PurchaseOrderStateDraft {
 		t.Errorf("surviving draft = %+v; want a source-missing draft", surviving)
 	}
-	// #496 moved this expectation deliberately: a formerly-linked draft keeps
-	// saving its own PO-owned values. The source-dependent paths (review and
-	// finalize) still refuse, and that refusal is pinned below.
 	saved, err := database.UpdatePurchaseOrderDraft(ctx, PurchaseOrderUpdate{
 		ID: draft.ID, ExpectedVersion: surviving.Version, UpdatedBy: user.ID,
 		BillingAddress: "Jl. Kept after deletion",
@@ -1335,10 +1253,6 @@ func TestChainDeletionRaceWithACorrectionNeverCascadesUnconfirmed(t *testing.T) 
 	}()
 	wait.Wait()
 
-	// The invariant is not which goroutine wins. It is that a deletion which
-	// reports success never ran on a chain a correction changed first, and a
-	// successful correction is never silently destroyed by a confirmation that
-	// was bound to the earlier version.
 	quotationsLeft := countRows(t, database, "quotations", "id = $1", quotation.ID)
 	ordersLeft := countRows(t, database, "purchase_orders", "id = $1", saved.ID)
 	if deletionErr == nil {
@@ -1362,10 +1276,6 @@ func TestChainDeletionRaceWithACorrectionNeverCascadesUnconfirmed(t *testing.T) 
 	}
 }
 
-// waitForBackendBlockedBy waits until some backend other than holderPID is
-// waiting on a lock the holder owns. It turns "the operation reached the lock"
-// into an observable state instead of a sleep, and fails when neither a wait nor
-// completion happens.
 func waitForBackendBlockedBy(t *testing.T, database *Store, holderPID int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -1384,17 +1294,6 @@ func waitForBackendBlockedBy(t *testing.T, database *Store, holderPID int) {
 	t.Fatalf("no backend waited for the chain lock held by backend %d", holderPID)
 }
 
-// TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint is the Judge's
-// reproduction for the issuance race. Challenge issuance used to read the chain
-// and insert its row without sharing the deletion's chain lock, so a deletion
-// that committed while issuance was paused before the INSERT left one challenge
-// row holding a fingerprint of a chain that no longer existed.
-//
-// The deletion here is the real sequence: it takes the chain lock, reads the
-// chain, removes it, writes the audits and purges the chain's challenges on a
-// second connection, then commits. The pause is a BEFORE INSERT trigger that
-// waits on a lock the deletion transaction owns, so the ordering is deterministic
-// rather than a stress loop.
 func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_issuance_race")
 	quotation, _, _, ctx := savedDeletionPO(t, database, "PT. Issuance Race", "PO-480-ISSUE-RACE")
@@ -1406,7 +1305,6 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 	schema := database.configSchema()
 	preview := previewFor(t, database, admin, DeletionTargetQuotation, quotation.ID)
 
-	// The deletion's own challenge, present while the chain is deleted.
 	existing, err := database.CreateDeletionChallenge(ctx, DeletionChallengeInput{
 		TargetType: DeletionTargetQuotation, TargetID: quotation.ID,
 		Scope: DeletionScopeChain, ExpectedFingerprint: preview.Fingerprint,
@@ -1416,9 +1314,6 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 		t.Fatalf("create the deletion challenge: %v", err)
 	}
 
-	// The issuance's INSERT waits on this lock, which the deletion transaction
-	// owns until it commits. Post-fix the issuance never reaches the INSERT: it
-	// waits for the chain lock first.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		CREATE OR REPLACE FUNCTION %s.vera480_pause_challenge_insert()
 		RETURNS trigger AS $function$
@@ -1505,10 +1400,6 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 	}
 }
 
-// TestExpiryDuringTheChainLockWaitLeavesNoChallenge covers the second retention
-// race. A confirmation can pass the pre-transaction expiry sweep, wait for the
-// chain lock, and then find the challenge expired inside its transaction. The
-// rollback of the refused deletion must not leave that expired row behind.
 func TestExpiryDuringTheChainLockWaitLeavesNoChallenge(t *testing.T) {
 	database := openTestSchema(t, "vera_po_delete_expiry_race")
 	quotation, _, _, ctx := savedDeletionPO(t, database, "PT. Expiry Race", "PO-480-EXPIRY-RACE")
@@ -1556,8 +1447,6 @@ func TestExpiryDuringTheChainLockWaitLeavesNoChallenge(t *testing.T) {
 		})
 		confirmed <- confirmErr
 	}()
-	// The confirmation is past its pre-transaction sweep and waiting for the
-	// chain lock; the challenge has not expired yet.
 	waitForBackendBlockedBy(t, database, holderPID)
 	expireDeletionChallenge(t, database, challenge.ID)
 	if err := holder.Rollback(ctx); err != nil {

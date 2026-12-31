@@ -1,13 +1,5 @@
 package backend
 
-// Guards for the printed quotation note (#534).
-//
-// The note is stored, signed and carried by #533; this file covers the print
-// layer only. What it pins is external behaviour: the customer document carries
-// exactly one note card, in the items block between the last line row and the
-// terms, as escaped plain text with its line breaks intact, and an empty note
-// leaves the document exactly as it was.
-
 import (
 	"context"
 	"os"
@@ -19,8 +11,6 @@ import (
 	"vera-app/backend/labels"
 )
 
-// prepareWithNote prepares a one-line quotation carrying the given note and
-// label set, the way a signed-in desktop or a server-side Prepare would.
 func prepareWithNote(t *testing.T, note string, set labels.DocumentLabels) *Quotation {
 	t.Helper()
 	q := newTestQuotation()
@@ -37,8 +27,6 @@ func prepareWithNote(t *testing.T, note string, set labels.DocumentLabels) *Quot
 	return q
 }
 
-// TestPreviewPrintsOneNoteCardUnderTheItems is the shape guard: one card, not
-// one per line item, placed after the items table and before the terms.
 func TestPreviewPrintsOneNoteCardUnderTheItems(t *testing.T) {
 	const note = "Delivery is ex-works.\nInstallation by the customer."
 	q := prepareWithNote(t, note, labels.DefaultLabels())
@@ -54,8 +42,6 @@ func TestPreviewPrintsOneNoteCardUnderTheItems(t *testing.T) {
 	if !strings.Contains(html, `<h3 class="note-label">Note</h3>`) {
 		t.Error("the note card does not carry the built-in Note label")
 	}
-	// A plain note keeps its line break; the rich renderer turns it into <br>
-	// rather than printing the newline as preformatted text.
 	if !strings.Contains(html, `<p>Delivery is ex-works.<br>Installation by the customer.</p>`) {
 		t.Errorf("the note's line break was not preserved as a printed line break")
 	}
@@ -77,9 +63,6 @@ func TestPreviewPrintsOneNoteCardUnderTheItems(t *testing.T) {
 	}
 }
 
-// TestPreviewRendersTheRestrictedMarkdownSubset proves the customer card
-// carries the supported formatting as semantic HTML: bold, italic, bullets,
-// numbered items, paragraphs and line breaks.
 func TestPreviewRendersTheRestrictedMarkdownSubset(t *testing.T) {
 	const note = "Please **confirm** access *before* 09:00.\n" +
 		"- **First** item\n" +
@@ -105,8 +88,6 @@ func TestPreviewRendersTheRestrictedMarkdownSubset(t *testing.T) {
 	}
 }
 
-// TestPreviewEscapesTheNoteAsPlainText proves pasted markup cannot alter the
-// document: the note is data, escaped exactly like any other template value.
 func TestPreviewEscapesTheNoteAsPlainText(t *testing.T) {
 	const note = `Delivery <script>alert("x")</script> & <b>bold</b>.`
 	q := prepareWithNote(t, note, labels.DefaultLabels())
@@ -126,9 +107,6 @@ func TestPreviewEscapesTheNoteAsPlainText(t *testing.T) {
 	}
 }
 
-// TestPreviewOmitsTheNoteCardWhenEmpty is the "most quotations are unchanged"
-// rule: no note, no card, and a whitespace-only note resolves to the same
-// document as an absent one.
 func TestPreviewOmitsTheNoteCardWhenEmpty(t *testing.T) {
 	empty := prepareWithNote(t, "", labels.DefaultLabels())
 	spaces := prepareWithNote(t, " \n\t ", labels.DefaultLabels())
@@ -152,8 +130,6 @@ func TestPreviewOmitsTheNoteCardWhenEmpty(t *testing.T) {
 	}
 }
 
-// TestNoteLabelFollowsTheWording proves the card's heading is editable through
-// the same label set as the rest of the customer-visible wording.
 func TestNoteLabelFollowsTheWording(t *testing.T) {
 	set := labels.DefaultLabels()
 	set.Note = "Catatan"
@@ -171,13 +147,6 @@ func TestNoteLabelFollowsTheWording(t *testing.T) {
 	}
 }
 
-// TestNoteCardStylesheetPreservesLineBreaksAndBreaks pins the stylesheet
-// declarations the printed note depends on: pre-wrap so a typed line break
-// prints, break-inside so the card is atomic across a page break, and the
-// rich-text rules that give bold, italic, lists and paragraph gaps the same
-// geometry the native renderer lays out. The oracle test only runs with a
-// browser, so this guard fails in a plain `go test` when a declaration is
-// removed.
 func TestNoteCardStylesheetPreservesLineBreaksAndBreaks(t *testing.T) {
 	raw, err := os.ReadFile("template/css/template-fixed.css")
 	if err != nil {
@@ -208,9 +177,6 @@ func TestNoteCardStylesheetPreservesLineBreaksAndBreaks(t *testing.T) {
 		}
 	}
 
-	// The block gap is 0.55em between blocks and 0.4em from a paragraph into
-	// its list, which is what the native renderer measures. A different gap
-	// changes the card height and can move a page break.
 	gap := regexp.MustCompile(`(?s)\.note-card\s+\.note-body\s*>\s*\*\s*\+\s*\*\s*\{([^}]*)\}`).FindStringSubmatch(css)
 	if gap == nil {
 		t.Fatal("no `.note-card .note-body > * + * { ... }` rule in the stylesheet")
@@ -257,8 +223,6 @@ func TestNoteCardStylesheetPreservesLineBreaksAndBreaks(t *testing.T) {
 	}
 }
 
-// TestRenderInputCarriesTheNote pins the renderer seam: the note the template
-// prints is the same note the native renderer is handed.
 func TestRenderInputCarriesTheNote(t *testing.T) {
 	const note = "Delivery is ex-works.\nInstallation by the customer."
 	q := prepareWithNote(t, note, labels.DefaultLabels())

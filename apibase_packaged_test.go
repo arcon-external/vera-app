@@ -10,9 +10,6 @@ import (
 	"vera-app/backend/apiclient"
 )
 
-// TestAPIBaseURLPackagedIgnoresDevelopmentOverrides is the guard for the
-// packaged contract: an exported VERA_API_URL and a conflicting project .env
-// must not move an installed (or debug-packaged) desktop off production.
 func TestAPIBaseURLPackagedIgnoresDevelopmentOverrides(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -31,9 +28,6 @@ func TestAPIBaseURLPackagedIgnoresDevelopmentOverrides(t *testing.T) {
 	}
 }
 
-// TestProductionAPIURLIsPinned pins the exact production host. Comparing
-// against the constant alone would accept any valid replacement, including a
-// loopback or attacker HTTPS host.
 func TestProductionAPIURLIsPinned(t *testing.T) {
 	const want = "https://api.arconpentapersada.co.id"
 	if productionAPIURL != want {
@@ -41,8 +35,6 @@ func TestProductionAPIURLIsPinned(t *testing.T) {
 	}
 }
 
-// TestProductionAPIURLIsValid keeps the compiled literal usable by the same
-// validator every desktop request passes through.
 func TestProductionAPIURLIsValid(t *testing.T) {
 	if err := apiclient.ValidateBaseURL(productionAPIURL); err != nil {
 		t.Fatalf("production API URL rejected by ValidateBaseURL: %v", err)

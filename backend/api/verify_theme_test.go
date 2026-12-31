@@ -10,9 +10,6 @@ import (
 	"vera-app/backend/theme"
 )
 
-// TestPortalStatusColoursAreFixed proves a rebrand cannot restyle a verdict.
-// The status set (valid/superseded/mismatch/not-found) stays literal in the
-// template by design; this test fails if any of those values moves.
 func TestPortalStatusColoursAreFixed(t *testing.T) {
 	var b strings.Builder
 	view := verifyView{Verdict: verdictValid, Portal: theme.DefaultTheme().ResolvePortal()}
@@ -39,9 +36,6 @@ func TestPortalStatusColoursAreFixed(t *testing.T) {
 	}
 }
 
-// TestPortalBrandReachesTemplate proves the four portal brand colours land
-// on the page as derived roles, and that ThemePSoft — previously defined
-// but consumed nowhere — now drives the lookup panel and the page gradient.
 func TestPortalBrandReachesTemplate(t *testing.T) {
 	execute := func(t *testing.T, p theme.PortalPalette) string {
 		t.Helper()
@@ -75,8 +69,6 @@ func TestPortalBrandReachesTemplate(t *testing.T) {
 		t.Error("portal output still defines --soft-blue, the dead variable ThemePSoft used to feed")
 	}
 
-	// A custom soft colour must move the panel and the page, which is the
-	// whole point of the setting existing.
 	soft := execute(t, theme.Theme{Soft: "#FF6B4A"}.ResolvePortal())
 	for _, want := range []string{
 		"--section: #FFBCAE;",
@@ -90,22 +82,16 @@ func TestPortalBrandReachesTemplate(t *testing.T) {
 	if strings.Contains(soft, "--section: #EDF3FF;") {
 		t.Error("portal section did not move with ThemePSoft")
 	}
-	// The field divider follows the soft knob too.
 	if !strings.Contains(soft, "--field-rule:") || strings.Contains(soft, "--field-rule: #E6EFFF;") {
 		t.Error("portal field-rule did not move with ThemePSoft")
 	}
 
-	// A custom deep colour must move the labels and values a rebrand left
-	// behind in the old blue-grey.
 	deep := execute(t, theme.Theme{Deep: "#0A1A5C"}.ResolvePortal())
 	if strings.Contains(deep, "--label: #7E81A0;") || strings.Contains(deep, "--strong: #292D4F;") {
 		t.Error("portal labels did not move with ThemePDeep")
 	}
 }
 
-// TestPortalTemplateHasNoDeadBrandActions proves the old per-variable
-// fallbacks are gone: brand colours reach the template only through the
-// resolved portal palette now.
 func TestPortalTemplateHasNoDeadBrandActions(t *testing.T) {
 	raw, err := os.ReadFile("verify_template.html")
 	if err != nil {
@@ -118,11 +104,6 @@ func TestPortalTemplateHasNoDeadBrandActions(t *testing.T) {
 	}
 }
 
-// TestPortalTemplateHasNoNonStatusLiterals guards the single-source contract
-// on the portal side: the style block must name no colour except the pinned
-// status set. Every other paint resolves through a PortalPalette role, so a
-// literal here means a spot a rebrand cannot reach — the field labels a
-// rebrand left in the old blue-grey.
 func TestPortalTemplateHasNoNonStatusLiterals(t *testing.T) {
 	raw, err := os.ReadFile("verify_template.html")
 	if err != nil {
@@ -148,9 +129,6 @@ func TestPortalTemplateHasNoNonStatusLiterals(t *testing.T) {
 	}
 }
 
-// TestPortalVarsResolve proves every var(--x) the portal page uses is defined
-// in its :root block, the same silent-transparency trap as the quotation
-// stylesheet.
 func TestPortalVarsResolve(t *testing.T) {
 	raw, err := os.ReadFile("verify_template.html")
 	if err != nil {
@@ -172,10 +150,6 @@ func TestPortalVarsResolve(t *testing.T) {
 	}
 }
 
-// TestThemePSoftReachesPortalThroughVerifyDocument proves the soft knob
-// travels the real render path: profile → verifyDocument → page. Checking the
-// template for a var is not enough; this sets a custom ThemePSoft on the live
-// profile, exports, and reads the served page.
 func TestThemePSoftReachesPortalThroughVerifyDocument(t *testing.T) {
 	schema := "vera_api_verify_psoft_path"
 	resetTestSchema(t, schema)

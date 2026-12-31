@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// saveHeaderItem is the smallest valid unresolved session write for a draft.
 func saveHeaderItem(t *testing.T, database *Store, ctx context.Context, poID, actorID int64, item POReconciliationItem) POReconciliationSession {
 	t.Helper()
 	loaded, err := database.GetPOReconciliation(ctx, poID)
@@ -192,8 +191,6 @@ func TestPOReconciliationRelinkStartsNewGeneration(t *testing.T) {
 		t.Fatalf("load first session: %v", err)
 	}
 
-	// Simulate the source deletion that leaves a formerly linked draft: the
-	// PO no longer points at a quotation, but the old session remains.
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)

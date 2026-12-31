@@ -12,23 +12,14 @@ import (
 	"vera-app/backend/currency"
 )
 
-// CompanyProfile is the singleton company record.
-//
-// Only the name and address print on a quotation -- phone, email and NPWP appear
-// nowhere in the template, so they are recorded for invoices and admin rather
-// than for customers. The eight theme colours are split into a quotation set and
-// a portal set, independently settable; an empty one means the stylesheet's own
-// default.
 type CompanyProfile struct {
 	LegalName string `json:"LegalName"`
 	Address   string `json:"Address"`
 	Phone     string `json:"Phone,omitempty"`
 	Email     string `json:"Email,omitempty"`
 	TaxID     string `json:"TaxID,omitempty"`
-	// Currency is the company's ISO 4217 code from the shipped catalogue.
-	// Empty reads as IDR.
-	Currency string `json:"Currency,omitempty"`
-	HasLogo  bool   `json:"HasLogo"`
+	Currency  string `json:"Currency,omitempty"`
+	HasLogo   bool   `json:"HasLogo"`
 
 	ThemeQDeep   string `json:"ThemeQDeep,omitempty"`
 	ThemeQAccent string `json:"ThemeQAccent,omitempty"`
@@ -130,9 +121,6 @@ func companySetCommand() *command {
 			if err != nil {
 				return err
 			}
-			// The endpoint replaces the record, so the current one is the base
-			// and only the named fields move. Sending a partial body would blank
-			// the fields nobody mentioned.
 			var profile CompanyProfile
 			if err := client.Get("/v1/admin/company", &profile); err != nil {
 				return err
@@ -168,9 +156,6 @@ func companySetCommand() *command {
 	}
 }
 
-// companyThemeCommand sets the brand colours. It is separate from `set` because
-// the two are changed for entirely different reasons, and a mistyped colour
-// should not be able to ride along with a corrected address.
 func companyThemeCommand() *command {
 	var deep, accent, soft, ink string
 	var portal bool
@@ -236,8 +221,6 @@ func setIfGiven(target *string, value string) {
 	}
 }
 
-// allowedLogoTypes mirrors the server's allowlist. Checking here turns "the
-// server refused a 3MB .webp" into a sentence naming the file.
 var allowedLogoTypes = map[string]string{
 	".png":  "image/png",
 	".jpg":  "image/jpeg",
@@ -266,8 +249,6 @@ func companyLogoCommand() *command {
 				if err != nil {
 					return fmt.Errorf("read %s: %w", path, err)
 				}
-				// 512KB is the server's cap; checking here keeps a rejected
-				// upload from being sent at all.
 				if len(data) > 512*1024 {
 					return fmt.Errorf("%s is %dKB, over the 512KB limit", path, len(data)/1024)
 				}
@@ -306,7 +287,6 @@ func companyLogoCommand() *command {
 				if err != nil {
 					return err
 				}
-				// The server answers with a data URL inside JSON.
 				var response struct {
 					LogoBase64 string `json:"logoBase64"`
 					LogoMime   string `json:"logoMime"`

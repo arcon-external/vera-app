@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-# agent-env.sh — one command for the persistent agent workspace.
-#
-# The workspace lives outside /tmp so a temporary-directory cleanup cannot take
-# the worktrees, the pinned Chrome, the agent Postgres volume or the API logs
-# with it. VERA_AGENT_HOME defaults to ~/dev/vera-agent.
-#
-#   scripts/agent-env.sh up            start postgres (dev + RAM test DB), the API and the wrappers
-#   scripts/agent-env.sh status        report every component (--json)
-#   scripts/agent-env.sh check         verify the stack, no side effects (--json)
-#   scripts/agent-env.sh down          stop only what this workspace started
-#   scripts/agent-env.sh reset --yes   drop and recreate the agent schema
-#
-# The agent database is disposable and loopback-only. The API starts with
-# --local-development, which refuses a non-local Postgres target before it
-# opens the store. No command prints the signing key or the admin password.
-# See docs/agents/local-dev.md.
 set -euo pipefail
 
 usage() {
@@ -99,8 +83,6 @@ testdb_port="${VERA_AGENT_TESTDB_PORT:-55433}"
 testdb_size="${VERA_AGENT_TESTDB_SIZE:-4g}"
 pg_database="veratest"
 pg_user="vera"
-# The throwaway local credential documented in docs/local-seed.md. It is not a
-# secret: the database is loopback-only, disposable and never production.
 pg_password="vera"
 api_host="127.0.0.1"
 api_port="${VERA_AGENT_API_PORT:-8081}"
@@ -220,9 +202,6 @@ PY
 
 write_env_file() {
   cat > "$env_file" <<EOF
-# Agent workspace environment, written by scripts/agent-env.sh up.
-# Load it with:
-#   set -a; . "$env_file"; set +a
 VERA_API_URL=$api_url
 VERA_POSTGRES_DSN=$dsn
 VERA_POSTGRES_SCHEMA=$schema
@@ -250,19 +229,12 @@ write_wrappers() {
 
   cat >"$chrome_wrapper" <<'WRAPPER'
 #!/bin/sh
-# Container-side Chrome wrapper used by scripts/ui-snapshot.sh: the wrapper is
-# mounted at /wrapper and the unpacked Chrome at /chrome.
-# Written by scripts/agent-env.sh up.
 exec /chrome/chrome --no-sandbox "$@"
 WRAPPER
   chmod +x "$chrome_wrapper"
 
   cat >"$pdf_wrapper" <<WRAPPER
 #!/bin/sh
-# Host-side Chrome shim for chromedp: its default allocator looks for
-# google-chrome on PATH, so \`PATH="$home/bin:\$PATH"\` makes
-# \`go run -tags chromedp ./cmd/vera\` render with the pinned agent Chrome.
-# Written by scripts/agent-env.sh up.
 chrome="$chrome_dir/chrome"
 if [ ! -x "\$chrome" ]; then
   echo "agent-env: Chrome not found at \$chrome" >&2
@@ -317,8 +289,6 @@ collect_status() {
     status_wrappers="ready"
   fi
 
-  # Wrappers are static assets, not a running component: a workspace with the
-  # wrappers written but nothing running is down, not degraded.
   status_overall="down"
   if [[ "$status_pg" == "up" && "$status_testdb" == "up" && "$status_api" == "up" &&
     "$status_wrappers" == "ready" ]]; then
@@ -458,9 +428,6 @@ start_postgres() {
     fi
   fi
 
-  # Record the container before waiting: a slow or failed start still leaves
-  # down a record of what up created. Keep the API pid an earlier up recorded,
-  # or the reuse check would mistake our own server for a foreign one.
   local recorded_pid=""
   recorded_pid="$(state_value api_pid 2>/dev/null || true)"
   write_state "$recorded_pid" "$(timestamp)"
@@ -530,8 +497,6 @@ start_api() {
     return 0
   fi
   if api_health; then
-    # A lost state file must not make this workspace's own server look
-    # foreign: adopt the process if its command names our binary.
     local found_pid=""
     if have pgrep; then
       found_pid="$(pgrep -f "$server_bin" 2>/dev/null | head -n 1 || true)"
@@ -651,7 +616,6 @@ cmd_down() {
     print_status_human
   fi
   if [[ "$stopped" == "0" ]]; then
-    # stderr, so --json keeps stdout a single JSON document.
     err "nothing to stop"
   fi
   return 0
@@ -833,8 +797,6 @@ cmd_reset() {
   local pid="" was_running=0
   pid="$(state_value api_pid 2>/dev/null || true)"
   if pid_is_ours "$pid"; then
-    # Prove the API can be rebuilt before the destructive drop: a missing
-    # toolchain must not leave the workspace with an empty schema and no API.
     if ! have go; then
       err "go is required to restart the API after the reset"
       return 1

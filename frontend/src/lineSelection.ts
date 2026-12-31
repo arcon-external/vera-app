@@ -1,11 +1,3 @@
-/**
- * Pure multi-select state for the purchase order line grid.
- *
- * Keys are selectable display-group keys ("group:<key>") or ghost keys
- * ("ghost:<itemNo>.<subNo>"); `order` is the selectable keys in display order.
- * No React and no DOM: the PO editor keeps this state and passes the selected
- * keys to the view.
- */
 export interface SelectionState {
   selected: ReadonlySet<string>;
   anchor: string | null;
@@ -17,15 +9,6 @@ function selectOnly(key: string): SelectionState {
   return { selected: new Set([key]), anchor: key };
 }
 
-/**
- * Applies one click/checkbox gesture to the selection.
- *
- * - plain click: select only this key, anchor = key.
- * - toggle (Cmd/Ctrl): add/remove key, anchor = key.
- * - shift: select the contiguous range anchor..key in `order` (replacing the
- *   selection, plus the previous toggle-selected keys only when toggle is
- *   also held), anchor unchanged; no anchor -> like plain.
- */
 export function applySelection(
   state: SelectionState,
   key: string,
@@ -57,7 +40,6 @@ export function clearSelection(): SelectionState {
   return { selected: new Set(), anchor: null };
 }
 
-/** Drops keys no longer in `order` (after deletes/regrouping). */
 export function pruneSelection(
   state: SelectionState,
   order: readonly string[]

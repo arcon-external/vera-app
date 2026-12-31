@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// Issue #654: the aggregate placement rules. Validation runs before any row is
-// written, so a malformed group or an ambiguous child set is refused with the
-// group or line named instead of half-saved.
-
 func itemGroupInput(title string, quantity int64, uom string) PurchaseOrderAggregateGroupInput {
 	return PurchaseOrderAggregateGroupInput{
 		Title:                 title,
@@ -20,8 +16,6 @@ func itemGroupInput(title string, quantity int64, uom string) PurchaseOrderAggre
 	}
 }
 
-// groupedItem is one submitted line carrying a group index; groupKey is "" for a
-// plain line and shared by the rows of one split display group (#573).
 func groupedItem(groupKey string, groupIndex int) PurchaseOrderItem {
 	return PurchaseOrderItem{GroupKey: groupKey, AggregateGroupIndex: groupIndex}
 }
@@ -168,10 +162,6 @@ func TestPurchaseOrderAggregateGroupPlacementValidation(t *testing.T) {
 	})
 }
 
-// itemGroupDraft is the shared fixture for the store-level aggregate tests: a
-// real draft from the standard seeded revision, whose three priced lines are one
-// plain line (depth 1) and one split package of two sub-items (depths 2 and 3),
-// so mixed-depth grouping is exercised by the ordinary data.
 type itemGroupDraft struct {
 	database *Store
 	ctx      context.Context
@@ -204,8 +194,6 @@ func newItemGroupDraft(t *testing.T, schemaName string) itemGroupDraft {
 	return itemGroupDraft{database: database, ctx: ctx, schema: database.configSchema(), orgID: org.ID, order: order}
 }
 
-// writeItemGroups replaces the lines and the groups in one transaction, exactly
-// as the save paths do (validate, replace lines, replace groups).
 func (fixture itemGroupDraft) writeItemGroups(t *testing.T, items []PurchaseOrderItem, groups []PurchaseOrderAggregateGroupInput) {
 	t.Helper()
 	tx, err := fixture.database.pool.Begin(fixture.ctx)
@@ -234,13 +222,9 @@ func (fixture itemGroupDraft) loadGroups(t *testing.T) []PurchaseOrderAggregateG
 	return groups
 }
 
-// TestPurchaseOrderItemGroupsRoundTrip groups a plain line and a whole split
-// package, reads the derived total and order back, proves a child price edit
-// moves the total while the PO's own money does not move, then ungroups.
 func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 	fixture := newItemGroupDraft(t, "vera_po_654_roundtrip")
 	items := fixture.order.Items
-	// The two package rows share group_key "q:2"; the plain line carries none.
 	if items[0].GroupKey != "" || items[1].GroupKey == "" || items[1].GroupKey != items[2].GroupKey {
 		t.Fatalf("fixture group keys = %q/%q/%q; want plain then one shared split key",
 			items[0].GroupKey, items[1].GroupKey, items[2].GroupKey)
@@ -280,13 +264,11 @@ func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 	if group.TotalMinor != wantTotal {
 		t.Errorf("total = %d; want the sum of child nets %d", group.TotalMinor, wantTotal)
 	}
-	// round_half_away(total * 10000 / 20000) = round_half_away(total / 2).
 	wantUnit := (wantTotal + 1) / 2
 	if group.DisplayUnitPriceMinor == nil || *group.DisplayUnitPriceMinor != wantUnit {
 		t.Errorf("display unit price = %v; want %d", group.DisplayUnitPriceMinor, wantUnit)
 	}
 
-	// Membership is persisted on every child, and a split package stays whole.
 	var memberships int
 	if err := fixture.database.pool.QueryRow(fixture.ctx, fmt.Sprintf(`
 		SELECT count(*) FROM %s.purchase_order_items
@@ -308,7 +290,6 @@ func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 		t.Errorf("split package children inside the group = %d; want 2 (the package stays whole)", splitRows)
 	}
 
-	// Grouping is presentation: it writes no money.
 	var subtotal, grand int64
 	if err := fixture.database.pool.QueryRow(fixture.ctx, fmt.Sprintf(
 		`SELECT subtotal_minor, grand_total_minor FROM %s.purchase_orders WHERE id = $1`,
@@ -320,7 +301,6 @@ func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 			subtotal, grand, subtotalBefore, grandBefore)
 	}
 
-	// A child price edit moves the derived total; the header is never stored.
 	if _, err := fixture.database.pool.Exec(fixture.ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_items
 		SET unit_price_minor = unit_price_minor + 100,
@@ -337,8 +317,6 @@ func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 			edited[0].DisplayUnitPriceMinor, (wantTotal+100+1)/2)
 	}
 
-	// Ungroup is an empty, non-nil submission with no indexed line: the groups
-	// go, the lines stay exactly where they are.
 	for index := range items {
 		items[index].AggregateGroupIndex = 0
 	}
@@ -367,9 +345,6 @@ func TestPurchaseOrderItemGroupsRoundTrip(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderItemGroupsTwoGroupsKeepTheirFirstChildOrder proves
-// display_order is the first child's line number, that the read is ordered by
-// it, and that a group over the split package alone is valid.
 func TestPurchaseOrderItemGroupsTwoGroupsKeepTheirFirstChildOrder(t *testing.T) {
 	fixture := newItemGroupDraft(t, "vera_po_654_two_groups")
 	items := fixture.order.Items
@@ -403,7 +378,6 @@ func TestPurchaseOrderItemGroupsTwoGroupsKeepTheirFirstChildOrder(t *testing.T) 
 	if !groups[1].ShowChildrenToCustomer {
 		t.Error("package group does not show its children; the submitted toggle was lost")
 	}
-	// round_half_away(total * 10000 / 30000).
 	wantUnit := (groups[1].TotalMinor*QuantityScale + 15000) / 30000
 	if groups[1].DisplayUnitPriceMinor == nil || *groups[1].DisplayUnitPriceMinor != wantUnit {
 		t.Errorf("package display unit price = %v; want %d",
@@ -411,12 +385,6 @@ func TestPurchaseOrderItemGroupsTwoGroupsKeepTheirFirstChildOrder(t *testing.T) 
 	}
 }
 
-// TestPurchaseOrderItemGroupsNilSubmissionLeavesGroupsAlone pins the
-// compatibility contract at the helper: a nil slice is "this client cannot
-// express groups", so it must never delete them. The empty slice is the
-// ungroup. Wave 2 refuses a nil submission outright on a grouped record; this
-// test makes the helper itself non-destructive so a missed refusal cannot
-// silently ungroup.
 func TestPurchaseOrderItemGroupsNilSubmissionLeavesGroupsAlone(t *testing.T) {
 	fixture := newItemGroupDraft(t, "vera_po_654_nil_groups")
 	items := fixture.order.Items
@@ -431,7 +399,6 @@ func TestPurchaseOrderItemGroupsNilSubmissionLeavesGroupsAlone(t *testing.T) {
 		t.Fatalf("groups before the nil save = %d; want 1", len(before))
 	}
 
-	// A legacy client submits no groups and no indexes.
 	for index := range items {
 		items[index].AggregateGroupIndex = 0
 	}
@@ -443,9 +410,6 @@ func TestPurchaseOrderItemGroupsNilSubmissionLeavesGroupsAlone(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderItemGroupsDerivedUnitPriceRefusesOverflow proves the derived
-// display unit price is nil, never wrapped, when a tiny display quantity would
-// push it past the exact transport range. The total stays exact.
 func TestPurchaseOrderItemGroupsDerivedUnitPriceRefusesOverflow(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -472,9 +436,6 @@ func TestPurchaseOrderItemGroupsDerivedUnitPriceRefusesOverflow(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderItemGroupsPlacementRefusalsWriteNothing proves validation
-// runs before any row is written: a refused placement leaves neither a header
-// nor a membership behind, so a failed save cannot half-apply a group.
 func TestPurchaseOrderItemGroupsPlacementRefusalsWriteNothing(t *testing.T) {
 	fixture := newItemGroupDraft(t, "vera_po_654_refusals")
 	base := fixture.order.Items
@@ -524,8 +485,6 @@ func TestPurchaseOrderItemGroupsPlacementRefusalsWriteNothing(t *testing.T) {
 			if !errors.Is(err, ErrPurchaseOrderAggregateInvalid) {
 				t.Fatalf("refusal = %v; want ErrPurchaseOrderAggregateInvalid", err)
 			}
-			// The refusal happens before the group delete, so the transaction holds
-			// no header to roll back; assert that on the open transaction.
 			var groups int
 			if err := tx.QueryRow(fixture.ctx, fmt.Sprintf(
 				`SELECT count(*) FROM %s.purchase_order_item_groups WHERE purchase_order_id = $1`,

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,15 +12,6 @@ import type {
   POSourceValidation,
 } from "../poSelector";
 import { POQuotationSelector } from "./POQuotationSelector";
-
-// Issue #467, wave 3: the runtime interaction regression the SSR suite cannot
-// reach. jsdom drives the real container -- effects, focus and keyboard -- so
-// the two defects the Judge reproduced in Chrome have a committed test.
-//
-// jsdom does not move focus on programmatic pointer input the way a browser
-// does. These tests focus a control before clicking it, which is the browser's
-// order (mousedown focuses, click activates) and is what makes "the focused
-// control was removed" reproducible.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -327,13 +317,11 @@ async function press(key: string, shiftKey = false): Promise<void> {
   });
 }
 
-/** Step 1 -> step 2 with the first revision chosen, leaving Continue enabled. */
 async function chooseQuotationAndRevision(): Promise<void> {
   await click(button(`Quotation ${QUOTATION.quoteNumber}, ${QUOTATION.customerName}`));
   await click(button("Revision 0"));
 }
 
-/** The two-step path every confirmation test starts from. */
 async function reachConfirmation(): Promise<void> {
   await chooseQuotationAndRevision();
   expect(document.body.textContent).toContain("Step 2 of 2");
@@ -355,7 +343,6 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     );
     expect(partial.textContent).toContain("Partial");
     expect(partial.textContent).toContain("1 of 2 left");
-    // A quotation with only advisory drafts still reads Open.
     const draft = button(
       `Quotation ${DRAFT_ROW.quoteNumber}, ${DRAFT_ROW.customerName}`
     );
@@ -398,8 +385,6 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     await chooseQuotationAndRevision();
     expect(document.body.textContent).toContain("Step 2 of 2");
     expect(document.body.textContent).not.toContain("Step 3");
-    // No third step and no leaf checklist: availability is only used to
-    // disable a closed or fully bought revision.
     expect(document.body.textContent).not.toContain("Quotation item 1");
     expect(document.body.textContent).not.toContain("Confirm source");
     await click(button("Link revision 0"));
@@ -490,8 +475,6 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     await click(button(`Quotation ${QUOTATION.quoteNumber}, ${QUOTATION.customerName}`));
 
     expect(document.body.textContent).toContain("Step 2 of 2");
-    // The clicked row is gone; the container must have taken focus rather
-    // than leaving it on <body>, where Escape cannot reach the dialog.
     expect(document.activeElement).not.toBe(document.body);
     expect(dialog().contains(document.activeElement)).toBe(true);
   });
@@ -520,15 +503,12 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     await renderHarness({ loadPage: async () => page([QUOTATION, OTHER], 1, 2) });
     expect(document.activeElement).toBe(searchInput());
 
-    // Back from the search field lands on the first stop (header Cancel).
     await press("Tab", true);
     expect(document.activeElement).toBe(button("Cancel"));
 
-    // Shift+Tab from the first stop wraps to the last (Next page).
     await press("Tab", true);
     expect(document.activeElement).toBe(button("Next page"));
 
-    // Forward from the last stop wraps back to the first.
     await press("Tab");
     expect(document.activeElement).toBe(button("Cancel"));
   });
@@ -544,8 +524,6 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
 
     await click(button("Link revision 0"));
     expect(onConfirm).not.toHaveBeenCalled();
-    // The busy Confirm button becomes disabled while it holds focus. Focus
-    // must move back to the dialog rather than sit on a dead control.
     expect(document.activeElement).toBe(dialog());
 
     await click(button("Cancel"));
@@ -580,8 +558,6 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     });
     await flush();
 
-    // The modal is open again, so "still open" alone would accept this
-    // answer; only the request token can tell it belongs to the closed pass.
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
@@ -641,8 +617,6 @@ describe("POQuotationSelector repair mode (issue #475)", () => {
     expect(queries[0]).toMatchObject({ page: 1, excludePOID: 21 });
     expect(document.body.textContent).toContain("Select the new quotation");
     expect(document.body.textContent).toContain("Step 1 of 2");
-    // The draft row is a normal partial quotation now, and repair mode offers
-    // no "Open draft" shortcut that would leave the saved record behind.
     expect(document.body.textContent).toContain("1 in draft");
     expect(document.querySelector('button[aria-label^="Open draft"]')).toBeNull();
   });
@@ -654,8 +628,6 @@ describe("POQuotationSelector repair mode (issue #475)", () => {
   });
 });
 
-// Issue #603: the PO tutorial guides the practice row, the continue control and
-// the confirm control as separate micro-steps, so each needs a stable anchor.
 describe("POQuotationSelector tutorial anchors (issue #603)", () => {
   it("labels the practice row and the Link revision control for the guide", async () => {
     await renderHarness({ tutorial: true });
@@ -681,9 +653,6 @@ describe("POQuotationSelector tutorial anchors (issue #603)", () => {
 
 });
 
-// Issue #656: a closed quotation is visible but cannot be entered for a new
-// order; an expired-unclosed one is a warning badge only, because its
-// remainder is still Unsold and may be bought until an admin closes it.
 describe("POQuotationSelector closure interaction (issue #656)", () => {
   it("does not enter a closed quotation from the entry path", async () => {
     await renderHarness({ loadPage: async () => page([CLOSED_ROW]) });

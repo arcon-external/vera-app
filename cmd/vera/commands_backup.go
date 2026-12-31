@@ -9,12 +9,6 @@ import (
 	"strings"
 )
 
-// backupCommands handle the server's own database dump.
-//
-// These are the only commands that can destroy data the company cannot re-create
-// by hand, so they are the only ones that ask twice: `restore` refuses to run
-// without an explicit --yes even in a terminal, and the server takes a safety
-// snapshot before it starts.
 func backupCommands() *command {
 	return commandGroup("backup", "The server's database dump (admin).",
 		backupDownloadCommand(),
@@ -41,8 +35,6 @@ func backupDownloadCommand() *command {
 			}
 			filename, data, err := client.Download("/v1/admin/backup/latest", "vera-backup.dump")
 			if err != nil {
-				// The route answers 404 when nothing has been taken yet, which
-				// is a normal state on a young deployment rather than a fault.
 				if strings.Contains(err.Error(), "no backups available") {
 					return fmt.Errorf("the server has no backups yet")
 				}
@@ -96,9 +88,6 @@ func backupRestoreCommand() *command {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", file, err)
 			}
-			// The server checks for the Postgres custom-format magic itself;
-			// checking here turns a 422 after a 300MB upload into an
-			// immediate, obvious answer.
 			if len(data) == 0 {
 				return fmt.Errorf("%s is empty", file)
 			}
@@ -109,10 +98,6 @@ func backupRestoreCommand() *command {
 				return fmt.Errorf("%s is only %s, too small to be a real backup; pass --force if you are sure", file, humanBytes(info.Size()))
 			}
 
-			// --yes is required, always. This is the one operation in the CLI
-			// that can take the company's records away, and an unattended
-			// script pointed at production is exactly how that happens by
-			// accident.
 			if !a.assumeYes {
 				return usagef(a.cmd,
 					"restoring replaces everything on %s with %s; re-run with --yes to confirm",
@@ -158,7 +143,6 @@ func backupRestoreCommand() *command {
 	}
 }
 
-// humanBytes keeps a 480MB upload from reading as "503316480 bytes".
 func humanBytes(size int64) string {
 	const unit = 1024
 	if size < unit {

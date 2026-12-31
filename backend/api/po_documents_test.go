@@ -12,11 +12,6 @@ import (
 	"testing"
 )
 
-// Issue #472: the authenticated document surface. These tests use the real
-// server and disposable Postgres: a multipart upload is validated and stored,
-// metadata/history/content are org-scoped reads, a replacement keeps the prior
-// version addressable, and removal needs its own explicit confirmation.
-
 type purchaseOrderDocumentRow struct {
 	ID               int64   `json:"id"`
 	UUID             string  `json:"uuid"`
@@ -39,9 +34,6 @@ type purchaseOrderDocumentStateRow struct {
 	Versions []purchaseOrderDocumentRow `json:"versions"`
 }
 
-// documentTestPDF builds a structurally real classic PDF. The xref offsets are
-// computed, and startxref points at the table, because the store validator now
-// follows the pointer instead of trusting a trailer-shaped token sequence.
 func documentTestPDF(suffix string) []byte {
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
@@ -66,7 +58,6 @@ func documentTestPDF(suffix string) []byte {
 	return buffer.Bytes()
 }
 
-// encryptedDocumentTestPDF is documentTestPDF with /Encrypt in its real trailer.
 func encryptedDocumentTestPDF() []byte {
 	plain := documentTestPDF("encrypted")
 	trailer := bytes.Index(plain, []byte("/Root 1 0 R >>"))
@@ -225,7 +216,6 @@ func TestPurchaseOrderDocumentUploadReadReplaceAndHistory(t *testing.T) {
 		t.Error("active content is not the replacement")
 	}
 
-	// The document attach never touched a PO field.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10), token, nil)
 	if code != http.StatusOK {
@@ -281,7 +271,6 @@ func TestPurchaseOrderDocumentUploadRefusesInvalidEncryptedAndOversized(t *testi
 		})
 	}
 
-	// Nothing refused was stored.
 	code, body = doJSON(t, server, http.MethodGet,
 		"/v1/purchase-orders/"+strconv.FormatInt(draft.ID, 10)+"/document", token, nil)
 	if code != http.StatusOK {
@@ -306,14 +295,11 @@ func TestFinalizeWithAttachedPDFSkipsTheAbsenceConfirmation(t *testing.T) {
 		t.Fatalf("upload = %d (%v)", code, body)
 	}
 
-	// The review sees the attached branch.
 	code, body = doJSON(t, server, http.MethodGet, path+"/review", token, nil)
 	if code != http.StatusOK || fmt.Sprint(body["documentState"]) != "attached" {
 		t.Fatalf("review = %d %v; want documentState attached", code, body)
 	}
 
-	// A final save with no absence confirmation succeeds because the PDF is
-	// attached, and it must not record an absence.
 	payload := finalizeBody(draft, "PO-ATTACHED")
 	payload["documentConfirmed"] = false
 	code, body = doJSON(t, server, http.MethodPost, path+"/finalize", token, payload)
@@ -325,8 +311,6 @@ func TestFinalizeWithAttachedPDFSkipsTheAbsenceConfirmation(t *testing.T) {
 		t.Errorf("saved = %+v; want saved with no absence confirmation", saved)
 	}
 
-	// Removing the PDF afterwards changes only the document table; the saved
-	// record still does not claim a deliberate absence.
 	code, body = doJSON(t, server, http.MethodDelete, path+"/document", token, map[string]any{"confirmed": true})
 	if code != http.StatusOK {
 		t.Fatalf("remove after save = %d (%v)", code, body)
@@ -406,7 +390,6 @@ func TestPurchaseOrderDocumentReadsRequireASessionAndARealDocument(t *testing.T)
 		t.Errorf("unauthenticated content = %d; want 401", recorder.Code)
 	}
 
-	// An empty state is legitimate: the document is optional.
 	code, body = doJSON(t, server, http.MethodGet, path, token, nil)
 	if code != http.StatusOK {
 		t.Fatalf("empty state = %d (%v)", code, body)

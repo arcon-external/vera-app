@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// The narrow company writes (issue #432) are the per-tab saves: General,
-// Quotation colours, Portal colours. Each writes only its own columns, so a
-// save from one tab cannot clear what another tab owns — the property the
-// whole-record UpdateCompanyProfile cannot promise, because it must resend
-// everything. These tests pin the column scoping and the shared validation.
-
 func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -22,8 +16,6 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_general")
 
-	// Seed the whole record first, so a save that writes more than it should
-	// shows up as a changed column rather than as a default.
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:    "PT Arcon Penta Persada",
 		Address:      "Batam, Indonesia",
@@ -55,8 +47,6 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update general: %v", err)
 	}
-	// Trimmed and normalized exactly as the whole-record path does: one rule,
-	// one place.
 	if updated.LegalName != "PT Example Persada" || updated.Address != "Jakarta, Indonesia" {
 		t.Errorf("updated = %+v; want trimmed fields", updated)
 	}
@@ -68,8 +58,6 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 		t.Errorf("updated = %+v; want the six General fields written", updated)
 	}
 
-	// The columns General does not own are untouched: the eight theme colours
-	// and the canonical unit still hold what the whole-record save stored.
 	stored, err := database.GetCompanyProfile(ctx)
 	if err != nil {
 		t.Fatalf("get stored profile: %v", err)
@@ -92,8 +80,6 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 		t.Errorf("stored canonical = %q; want the seeded \"m2\"", stored.CanonicalUoM)
 	}
 
-	// The same validation the whole-record path applies, because both run
-	// normalizeCompanyGeneral: a name is required, an email must parse.
 	for name, profile := range map[string]CompanyProfile{
 		"empty name": {LegalName: "  "},
 		"bad email":  {LegalName: "PT X", Email: "not-an-email"},
@@ -122,8 +108,6 @@ func TestUpdateQuotationThemeWritesOnlyTheQuotationColumns(t *testing.T) {
 		t.Fatalf("seed profile: %v", err)
 	}
 
-	// Empty is a legal value: it means "use the stylesheet default", so a
-	// colour cleared from the picker saves as clear rather than being refused.
 	updated, err := database.UpdateQuotationTheme(ctx, "#0A1A5C", "", "#DBEAFE", "#111827")
 	if err != nil {
 		t.Fatalf("update quotation theme: %v", err)
@@ -145,7 +129,6 @@ func TestUpdateQuotationThemeWritesOnlyTheQuotationColumns(t *testing.T) {
 			stored.ThemeQDeep, stored.ThemePDeep)
 	}
 
-	// Strict hex, the same rule checkTheme applies to the whole-record save.
 	for _, bad := range []string{"deep-blue", "#FFF", "D6E4FF", "#12345G"} {
 		if _, err := database.UpdateQuotationTheme(ctx, bad, "", "", ""); err == nil ||
 			!strings.Contains(err.Error(), "company theme quotation deep must be a #RRGGBB color") {
@@ -240,7 +223,6 @@ func TestCompanyProfileRoundTrip(t *testing.T) {
 	if updated.LegalName != "PT Example Persada" || updated.Email != "info@example.co.id" {
 		t.Errorf("updated = %+v; want trimmed fields", updated)
 	}
-	// Lower-case codes store upper-cased: the column carries catalogue codes.
 	if updated.Currency != "USD" {
 		t.Errorf("updated currency = %q; want USD", updated.Currency)
 	}
@@ -255,7 +237,6 @@ func TestCompanyProfileRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get stored profile: %v", err)
 	}
-	// CompanyProfile holds a []byte artwork field, so compare field by field.
 	if stored.LegalName != updated.LegalName || stored.Address != updated.Address ||
 		stored.Phone != updated.Phone || stored.Email != updated.Email ||
 		stored.TaxID != updated.TaxID || stored.LogoPath != updated.LogoPath ||
@@ -280,7 +261,6 @@ func TestCompanyProfileRoundTrip(t *testing.T) {
 		_, err := database.UpdateCompanyProfile(ctx, profile)
 		switch name {
 		case "padded code":
-			// Surrounding spaces trim before lookup: a pasted " USD " stores.
 			if err != nil {
 				t.Errorf("%s rejected; want normalization, got %v", name, err)
 			}
@@ -294,8 +274,6 @@ func TestCompanyProfileRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	// Clearing optional fields is allowed. The currency is not clearable:
-	// empty writes as the default.
 	cleared, err := database.UpdateCompanyProfile(ctx, CompanyProfile{LegalName: "PT Example Persada"})
 	if err != nil {
 		t.Fatalf("clear optional fields: %v", err)

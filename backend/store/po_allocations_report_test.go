@@ -7,12 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #650: the Actual report resolves each item independently. One saved PO
-// can hold an allocated line, a legacy matched line that predates the backfill,
-// and a null-reference line that has no cost identity at all; capital still
-// rounds once per PO. A live allocation that no longer matches the PO's source
-// must be ignored, not trusted for its revenue.
-
 func TestPurchaseOrderReportResolvesMixedAllocationAndLegacyLines(t *testing.T) {
 	database := openTestSchema(t, "vera_po_alloc_mixed")
 	quotation := seedReportQuotation(t, database, 2, "PT. Mixed Buyer", "Mixed allocation report",
@@ -26,9 +20,6 @@ func TestPurchaseOrderReportResolvesMixedAllocationAndLegacyLines(t *testing.T) 
 	saved := finalizeReportPO(t, database, ctx, user, quotation,
 		"PO-ALLOC-MIXED", "2026-03-10", PurchaseOrderBusinessCategoryFm, nil)
 
-	// Half-unit quantities make capital expose the rounding seam: each of the
-	// two sourced lines owns 499.5 minor units, and only one round per PO gives
-	// 999 instead of the per-line 500 + 500.
 	correction := correctionFromSavedOrder(saved, user, "mixed report fixture quantities")
 	for index := range correction.Items {
 		if index < 2 {
@@ -45,24 +36,17 @@ func TestPurchaseOrderReportResolvesMixedAllocationAndLegacyLines(t *testing.T) 
 		t.Fatalf("mixed fixture items = %d; want 3", len(corrected.Items))
 	}
 
-	// Line 1: keep the allocation, but make its revenue deliberately different
-	// from the quotation's sell so the report can only get 555 from the
-	// allocation row.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_allocations SET revenue_minor = 555
 		WHERE purchase_order_item_id = $1`, database.configSchema()),
 		corrected.Items[0].ID); err != nil {
 		t.Fatalf("set the allocated line revenue: %v", err)
 	}
-	// Line 2: drop the allocation to simulate a saved line from before the
-	// backfill. Its quotation reference still resolves through the legacy join.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(
 		`DELETE FROM %s.purchase_order_allocations WHERE purchase_order_item_id = $1`,
 		database.configSchema()), corrected.Items[1].ID); err != nil {
 		t.Fatalf("drop the legacy matched allocation: %v", err)
 	}
-	// Line 3: a null-reference line never had a cost identity, so it carries no
-	// allocation either.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_items
 		SET quotation_item_no = NULL, quotation_sub_no = NULL
@@ -101,9 +85,6 @@ func TestPurchaseOrderReportResolvesMixedAllocationAndLegacyLines(t *testing.T) 
 	if report.Totals.MarginBps == nil || *report.Totals.MarginBps != 1562 {
 		t.Errorf("margin bps = %v; want 1562", report.Totals.MarginBps)
 	}
-	// #655: migration 055 defaults every pre-existing line to quotation, so a
-	// legacy null-reference row stays uncosted revenue and is never reclassified
-	// as a deliberate extra expense.
 	if report.Totals.ExtraExpenseMinor != 0 {
 		t.Errorf("extra expense = %d; want 0 for legacy null-reference lines",
 			report.Totals.ExtraExpenseMinor)
@@ -131,11 +112,6 @@ func TestPurchaseOrderReportIgnoresAStaleLiveAllocation(t *testing.T) {
 	saved := finalizeReportPO(t, database, ctx, user, quotation,
 		"PO-ALLOC-STALE", "2026-03-10", PurchaseOrderBusinessCategoryFm, nil)
 
-	// The PO stays live and keeps its currency, but the allocation loses the
-	// revision pointer that proves it. NB3 says a live PO must not bypass the
-	// live proof: the report ignores this row and resolves the same line through
-	// the legacy quotation join. If the bypass were trusted, costed would be
-	// 999.999 and capital 2 instead of the legacy 500 / 200.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_allocations
 		SET source_revision_id = NULL, revenue_minor = 999999, cost_unit_minor = 1

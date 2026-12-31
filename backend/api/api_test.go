@@ -18,8 +18,6 @@ import (
 func testServer(t *testing.T, identity string) (*Server, context.Context) {
 	t.Helper()
 	ctx := context.Background()
-	// See adminTestSetup: bootstrapping needs a clone with no users yet, which
-	// is what every clone is.
 	database := openTestDatabaseStore(t, identity)
 	service := auth.NewService(database)
 	if _, err := service.Bootstrap(ctx, "api-admin@example.com", "API Admin", "test-password"); err != nil {
@@ -38,8 +36,6 @@ func TestHealthzNeedsNoAuth(t *testing.T) {
 	}
 }
 
-// Monitors (e.g. UptimeRobot) poll with HEAD; both health paths must
-// answer it like their GET twins.
 func TestHealthHead(t *testing.T) {
 	server := NewServer(nil, nil, nil)
 	for _, path := range []string{"/healthz", "/health"} {
@@ -130,9 +126,6 @@ func TestProtectedRoutesRejectMissingToken(t *testing.T) {
 	}
 }
 
-// sessionExpiryAfterLogin signs in with the given wire body and reads the
-// expiry the server stamped on the session it issued, straight from the
-// sessions row: the value under test is the one the database keeps.
 func sessionExpiryAfterLogin(t *testing.T, server *Server, schema, body string) time.Time {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(body))
@@ -162,9 +155,6 @@ func sessionExpiryAfterLogin(t *testing.T, server *Server, schema, body string) 
 	return expiresAt
 }
 
-// TestLoginRememberSelectsTheSessionLifetime pins the wire: the remember
-// field picks the remembered lifetime, and its absence — the payload every
-// older client sends — keeps the standard one.
 func TestLoginRememberSelectsTheSessionLifetime(t *testing.T) {
 	server, _, _ := adminTestSetup(t, "vera_api_login_remember")
 	const email = "api-admin@example.com"
@@ -174,8 +164,6 @@ func TestLoginRememberSelectsTheSessionLifetime(t *testing.T) {
 		body string
 		want time.Duration
 	}{
-		// The values are written out, not the auth package's constants:
-		// the assertion is about what a client can expect on the wire.
 		{"absent remember field keeps the standard lifetime",
 			`{"email":"` + email + `","password":"test-password"}`, 8 * time.Hour},
 		{"remember false keeps the standard lifetime",
@@ -185,8 +173,6 @@ func TestLoginRememberSelectsTheSessionLifetime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			expiresAt := sessionExpiryAfterLogin(t, server, "vera_api_login_remember", tc.body)
-			// The server signs it at issuance with the real clock, so the
-			// lifetime is checked as the span between now and the expiry.
 			got := expiresAt.Sub(time.Now())
 			const tolerance = 2 * time.Minute
 			if got < tc.want-tolerance || got > tc.want+tolerance {

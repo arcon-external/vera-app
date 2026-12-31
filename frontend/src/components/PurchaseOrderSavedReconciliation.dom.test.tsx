@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,14 +5,6 @@ import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderDTO } from "../purchaseOrder";
 import type { ReconciliationHistoryInput } from "../poReconciliationHistory";
 import { PurchaseOrderSavedView } from "./PurchaseOrderFinalize";
-
-// #518: the saved reconciliation surface in a real DOM.
-//
-// The SSR suite proves the markup; this one drives it: the 360 trigger and its
-// sheet focus contract, the saved-only filter pair, selecting an earlier
-// generation in place, returning to the current one, a deleted source that
-// keeps its retained items, and a failed read that retries without ever
-// claiming the PO has no session.
 
 const USD: CurrencyInfo = {
   code: "USD",
@@ -295,13 +286,11 @@ describe("PurchaseOrderSavedView reconciliation surface (#518)", () => {
     expect(tabs[1]?.textContent).toContain("Resolved");
     expect(tabs[0]?.textContent).toContain("2");
     expect(rail().querySelector('[role="tab"][id*="unresolved"]')).toBeNull();
-    // Read-only: the pane renders values, never a Keep/Use/acknowledge action.
     expect(rail().textContent).not.toContain("Keep PO");
     expect(rail().textContent).not.toContain("Use Quotation");
     expect(rail().textContent).not.toContain("Acknowledge");
     expect(rail().querySelectorAll("button[aria-pressed]")).toHaveLength(1);
 
-    // Two tabs, one tab stop: Right from the active tab lands on the other.
     const tablist = rail().querySelector<HTMLElement>('[role="tablist"]');
     expect(tablist).not.toBeNull();
     act(() => {
@@ -331,8 +320,6 @@ describe("PurchaseOrderSavedView reconciliation surface (#518)", () => {
     expect(rail().textContent).toContain(
       "Previous saved session · revision 1 · generation 0"
     );
-    // A deleted source is availability context: the notice appears AND the
-    // stored difference still renders.
     expect(rail().textContent).toContain("Source deleted · Quotation 43 · revision 1");
     expect(rail().textContent).toContain("Payment terms");
     expect(document.activeElement).toBe(

@@ -1,46 +1,19 @@
-// Issue #573: the bridge between the flat PO line rows and the quotation
-// editor's line-item component.
-//
-// The PO stores one row per priced line: reconciliation, totals and the final
-// gate all key off that shape. The quotation editor presents a split item as
-// one parent row with sub-items beneath it. This module groups the flat rows
-// for display and maps every editor edit back onto the rows that own it.
-//
-// A group has no parent row. Its parent is a presentation of the rows sharing
-// `groupKey`; the parent description is copied onto each row so a read never
-// needs a second query. A plain line is a group of one with no group key.
-
 import { formatMoney, type CurrencyInfo } from "./format";
 import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import { displayGroupKeyOf } from "./poAggregate";
 import { parseUnitPriceMinor, type PurchaseOrderLine } from "./purchaseOrder";
 
-/** One display group: a plain line, or a split line and its sub-items. */
 export interface PurchaseOrderLineGroup {
-  /** The first row's key; stable while the group exists. */
   key: number;
-  /** Empty for a plain line; shared by every row of a split line. */
   groupKey: string;
-  /** The split line's title; empty for a plain line. */
   parentDescription: string;
   lines: PurchaseOrderLine[];
 }
 
-/**
- * The grouping key a row belongs to. Pre-migration rows have no stored key;
- * a row with a quotation sub-number is still a priced part of its item, so it
- * groups under the source item number. The migration backfills the same key,
- * which makes the fallback a compatibility path rather than a second rule.
- *
- * The rule itself lives in poAggregate.ts, because an aggregate wraps whole
- * display groups and must apply the identical key; this is the display
- * module's name for it, kept so existing callers keep their import.
- */
 export function effectiveGroupKey(line: PurchaseOrderLine): string {
   return displayGroupKeyOf(line);
 }
 
-/** The title shown above a split line, with an honest fallback. */
 export function effectiveParentDescription(group: PurchaseOrderLineGroup): string {
   const stored = group.parentDescription.trim();
   if (stored !== "") return stored;
@@ -51,10 +24,6 @@ export function effectiveParentDescription(group: PurchaseOrderLineGroup): strin
   return "Split line";
 }
 
-/**
- * Groups rows in document order. The group's position is the position of its
- * first row, so a reorder inside a group never moves the group itself.
- */
 export function groupPurchaseOrderLines(
   lines: PurchaseOrderLine[]
 ): PurchaseOrderLineGroup[] {
@@ -88,8 +57,6 @@ export function groupPurchaseOrderLines(
   return groups;
 }
 
-/** ItemEditor holds money as a raw minor-unit string; a PO line holds the
- *  formatted display string. Convert at the boundary, never inside either. */
 function rawMinor(currency: CurrencyInfo, display: string): string {
   if (display.trim() === "") return "";
   const minor = parseUnitPriceMinor(currency, display);
@@ -108,9 +75,6 @@ function subItemFromLine(
 ): EditorSubItem {
   return {
     id: line.key,
-    // #648: a PO editor row is not a quotation leaf; its stable number is not
-    // this component's concern (the PO names its allocation by the source
-    // item, carried on the line itself), so the row is unnumbered.
     no: 0,
     description: line.description,
     qty: line.quantity,
@@ -126,12 +90,6 @@ function subItemFromLine(
   };
 }
 
-/**
- * The editor view model. A split group's parent row is read-only in the PO:
- * the ItemEditor renders its quantity, unit price, margin and discount as
- * em dashes and its "Sells for" as the sub-item rollup, exactly as it does for
- * a quotation split line.
- */
 export function editorItemsFromGroups(
   groups: PurchaseOrderLineGroup[],
   currency: CurrencyInfo
@@ -180,11 +138,6 @@ function lineIndex(lines: PurchaseOrderLine[], key: number): number {
   return lines.findIndex((line) => line.key === key);
 }
 
-/**
- * Replaces one line's fields. The editor works in display fields; this maps
- * them onto the stored ones and ignores the fields the PO does not carry
- * (margin, sub-item price display).
- */
 export function patchLine(
   lines: PurchaseOrderLine[],
   key: number,
@@ -228,7 +181,6 @@ export function patchLine(
   return out;
 }
 
-/** Patches the title on every row of a group. */
 export function patchGroupParentDescription(
   lines: PurchaseOrderLine[],
   groupKey: string,
@@ -241,7 +193,6 @@ export function patchGroupParentDescription(
   );
 }
 
-/** Removes a whole display group. */
 export function removeGroup(
   lines: PurchaseOrderLine[],
   groupKey: string,
@@ -251,7 +202,6 @@ export function removeGroup(
   return lines.filter((line) => effectiveGroupKey(line) !== groupKey);
 }
 
-/** Patches one sub-item row. */
 export function patchSubLine(
   lines: PurchaseOrderLine[],
   subId: number,
@@ -276,7 +226,6 @@ export function patchSubLine(
   return out;
 }
 
-/** Moves one sub-item to the adjacent position inside its group. */
 export function moveSubLine(
   lines: PurchaseOrderLine[],
   groupKey: string,
@@ -298,13 +247,6 @@ export function moveSubLine(
   return out;
 }
 
-/**
- * Splits a plain line into a group. The original row becomes the first
- * sub-item, preserving its match, price and discount; one empty sub-item is
- * added beside it. The quotation discards the line's price on split, but a PO
- * line is already matched to a customer line, so discarding it would silently
- * lose a priced row.
- */
 export function splitPlainLine(
   lines: PurchaseOrderLine[],
   key: number,
@@ -324,8 +266,6 @@ export function splitPlainLine(
     ...newLine,
     groupKey,
     parentDescription: title,
-    // #654: a new part of an aggregate's package belongs to the same
-    // aggregate as the row it was split from, never to none of them.
     aggregateKey: parent.aggregateKey,
   };
   const out = [...lines];
@@ -334,7 +274,6 @@ export function splitPlainLine(
   return out;
 }
 
-/** Adds an extra sub-item to an existing group. */
 export function addSubLine(
   lines: PurchaseOrderLine[],
   groupKey: string,
@@ -351,7 +290,6 @@ export function addSubLine(
     ...newLine,
     groupKey,
     parentDescription,
-    // #654: an extra part joins the package's aggregate with it.
     aggregateKey: lines[last].aggregateKey,
   });
   return out;

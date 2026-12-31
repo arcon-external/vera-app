@@ -7,28 +7,6 @@ import (
 	"testing"
 )
 
-// This test and frontend/src/pricing.test.ts read the same file.
-//
-// Pricing is implemented twice — buildPricing here and computePricing in
-// SummaryRail — because the editor shows totals before Prepare runs. Two
-// implementations of one rule is the setup for drift, and drift here is a number
-// the customer is quoted.
-//
-// The TypeScript test used to claim it would catch that: "these cases are the
-// ones Go asserts ... If one side changes a rule, the other side fails here
-// rather than quietly disagreeing." It would not. Both sides asserted their own
-// literals, so a Go change failed the Go test, someone updated the Go literal,
-// and the TypeScript test carried on passing with the old number.
-//
-// A shared fixture is what makes the claim true: the expectation lives in one
-// place, so changing a rule on either side breaks whichever side no longer
-// matches it.
-//
-// The expected numbers were derived from buildPricing, which is canonical — the
-// server does the pricing that reaches a customer. The fixture pins current
-// behaviour; it does not assert what the behaviour should be. That is what the
-// rule-specific tests alongside it are for.
-
 type fixtureLine struct {
 	Cost            uint64        `json:"cost"`
 	Qty             uint32        `json:"qty"`
@@ -50,7 +28,6 @@ type fixtureCase struct {
 	Want                   map[string]int64 `json:"want"`
 }
 
-// pricingFixture is loaded once; the file is small and read-only.
 func pricingFixture(t *testing.T) []fixtureCase {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "pricing_cases.json"))
@@ -95,8 +72,6 @@ func (l fixtureLine) toInput() QuotationItemInput {
 	return in
 }
 
-// actual reads the summary through the same field names the fixture uses, so the
-// two sides are compared on meaning rather than on Go's struct naming.
 func actual(s PricingSummary) map[string]int64 {
 	return map[string]int64{
 		"costSubtotal":    int64(s.OriginalSubtotal),
@@ -126,9 +101,6 @@ func TestPricingMatchesTheSharedFixture(t *testing.T) {
 			}
 			got := actual(buildPricing(mustBuildItems(t, inputs, "IDR"), tc.OverallDiscountPercent, ppnBps, servicesBps))
 
-			// Every field the fixture states must match, and every field the
-			// fixture omits is simply not asserted -- so adding a field to the
-			// fixture is how a new value gets pinned, with no code change here.
 			for field, want := range tc.Want {
 				gotValue, ok := got[field]
 				if !ok {
@@ -143,11 +115,6 @@ func TestPricingMatchesTheSharedFixture(t *testing.T) {
 	}
 }
 
-// TestPricingFixtureCoversTheRulesThatWereWrong keeps the fixture honest.
-//
-// A fixture that drifts into testing one easy case eight times would still pass
-// while the interesting rules went unpinned. These are the cases that have
-// actually been got wrong here, so the fixture must keep one of each.
 func TestPricingFixtureCoversTheRulesThatWereWrong(t *testing.T) {
 	cases := pricingFixture(t)
 
@@ -172,12 +139,6 @@ func TestPricingFixtureCoversTheRulesThatWereWrong(t *testing.T) {
 	}
 }
 
-// TestNegativeMarginIsSigned pins the rule the unsigned-arithmetic bug would
-// break, in a form that reads as the invariant rather than as a number.
-//
-// A row sold below cost must show a loss. The struct carries int64 precisely so
-// it can, and a future change to uint64 would wrap the loss into a huge gain --
-// which is why this asserts the sign rather than only the total.
 func TestNegativeMarginIsSigned(t *testing.T) {
 	for _, tc := range pricingFixture(t) {
 		summary := func() PricingSummary {

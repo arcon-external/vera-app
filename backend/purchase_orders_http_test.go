@@ -13,10 +13,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #468: the desktop reaches PO drafts through these bindings. The API
-// integration suite proves server behaviour; these prove the wrappers send the
-// promised payload and map every field the editor renders.
-
 func TestCreatePurchaseOrderDraftPostsTheExactPairAndMapsTheDraft(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost || request.URL.Path != "/v1/purchase-orders" {
@@ -199,9 +195,6 @@ func TestPurchaseOrderBindingsRequireSignIn(t *testing.T) {
 	}
 }
 
-// TestAssignPurchaseOrderConfirmationNumberPostsAndMapsTheNumber covers the
-// desktop side of #474: the request is a bodiless POST that asks the server to
-// assign, and every value the saved view renders survives the mapping.
 func TestAssignPurchaseOrderConfirmationNumberPostsAndMapsTheNumber(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost ||
@@ -236,10 +229,6 @@ func TestAssignPurchaseOrderConfirmationNumberPostsAndMapsTheNumber(t *testing.T
 	}
 }
 
-// TestFinalizePurchaseOrderSendsTheAssignmentRequest proves the checkbox
-// travels as a request field and that the returned identifier is mapped. The
-// desktop never sends the number itself, and (#579) never sends the draft's
-// confirmation request beside the checkbox.
 func TestFinalizePurchaseOrderSendsTheAssignmentRequest(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost ||
@@ -289,14 +278,6 @@ func TestFinalizePurchaseOrderSendsTheAssignmentRequest(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderPPNRateMatchesQuotationTaxResolution pins the PO calculator
-// against the quotation's own tax model. The two live in different packages --
-// `store` cannot import `backend` without a cycle -- so the resolver is written
-// twice and this test is what keeps the pair from drifting: a change to
-// resolveTax's customer-facing PPN must break here.
-//
-// Both tax models are covered: the legacy category-only revision and the
-// current tax_type/service_category one whose legacy category is empty.
 func TestPurchaseOrderPPNRateMatchesQuotationTaxResolution(t *testing.T) {
 	cases := []struct {
 		name            string
@@ -342,12 +323,6 @@ func TestPurchaseOrderPPNRateMatchesQuotationTaxResolution(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderBindingsModelCarriesEveryField guards the generated Wails
-// model shape for this slice. The repository's bindings test covers method
-// names; a field the generator dropped would still compile on both sides and
-// silently disappear from the update payload (the generated constructor copies
-// only the fields its class declares). The class list here is exactly the PO
-// types #470 changed.
 func TestPurchaseOrderBindingsModelCarriesEveryField(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "frontend", "wailsjs", "go", "models.ts"))
 	if err != nil {
@@ -388,8 +363,6 @@ func TestPurchaseOrderBindingsModelCarriesEveryField(t *testing.T) {
 		for index := 0; index < structType.NumField(); index++ {
 			structField := structType.Field(index)
 			field := structField.Name
-			// Nested classes are rebuilt through convertValues; the generator
-			// does not copy them as plain values, so accept that form too.
 			want := `this.` + field + ` = source["` + field + `"];`
 			nested := structField.Type.Kind() == reflect.Struct ||
 				(structField.Type.Kind() == reflect.Ptr &&
@@ -406,10 +379,6 @@ func TestPurchaseOrderBindingsModelCarriesEveryField(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderSurfacesCarryNoInternalEconomics mirrors
-// TestCustomerPreviewCarriesNoInternalEconomics for the PO: supplier cost,
-// margin, PPH23 and profit must never appear on any PO surface a customer
-// comparison could read. A field added with one of those names fails here.
 func TestPurchaseOrderSurfacesCarryNoInternalEconomics(t *testing.T) {
 	forbidden := []string{"cost", "margin", "pph23", "profit", "nett", "variance", "supplier"}
 	surfaces := []reflect.Type{
@@ -446,10 +415,6 @@ func TestPurchaseOrderSurfacesCarryNoInternalEconomics(t *testing.T) {
 	}
 }
 
-// TestUpdatePurchaseOrderDraftReturnsATypedConflict is the desktop half of the
-// warning contract (#473): the 409's actor, time and version arrive as a
-// result, not as an error string, so the editor can offer Cancel/Overwrite with
-// real values.
 func TestUpdatePurchaseOrderDraftReturnsATypedConflict(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPut || request.URL.Path != "/v1/purchase-orders/7" {
@@ -488,10 +453,6 @@ func TestUpdatePurchaseOrderDraftReturnsATypedConflict(t *testing.T) {
 	}
 }
 
-// TestUpdatePurchaseOrderDraftReturnsASavedRecordAnswer is wave 2 of #473: a
-// po_not_draft refusal is a typed answer, not an error string. The editor keeps
-// the working copy and offers the correction flow instead of dead-ending on
-// "only a draft can be edited" after a staff member chose Overwrite.
 func TestUpdatePurchaseOrderDraftReturnsASavedRecordAnswer(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
@@ -517,9 +478,6 @@ func TestUpdatePurchaseOrderDraftReturnsASavedRecordAnswer(t *testing.T) {
 	}
 }
 
-// TestCorrectPurchaseOrderPostsTheReasonAndVersion proves the saved record's
-// one write path: a reason travels with the editable values, the version is
-// stated, and no protected identity field is sent.
 func TestCorrectPurchaseOrderPostsTheReasonAndVersion(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost ||
@@ -572,8 +530,6 @@ func TestCorrectPurchaseOrderPostsTheReasonAndVersion(t *testing.T) {
 	}
 }
 
-// TestGetPurchaseOrderHistoryMapsTheSnapshot covers every value the history
-// panel renders, including the attachment reference.
 func TestGetPurchaseOrderHistoryMapsTheSnapshot(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/v1/purchase-orders/7/history" {
@@ -622,10 +578,6 @@ func TestGetPurchaseOrderHistoryMapsTheSnapshot(t *testing.T) {
 	}
 }
 
-// #654: an aggregate group is a presentation header over existing PO lines.
-// The desktop wrapper must send the submitted groups and per-line index
-// unchanged, and map the server's derived total and per-line membership back,
-// or the editor would save one layout and reopen another.
 func TestUpdatePurchaseOrderDraftCarriesAggregateGroupsAndMapsThemBack(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPut || request.URL.Path != "/v1/purchase-orders/7" {
@@ -719,11 +671,6 @@ func TestUpdatePurchaseOrderDraftCarriesAggregateGroupsAndMapsThemBack(t *testin
 	}
 }
 
-// TestUpdatePurchaseOrderDraftKeepsNilAndEmptyAggregateGroupsDistinct is the
-// compatibility contract at the desktop boundary: nil means "this caller does
-// not model aggregates" and must reach the server as null, while an empty slice
-// is the deliberate ungroup and must reach it as []. Normalizing either into
-// the other would make one of the two paths impossible.
 func TestUpdatePurchaseOrderDraftKeepsNilAndEmptyAggregateGroupsDistinct(t *testing.T) {
 	var bodies []map[string]json.RawMessage
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
@@ -764,11 +711,6 @@ func TestUpdatePurchaseOrderDraftKeepsNilAndEmptyAggregateGroupsDistinct(t *test
 	}
 }
 
-// TestPurchaseOrderAggregateGroupSurfacesCarryNoInternalEconomics is Story 42
-// for #654: a group header is customer-facing presentation, so no cost, margin,
-// PPH, variance or supplier field may appear on it — on the wire, in the
-// snapshot, or in the desktop DTO. The JSON scan catches a field that a
-// reflection-only check would miss if it were renamed into a nested shape.
 func TestPurchaseOrderAggregateGroupSurfacesCarryNoInternalEconomics(t *testing.T) {
 	price := int64(261000)
 	wire := apicontract.PurchaseOrderRow{
@@ -811,14 +753,6 @@ func TestPurchaseOrderAggregateGroupSurfacesCarryNoInternalEconomics(t *testing.
 	}
 }
 
-// TestPurchaseOrderAggregateWireNamesAreFrozen pins the #654 JSON names. A
-// round trip would still pass after a rename, because both sides would move
-// together; this asserts the keys themselves. It also pins the ungrouped
-// shapes: a record with no groups carries no aggregateGroups key, an ungrouped
-// line carries no aggregateGroupId, an index of zero is absent from an input
-// row, and the submitted request always carries the array (null when the
-// caller does not model groups) so the server can tell a legacy client from a
-// deliberate ungroup.
 func TestPurchaseOrderAggregateWireNamesAreFrozen(t *testing.T) {
 	price := int64(261000)
 	encoded, err := json.Marshal(apicontract.PurchaseOrderAggregateGroupRow{

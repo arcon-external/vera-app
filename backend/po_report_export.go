@@ -13,22 +13,6 @@ import (
 	"vera-app/backend/render/report"
 )
 
-// ExportPurchaseOrderReport writes the supplied report snapshot or versioned
-// view through the native save dialog and returns the chosen path. An empty
-// path means the user cancelled; that is not an error.
-//
-// Issue #683: the report workspace is an admin surface, so this binding requires
-// an admin rather than merely a signed-in user. The role check runs before the
-// payload is decoded, which means a staff caller cannot reach the renderer or the
-// dialog at all.
-//
-// The payload is the only source of the document. This binding does not call
-// the report endpoint, recalculate a figure, store an archive or touch the
-// signing path: the screen already holds the report it showed, and the PDF has
-// to be the same document. A payload without a version is the strict legacy
-// report-only snapshot; a versioned view is decoded and validated as its own
-// document. Malformed, oversized or out-of-range payloads are refused before
-// the dialog opens.
 func (q *Quotation) ExportPurchaseOrderReport(reportJSON string) (string, error) {
 	if err := q.requireAdmin(q.ctx); err != nil {
 		return "", err
@@ -38,9 +22,6 @@ func (q *Quotation) ExportPurchaseOrderReport(reportJSON string) (string, error)
 		return "", err
 	}
 
-	// The report renderer reads the same embedded Inter faces the quotation
-	// uses. fs.Sub keeps the renderer's font names independent of the
-	// application's embed layout.
 	fonts, err := fs.Sub(backAssets, "assets")
 	if err != nil {
 		return "", fmt.Errorf("load report fonts: %w", err)
@@ -72,15 +53,6 @@ func (q *Quotation) ExportPurchaseOrderReport(reportJSON string) (string, error)
 	return validatedPath, nil
 }
 
-// ExportPurchaseOrderReportXLSX writes the supplied report snapshot or
-// versioned view through the native save dialog as an Excel workbook and
-// returns the chosen path. An empty path means the user cancelled; that is not
-// an error.
-//
-// Issue #683: this binding requires an admin exactly like the PDF export, and
-// for the same reason: the report workspace is an admin surface. The payload is
-// the only source of the workbook; nothing is fetched or recalculated, so the
-// spreadsheet and the PDF are the same document.
 func (q *Quotation) ExportPurchaseOrderReportXLSX(reportJSON string) (string, error) {
 	if err := q.requireAdmin(q.ctx); err != nil {
 		return "", err
@@ -116,14 +88,10 @@ func (q *Quotation) ExportPurchaseOrderReportXLSX(reportJSON string) (string, er
 	return validatedPath, nil
 }
 
-// reportFilename previews the PDF save name. The filter's dates are validated
-// ISO dates, so they carry no path separator and cannot escape the chosen
-// folder.
 func reportFilename(snapshot poreport.Report) string {
 	return reportFilenameWithExtension(snapshot, ".pdf")
 }
 
-// reportFilenameWithExtension previews a save name for one report format.
 func reportFilenameWithExtension(snapshot poreport.Report, extension string) string {
 	from := strings.TrimSpace(snapshot.Filter.From)
 	to := strings.TrimSpace(snapshot.Filter.To)
@@ -133,12 +101,6 @@ func reportFilenameWithExtension(snapshot poreport.Report, extension string) str
 	return fmt.Sprintf("Purchase_Order_Report_%s_to_%s%s", from, to, extension)
 }
 
-// writeReportFile writes the report through a temporary file in the
-// destination directory and renames it into place. On Unix the rename replaces
-// the destination atomically; Windows does not guarantee that, so the comment
-// claims no universal atomicity. In every case a failed write or rename is
-// returned after the temporary file is removed, and the previous destination
-// is not replaced with a truncated file.
 func writeReportFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".report-*.tmp")

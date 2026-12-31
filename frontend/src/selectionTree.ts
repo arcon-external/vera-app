@@ -1,19 +1,3 @@
-/**
- * #747: selection over the line tree both editors share — lines, their
- * sub-items and each sub-item's sub-sub-items (its bullets) — plus any extra
- * top-level rows (the purchase order's quotation ghosts). Pure: no React, no
- * DOM. The state shape is lineSelection's, so the bar, the keys and the undo
- * notice keep working on it unchanged.
- *
- * Rules:
- * - selecting a row selects it and all of its descendants;
- * - selecting children never selects their parent: a parent that is not
- *   selected itself but has selected descendants reads as "mixed";
- * - unchecking a row unchecks its descendants and every ancestor (a selected
- *   parent whose child is unchecked becomes mixed; the siblings stay);
- * - Shift takes a range among siblings (same parent, same level); with the
- *   anchor at another level it acts as Cmd/Ctrl-click.
- */
 import type { SelectionGesture, SelectionState } from "./lineSelection";
 
 export type RowSelectionState = "checked" | "mixed";
@@ -40,9 +24,7 @@ export function rowKind(key: string): RowKind {
 export interface SelectionTree {
   parent: ReadonlyMap<string, string | null>;
   children: ReadonlyMap<string, readonly string[]>;
-  /** Every row in display order (depth first). */
   order: readonly string[];
-  /** Top-level rows in display order. */
   roots: readonly string[];
 }
 
@@ -158,7 +140,6 @@ export function applyTreeSelection(
   return { selected, anchor: key };
 }
 
-/** Checked for a selected row; mixed for an unselected row with a selected descendant. */
 export function rowSelectionStates(
   selected: ReadonlySet<string>,
   tree: SelectionTree
@@ -174,7 +155,6 @@ export function rowSelectionStates(
   return states;
 }
 
-/** The selected rows no selected ancestor already covers, in display order. */
 export function selectionRoots(
   selected: ReadonlySet<string>,
   tree: SelectionTree
@@ -185,7 +165,6 @@ export function selectionRoots(
   );
 }
 
-/** Drops rows no longer in the tree; returns the same state when nothing changed. */
 export function pruneTreeSelection(
   state: SelectionState,
   tree: SelectionTree
@@ -208,7 +187,6 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** "2 lines · 3 sub-items": only the kinds present, in tree order. */
 export function describeSelection(counts: {
   lines?: number;
   subItems?: number;
@@ -229,7 +207,6 @@ export function describeSelection(counts: {
   return parts.join(" · ");
 }
 
-/** Counts selection roots by kind, for the bar and the undo notice. */
 export function countRoots(roots: readonly string[]): {
   lines: number;
   subItems: number;
@@ -247,7 +224,6 @@ export function countRoots(roots: readonly string[]): {
   return counts;
 }
 
-/** Parses a sub-item or sub-sub-item key back into its numbers. */
 export function parseRowKey(key: string): {
   kind: RowKind;
   itemKey: number;
@@ -272,17 +248,9 @@ export function parseRowKey(key: string): {
 export interface TreeDeletePlan<T> {
   remaining: T[];
   removed: { lines: number; subItems: number; subSubItems: number };
-  /** Lines a full selection could not remove (a quotation keeps one). */
   keptLineKeys: number[];
 }
 
-/**
- * Removes the selection roots from the items. A removed line takes its
- * sub-items with it; a removed sub-item its sub-sub-items. Removing every
- * sub-item of a line leaves the line with none, exactly as removing each one
- * through its own row would. Without `allowEmpty` a selection of every line
- * keeps the first selected one, whole, as the single-row Delete does.
- */
 export function planTreeDelete<
   S extends { id: number; bullets: string[] },
   T extends { key: number; subItems: S[] },
@@ -362,13 +330,6 @@ function moveBlock<T>(list: readonly T[], from: number, to: number, direction: -
   return next;
 }
 
-/**
- * #746: moves a selected block one place up or down among its siblings. The
- * block must be one level under one parent and contiguous; otherwise (or at
- * an edge) there is nothing to do and the answer is null. Line and sub-item
- * keys are stable; sub-sub-item keys carry their position, so the returned
- * roots are the moved rows' new keys for the selection to follow.
- */
 export function planBlockMove<
   S extends { id: number; bullets: string[] },
   T extends { key: number; subItems: S[] },

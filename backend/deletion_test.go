@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #480: the deletion binding keeps the refusals the modal must act on
-// typed. A changed chain is a value, not an error string; a dead challenge is a
-// named problem; a real refusal (403 for a non-admin) is still an error.
-
 func TestDeletionBindingSurfacesServerForbidden(t *testing.T) {
 	stubAPIClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusForbidden)

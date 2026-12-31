@@ -18,26 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #480: permanent deletion of one record or its document chain.
-//
-// Deletion is the one irreversible operation in the PO module, so it is built
-// around two ideas rather than around a DELETE statement:
-//
-//  1. The admin deletes *what they were shown*. A preview lists the exact
-//     connected records and revisions and produces a canonical fingerprint. The
-//     confirmation carries that fingerprint back, and the write re-reads the
-//     chain inside its transaction. Any difference refuses the deletion and
-//     names what moved; nothing is deleted on a stale confirmation.
-//  2. The friction is scoped. A single record needs a reason and the typed
-//     document number. Whole-chain deletion adds ten random uppercase letters
-//     excluding I, L and O, issued by the server, bound to the same
-//     fingerprint, stored hashed, single-use and short-lived.
-//
-// What survives is deliberate: a Purchase Order whose Quotation is deleted
-// keeps its own snapshot and a minimal former-source reference, so it reads as
-// "Source missing" instead of disappearing. What does not survive is anything
-// recoverable: attachments, correction snapshots and line rows go with the
-// record through the existing cascades. Counters are never rewound.
 const (
 	DeletionTargetQuotation     = "quotation"
 	DeletionTargetPurchaseOrder = "purchase_order"
@@ -45,18 +25,10 @@ const (
 	DeletionScopeRecord = "record"
 	DeletionScopeChain  = "chain"
 
-	// DeletionChallengeLength is the number of letters in the whole-chain
-	// second confirmation. Ten is the parent specification's deliberate-action
-	// friction, not an authentication factor.
 	DeletionChallengeLength = 10
 
-	// DeletionReasonMaxLength matches the correction snapshot's 500-character
-	// reason bound, so the audit and the history use one vocabulary.
 	DeletionReasonMaxLength = 500
 
-	// deletionChallengeTTL bounds how long a challenge can be spent. A fresh
-	// preview after expiry is cheap; an old challenge surviving a long working
-	// session is not what "deliberate action" means.
 	deletionChallengeTTL = 15 * time.Minute
 
 	DeletionDocumentNumberQuotation = "Quotation number"
@@ -64,50 +36,21 @@ const (
 	DeletionDocumentNumberSource    = "Source quotation number"
 )
 
-// deletionChallengeAlphabet is A-Z without I, L and O. The three exclusions are
-// the parent specification's: they are the characters a hand-copied code
-// confuses with 1 and 0.
 const deletionChallengeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ"
 
 var (
-	// ErrDeletionForbidden refuses every deletion operation for a non-admin.
-	// The route middleware is the first gate; this re-reads the actor's stored
-	// role inside the write so a mistaken route cannot open the operation.
-	ErrDeletionForbidden = errors.New("permanently deleting a record requires an administrator")
-	// ErrDeletionInvalid refuses a malformed target, scope or payload.
-	ErrDeletionInvalid = errors.New("deletion request is invalid")
-	// ErrDeletionTargetNotFound answers a record that does not exist (or is
-	// outside the caller's organization).
-	ErrDeletionTargetNotFound = errors.New("deletion target not found")
-	// ErrDeletionScopeUnavailable refuses a scope the preview does not offer:
-	// whole-chain deletion of a Purchase Order whose source is already gone,
-	// for instance.
-	ErrDeletionScopeUnavailable = errors.New("that deletion scope is not available for this record")
-	// ErrDeletionReasonRequired is the deliberate explanation every permanent
-	// deletion requires.
-	ErrDeletionReasonRequired = errors.New("a permanent deletion needs a reason")
-	// ErrDeletionTypedNumberMismatch refuses a typed document number that does
-	// not name the selected record.
+	ErrDeletionForbidden           = errors.New("permanently deleting a record requires an administrator")
+	ErrDeletionInvalid             = errors.New("deletion request is invalid")
+	ErrDeletionTargetNotFound      = errors.New("deletion target not found")
+	ErrDeletionScopeUnavailable    = errors.New("that deletion scope is not available for this record")
+	ErrDeletionReasonRequired      = errors.New("a permanent deletion needs a reason")
 	ErrDeletionTypedNumberMismatch = errors.New("the typed document number does not match the selected record")
-	// ErrDeletionChallengeRequired means whole-chain deletion was submitted
-	// without the second confirmation.
-	ErrDeletionChallengeRequired = errors.New("whole-chain deletion needs the ten-letter challenge")
-	// ErrDeletionChallengeInvalid refuses unknown, consumed, wrong-target or
-	// wrong-letter challenges.
-	ErrDeletionChallengeInvalid = errors.New("the deletion challenge is invalid")
-	// ErrDeletionChallengeExpired refuses a challenge past its short life.
-	ErrDeletionChallengeExpired = errors.New("the deletion challenge has expired")
-	// ErrDeletionCrossOrgLinked refuses deleting a Quotation that a Purchase
-	// Order outside the caller's organization follows. The foreign record is
-	// invisible to this organization's chain, so deleting the quotation would
-	// either write across tenants or abort on the foreign key after the fact;
-	// the refusal is named before anything is written.
-	ErrDeletionCrossOrgLinked = errors.New("this quotation is still followed by a purchase order in another organization, so it cannot be deleted here")
+	ErrDeletionChallengeRequired   = errors.New("whole-chain deletion needs the ten-letter challenge")
+	ErrDeletionChallengeInvalid    = errors.New("the deletion challenge is invalid")
+	ErrDeletionChallengeExpired    = errors.New("the deletion challenge has expired")
+	ErrDeletionCrossOrgLinked      = errors.New("this quotation is still followed by a purchase order in another organization, so it cannot be deleted here")
 )
 
-// DeletionChange is one named difference between the chain the admin confirmed
-// and the chain as it stands now. Field is a stable key ("purchase_order_7_version");
-// Label is the same key in readable words.
 type DeletionChange struct {
 	Field  string
 	Label  string
@@ -115,9 +58,6 @@ type DeletionChange struct {
 	After  string
 }
 
-// DeletionChainChangedError is the refusal a stale confirmation gets. It is a
-// type, not a prose message, because the modal must list what changed and then
-// restart the confirmation with a fresh challenge.
 type DeletionChainChangedError struct {
 	Changes []DeletionChange
 }
@@ -133,8 +73,6 @@ func (e *DeletionChainChangedError) Error() string {
 	return "the document chain changed since it was confirmed: " + strings.Join(parts, "; ")
 }
 
-// DeletionRecord is one document the preview lists. It is a description of a
-// row, not the row itself: the audit keeps these values after the row is gone.
 type DeletionRecord struct {
 	Type             string
 	ID               int64
@@ -149,8 +87,6 @@ type DeletionRecord struct {
 	HistoryEntries   int
 }
 
-// DeletionScopePlan is one selectable scope: what it removes, what it keeps,
-// and whether it needs the ten-letter second confirmation.
 type DeletionScopePlan struct {
 	Scope             string
 	Available         bool
@@ -160,7 +96,6 @@ type DeletionScopePlan struct {
 	Preserves         []DeletionRecord
 }
 
-// DeletionPreview is the exact chain an admin is asked to confirm.
 type DeletionPreview struct {
 	TargetType          string
 	TargetID            int64
@@ -177,7 +112,6 @@ type DeletionPreview struct {
 	Scopes              []DeletionScopePlan
 }
 
-// ScopePlan returns the plan for one scope, if the preview offers it.
 func (p DeletionPreview) ScopePlan(scope string) (DeletionScopePlan, bool) {
 	for _, plan := range p.Scopes {
 		if plan.Scope == scope {
@@ -187,15 +121,12 @@ func (p DeletionPreview) ScopePlan(scope string) (DeletionScopePlan, bool) {
 	return DeletionScopePlan{}, false
 }
 
-// DeletionPreviewInput names the record and the admin asking to see it.
 type DeletionPreviewInput struct {
 	TargetType string
 	TargetID   int64
 	ActorID    int64
 }
 
-// DeletionChallenge is the issued second confirmation. Letters is returned
-// exactly once, at creation; the store keeps only their hash.
 type DeletionChallenge struct {
 	ID              string
 	Letters         string
@@ -207,9 +138,6 @@ type DeletionChallenge struct {
 	ChallengeTarget string
 }
 
-// DeletionChallengeInput asks for the whole-chain challenge. ExpectedFingerprint
-// is the preview the admin read: a challenge is never issued against a chain
-// that changed after the preview without that change being shown first.
 type DeletionChallengeInput struct {
 	TargetType          string
 	TargetID            int64
@@ -218,9 +146,6 @@ type DeletionChallengeInput struct {
 	ActorID             int64
 }
 
-// DeletionConfirmInput is the deliberate confirmation. ExpectedFingerprint is
-// mandatory for both scopes: a record-scope confirmation is bound to the record
-// version exactly like a chain confirmation is bound to the whole chain.
 type DeletionConfirmInput struct {
 	TargetType          string
 	TargetID            int64
@@ -233,16 +158,11 @@ type DeletionConfirmInput struct {
 	ActorID             int64
 }
 
-// DeletionResult is what one committed deletion removed, plus the audit rows it
-// left behind.
 type DeletionResult struct {
 	Removed  []DeletionRecord
 	AuditIDs []int64
 }
 
-// DeletionAudit is the minimal retained record of a permanent deletion: who,
-// when, which document, which source, why. It deliberately carries no deleted
-// values.
 type DeletionAudit struct {
 	UUID            string
 	TargetType      string
@@ -256,8 +176,6 @@ type DeletionAudit struct {
 	Actor           int64
 }
 
-// deletionQuotationFacts is the live state of one Quotation: identity, issued
-// revisions and how many rendered documents hang from them.
 type deletionQuotationFacts struct {
 	ID               int64
 	UUID             string
@@ -265,15 +183,9 @@ type deletionQuotationFacts struct {
 	CustomerName     string
 	Revisions        []int16
 	DocumentVersions int
-	// ForeignLinkedPOs counts Purchase Orders that follow this quotation from
-	// another organization. They are outside every chain this organization can
-	// see or remove, and the foreign key would abort the quotation deletion, so
-	// the refusal is named rather than left to the database.
 	ForeignLinkedPOs int
 }
 
-// deletionPOFacts is the live state of one Purchase Order, including whether it
-// already carries a former-source reference.
 type deletionPOFacts struct {
 	ID               int64
 	UUID             string
@@ -285,23 +197,18 @@ type deletionPOFacts struct {
 	DocumentVersions int
 	HistoryEntries   int
 	ItemLines        int
-	QuotationID      int64 // live link, or 0
+	QuotationID      int64
 	FormerQuote      string
 	SourceRevision   int16
 	SourceMissing    bool
 }
 
-// deletionFacts is everything one preview needs. It is read once, inside the
-// caller's transaction during a confirmation, so the preview and the write see
-// the same rows.
 type deletionFacts struct {
 	Quotation *deletionQuotationFacts
 	PO        *deletionPOFacts
 	ChainPOs  []deletionPOFacts
 }
 
-// PreviewDeletion describes one record and the scopes deletion can take. It is
-// admin-only: a staff member must not learn what a deletion would remove.
 func (s *Store) PreviewDeletion(ctx context.Context, input DeletionPreviewInput) (DeletionPreview, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -318,9 +225,6 @@ func (s *Store) PreviewDeletion(ctx context.Context, input DeletionPreviewInput)
 	if err := requireDeletionAdmin(ctx, pool, schema, input.ActorID); err != nil {
 		return DeletionPreview{}, err
 	}
-	// A preview is one of the paths that can observe an expired challenge, so
-	// it is also one that removes it. See the retention contract on
-	// purgeExpiredDeletionChallenges.
 	if err := purgeExpiredDeletionChallenges(ctx, pool, schema, org.ID, ""); err != nil {
 		return DeletionPreview{}, err
 	}
@@ -331,9 +235,6 @@ func (s *Store) PreviewDeletion(ctx context.Context, input DeletionPreviewInput)
 	return buildDeletionPreview(input.TargetType, facts), nil
 }
 
-// CreateDeletionChallenge issues the ten-letter second confirmation for a
-// whole-chain deletion. The challenge is bound to the chain's fingerprint at
-// this moment; a later change makes it unusable and the admin must renew it.
 func (s *Store) CreateDeletionChallenge(ctx context.Context, input DeletionChallengeInput) (DeletionChallenge, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -351,12 +252,6 @@ func (s *Store) CreateDeletionChallenge(ctx context.Context, input DeletionChall
 	}
 	schema := s.configSchema()
 
-	// Issuance writes a snapshot of the chain -- document numbers, revisions,
-	// record counts -- into its fingerprint, so it takes the same chain lock as
-	// the deletion before it reads anything. A deletion that commits while
-	// issuance waits then leaves nothing for it to describe: the re-read inside
-	// the lock answers "not found" instead of storing a fingerprint of a chain
-	// that no longer exists.
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return DeletionChallenge{}, fmt.Errorf("begin deletion challenge: %w", err)
@@ -384,9 +279,6 @@ func (s *Store) CreateDeletionChallenge(ctx context.Context, input DeletionChall
 		}
 	}
 
-	// Issuing a challenge is one of the paths that can observe an expired one,
-	// so it removes every expired row for the organization. See the retention
-	// contract on purgeExpiredDeletionChallenges.
 	if err := purgeExpiredDeletionChallenges(ctx, tx, schema, org.ID, ""); err != nil {
 		return DeletionChallenge{}, err
 	}
@@ -422,14 +314,6 @@ func (s *Store) CreateDeletionChallenge(ctx context.Context, input DeletionChall
 	}, nil
 }
 
-// ConfirmDeletion performs the irreversible write.
-//
-// Every check runs inside one transaction, after the target rows are locked:
-// the actor's stored role, the scope's availability, the reason, the typed
-// document number, the fingerprint the admin confirmed, and -- for a chain --
-// the challenge. The rows, their attachments, their history and the audit rows
-// commit together or not at all. A changed chain is refused before anything is
-// removed and before the challenge is consumed.
 func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput) (DeletionResult, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -456,11 +340,6 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 	}
 	schema := s.configSchema()
 
-	// A confirmation is the third path that can observe an expired challenge.
-	// The sweep runs before the transaction, under the same stored-role gate the
-	// transaction will re-check, so a refused confirmation still cleans up; the
-	// submitted challenge is held back so an expired one is reported as expired
-	// and then removed, instead of being swept into a generic "invalid".
 	if err := requireDeletionAdmin(ctx, pool, schema, input.ActorID); err != nil {
 		return DeletionResult{}, err
 	}
@@ -515,12 +394,6 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 	challengeID, err := checkDeletionChallenge(ctx, tx, schema, org.ID, input, preview)
 	if err != nil {
 		if errors.Is(err, ErrDeletionChallengeExpired) {
-			// The challenge passed the pre-transaction sweep, then expired while
-			// this transaction waited for the chain lock. The rollback below
-			// would undo a delete of the row this check just found expired, so
-			// the cleanup runs on its own connection after the rollback and
-			// commits: the refused attempt must not leave its expired snapshot
-			// behind.
 			if rollbackErr := tx.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
 				return DeletionResult{}, fmt.Errorf("roll back the expired deletion: %w", rollbackErr)
 			}
@@ -540,8 +413,6 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 		return DeletionResult{}, err
 	}
 	if challengeID != "" {
-		// The challenge is spent by deleting it: the audit is the only
-		// permanent record a deletion is allowed to keep.
 		tag, err := tx.Exec(ctx, fmt.Sprintf(`
 			DELETE FROM %s.deletion_challenges WHERE id = $1 AND org_id = $2`, schema),
 			challengeID, org.ID)
@@ -552,11 +423,6 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 			return DeletionResult{}, ErrDeletionChallengeInvalid
 		}
 	}
-	// The deletion just invalidated every challenge issued for any record in the
-	// chain: the removed ones no longer exist, and a surviving one now has a
-	// different fingerprint. They are rows of snapshots -- document numbers,
-	// revisions, counts -- so none of them may outlive the write that made them
-	// unusable. This runs in the same transaction as the removal.
 	if err := purgeDeletionChainChallenges(ctx, tx, schema, org.ID, facts); err != nil {
 		return DeletionResult{}, err
 	}
@@ -566,8 +432,6 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 	return DeletionResult{Removed: removed, AuditIDs: auditIDs}, nil
 }
 
-// ListDeletionAudits returns the newest audit rows for the caller's
-// organization. The audit is the only record Vera keeps of a deleted document.
 func (s *Store) ListDeletionAudits(ctx context.Context, limit int) ([]DeletionAudit, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -622,9 +486,6 @@ func validateDeletionTarget(targetType string, targetID int64) error {
 	return nil
 }
 
-// requireDeletionAdmin re-reads the actor's stored role inside the write (or
-// read) transaction. The middleware gate is convenience; this is the one that
-// cannot be skipped by a caller that forgets it.
 func requireDeletionAdmin(ctx context.Context, q purchaseOrderQuerier, schema string, userID int64) error {
 	if userID < 1 {
 		return ErrDeletionForbidden
@@ -645,9 +506,6 @@ func requireDeletionAdmin(ctx context.Context, q purchaseOrderQuerier, schema st
 	return nil
 }
 
-// loadDeletionFacts reads the target and, for a quotation, every connected
-// Purchase Order. It is shared by preview and confirmation so both describe the
-// same shape.
 func loadDeletionFacts(ctx context.Context, q purchaseOrderQuerier, schema, orgID, targetType string, targetID int64) (deletionFacts, error) {
 	var facts deletionFacts
 	switch targetType {
@@ -657,9 +515,6 @@ func loadDeletionFacts(ctx context.Context, q purchaseOrderQuerier, schema, orgI
 			return deletionFacts{}, err
 		}
 		if quotation.ForeignLinkedPOs > 0 {
-			// Both scopes delete the quotation row, so neither can proceed while
-			// a record outside this organization still follows it. The foreign
-			// purchase order is not part of any chain this organization can see.
 			return deletionFacts{}, ErrDeletionCrossOrgLinked
 		}
 		pos, err := loadDeletionChainPOs(ctx, q, schema, orgID, targetID)
@@ -807,9 +662,6 @@ func loadDeletionChainPOs(ctx context.Context, q purchaseOrderQuerier, schema, o
 	return pos, nil
 }
 
-// buildDeletionPreview turns the loaded facts into the exact plan an admin
-// confirms. Both scopes are always listed so the modal can explain why one is
-// unavailable instead of silently hiding it.
 func buildDeletionPreview(targetType string, facts deletionFacts) DeletionPreview {
 	preview := DeletionPreview{TargetType: targetType}
 	switch targetType {
@@ -948,9 +800,6 @@ func purchaseOrderDeletionRecord(facts deletionPOFacts) DeletionRecord {
 	}
 }
 
-// quotationDeletionFingerprint is the canonical chain the admin confirmed. It
-// includes the connected POs' versions, so a correction between preview and
-// confirmation refuses the deletion instead of releasing a record that moved.
 func quotationDeletionFingerprint(quotation *deletionQuotationFacts, pos []deletionPOFacts) string {
 	parts := []string{
 		"v1",
@@ -977,17 +826,6 @@ func quotationDeletionFingerprint(quotation *deletionQuotationFacts, pos []delet
 	return strings.Join(parts, ";")
 }
 
-// purchaseOrderDeletionFingerprint binds a PO confirmation to the record's own
-// version and every piece of evidence the deletion removes -- attachments,
-// correction snapshots and line rows -- and, when there is one, to the complete
-// chain the chain scope would remove.
-//
-// The selected record's counts are listed unconditionally, before the optional
-// source block. A source-missing record has no quotation and no chain, but it
-// still has attachments and history, and deleting it removes them: leaving those
-// counts out let an upload arrive after the preview and be deleted by the stale
-// confirmation (the Judge's reproduction). The loop below skips the selected
-// record because those facts are already in the base.
 func purchaseOrderDeletionFingerprint(order *deletionPOFacts, quotation *deletionQuotationFacts, pos []deletionPOFacts) string {
 	ownPrefix := fmt.Sprintf("purchase_order_%d_", order.ID)
 	parts := []string{
@@ -1042,9 +880,6 @@ func deletionRevisionList(revisions []int16) string {
 	return strings.Join(values, ",")
 }
 
-// deletionFingerprintValue keeps a value inside one `key=value` segment. The
-// canonical string is compared byte for byte, so the encoding only has to be
-// deterministic; the change list unescapes it for display.
 func deletionFingerprintValue(value string) string {
 	return url.QueryEscape(value)
 }
@@ -1057,8 +892,6 @@ func deletionFingerprintDecode(value string) string {
 	return decoded
 }
 
-// deletionFingerprintChanges compares two canonical chains key by key in the
-// order the new chain lists them, then reports keys that disappeared entirely.
 func deletionFingerprintChanges(before, after string) []DeletionChange {
 	beforeValues := deletionFingerprintSegments(before)
 	afterValues := deletionFingerprintSegments(after)
@@ -1112,7 +945,6 @@ func deletionFingerprintOrder(fingerprint string) []string {
 	return order
 }
 
-// deletionChangeLabel names a fingerprint key in the words the modal shows.
 func deletionChangeLabel(key string) string {
 	switch key {
 	case "quotation_id":
@@ -1162,39 +994,6 @@ func deletionChangeLabel(key string) string {
 	return key
 }
 
-// Challenge retention contract.
-//
-// A challenge row is a snapshot of a document chain: it stores the canonical
-// fingerprint, which carries document numbers, revisions and record counts.
-// It may therefore live only as long as it can be useful, and never past the
-// write that makes its snapshot describe something that no longer exists.
-//
-//   - A challenge is usable for deletionChallengeTTL and is spent (deleted) by
-//     the deletion that uses it.
-//   - Every path that can observe an expired challenge removes it: a preview,
-//     a challenge issuance, and a confirmation. The confirmation that is itself
-//     refused for expiry removes the row it refused -- including when the row
-//     expires while that confirmation waits for the chain lock, which is why its
-//     cleanup runs on a separate connection after the refused transaction has
-//     rolled back.
-//   - A successful deletion removes every challenge issued for any record in
-//     the chain it touched, in the same transaction as the removal. That covers
-//     siblings -- a challenge for the other target, or one already expired --
-//     not just the submitted row. Issuance takes the same chain lock as the
-//     deletion, so a challenge cannot be inserted between that purge and the
-//     deletion's commit.
-//
-// Together those rules mean an expired challenge never outlives the
-// organization's next preview, challenge issuance or confirmation, and a
-// challenge for a record the deletion touched never outlives the deletion.
-// There is no background job; a table that only grows when an admin asks for a
-// second confirmation does not need one.
-
-// purgeExpiredDeletionChallenges removes every challenge of one organization
-// whose life is over. keepID is left in place so a confirmation can report it as
-// expired before removing it; pass "" to sweep everything. Expiry is judged with
-// the caller's clock, the same one checkDeletionChallenge compares against, so
-// cleanup can never remove a challenge the confirmation would still accept.
 func purgeExpiredDeletionChallenges(ctx context.Context, q purchaseOrderQuerier, schema, orgID, keepID string) error {
 	query := fmt.Sprintf(`
 		DELETE FROM %s.deletion_challenges
@@ -1210,9 +1009,6 @@ func purgeExpiredDeletionChallenges(ctx context.Context, q purchaseOrderQuerier,
 	return nil
 }
 
-// dropExpiredDeletionChallenge removes one challenge if its life is over and
-// reports whether it did. The confirmation calls this before its transaction so
-// an expired challenge is still refused as expired and does not linger.
 func dropExpiredDeletionChallenge(ctx context.Context, q purchaseOrderQuerier, schema, orgID, challengeID string) (bool, error) {
 	tag, err := q.Exec(ctx, fmt.Sprintf(`
 		DELETE FROM %s.deletion_challenges
@@ -1224,10 +1020,6 @@ func dropExpiredDeletionChallenge(ctx context.Context, q purchaseOrderQuerier, s
 	return tag.RowsAffected() == 1, nil
 }
 
-// purgeDeletionChainChallenges removes every challenge issued for any record in
-// the chain the committed deletion changed. Every fingerprint lists the whole
-// chain, so a deletion of one member makes a challenge for any member stale --
-// whether the member was removed or survived with a new fingerprint.
 func purgeDeletionChainChallenges(ctx context.Context, tx pgx.Tx, schema, orgID string, facts deletionFacts) error {
 	types := make([]string, 0, 2+len(facts.ChainPOs))
 	ids := make([]int64, 0, 2+len(facts.ChainPOs))
@@ -1264,9 +1056,6 @@ func purgeDeletionChainChallenges(ctx context.Context, tx pgx.Tx, schema, orgID 
 	return nil
 }
 
-// checkDeletionChallenge validates the second confirmation for a chain. It
-// returns the challenge id to consume once the deletion commits, or "" for a
-// record-scope deletion.
 func checkDeletionChallenge(ctx context.Context, tx pgx.Tx, schema, orgID string, input DeletionConfirmInput, preview DeletionPreview) (string, error) {
 	if input.Scope != DeletionScopeChain {
 		return "", nil
@@ -1299,9 +1088,6 @@ func checkDeletionChallenge(ctx context.Context, tx pgx.Tx, schema, orgID string
 	if targetType != preview.TargetType || targetID != preview.TargetID || scope != DeletionScopeChain {
 		return "", ErrDeletionChallengeInvalid
 	}
-	// Expiry before the fingerprint: an old challenge is expired whatever the
-	// chain looks like, and saying "changed" would send the admin to the wrong
-	// remedy.
 	if !time.Now().Before(expiresAt) {
 		return "", ErrDeletionChallengeExpired
 	}
@@ -1316,11 +1102,6 @@ func checkDeletionChallenge(ctx context.Context, tx pgx.Tx, schema, orgID string
 	return input.ChallengeID, nil
 }
 
-// removeDeletionTargets performs the row deletes inside the transaction. The
-// plan's Removes list is the authority on what goes, and the SQL below only
-// expresses the two shapes: a quotation chain deletes its POs first (the FK
-// points at the quotation), a record-scope quotation release nulls the link and
-// keeps the PO.
 func removeDeletionTargets(ctx context.Context, tx pgx.Tx, schema, orgID string, input DeletionConfirmInput, facts deletionFacts, plan DeletionScopePlan) ([]DeletionRecord, error) {
 	removed := make([]DeletionRecord, 0, len(plan.Removes))
 	switch input.TargetType {
@@ -1378,10 +1159,6 @@ func removeDeletionTargets(ctx context.Context, tx pgx.Tx, schema, orgID string,
 	return removed, nil
 }
 
-// releaseDeletionQuotationPOs keeps a surviving PO readable and marks it as
-// source missing. It copies the former source before the quotation row is
-// deleted, and it lets the version trigger move the record forward: the link
-// really did change.
 func releaseDeletionQuotationPOs(ctx context.Context, tx pgx.Tx, schema, orgID string, quotation deletionQuotationFacts, actor int64) error {
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
@@ -1415,9 +1192,6 @@ func deleteDeletionPurchaseOrder(ctx context.Context, tx pgx.Tx, schema, orgID s
 	return nil
 }
 
-// insertDeletionAudits keeps one minimal row per deleted document. The target
-// row is gone, so the UUID and readable number are copied here; the reason is
-// the admin's own words and the partial source reference is what a PO followed.
 func insertDeletionAudits(ctx context.Context, tx pgx.Tx, schema, orgID string, input DeletionConfirmInput, removed []DeletionRecord) ([]int64, error) {
 	ids := make([]int64, 0, len(removed))
 	for _, record := range removed {
@@ -1439,19 +1213,8 @@ func insertDeletionAudits(ctx context.Context, tx pgx.Tx, schema, orgID string, 
 	return ids, nil
 }
 
-// lockDeletionChain takes a transaction-scoped advisory lock for the chain root
-// first, then locks the quotation and every connected PO in a fixed order. Two
-// deletions of one chain therefore serialize before they touch rows; the lock
-// order never diverges, so the pair cannot deadlock.
-//
-// The global row-lock order is quotation, then purchase order. Finalize and
-// correction take the same pair in the same order, so a deletion never forms an
-// AB-BA cycle with them.
 func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType string, targetID int64) error {
 	root := fmt.Sprintf("%s:%d", targetType, targetID)
-	// The parent link is read once without a row lock, only to name the chain
-	// for the advisory lock. The link is re-read under the PO row lock below;
-	// a link that moved in between is refused there instead of trusted here.
 	var peekedQuotationID int64
 	if targetType == DeletionTargetPurchaseOrder {
 		var quotationID pgtype.Int8
@@ -1481,10 +1244,6 @@ func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType
 	case DeletionTargetQuotation:
 		quotationID = targetID
 	case DeletionTargetPurchaseOrder:
-		// Quotation first, purchase order second. The parent is locked from the
-		// peek; a quotation deleted between the peek and this lock leaves no row
-		// to lock, and the link recheck below reports the change. The PO lock is
-		// never held while waiting for a different quotation.
 		if peekedQuotationID > 0 {
 			var parent int64
 			err := tx.QueryRow(ctx, fmt.Sprintf(
@@ -1509,9 +1268,6 @@ func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType
 			liveQuotationID = live.Int64
 		}
 		if liveQuotationID != peekedQuotationID {
-			// The PO was relinked, or its source was deleted, while this
-			// transaction waited. Refuse the stale chain rather than lock a
-			// second quotation after the PO; the modal re-previews and retries.
 			return &DeletionChainChangedError{Changes: []DeletionChange{{
 				Field:  "quotation_id",
 				Label:  deletionChangeLabel("quotation_id"),
@@ -1541,9 +1297,6 @@ func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType
 	return nil
 }
 
-// deletionSourceLinkValue renders a peeked live quotation id for a chain-change
-// entry: an empty value is the source-missing state, matching the fingerprint
-// where a source-missing PO carries no quotation_id segment.
 func deletionSourceLinkValue(quotationID int64) string {
 	if quotationID == 0 {
 		return ""
@@ -1551,9 +1304,6 @@ func deletionSourceLinkValue(quotationID int64) string {
 	return strconv.FormatInt(quotationID, 10)
 }
 
-// newDeletionLetters draws ten letters from the challenge alphabet. Rejection
-// sampling keeps the distribution uniform instead of folding a 256-value byte
-// onto 23 letters and favouring the first eight.
 func newDeletionLetters() (string, error) {
 	alphabetSize := len(deletionChallengeAlphabet)
 	limit := 256 - (256 % alphabetSize)
@@ -1581,8 +1331,6 @@ func deletionLettersHash(letters string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// isUUIDText is the shape check for a challenge id. It exists so a malformed id
-// is a named refusal instead of a database cast error.
 func isUUIDText(value string) bool {
 	if len(value) != 36 {
 		return false

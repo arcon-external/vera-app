@@ -6,16 +6,6 @@ import (
 	"testing"
 )
 
-// Issue #471: the pure comparison between an entered Purchase Order and the
-// exact Quotation revision it was born from. Matching is by the stored
-// item/sub reference -- never by position -- and every differing value is a
-// named review slot. Missing (quotation line with no PO line) and extra (PO
-// line with no match) lines are review items of their own.
-//
-// What these tests hold: the comparison, the decision validation and the
-// monetary gap rule. The store's finalize transaction is covered separately
-// against real Postgres.
-
 func intPointer(value int) *int { return &value }
 
 func reviewSource() PurchaseOrderSource {
@@ -77,7 +67,6 @@ func matchedReviewState() PurchaseOrderReviewState {
 
 func TestComparePurchaseOrderFindsNoDifferenceWhenValuesAgree(t *testing.T) {
 	state := matchedReviewState()
-	// Surrounding whitespace is not a difference; the commercial text is.
 	state.PaymentTerms = "  45 days\t"
 	state.Lines[0].Description = " Plain widget "
 
@@ -135,8 +124,6 @@ func TestComparePurchaseOrderNamesEveryDifferingValue(t *testing.T) {
 
 func TestComparePurchaseOrderClassifiesMissingExtraAndDuplicates(t *testing.T) {
 	state := matchedReviewState()
-	// Line 2 stops pointing at the source; line 3 claims the same source line
-	// twice and line 4 is a real extra.
 	state.Lines[1].QuotationItemNo = nil
 	state.Lines[1].QuotationSubNo = nil
 	state.Lines[1].LineNumber = 2
@@ -201,15 +188,12 @@ func TestValidatePurchaseOrderDecisionsIgnoresStaleChoicesButRefusesMalformedOne
 	state.Incoterms = "FOB"
 	comparison := ComparePurchaseOrder(reviewSource(), state)
 
-	// A quotation choice while the value still differs is an advisory decision
-	// the old desktop may send; the relaxed gate accepts it.
 	if err := ValidatePurchaseOrderDecisions(comparison, []PurchaseOrderDecision{
 		{Key: "header:incoterms", Choice: PurchaseOrderChoiceQuotation},
 	}, nil, nil); err != nil {
 		t.Fatalf("advisory quotation choice refused: %v", err)
 	}
 
-	// The same choice is still refused by the strict admin repair gate.
 	err := validatePurchaseOrderDecisionsStrict(comparison, []PurchaseOrderDecision{
 		{Key: "header:incoterms", Choice: PurchaseOrderChoiceQuotation},
 	}, nil, nil)
@@ -217,8 +201,6 @@ func TestValidatePurchaseOrderDecisionsIgnoresStaleChoicesButRefusesMalformedOne
 		t.Fatalf("strict lying quotation choice error = %v; want refusal naming the key", err)
 	}
 
-	// A malformed choice value is refused by both gates, even when the key no
-	// longer differs.
 	matched := ComparePurchaseOrder(reviewSource(), matchedReviewState())
 	if err := ValidatePurchaseOrderDecisions(matched, []PurchaseOrderDecision{
 		{Key: "header:incoterms", Choice: "maybe"},
@@ -267,15 +249,11 @@ func TestValidatePurchaseOrderDecisionsTreatsMissingExtraAndStaleAcknowledgement
 	if err := ValidatePurchaseOrderDecisions(comparison, nil, nil, nil); err != nil {
 		t.Fatalf("advisory missing/extra lines refused without acknowledgements: %v", err)
 	}
-	// A stale acknowledgement for a line that is not missing and an extra line
-	// that is not on the order are ignored, not refused.
 	if err := ValidatePurchaseOrderDecisions(
 		comparison, nil, []string{"9"}, []int{99}); err != nil {
 		t.Fatalf("stale acknowledgements refused: %v", err)
 	}
 
-	// The strict admin repair gate still requires every explicit decision and
-	// acknowledgement and still refuses stale ones.
 	err := validatePurchaseOrderDecisionsStrict(comparison, nil, nil, nil)
 	if !errors.Is(err, ErrPurchaseOrderUnresolvedDifference) {
 		t.Fatalf("strict unacknowledged error = %v; want refusal", err)
@@ -297,7 +275,6 @@ func TestValidatePurchaseOrderDecisionsAcceptsExactAcknowledgements(t *testing.T
 	state := matchedReviewState()
 	state.Lines[0].QuotationItemNo = nil
 	comparison := ComparePurchaseOrder(reviewSource(), state)
-	// Lines 1 is now extra; source 1 is missing.
 	if len(comparison.Missing) != 1 || len(comparison.ExtraLineNumbers) != 1 {
 		t.Fatalf("setup: missing=%+v extra=%v", comparison.Missing, comparison.ExtraLineNumbers)
 	}

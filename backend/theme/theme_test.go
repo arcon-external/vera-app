@@ -2,11 +2,6 @@ package theme
 
 import "testing"
 
-// TestDefaultPalettePinsDerivedValues pins the derivation's output for the
-// default brand. The formulas are tuned so these land within a few units per
-// channel of the literals they replaced (see the role table on Palette); if
-// a formula changes, this test shows exactly which roles moved and by how
-// much, instead of silently shifting the default document.
 func TestDefaultPalettePinsDerivedValues(t *testing.T) {
 	got := DefaultTheme().Resolve()
 	want := map[string]string{
@@ -46,9 +41,6 @@ func TestDefaultPalettePinsDerivedValues(t *testing.T) {
 	}
 }
 
-// TestResolveFallsBackPerField proves an empty or malformed column renders
-// as its default instead of breaking the document. The fallback is per
-// field, matching the old stylesheet's per-variable guards.
 func TestResolveFallsBackPerField(t *testing.T) {
 	got := Theme{Deep: "#0A1A5C", Accent: "not-a-colour", Soft: "", Ink: "#GGGGGG"}.Resolve()
 	if got.Deep != "#0A1A5C" {
@@ -65,10 +57,6 @@ func TestResolveFallsBackPerField(t *testing.T) {
 	}
 }
 
-// TestAccentMovesDerivedRoles is the recolour contract: changing the accent
-// must move the roles shaded toward it (borders, hairlines, decoration end)
-// while leaving the soft-derived surfaces and the deep-derived text tones
-// alone. One knob moves its own family, never the whole document by itself.
 func TestAccentMovesDerivedRoles(t *testing.T) {
 	before := DefaultTheme().Resolve()
 	after := Theme{Deep: DefaultDeep, Accent: "#C2410C", Soft: DefaultSoft, Ink: DefaultInk}.Resolve()
@@ -104,9 +92,6 @@ func TestAccentMovesDerivedRoles(t *testing.T) {
 	}
 }
 
-// TestDefaultPortalPalette pins the portal's derived brand set, including
-// the two roles the dead ThemePSoft setting now drives (Section, Page0/1)
-// and the resolved accent/deep fragments behind the focus ring and shadow.
 func TestDefaultPortalPalette(t *testing.T) {
 	got := DefaultTheme().ResolvePortal()
 	want := map[string]string{

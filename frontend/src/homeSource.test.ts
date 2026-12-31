@@ -4,9 +4,6 @@ import { monthRange } from "./home";
 import { monthPulseFromReport } from "./homeSource";
 import { purchaseOrderReportFixture, purchaseOrderReportMonthFixture } from "./poReportFixtures";
 
-// Issue #741: the admin month card reads one report call. These pin which
-// report field feeds which figure, against the shared report fixtures.
-
 describe("monthPulseFromReport (issue #741)", () => {
   it("takes the month-to-date actual, the elapsed days and the server's remainder", () => {
     const report = purchaseOrderReportMonthFixture();
@@ -14,7 +11,6 @@ describe("monthPulseFromReport (issue #741)", () => {
     expect(pulse.amount).toBe(190_000_000);
     expect(pulse.poCount).toBe(12);
     expect(pulse.marginBps).toBe(2500);
-    // 19 elapsed days of 30; the future days are not plotted as zeros.
     expect(pulse.daily).toHaveLength(19);
     expect(pulse.daily.reduce((sum, value) => sum + value, 0)).toBe(190_000_000);
     expect(pulse.daysInMonth).toBe(30);

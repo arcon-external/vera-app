@@ -13,59 +13,18 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #475: repairing a saved Purchase Order's source link.
-//
-// A saved record follows one exact issued Quotation revision. #473 deliberately
-// made that link unwritable through a correction: changing the customer, the
-// currency or the source silently would rewrite what the order is. Repair is
-// the one admin-only operation that moves it, and it is not a shortcut around
-// the difference review: the submitted values are compared against the new
-// revision with the same rules a final save uses, every difference needs an
-// explicit choice, and the reason staff typed is stored.
-//
-// The old link, the new link and the selected choices are kept as history
-// through #473's snapshot tables (migration 036 adds the satellite rows). The
-// record's version moves forward exactly as any other write does, so a stale
-// editor is refused rather than applied over someone else's save.
-
 const (
-	// PurchaseOrderCorrectionKindSourceRepair is the history kind a repair
-	// records. The snapshot holds the values the record carried before the
-	// repair; migration 036's satellite rows hold the old and new source.
 	PurchaseOrderCorrectionKindSourceRepair = "source_repair"
-	// maxRepairReasonLength bounds the reason to the snapshot table's
-	// char_length CHECK, the same 500 Unicode characters a correction allows.
-	maxRepairReasonLength = 500
+	maxRepairReasonLength                   = 500
 )
 
 var (
-	// ErrPurchaseOrderRepairForbidden refuses a repair by a non-admin. The
-	// route already requires an admin; this re-reads the actor's stored role in
-	// the write transaction, so a mistaken route or a future caller cannot
-	// open the operation by forgetting a middleware.
-	ErrPurchaseOrderRepairForbidden = errors.New("repairing a purchase order source link requires an administrator")
-	// ErrPurchaseOrderRepairReasonRequired is the repair's reason rule, the
-	// same deliberate explanation a correction requires.
-	ErrPurchaseOrderRepairReasonRequired = errors.New("a source repair needs a reason")
-	// ErrPurchaseOrderSourceUnchanged refuses a repair that selects the link
-	// the record already follows. It changes nothing, so recording a repair
-	// would only claim work that did not happen.
-	ErrPurchaseOrderSourceUnchanged = errors.New("the purchase order already follows that quotation revision")
-	// ErrPurchaseOrderConfirmationCustomerLocked refuses a cross-customer
-	// repair once a confirmation number is assigned: the number carries the
-	// original customer's code, so moving the record would make the identifier
-	// contradict its own customer.
+	ErrPurchaseOrderRepairForbidden            = errors.New("repairing a purchase order source link requires an administrator")
+	ErrPurchaseOrderRepairReasonRequired       = errors.New("a source repair needs a reason")
+	ErrPurchaseOrderSourceUnchanged            = errors.New("the purchase order already follows that quotation revision")
 	ErrPurchaseOrderConfirmationCustomerLocked = errors.New("a purchase order with an assigned confirmation number cannot move to another customer")
 )
 
-// PurchaseOrderSourceRepairInput moves one saved record to a new source
-// revision. The embedded update is the values the record should carry after the
-// repair -- starting from its current values, with the review's explicit
-// "Use Quotation" choices applied -- and Reason is what the admin typed.
-//
-// The target is named separately from the editable payload on purpose: the
-// editable set has no source field, and the API's protected-field guard must
-// keep refusing a quotation link submitted as an ordinary value.
 type PurchaseOrderSourceRepairInput struct {
 	PurchaseOrderUpdate
 	Reason              string
@@ -76,10 +35,6 @@ type PurchaseOrderSourceRepairInput struct {
 	AcknowledgedExtra   []int
 }
 
-// PurchaseOrderSourceRepair is the old and new link one repair recorded, plus
-// the difference choices the admin made. It is read from the history satellite
-// rows, never derived from the live record, so a later repair cannot rewrite
-// what an earlier one said.
 type PurchaseOrderSourceRepair struct {
 	PreviousQuoteNumber    string
 	PreviousCustomerName   string
@@ -94,14 +49,6 @@ type PurchaseOrderSourceRepair struct {
 	NewCustomerID          int64
 }
 
-// RepairPurchaseOrderSource moves a saved record to another issued revision.
-//
-// Everything the write depends on is read and checked inside one transaction:
-// the actor's stored role, the record's version and state, the target's
-// existence, the occupancy of the target Quotation (with the unique index as
-// the race backstop), the currency, the confirmation-number customer rule, the
-// line references, and the full difference review. The replaced values plus the
-// old/new link and the choices commit with the write or not at all.
 func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrderSourceRepairInput) (PurchaseOrder, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -128,9 +75,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 			"%w: the repair reason must be at most %d characters",
 			ErrPurchaseOrderInvalid, maxRepairReasonLength)
 	}
-	// A repair links a source; it is not a category edit. An omitted category
-	// preserves the stored one (set after the row is read), while a supplied
-	// value is still validated.
 	category, err := NormalizePurchaseOrderBusinessCategory(input.BusinessCategory)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -139,8 +83,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if err := validateSavedPurchaseOrderUpdateInput(input.PurchaseOrderUpdate, false); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #654: the placement is checked before the repair transaction opens, so a
-	// malformed group can never reach the correction snapshot.
 	if err := validatePurchaseOrderAggregatePlacement(input.AggregateGroups, input.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -160,9 +102,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if err := requirePurchaseOrderRepairAdmin(ctx, tx, schema, input.UpdatedBy); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #650/#651 global lock order: the current live quotation (when there is
-	// one) and the target quotation, both in ascending id order, then the PO.
-	// A repair must never hold the PO while waiting for a quotation.
 	peekedQuotationID, err := peekPurchaseOrderQuotationID(ctx, tx, schema, org.ID, input.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -188,8 +127,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if lock.LiveQuotationID != peekedQuotationID {
 		return PurchaseOrder{}, ErrPurchaseOrderVersionConflict
 	}
-	// #654: a grouped record cannot be repaired by a client that cannot express
-	// groups; refused before the correction snapshot, which is itself a write.
 	if err := refuseLegacyAggregateOverwrite(
 		ctx, tx, schema, org.ID, input.ID, input.AggregateGroups); err != nil {
 		return PurchaseOrder{}, err
@@ -198,13 +135,9 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #628: an omitted category is not a category edit. Preserve what the saved
-	// record already carried, including Unassigned on a pre-category record.
 	if input.BusinessCategory == "" {
 		input.BusinessCategory = stored.BusinessCategory
 	}
-	// #658: a repair is a save of the stored lines, so the cutover gates apply
-	// to it as well; a historical free line passes only unchanged.
 	if err := s.enforceStrictPurchaseOrderSave(ctx, tx, org.ID, input.ID, input.PurchaseOrderUpdate); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -250,9 +183,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		return PurchaseOrder{}, err
 	}
 
-	// The identity map of the generation this repair retires decides the new
-	// generation's first-seen keys; it must be read before the new session
-	// exists.
 	oldIdentities, err := loadLatestReconciliationIdentitiesTx(ctx, tx, schema, org.ID, stored.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -267,9 +197,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		stored, source, comparison, input.Decisions); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #651: the repair replaces the allocations with the new source's picture.
-	// Keep the old quotation's frozen revenue, baseline and cost beside the
-	// immutable correction, exactly as a correction and a draft overwrite do.
 	if err := snapshotPurchaseOrderCorrectionAllocations(
 		ctx, tx, schema, correctionID, input.ID); err != nil {
 		return PurchaseOrder{}, err
@@ -279,10 +206,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	customerName := stored.CustomerName
 	billingAddress := input.BillingAddress
 	if customerChanged {
-		// The customer identity is part of the link: the old customer's name
-		// and billing address must not survive on a record that now follows
-		// another customer's revision. Every other entered snapshot stays as
-		// the current values the admin started from.
 		customerName = source.CustomerName
 		billingAddress = source.BillingAddress
 	}
@@ -364,17 +287,11 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		ctx, tx, schema, org.ID, input.ID, input.AggregateGroups, kept); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #651: the moved source owns the allocation picture now. The old
-	// allocations are replaced atomically with the lines, so a repaired record
-	// reports against the revision it actually follows.
 	if err := replacePurchaseOrderAllocations(
 		ctx, tx, schema, org.ID, input.ID, source, kept, false); err != nil {
 		return PurchaseOrder{}, err
 	}
 
-	// Seed the terminal reconciliation generation this repair installs. The
-	// comparison, the identity map and the item set are all built in memory
-	// here; the database only sees the finished, already-resolved generation.
 	now := time.Now().UTC()
 	seed, err := buildRepairReconciliationSeed(
 		stored, lines, kept, removed, oldIdentities, source,
@@ -417,9 +334,6 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	return repaired, nil
 }
 
-// requirePurchaseOrderRepairAdmin re-reads the actor's stored role inside the
-// write transaction. The route's middleware is the first gate; this is the one
-// that cannot be bypassed by a caller that forgets it.
 func requirePurchaseOrderRepairAdmin(ctx context.Context, q purchaseOrderQuerier, schema string, userID int64) error {
 	if userID < 1 {
 		return ErrPurchaseOrderRepairForbidden
@@ -440,10 +354,6 @@ func requirePurchaseOrderRepairAdmin(ctx context.Context, q purchaseOrderQuerier
 	return nil
 }
 
-// checkPurchaseOrderRepairTarget applies every eligibility rule that does not
-// depend on the submitted values: the link must move, the target Quotation must
-// be free, the currency must match, and a number assigned to the old customer
-// must not move to another one.
 func checkPurchaseOrderRepairTarget(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -466,12 +376,6 @@ func checkPurchaseOrderRepairTarget(
 	return nil
 }
 
-// insertPurchaseOrderSourceRepair writes the two satellite rows migration 036
-// adds: the old/new link and the choices the admin made. Every submitted choice
-// is kept, including one whose applied value now agrees with the new revision:
-// the decision is what explains the value, and dropping it would leave the
-// audit unable to say which side a changed value came from. The caller has
-// already validated each key against the review.
 func insertPurchaseOrderSourceRepair(
 	ctx context.Context,
 	q purchaseOrderQuerier,
@@ -511,9 +415,6 @@ func insertPurchaseOrderSourceRepair(
 	return nil
 }
 
-// purchaseOrderRepairConflict maps the two unique indexes a repair can violate
-// to the named refusals the caller can show. Any other unique violation is not
-// this operation's answer and keeps its original error.
 func purchaseOrderRepairConflict(err error) error {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
@@ -526,11 +427,6 @@ func purchaseOrderRepairConflict(err error) error {
 	return nil
 }
 
-// ReviewPurchaseOrderSource compares a saved record's current values against a
-// candidate revision without writing anything. It is the repair's difference
-// review: the same shape a final save reads, with the candidate as the source.
-// Ineligible targets are refused here with the same errors the save uses, so an
-// admin learns the reason before spending time on the review.
 func (s *Store) ReviewPurchaseOrderSource(ctx context.Context, id, quotationID int64, revision int16) (PurchaseOrderReview, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {

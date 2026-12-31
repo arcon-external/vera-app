@@ -14,32 +14,15 @@ import {
 } from "../poCustomerView";
 import { Button, Card, SectionHeading, StatusBanner } from "./ui";
 
-// Issue #654: the customer view card.
-//
-// The same projection the print document consumes is rendered here, so staff
-// see exactly what the customer will see. The card owns no figure of its own:
-// the aggregate title-only/child-tree choice is the one stored on the aggregate,
-// and the totals are the purchase order's own. Printing opens a blank window,
-// writes the standalone document and calls print — there is no server call and
-// no second document engine.
-
 export interface PurchaseOrderCustomerViewProps {
-  /** The order facts the document carries, normalized by the mounting view. */
   header: CustomerPOHeader;
-  /** The entered rows, in display order, with aggregate membership. */
   lines: PurchaseOrderLine[];
   aggregateGroups: PurchaseOrderAggregateGroupState[];
-  /**
-   * The purchase order's own totals — never null once every line can be
-   * totalled. A pending draft shows why, and print stays unavailable.
-   */
   totals: PurchaseOrderTotals | null;
-  /** The calculation's first problem, when the caller has it. */
   totalsError?: string | null;
   currency: CurrencyInfo;
 }
 
-/** A heading row carries no numbers; a priced row carries all of them. */
 function isHeading(row: CustomerPOLeaf): boolean {
   return row.depth === 2 || (row.depth === 0 && row.quantity.trim() === "");
 }
@@ -126,7 +109,6 @@ function InAppTable({
   );
 }
 
-/** One aggregate: its exact header row, then the children the toggle allowed. */
 function AggregateRowGroup({
   row,
   currency,

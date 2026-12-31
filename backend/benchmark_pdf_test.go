@@ -8,25 +8,6 @@ import (
 	"vera-app/backend/render"
 )
 
-// The renderer is the most expensive thing in the codebase by two orders of
-// magnitude -- the pricing arithmetic beside it is half a microsecond with zero
-// allocations -- and until now it was not measured at all.
-//
-// BenchmarkBuildPDF used to cover it, but it was gated on VERA_RUN_CHROME_TESTS
-// and exercised chromedp, the engine that ships in no binary. So the numbers that
-// mattered were the ones nobody could run.
-//
-// This measures render.Active, which is whichever engine the build selected: the
-// native one by default, the browser one under -tags chromedp. One benchmark, and
-// it always measures what the binary would actually do.
-//
-// Sizes matter here because the cost is linear in document length and the
-// constant is large -- a single export is tens of milliseconds, so a change that
-// doubles it is worth seeing rather than feeling.
-
-// benchmarkQuotation builds a prepared quotation of the given length, using the
-// same field wiring Prepare does. The summary is real arithmetic rather than
-// literals, so the benchmark measures rendering and not a fixture.
 func benchmarkQuotation(b *testing.B, lines int) *Quotation {
 	b.Helper()
 
@@ -64,13 +45,8 @@ func benchmarkQuotation(b *testing.B, lines int) *Quotation {
 }
 
 func BenchmarkRenderActive(b *testing.B) {
-	// Skips when the build selected an engine this machine cannot run, rather
-	// than failing with a message about a missing browser.
 	render.RequireUsable(b)
 
-	// Two sizes, so linear scaling is observable rather than asserted. A
-	// realistic quotation is around twenty lines; a hundred is the load the
-	// pagination tests already exercise.
 	for _, lines := range []int{20, 100} {
 		b.Run(engineName()+"/lines="+strconv.Itoa(lines), func(b *testing.B) {
 			quotation := benchmarkQuotation(b, lines)
@@ -85,9 +61,6 @@ func BenchmarkRenderActive(b *testing.B) {
 				if len(pdf) == 0 {
 					b.Fatal("empty pdf")
 				}
-				// Bytes per second rather than per operation: the useful
-				// question is how fast the document is produced, and it is the
-				// one that stays comparable when the size changes.
 				b.SetBytes(int64(len(pdf)))
 			}
 		})

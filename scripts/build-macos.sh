@@ -1,15 +1,8 @@
 #! /bin/bash
-# macOS universal build plus drag-to-Applications DMG.
-# Produces build/bin/Vera-<version>-macos-universal.dmg.
-#
-# Requires: macOS (CGO/WebKit cannot cross-compile), Go, Node 22, the Wails
-# CLI, and create-dmg (brew install create-dmg) for the DMG step. VERSION
-# defaults to the current git tag (or commit when untagged).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export VERSION="${VERSION:-$(git describe --tags --always)}"
-# shellcheck disable=SC1091
 source ./scripts/stamp-version.sh
 
 echo -e "Building the macOS app for $VERSION..."

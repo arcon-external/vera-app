@@ -69,50 +69,13 @@ import { PurchaseOrderReportPicker } from "./PurchaseOrderReportPicker";
 import { PurchaseOrderFulfillmentCard } from "./PurchaseOrderFulfillmentCard";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 
-// Issue #630: the global Reports workspace. It turns the #629 report endpoint
-// into a screen and nothing more: one normalized snapshot is fetched per
-// filter change, every figure is the server's, and the chart (#631) and the
-// PDF renderer (#632) are later consumers of the same payload.
-//
-// "Reports" is a standalone workspace, not a Purchase Order tab. The page is
-// kept mounted by App after its first visit, so its filter state survives
-// navigation while the workspace remains mounted. Opening it never clears a
-// document draft: App only changes its own page state.
-
 export interface PurchaseOrderReportsPageProps {
-  /** The company currency, used for the first request only. */
   defaultCurrency: string;
-  /** App's catalogue. A code missing here renders "-", never a fake IDR. */
   currencyCatalogue: readonly CurrencyInfo[] | null;
-  /**
-   * #632 owns the native PDF binding. Until App wires it after #630/#632
-   * merge, the export button stays disabled and this page never guesses a
-   * file path or success.
-   */
   onExport?: (view: PurchaseOrderReportView) => Promise<string>;
-  /**
-   * #683: the native Excel binding. Same contract as `onExport`: it receives
-   * the frozen view and returns the saved path (empty when the user cancels).
-   * Absent means the Excel button is disabled.
-   */
   onExportXLSX?: (view: PurchaseOrderReportView) => Promise<string>;
-  /**
-   * Issue #645: true while Reports is the visible workspace. A hidden page
-   * fetches nothing; each false → true return revalidates the currently
-   * required scopes once. Defaults to true for standalone tests.
-   */
   active?: boolean;
-  /**
-   * Issue #645: App bumps this after a relevant successful mutation (saved PO,
-   * correction, repair, link, deletion). It marks every cached snapshot stale
-   * without fetching while hidden.
-   */
   mutationEpoch?: number;
-  /**
-   * #648: closing and reopening a quotation are admin decisions made from the
-   * report workspace. The handlers are App's existing bindings; the page only
-   * passes them to the fulfillment card.
-   */
   isAdmin?: boolean;
   onCloseQuotation?: (quotationID: number, reason: string) => Promise<unknown>;
   onReopenQuotation?: (quotationID: number) => Promise<unknown>;
@@ -128,9 +91,7 @@ export interface PurchaseOrderReportsViewProps {
   catalogue: readonly CurrencyInfo[] | null;
   exporting: boolean;
   canExport: boolean;
-  /** #683: true while the Excel workbook save is in flight. */
   exportingXLSX?: boolean;
-  /** #683: absent means the Excel button renders disabled. */
   onExportXLSX?: () => void;
   onPresetChange: (preset: ReportPreset) => void;
   onPeriodChange: (period: ReportPeriodMode | null) => void;
@@ -141,27 +102,17 @@ export interface PurchaseOrderReportsViewProps {
   onCurrencyChange: (value: string) => void;
   onRetry: () => void;
   onExport: () => void;
-  /** Issue #645: revalidates the currently visible required scopes. */
   onRefresh?: () => void;
-  /** True while a visible required source is re-reading. */
   refreshing?: boolean;
-  /** Optional so direct fixture/harness callers keep the pre-#641 table. */
   monthReadout?: PurchaseOrderMonthReadout | null;
   onPreviousMonth?: () => void;
   onNextMonth?: () => void;
   onRetryMonth?: () => void;
-  /** The live #642 comparison; absent for direct fixture/harness callers. */
   monthBrowser?: Omit<PurchaseOrderReportMonthBrowserProps, "entry"> | null;
-  /** The live #643 comparison; absent for direct fixture/harness callers. */
   categoryBrowser?: Omit<
     PurchaseOrderReportCategoryBrowserProps,
     "entry"
   > | null;
-  /**
-   * #657: the fulfillment drill-down, mounted directly below the overview.
-   * Optional so a direct fixture/harness caller that does not supply the
-   * paginated read keeps the pre-#657 composition.
-   */
   fulfillment?: ReactNode;
 }
 
@@ -360,7 +311,6 @@ function ErrorCard({ error, onRetry }: { error: string; onRetry: () => void }) {
   );
 }
 
-/** The presentational surface, exported for the SSR snapshot fixture. */
 export function PurchaseOrderReportsView({
   filters,
   report,
@@ -397,11 +347,6 @@ export function PurchaseOrderReportsView({
     catalogue?.find((item) => item.code === reportCurrency) ?? null;
   const showEmpty = report !== null && report.totals.poCount === 0;
   const showFigures = report !== null && report.totals.poCount > 0;
-  // The report materializes the whole current month/year, including days and
-  // months that have not happened. Those are ghost territory, not actual table
-  // rows: the table stops at today and the chart carries the projection. This
-  // fallback period table is used only by direct fixture/harness callers that
-  // do not supply an independent month section.
   const asOfMonth = report === null ? "" : `${report.asOf.slice(0, 7)}-01`;
   const displayedPeriods =
     report === null
@@ -411,12 +356,6 @@ export function PurchaseOrderReportsView({
         : filters.period === "year"
           ? report.periods.filter((period) => period.periodStart <= asOfMonth)
           : report.periods;
-  // Issue #644 F5: the embedded chart's "Selected month" anchor always names
-  // #report-period-table, but the section owns that id only on its ready
-  // branch. A stable wrapper carries the id (and the fragment focus/scroll
-  // contract) while the selected month is loading or errored, so a fetch or
-  // month switch can never leave the anchor dead. The ready branch keeps the
-  // table's own id, so the document never has two.
   const monthSectionReady = monthReadout?.status === "ready";
   const monthTable =
     monthReadout === undefined || monthReadout === null ? null : (
@@ -436,9 +375,6 @@ export function PurchaseOrderReportsView({
         />
       </div>
     );
-  // The #642 browser anchors its own table in the empty state, the single
-  // card, the first grid card or the aggregate. Its loading and error cards
-  // render no table, so the same stable wrapper carries the anchor there.
   const monthBrowserPresent = monthBrowser !== undefined && monthBrowser !== null;
   const monthBrowserOwnsAnchor =
     monthBrowserPresent &&
@@ -460,11 +396,6 @@ export function PurchaseOrderReportsView({
       </div>
     );
   const monthSection = monthBrowserSection ?? monthTable;
-  // #643: the category browser is its own section. It renders inside the
-  // figures branch and is deliberately outside Performance's empty gate, so a
-  // restricted overview with no orders still shows the all-category evidence.
-  // Direct fixture/harness callers that pass no categoryBrowser keep the
-  // pre-#643 CategoryTable exactly as it was.
   const categorySection =
     categoryBrowser === undefined || categoryBrowser === null ? null : (
       <PurchaseOrderReportCategoryBrowser
@@ -473,10 +404,6 @@ export function PurchaseOrderReportsView({
       />
     );
 
-  // v0.24.0-rc3: Performance and Fulfillment are independent views. Both
-  // panels stay mounted (the Fulfillment drill-down keeps its own source
-  // cache and the chart keeps its stable SVG mount); the inactive panel is
-  // hidden from sight and accessibility until its tab is selected.
   const [activeTab, setActiveTab] = useState<"performance" | "fulfillment">(
     "performance"
   );
@@ -549,10 +476,6 @@ export function PurchaseOrderReportsView({
         )}
       </header>
 
-      {/*
-        Root-owned notices keep a stable slot so a refresh error appearing or
-        clearing cannot remount the Overview or its chart.
-      */}
       <div
         className={error === "" ? "hidden" : ""}
         data-report-root-error=""
@@ -733,13 +656,6 @@ export function PurchaseOrderReportsView({
   );
 }
 
-/**
- * The live page. Performance, By period and By category share one bounded
- * source registry (#645): identical scopes reuse a cached snapshot, identical
- * in-flight reads are deduplicated, and a hidden page fetches nothing. The
- * page keeps the last successful overview visible while a new one loads; a
- * response from a superseded generation or scope is ignored.
- */
 export function PurchaseOrderReportsPage({
   defaultCurrency,
   currencyCatalogue,
@@ -757,14 +673,10 @@ export function PurchaseOrderReportsPage({
     initialReportFilters(todayWIB(), defaultCurrency)
   );
   const [exporting, setExporting] = useState(false);
-  // #683: the Excel save is a second in-flight state so the two buttons keep
-  // independent labels while neither can start beside the other.
   const [exportingXLSX, setExportingXLSX] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState("");
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
-  // #657: the drill-down is its own paginated read. Refresh revalidates it
-  // alongside the report sources, without folding it into the report snapshot.
   const [fulfillmentRefresh, setFulfillmentRefresh] = useState(0);
   const pickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const categoryTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -783,11 +695,6 @@ export function PurchaseOrderReportsPage({
   );
   const queryKey = query === null ? null : reportFilterKey(query);
 
-  // The registry lives with this authenticated page mount. Reports unmounts on
-  // sign-out (App keys it by user id), so no source survives a different
-  // session. One registry serves Performance and both comparisons, which is
-  // what lets a category selection reuse the overview's own all-category
-  // snapshot instead of issuing a second read.
   const sourceRegistry = usePOReportSourceRegistry({ active });
   const overview = usePOReportOverviewSource(query, sourceRegistry, active);
   const report = overview.report;
@@ -801,8 +708,6 @@ export function PurchaseOrderReportsPage({
   );
   const { invalidateAll, pinExport, pinVisible } = sourceRegistry;
 
-  // Visible pinning: the scopes this screen is showing cannot be evicted by
-  // the bounded cache while they are on screen (Q645-7).
   const monthSourceKeys = useMemo(() => {
     if (report === null) return [];
     const keys = new Set<string>();
@@ -826,11 +731,6 @@ export function PurchaseOrderReportsPage({
     return reportFilterKey(request.query);
   }, [report]);
 
-  // Issue #645: a month (or the annual aggregate) whose figures are the
-  // displayed overview's own snapshot is not a separate registry source. While
-  // that overview is stale or re-reading, the card's retained figures are
-  // stale too, and the surface must say so rather than wait for a source it
-  // does not own. The export gates below stay the hook's stricter ones.
   const viewReadouts = useMemo(() => {
     if (report === null) return monthComparison.readouts;
     return monthComparison.readouts.map((readout) => {
@@ -852,10 +752,6 @@ export function PurchaseOrderReportsPage({
     if (aggregate === null || report === null || aggregate.stale === true) {
       return aggregate;
     }
-    // The annual aggregate is its own registry source; only an exact annual
-    // overview owns it. A current-month/day overview owning January (the
-    // aggregate's first month) says nothing about the other eleven months
-    // (NB1), so it must not label the aggregate stale.
     const fromOverview = overviewIsAnnualForMonth(
       report,
       `${aggregate.year}-01`
@@ -889,9 +785,6 @@ export function PurchaseOrderReportsPage({
   }, [monthComparison.pickerStartYear]);
 
   const openCategoryPicker = useCallback(() => {
-    // Only one picker modal may stand at a time. Inertness already prevents
-    // opening the second while the first is up; this keeps the invariant even
-    // if both handlers are ever called in the same tick.
     setPickerOpen(false);
     setCategoryPickerOpen(true);
   }, []);
@@ -915,8 +808,6 @@ export function PurchaseOrderReportsPage({
     [pickerYear]
   );
 
-  // Category options come strictly from the ready all-category snapshot in its
-  // supplied order; the picker never invents a value from the static filter map.
   const categoryPickerItems = useMemo(
     () =>
       categoryComparison.readout.supplied.map((item) => ({
@@ -956,10 +847,6 @@ export function PurchaseOrderReportsPage({
     );
   }, []);
 
-  // Issue #645 Q645-5: one WIB date observer drives the midnight timeout, the
-  // focus/visibility check and the hidden → active return. Only a changed WIB
-  // date rebases the relative controls; explicit dates, month selections and
-  // category selections are never rewritten.
   const observedWIBDate = useRef(todayWIB());
   const previousActive = useRef(active);
   const hasBeenActive = useRef(active);
@@ -978,12 +865,10 @@ export function PurchaseOrderReportsPage({
       if (current.preset !== "custom") {
         return { ...current, ...reportPresetRange(current.preset, today) };
       }
-      // A custom range is the user's own dates. Midnight never edits them.
       return current;
     });
   }, []);
 
-  /** Returns true when the WIB date moved since the last observation. */
   const observeWIBDate = useCallback((): boolean => {
     const today = todayWIB();
     if (today === observedWIBDate.current) return false;
@@ -992,9 +877,6 @@ export function PurchaseOrderReportsPage({
     return true;
   }, [rebaseRelativeFilters]);
 
-  // A relevant mutation invalidates every cached evidence but never fetches:
-  // the ensure effects revalidate only the currently required scopes while
-  // active, and a hidden page waits for its return.
   useEffect(() => {
     if (mutationEpoch === observedMutationEpoch.current) return;
     observedMutationEpoch.current = mutationEpoch;
@@ -1002,10 +884,6 @@ export function PurchaseOrderReportsPage({
     if (!active) invalidatedWhileHidden.current = true;
   }, [active, invalidateAll, mutationEpoch]);
 
-  // One revalidation pass per false → true return, deduplicated with any
-  // invalidation a hidden mutation already performed. A page mounted hidden
-  // loads once on its first activation; the registry has nothing to refresh
-  // yet, so it must not invalidate the read it just started.
   useEffect(() => {
     const wasActive = previousActive.current;
     previousActive.current = active;
@@ -1019,7 +897,6 @@ export function PurchaseOrderReportsPage({
     invalidateAll();
   }, [active, invalidateAll, observeWIBDate]);
 
-  // A single next-WIB-midnight timeout while active, never a polling interval.
   useEffect(() => {
     if (!active) return;
     let timer = 0;
@@ -1033,8 +910,6 @@ export function PurchaseOrderReportsPage({
     return () => window.clearTimeout(timer);
   }, [active, invalidateAll, observeWIBDate]);
 
-  // Laptop sleep and a restored window do not fire the timeout; focus and a
-  // visible tab compare the WIB date themselves.
   useEffect(() => {
     if (!active) return;
     const check = () => {
@@ -1057,9 +932,6 @@ export function PurchaseOrderReportsPage({
     monthComparison.aggregate?.refreshing === true ||
     categoryComparison.readout.refreshing === true;
 
-  // Both exports need the same evidence: a current, valid overview plus the
-  // month and category selections the screen is showing. The in-flight flags
-  // are separate so one save never blocks or enables the other mid-run.
   const exportReady =
     report !== null &&
     !overview.loading &&
@@ -1077,10 +949,6 @@ export function PurchaseOrderReportsPage({
     setFulfillmentRefresh((current) => current + 1);
   }, [invalidateAll]);
 
-  // Freeze the whole v1 envelope before either binding call. A later month,
-  // category, layout, filter or Refresh cannot alter a document already being
-  // saved; its sources stay pinned until that save settles. Both handlers use
-  // this one builder so the PDF and the workbook cannot disagree.
   const freezeExportView = useCallback((): PurchaseOrderReportView | null => {
     if (report === null) return null;
     const monthSelection = monthComparison.exportSelection;
@@ -1106,10 +974,6 @@ export function PurchaseOrderReportsPage({
   ]);
 
   const handleExport = useCallback(() => {
-    // Defense in depth: the button is disabled while `canExport` is false, but
-    // an explicit empty month/category selection can keep both selection
-    // objects resolvable while the overview is stale or re-reading. Refuse at
-    // the handler too, so a programmatic call can never export old evidence.
     if (!onExport || !canExport || report === null || exporting) return;
     const view = freezeExportView();
     if (view === null) return;
@@ -1147,8 +1011,6 @@ export function PurchaseOrderReportsPage({
   ]);
 
   const handleExportXLSX = useCallback(() => {
-    // Same defense as the PDF handler: refuse before the binding when the
-    // button is disabled or another save already holds the evidence.
     if (!onExportXLSX || !canExportXLSX || report === null || exportingXLSX) {
       return;
     }

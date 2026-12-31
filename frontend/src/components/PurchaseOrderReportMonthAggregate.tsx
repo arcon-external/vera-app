@@ -1,9 +1,3 @@
-// Issue #642: the All/Aggregate one-calendar-year comparison. It prints the
-// annual snapshot's twelve rows in a wide six-metric table and its server-owned
-// `totals` as the "Recorded total". Estimates stay separate marked lines; no
-// row or estimate is ever summed into that total. Card/Individual layout reuses
-// PurchaseOrderReportMonthTable's vertical metric table instead of this table.
-
 import type { CurrencyInfo } from "../format";
 import { reportBps, reportMoney } from "../poReportSigned";
 import {
@@ -23,7 +17,6 @@ import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 export interface PurchaseOrderReportMonthAggregateProps {
   aggregate: PurchaseOrderMonthAggregate;
   entry: CurrencyInfo | null;
-  /** Retries the year's one annual source. */
   onRetry: () => void;
 }
 

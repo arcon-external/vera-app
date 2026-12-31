@@ -45,9 +45,9 @@ describe("ratioBps (#732 unsold margin %)", () => {
     expect(reportBps(ratioBps(-250, 1000))).toBe("−25.00%");
   });
   it("rounds half away from zero, both signs", () => {
-    expect(ratioBps(1, 20000)).toBe(1); // 0.5 bp
+    expect(ratioBps(1, 20000)).toBe(1);
     expect(ratioBps(-1, 20000)).toBe(-1);
-    expect(ratioBps(1, 30000)).toBe(0); // 0.33 bp
+    expect(ratioBps(1, 30000)).toBe(0);
     expect(ratioBps(2, 3)).toBe(6667);
   });
   it("stays exact where a plain float product would not", () => {

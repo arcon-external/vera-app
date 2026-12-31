@@ -16,9 +16,6 @@ func writeDevEnvFile(t *testing.T, dir, body string) {
 	}
 }
 
-// TestAPIBaseURLDevUsesExportedURL covers a supported developer who exported
-// the variable and has no project .env yet: that must work, and it must still
-// be loopback-only.
 func TestAPIBaseURLDevUsesExportedURL(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("VERA_API_URL", "http://127.0.0.1:8081/")
@@ -32,9 +29,6 @@ func TestAPIBaseURLDevUsesExportedURL(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevReadsAllowlistedEnvFile proves the automatic wails dev path:
-// no environment shuffling, only VERA_API_URL is read, and every server-owned
-// key in the same file stays out of the desktop process.
 func TestAPIBaseURLDevReadsAllowlistedEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -61,7 +55,6 @@ func TestAPIBaseURLDevReadsAllowlistedEnvFile(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevExportedWinsOverEnvFile pins the documented precedence.
 func TestAPIBaseURLDevExportedWinsOverEnvFile(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -77,9 +70,6 @@ func TestAPIBaseURLDevExportedWinsOverEnvFile(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevMissingConfigurationFailsClearly is the no-production-
-// fallback rule: absent from both places is a named configuration error, not
-// a silent sign-in to the live API.
 func TestAPIBaseURLDevMissingConfigurationFailsClearly(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("VERA_API_URL", "")
@@ -96,8 +86,6 @@ func TestAPIBaseURLDevMissingConfigurationFailsClearly(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevRejectsNonLoopback covers a tailnet address like the one the
-// old .env.example suggested: development must not send credentials there.
 func TestAPIBaseURLDevRejectsNonLoopback(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, raw := range []string{
@@ -116,8 +104,6 @@ func TestAPIBaseURLDevRejectsNonLoopback(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevNeverEchoesCredentials is the leak guard: a poisoned value
-// with userinfo must fail without printing the password.
 func TestAPIBaseURLDevNeverEchoesCredentials(t *testing.T) {
 	t.Chdir(t.TempDir())
 	const poisoned = "http://desk:sup3r-secret@127.0.0.1:8081"
@@ -135,8 +121,6 @@ func TestAPIBaseURLDevNeverEchoesCredentials(t *testing.T) {
 	}
 }
 
-// TestAPIBaseURLDevRejectsUnusableURLs covers malformed and non-http(s)
-// schemes with the same non-echoing error contract.
 func TestAPIBaseURLDevRejectsUnusableURLs(t *testing.T) {
 	t.Chdir(t.TempDir())
 	for _, raw := range []string{"127.0.0.1:8081", "ftp://127.0.0.1:8081", "http://"} {

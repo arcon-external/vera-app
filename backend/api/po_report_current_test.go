@@ -10,14 +10,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #629's current-period projection over the authenticated endpoint. The
-// tests use the real server clock in WIB, because the contract is "exactly the
-// current month or year"; dates are derived from today rather than hard-coded.
-// The exact base and band arithmetic is pinned in the poreport tests. These
-// tests pin the wiring: the right mode for the range, the duration guards, the
-// current-month remainder, recomputation when a PO arrives, incomplete cost,
-// and the rule that no forecast enters an actual total.
-
 func apiReportToday() time.Time {
 	now := time.Now().In(time.FixedZone("WIB", 7*60*60))
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -123,8 +115,6 @@ func TestPurchaseOrderReportProjectsCurrentMonthAndRecomputes(t *testing.T) {
 		t.Errorf("day mode currentMonth = %+v; want nil", current.CurrentMonth)
 	}
 
-	// The forecast is not actual evidence: the actual totals still count only
-	// the POs in the report and foot across the day rows.
 	periodCount := int64(0)
 	periodAmount := int64(0)
 	for _, period := range report.Periods {
@@ -137,8 +127,6 @@ func TestPurchaseOrderReportProjectsCurrentMonthAndRecomputes(t *testing.T) {
 			report.Totals, periodCount, periodAmount)
 	}
 
-	// A new PO changes the elapsed sample; the next read recomputes rather
-	// than caching the previous forecast.
 	if len(current.Buckets) == 0 {
 		t.Skip("the current month has no remaining days to project")
 	}
@@ -214,7 +202,6 @@ func TestPurchaseOrderReportProjectsCurrentYearWithMonthRemainder(t *testing.T) 
 		t.Errorf("remainder band is unordered: %+v", current.CurrentMonth.Remainder)
 	}
 
-	// The forecast, including the remainder, never enters the actual totals.
 	periodCount := int64(0)
 	periodAmount := int64(0)
 	for _, period := range report.Periods {
@@ -338,9 +325,6 @@ func TestPurchaseOrderReportIncompleteCostSuppressesCurrentProjection(t *testing
 		}
 	}
 
-	// Point the PO at a revision that does not exist. The amount stays, the
-	// cost no longer resolves, and the row keeps its valid source shape, so
-	// this isolates incomplete cost rather than the deleted-source path.
 	pool := apiReportPool(t, schema)
 	if _, err := pool.Exec(context.Background(), fmt.Sprintf(
 		`UPDATE %s.purchase_orders SET source_revision = 99 WHERE id = $1`, testSchemaIdent()), saved.ID); err != nil {

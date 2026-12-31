@@ -13,18 +13,6 @@ import (
 	"testing"
 )
 
-// The generated bindings are committed build output, because the frontend
-// imports them and the Wails CLI is not a build dependency. That makes
-// "regenerate and commit" a step a human has to remember, and the generator's
-// whitespace churn makes the resulting diff unreadable: at v2.17.1 it puts a
-// tab on every otherwise-blank line of models.ts (552 lines) and marks every
-// file it writes executable.
-//
-// scripts/gen-bindings.sh owns that step. These tests drive it against a
-// throwaway repository so they can prove the two properties that matter: the
-// churn is normalized away, and a bound method the generator missed still
-// fails.
-
 func TestGenBindingsScriptNormalizesGeneratorWhitespace(t *testing.T) {
 	root := newBindingsScriptRoot(t)
 	fakeBin := writeFakeWails(t)
@@ -91,9 +79,6 @@ func TestGenBindingsScriptFailsWhenABoundMethodIsMissing(t *testing.T) {
 	}
 }
 
-// newBindingsScriptRoot builds a throwaway repository that the script can
-// generate into. It carries only what the bindings guard needs: the generated
-// files, bindings_test.go, and the Go API that test reflects over.
 func newBindingsScriptRoot(t *testing.T) string {
 	t.Helper()
 	repo, err := os.Getwd()
@@ -110,14 +95,10 @@ func newBindingsScriptRoot(t *testing.T) string {
 	for _, name := range []string{"go.mod", "go.sum", "bindings_test.go"} {
 		copyFile(t, filepath.Join(repo, name), filepath.Join(root, name))
 	}
-	// The script refuses a root without wails.json, the way it refuses a
-	// directory that is not a repository.
 	if err := os.WriteFile(filepath.Join(root, "wails.json"), []byte(`{"info":{"productVersion":"0.0.0"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Generated text is not executable. Wails chmods it 0755 on every run; the
-	// script normalizes it back, and the committed copy is the baseline.
 	if err := filepath.WalkDir(filepath.Join(root, "frontend", "wailsjs"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -137,9 +118,6 @@ func newBindingsScriptRoot(t *testing.T) string {
 	return root
 }
 
-// writeFakeWails puts a stand-in for the Wails CLI at the front of the script's
-// PATH. It reproduces the two shapes the real generator produces: whitespace
-// churn on an otherwise clean file, and a file that is missing a bound method.
 func writeFakeWails(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -180,8 +158,6 @@ func runBindingsScript(t *testing.T, root, fakeBin, mode string, args ...string)
 	}
 	cmdArgs := append([]string{script, "--root", root}, args...)
 	cmd := exec.Command("bash", cmdArgs...)
-	// The guard runs `go test`. A test binary can start from a shell whose PATH
-	// does not carry the Go toolchain, so put this build's toolchain first.
 	path := strings.Join([]string{
 		fakeBin,
 		filepath.Join(runtime.GOROOT(), "bin"),
@@ -238,8 +214,6 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(git(t, dir, args...))
 }
 
-// treeFingerprint is content and mode, not mtime: a restore that preserves the
-// bytes but rewrites the clock is still a dry run.
 func treeFingerprint(t *testing.T, root string) string {
 	t.Helper()
 	var b strings.Builder

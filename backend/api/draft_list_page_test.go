@@ -10,10 +10,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #725: the drafts list keeps its original {drafts:[...]} shape without
-// paging parameters, adds page/pageSize/total/totalPages when any of page,
-// page_size or search is named, and counts only the caller's own drafts.
-
 func saveListDraft(
 	t *testing.T, server *Server, token, label, subject, customerName string,
 ) int64 {
@@ -124,13 +120,11 @@ func TestDraftListPagedShapeAndOwnership(t *testing.T) {
 			beyond["total"], beyond["totalPages"])
 	}
 
-	// The intruder's own list counts only their own drafts.
 	code, intruderBody := doJSON(t, server, http.MethodGet, "/v1/drafts?page=1&page_size=25", intruderToken, nil)
 	if code != http.StatusOK || intruderBody["total"] != 3.0 {
 		t.Errorf("intruder paged drafts = %d total %v; want 200/3", code, intruderBody["total"])
 	}
 
-	// Search matches both accounts' drafts, but the owner's total counts 5.
 	code, bySearch := doJSON(t, server, http.MethodGet, "/v1/drafts?search="+url.QueryEscape("roof estimate"), ownerToken, nil)
 	if code != http.StatusOK {
 		t.Fatalf("drafts search alone = %d; want 200 (%v)", code, bySearch)
@@ -139,7 +133,6 @@ func TestDraftListPagedShapeAndOwnership(t *testing.T) {
 		t.Errorf("drafts search alone meta = %v/%v/%v; want 1/25/5",
 			bySearch["page"], bySearch["pageSize"], bySearch["total"])
 	}
-	// Search covers label, customer name and subject with escaped wildcards.
 	marked := saveListDraft(t, server, ownerToken, `Discount 50%_off\path`, "Escape subject", "PT. Escape")
 	code, escapedBody := doJSON(t, server, http.MethodGet,
 		"/v1/drafts?search="+url.QueryEscape(`50%_off\path`), ownerToken, nil)

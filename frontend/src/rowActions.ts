@@ -1,11 +1,6 @@
-// #746: row actions -- the one action list a row offers (grip menu, ring,
-// shortcuts, quick add), the action ring's geometry and aim, and the
-// device-local preferences (list instead of ring, hold duration). Pure: no
-// React, no DOM, so the geometry and the settings are tested on node.
 import type { RowMenuItem } from "./components/RowMenu";
 import { formatBinding, loadBindings, type ActionId } from "./shortcuts";
 
-/** One action a row can run. */
 export interface RowAction {
   label: string;
   ariaLabel?: string;
@@ -14,24 +9,16 @@ export interface RowAction {
   run: () => void;
 }
 
-/**
- * Everything one row offers. The grip menu, the ring and the keyboard all
- * read this, so the two menus hold the same items in the same order.
- */
 export interface RowActionSet {
-  /** "line 2", "sub-item 1 of line 3". */
   label: string;
   moveUp?: RowAction;
   moveDown?: RowAction;
-  /** Add sub-item / Add sub-sub-item / Add description line on a plain line. */
   addChild?: RowAction;
   addDescription?: RowAction;
-  /** Actions only the list holds (Split, Convert back to a plain line). */
   extras?: RowMenuItem[];
   remove?: RowAction;
 }
 
-/** The ring's six fixed slots, top to bottom. */
 export type RingSlotId =
   | "moveUp"
   | "addChild"
@@ -49,7 +36,6 @@ export const RING_ORDER: readonly RingSlotId[] = [
   "moveDown",
 ];
 
-/** The shortcut each slot runs, from the rebindable registry. */
 export const SLOT_SHORTCUT: Partial<Record<RingSlotId, ActionId>> = {
   moveUp: "rowMoveUp",
   moveDown: "rowMoveDown",
@@ -80,12 +66,10 @@ function toItem(id: RingSlotId, action: RowAction): RowMenuItem {
   };
 }
 
-/** The canonical list: moves, the adds, the list-only extras, then Delete. */
 export function rowMenuItems(set: RowActionSet): RowMenuItem[] {
   const out: RowMenuItem[] = [];
   if (set.moveUp !== undefined) out.push(toItem("moveUp", set.moveUp));
   if (set.moveDown !== undefined) out.push(toItem("moveDown", set.moveDown));
-  // #747's order: a plain line lists Add description line before Split.
   if (set.addDescription !== undefined) {
     out.push(toItem("addDescription", set.addDescription));
   }
@@ -95,39 +79,27 @@ export function rowMenuItems(set: RowActionSet): RowMenuItem[] {
   return out;
 }
 
-// ------------------------------------------------------------------ geometry
-
 export interface RingSlotPlacement {
   id: RingSlotId;
-  /** Drawn angle in degrees: 0 points to the open side, +90 straight up. */
   angle: number;
-  /** Centre offset from the hub, in CSS px (y grows downward). */
   x: number;
   y: number;
 }
 
 export interface RingLayout {
-  /** The ring's centre: where the hold happened, unless it had to shift. */
   hub: { x: number; y: number };
-  /** Where the hold happened (the progress cue grows into the hub from here). */
   point: { x: number; y: number };
   shape: "half" | "quarter";
-  /** 1 opens to the right, -1 (mirrored) to the left. */
   side: 1 | -1;
-  /** A quarter ring opens down (near the top) or up (near the bottom). */
   vertical?: "down" | "up";
   radius: number;
   slotSize: number;
-  /** Labels on pills beside every slot; otherwise only the aimed slot's. */
   labels: boolean;
   slots: RingSlotPlacement[];
 }
 
-/** The hub: a circle centred where the hold happened. */
 export const HUB_RADIUS = 30;
-/** Below this distance from the hub nothing is aimed: the hub itself. */
 export const RING_DEAD_ZONE = HUB_RADIUS;
-/** The band's margin around its slots. */
 const BAND_PAD = 10;
 const EDGE = 8;
 const LABEL_GAP = 6;
@@ -138,17 +110,11 @@ const HALF_ANGLES = [90, 54, 18, -18, -54, -90];
 const QUARTER_DOWN = [0, -18, -36, -54, -72, -90];
 const QUARTER_UP = [90, 72, 54, 36, 18, 0];
 
-/**
- * Slot radii. Six slots 36 degrees apart on a half ring, 18 apart on a
- * quarter: the chord between neighbours (2r sin(step/2)) must leave 8px
- * between targets, so a quarter ring needs a much larger radius.
- */
 function radiusFor(shape: "half" | "quarter", slotSize: number): number {
   if (shape === "half") return slotSize > 36 ? 100 : 88;
   return slotSize > 36 ? 172 : 150;
 }
 
-/** The band's width: the slots plus their margin. */
 export function ringBandWidth(layout: Pick<RingLayout, "slotSize">): number {
   return layout.slotSize + 2 * BAND_PAD;
 }
@@ -166,7 +132,6 @@ function place(angles: number[], radius: number, side: 1 | -1): RingSlotPlacemen
   });
 }
 
-/** A box relative to the hub (or absolute, once the hub is added). */
 interface Extent {
   left: number;
   top: number;
@@ -174,10 +139,6 @@ interface Extent {
   bottom: number;
 }
 
-/**
- * The band (an annulus arc with round ends, centred on the hub) plus the
- * hub, as a box relative to the hub.
- */
 function surfaceExtent(slots: RingSlotPlacement[], radius: number, slotSize: number): Extent {
   const band = slotSize + 2 * BAND_PAD;
   const outer = radius + band / 2;
@@ -190,7 +151,6 @@ function surfaceExtent(slots: RingSlotPlacement[], radius: number, slotSize: num
   };
   const first = slots[0];
   const last = slots[slots.length - 1];
-  // The outer arc between the end slots, sampled by the degree.
   const side = Math.sign(first.x + last.x + slots[2].x) || 1;
   const lo = Math.min(first.angle, last.angle);
   const hi = Math.max(first.angle, last.angle);
@@ -198,7 +158,6 @@ function surfaceExtent(slots: RingSlotPlacement[], radius: number, slotSize: num
     const rad = (deg * Math.PI) / 180;
     grow(side * Math.cos(rad) * outer, -Math.sin(rad) * outer);
   }
-  // The round end caps.
   for (const end of [first, last]) {
     grow(end.x - band / 2, end.y - band / 2);
     grow(end.x + band / 2, end.y + band / 2);
@@ -206,7 +165,6 @@ function surfaceExtent(slots: RingSlotPlacement[], radius: number, slotSize: num
   return ext;
 }
 
-/** #746: a slot label's text and shortcut, for sizing before it renders. */
 export interface RingLabelText {
   text: string;
   shortcut?: string;
@@ -221,7 +179,6 @@ const WORST_LABELS: Record<RingSlotId, RingLabelText> = {
   moveDown: { text: "Move down", shortcut: "Alt+↓" },
 };
 
-/** Labels beside a labelled half ring, relative to the hub. */
 function sideLabelExtent(
   slots: RingSlotPlacement[],
   slotSize: number,
@@ -253,7 +210,6 @@ const unite = (a: Extent, b: Extent): Extent => ({
   bottom: Math.max(a.bottom, b.bottom),
 });
 
-/** Whether a box relative to `at` fits the viewport, EDGE in from each side. */
 function fitsX(ext: Extent, x: number, width: number): boolean {
   return x + ext.left >= EDGE && x + ext.right <= width - EDGE;
 }
@@ -261,16 +217,6 @@ function fitsY(ext: Extent, y: number, height: number): boolean {
   return y + ext.top >= EDGE && y + ext.bottom <= height - EDGE;
 }
 
-/**
- * Where the ring draws for a pointer (or a focused row's lead). The hub is
- * the ring's centre and sits where the hold happened. The canonical shape is
- * a half annulus opening right, with every label beside its slot; it opens
- * left when the right has no room, and loses its labels (each shows on aim)
- * when neither side has room for them. Near the top or the bottom edge it
- * folds to a quarter annulus with the same top-to-bottom order. If even that
- * would be cut by the viewport, the whole ring shifts inward -- the shape is
- * never cropped -- and the connector still points back at the row.
- */
 export function ringLayout(
   point: { x: number; y: number },
   viewport: { width: number; height: number },
@@ -310,7 +256,6 @@ export function ringLayout(
     slots,
   });
 
-  // A labelled half ring, opening right if it fits there, else left.
   for (const [side, half] of [
     [1, right],
     [-1, left],
@@ -319,8 +264,6 @@ export function ringLayout(
       return finish("half", side, half.slots, half.labelled, halfRadius, true);
     }
   }
-  // Labels only on aim from here. The side with room for the band, else the
-  // roomier one (the ring then shifts inward).
   const roomRight = viewport.width - point.x;
   const side: 1 | -1 = fitsX(right.surface, point.x, viewport.width)
     ? 1
@@ -353,7 +296,6 @@ export function ringLayout(
   return finish("quarter", qSide, quarter.slots, quarter.surface, radius, false, down ? "down" : "up");
 }
 
-/** #746: the ring's drawn surface (band and hub) in viewport px. */
 export function ringBounds(layout: RingLayout): Extent {
   const ext = surfaceExtent(layout.slots, layout.radius, layout.slotSize);
   return {
@@ -364,7 +306,6 @@ export function ringBounds(layout: RingLayout): Extent {
   };
 }
 
-/** #746: what the hub says. The number large, the kind of row small. */
 export function hubFace(label: string): { caption: string; value: string | null } {
   const count = /^(\d+)\s+(.+)$/.exec(label);
   if (count !== null) return { caption: count[2], value: count[1] };
@@ -382,12 +323,6 @@ function capitaliseWord(text: string): string {
   return text.length === 0 ? text : text[0].toUpperCase() + text.slice(1);
 }
 
-/**
- * The slot an aim (offset from the hub) points at. A half ring reads the
- * elevation through fixed wedges -- Delete gets the narrowest one, between
- * More and Move down -- so a mirrored ring and a blind flick agree. A
- * quarter ring reads the nearest *drawn* angle: what you aim at is what runs.
- */
 export function slotAt(layout: RingLayout, dx: number, dy: number): RingSlotId | null {
   if (Math.hypot(dx, dy) < RING_DEAD_ZONE) return null;
   let elevation = (Math.atan2(-dy, dx * layout.side) * 180) / Math.PI;
@@ -412,28 +347,19 @@ export function slotAt(layout: RingLayout, dx: number, dy: number): RingSlotId |
   return best.id;
 }
 
-// ------------------------------------------------------------------- timing
-
 export type HoldStep = "quick" | "normal" | "relaxed";
 
-/** How long a press must hold before the ring opens. */
 export const HOLD_DURATIONS: Record<HoldStep, number> = {
   quick: 300,
   normal: 400,
   relaxed: 550,
 };
-/** Nothing shows before this: an ordinary click stays an ordinary click. */
 export const HOLD_PROGRESS_DELAY = 150;
-/** Movement beyond this before the threshold cancels the hold for good. */
 export const HOLD_SLOP = 5;
-/** A right-button flick: at least this far, released within FLICK_MAX_MS. */
 export const FLICK_MIN_DISTANCE = 36;
 export const FLICK_MAX_MS = 400;
 
-// ----------------------------------------------------------------- settings
-
 export interface RowActionSettings {
-  /** Right-click and hold open the plain list instead of the ring. */
   list: boolean;
   hold: HoldStep;
 }
@@ -449,7 +375,6 @@ function defaultStorage(): Storage | null {
   }
 }
 
-/** Device-local, like the shortcuts: a corrupt record means the defaults. */
 export function loadRowActionSettings(
   storage: Storage | null = defaultStorage()
 ): RowActionSettings {
@@ -476,15 +401,8 @@ export function saveRowActionSettings(
   storage?.setItem(ROW_ACTIONS_STORAGE_KEY, JSON.stringify(settings));
 }
 
-/** #746: a press on the grip that moves this far becomes a drag. */
 export const DRAG_THRESHOLD = 5;
 
-/**
- * #746: where a dragged row would land. `rects` are the siblings at the
- * row's level, top to bottom, the dragged one included at `from`. The answer
- * is the index the row ends at and the y of the drop line between rows;
- * `steps` is the signed number of one-place moves that gets it there.
- */
 export function dragTarget(
   rects: ReadonlyArray<{ top: number; bottom: number }>,
   from: number,
@@ -503,30 +421,19 @@ export function dragTarget(
   return { index, steps: index - from, lineY };
 }
 
-/** #746: a ring label's rough width at 12px (no layout pass), padding included. */
 export function ringLabelWidth(text: string, shortcut?: string): number {
   return Math.ceil(text.length * 7 + (shortcut === undefined ? 0 : shortcut.length * 7 + 6) + 22);
 }
 
 export interface RingLabelBox {
   id: RingSlotId;
-  /** Viewport px. */
   left: number;
   top: number;
   width: number;
   height: number;
-  /** False when the shortcut was dropped for room. */
   shortcut: boolean;
 }
 
-/**
- * #746: where each slot's label goes, in viewport px. On a labelled half ring
- * every label sits beside its slot on the open side (Move up above, Move down
- * below, shifted inside the screen). Otherwise a label shows only for the
- * aimed slot and sits just past the band's outer edge in that slot's
- * direction, sliding along the band (never back over it) to stay on screen.
- * Either way no label covers the hub, a slot or another shown label.
- */
 export function ringLabelBoxes(
   layout: RingLayout,
   labels: Record<RingSlotId, RingLabelText>,
@@ -534,7 +441,6 @@ export function ringLabelBoxes(
 ): RingLabelBox[] {
   const half = layout.slotSize / 2;
   const h = RING_LABEL_HEIGHT;
-  // The hub and every slot: what a label may never cover.
   const blocked = [
     {
       left: layout.hub.x - HUB_RADIUS,
@@ -575,9 +481,6 @@ export function ringLabelBoxes(
       const left = layout.side === 1 ? cx + half + LABEL_GAP : cx - half - LABEL_GAP - width;
       return { id: slot.id, left, top: cy - h / 2, width, height: h, shortcut: width === full && shortcut !== undefined };
     }
-    // On aim: past the band's outer edge, in the slot's direction. The box
-    // stays beyond the band's tangent there, so sliding it along that tangent
-    // can never bring it back over the band, the slots or the hub.
     const rad = (slot.angle * Math.PI) / 180;
     const dx = layout.side * Math.cos(rad);
     const dy = -Math.sin(rad);
@@ -608,8 +511,6 @@ export function ringLabelBoxes(
         }
       }
     }
-    // No room past the band (a ring pressed against a narrow screen): beside
-    // the slot itself, anywhere clear of the hub and every slot.
     for (const width of widths) {
       const spots: Array<[number, number]> = [
         [cx + half + LABEL_GAP, cy - h / 2],

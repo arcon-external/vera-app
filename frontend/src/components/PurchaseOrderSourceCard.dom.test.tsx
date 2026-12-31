@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,11 +6,6 @@ import {
   PurchaseOrderSourceCard,
   type PurchaseOrderSourceCardProps,
 } from "./PurchaseOrderSourceCard";
-
-// Issue #723: the quotation link identity and its advisory comparison now live
-// in the rail's source card. These tests pin what staff read and click: the
-// linked/unlinked/former identity, the Change/Link action, the grouped
-// difference disclosures and the all-matching state.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;

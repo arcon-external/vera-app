@@ -16,19 +16,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// Issue #472: the authenticated customer PO document surface.
-//
-// One optional PDF per purchase order, uploaded as a multipart file so the
-// request bound is enforced on the wire rather than after a base64 expansion.
-// The current document and every retained version are read with the caller's
-// organization context; the store's join is the actual tenant filter.
-//
-// Documents are independent of the PO fields: an upload, replacement or
-// removal never runs a purchase-order update.
-
-// uploadPurchaseOrderDocument stores the uploaded PDF as the next version.
-// The extra MiB above the document bound is multipart envelope headroom; the
-// decoded file is checked again against the exact bound.
 func (s *Server) uploadPurchaseOrderDocument(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -86,9 +73,6 @@ func (s *Server) uploadPurchaseOrderDocument(context echo.Context) error {
 	return context.JSON(http.StatusCreated, mapPurchaseOrderDocument(document))
 }
 
-// getPurchaseOrderDocument returns the active document's metadata and the
-// retained versions. A purchase order with no PDF is a successful empty state,
-// not an error.
 func (s *Server) getPurchaseOrderDocument(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {
@@ -105,13 +89,10 @@ func (s *Server) getPurchaseOrderDocument(context echo.Context) error {
 	return context.JSON(http.StatusOK, mapPurchaseOrderDocumentState(state))
 }
 
-// getPurchaseOrderDocumentContent serves the active PDF bytes.
 func (s *Server) getPurchaseOrderDocumentContent(context echo.Context) error {
 	return s.servePurchaseOrderDocument(context, 0)
 }
 
-// getPurchaseOrderDocumentVersionContent serves one retained version, so a
-// replaced or removed PDF remains inspectable as correction history.
 func (s *Server) getPurchaseOrderDocumentVersionContent(context echo.Context) error {
 	version, err := store.ParsePurchaseOrderDocumentVersion(context.Param("version"))
 	if err != nil {
@@ -154,9 +135,6 @@ func (s *Server) servePurchaseOrderDocument(context echo.Context, version int32)
 	return context.Blob(http.StatusOK, store.PurchaseOrderDocumentContentType, document.Data)
 }
 
-// removePurchaseOrderDocument marks the active PDF removed. The confirmation
-// is part of the request contract, not only the editor's UI: an accidental or
-// automated DELETE without it is refused before any row changes.
 func (s *Server) removePurchaseOrderDocument(context echo.Context) error {
 	id, err := strconv.ParseInt(context.Param("id"), 10, 64)
 	if err != nil || id < 1 {

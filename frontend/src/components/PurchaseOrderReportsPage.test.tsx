@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,13 +26,6 @@ import { nextMonthStart } from "../poReportComparison";
 import type { CurrencyInfo } from "../format";
 import { todayWIB } from "../workspaceSettings";
 import { ToastProvider } from "../toast";
-
-// Issue #630: the Reports page is driven through its real binding boundary.
-// The suite replaces only `GetPurchaseOrderReport`, so every assertion is the
-// request the server would receive and the normalized snapshot the screen
-// would show. It pins the honesty rules: exact filters, one fetch per change,
-// stale responses dropped, null never rendered as 0%, errors without invented
-// zeros, and an export that receives exactly the visible snapshot.
 
 const { reportMock, fulfillmentMock } = vi.hoisted(() => ({
   reportMock: vi.fn(),
@@ -72,14 +64,6 @@ const CATALOGUE = [IDR, USD];
 
 type Query = ReturnType<typeof toReportQuery>;
 
-/**
- * The base fixture is a partial "this year" snapshot and predates the
- * server-owned monthSummary. These tests are about the page's older seams, so
- * they attach a truthful current-month readout from the report's own period
- * row: actual-to-date is present while the month forecast is explicitly
- * unavailable (the fixture's history is not a current-year sample). The
- * dedicated month tests below use the coherent year/month fixtures.
- */
 function reportFor(query: Query): PurchaseOrderReportData {
   const report = purchaseOrderReportFixture();
   report.filter = { ...query };
@@ -265,7 +249,6 @@ async function renderPage(options: RenderOptions = {}): Promise<void> {
   await flush();
 }
 
-/** The embedded chart's one "Selected month" link. */
 function exactValuesLink(): HTMLAnchorElement {
   const found = document.querySelector<HTMLAnchorElement>(
     'a[href="#report-period-table"]'
@@ -274,21 +257,12 @@ function exactValuesLink(): HTMLAnchorElement {
   return found;
 }
 
-/** The chart's accessible description, which travels with the anchor. */
 function exactValuesDescription(): string {
   return (
     document.querySelector("svg[data-chart-svg] desc")?.textContent ?? ""
   );
 }
 
-/**
- * Issue #644 F5: the exact-value anchor must name a real node at every month
- * state. jsdom implements no fragment navigation, so the browser contract is
- * pinned on the target itself — exactly one node, inside this page and the
- * selected-month section, focusable, and carrying the scroll margin that keeps
- * fragment scrolling below the sticky chrome. The focus call proves the
- * tabindex contract is real rather than a string.
- */
 function assertExactValuesTarget(
   state: string,
   browser: HTMLElement | null
@@ -320,8 +294,6 @@ function assertExactValuesTarget(
   return target;
 }
 
-// The month picker's own year arrows: the Fulfillment pager below also has
-// "Previous page" / "Next page" buttons, so look inside the picker only.
 function pickerArrow(label: "Previous page" | "Next page"): HTMLButtonElement {
   const found = document.querySelector<HTMLButtonElement>(
     `[data-report-picker] button[aria-label="${label}"]`
@@ -548,8 +520,6 @@ describe("Reports filters (issue #630)", () => {
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(calls()[1].category).toBe("UNASSIGNED");
 
-    // Issue #645: returning to an exact scope this mount already loaded is a
-    // cache read, not a fetch. The controls still read "All categories".
     await choose("Category", "All categories");
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(button("Category").textContent).toContain("All categories");
@@ -559,8 +529,6 @@ describe("Reports filters (issue #630)", () => {
     expect(calls()[2].currency).toBe("USD");
 
     await choose("Bucket", "Year");
-    // The year-bucketed overview is a new read, but the month browser reuses
-    // the exact annual snapshot the initial Year view already loaded.
     expect(reportMock).toHaveBeenCalledTimes(4);
     expect(calls()[3].bucket).toBe("year");
     expect(calls()[2].bucket).toBe("month");
@@ -594,8 +562,6 @@ describe("Reports filters (issue #630)", () => {
 
     await choose("Bucket", "Year");
 
-    // The previous month section stays visible under its own heading while
-    // the next overview loads; it never repaints old money as the new period.
     expect(document.body.textContent).toContain("November 2026");
     expect(document.body.textContent).toContain("Updating the report");
     expect(button("Export PDF").disabled).toBe(true);
@@ -634,10 +600,6 @@ describe("Reports filters (issue #630)", () => {
     });
     await flush();
 
-    // The slower month request must not repaint the year view. The new
-    // Overview scope legitimately prints "2026" in its range, so the chart's
-    // own bucket labels are the precise marker: a repaint would relabel them
-    // with months, while the year bucket keeps the year vocabulary.
     expect(document.body.textContent).toContain("2026");
     const axisLabels = Array.from(
       document.querySelectorAll('[data-chart-axis="x"] text')
@@ -693,10 +655,6 @@ describe("Reports figures (issue #630)", () => {
     });
     await renderPage();
 
-    // The complete strings, not a rounded or clipped stand-in. The separate
-    // width guard measures the synthetic widest percentage; this assembled
-    // report carries the honest 0.00% of a 1000-minor margin against capital
-    // near MAX_SAFE_INTEGER.
     expect(document.body.textContent).toContain("Rp9.007.199.254.740.991");
     expect(document.body.textContent).toContain("0.00%");
     expect(document.body.textContent).toContain("9,007,199,254,740,991");
@@ -829,7 +787,6 @@ describe("Reports figures (issue #630)", () => {
     expect(
       document.querySelectorAll("[data-report-period-toggle]")
     ).toHaveLength(1);
-    // The independent month browser is not hidden by the empty overview.
     expect(
       document.querySelector("[data-month-browser]")
     ).not.toBeNull();
@@ -882,7 +839,6 @@ describe("Reports figures (issue #630)", () => {
   it("renders - rather than a fake IDR figure when the currency is unknown", async () => {
     await renderPage({ catalogue: [USD] });
 
-    // The catalogue has no IDR entry, so every money figure is unknown.
     expect(document.body.textContent).not.toContain("Rp480.000.000");
     expect(document.body.textContent).toContain(
       "IDR is not in this app's currency catalogue"
@@ -1026,8 +982,6 @@ describe("current period toggle (issue #638)", () => {
       document.querySelector("[data-report-period-context]")?.textContent
     ).toBe("Current year to date");
     expect(kpi?.textContent).toContain("Rp641.200.000");
-    // The ghost December base is Rp50m and the November remainder is Rp110m;
-    // neither may appear in the actual total.
     expect(kpi?.textContent).not.toContain("Rp691.200.000");
     expect(kpi?.textContent).not.toContain("Rp751.200.000");
 
@@ -1089,9 +1043,6 @@ describe("current period toggle (issue #638)", () => {
     });
     await flush();
 
-    // Issue #645: the initial Year view already loaded this exact annual
-    // scope, so returning to it is a cache read. The last *request* is still
-    // the month read; the screen must still show the year snapshot.
     expect(calls().at(-1)).toEqual(
       toReportQuery({
         preset: "custom",
@@ -1129,9 +1080,6 @@ describe("current period toggle (issue #638)", () => {
           call.bucket === "month"
       )
     ).toBeDefined();
-    // The selected current month is still 2026-11, and the initial Year view
-    // already loaded that exact monthly snapshot. No new annual read is needed
-    // when Performance becomes historical.
     expect(
       calls()
         .slice(1)
@@ -1210,8 +1158,6 @@ describe("current period toggle (issue #638)", () => {
     expect(
       yearView.sources[0].currentProjection.currentMonth?.remainder.base
     ).toBe(110_000_000);
-    // rc3: the default view exports the report's overview period scope, not
-    // the one-month comparison card the screen also shows.
     expect(yearView.periods).toEqual({
       scope: "overview",
       sources: [],
@@ -1319,9 +1265,6 @@ describe("Reports export seam (issue #630)", () => {
   });
 });
 
-// #683: the Excel workbook is a second native save over the same frozen view.
-// It mirrors the PDF seam exactly (same snapshot, same failure isolation) and
-// the two exports never run at the same time.
 describe("Reports Excel export seam (issue #683)", () => {
   it("disables Export Excel when no XLSX callback is wired", async () => {
     await renderPage({ onExport: async () => "/tmp/opencode/report.pdf" });
@@ -1379,8 +1322,6 @@ describe("Reports Excel export seam (issue #683)", () => {
       purchaseOrderReportFixture().totals
     );
 
-    // The workbook save does not disturb the report or the PDF path: the PDF
-    // export that follows carries byte-identical frozen evidence.
     expect(button("Export PDF").disabled).toBe(false);
     await act(async () => {
       button("Export PDF").click();
@@ -1410,7 +1351,6 @@ describe("Reports Excel export seam (issue #683)", () => {
     expect(document.body.textContent).not.toContain(
       "Report saved to /tmp/opencode/report.xlsx"
     );
-    // No refetch: the same visible snapshot is still on screen and exportable.
     expect(reportMock).toHaveBeenCalledTimes(1);
     expect(
       document.querySelector('[aria-label="Report KPIs"]')?.textContent
@@ -1418,7 +1358,6 @@ describe("Reports Excel export seam (issue #683)", () => {
     expect(button("Export Excel").disabled).toBe(false);
     expect(button("Export PDF").disabled).toBe(false);
 
-    // A shapeless rejection still names what failed, not a generic sentence.
     await act(async () => {
       button("Export Excel").click();
     });
@@ -1747,8 +1686,6 @@ describe("independent month browser (issue #641)", () => {
     expect(calls()).toEqual([initial, partial]);
     expect(partial.bucket).toBe("month");
     expect(partial.to).not.toBe(initial.to);
-    // The partial preset did not become an annual source; the browser reuses
-    // the exact annual snapshot from the initial Year view.
     expect(monthBrowser().textContent).toContain("Monthly snapshot");
     expect(monthBrowser().textContent).toContain("November 2026");
   });
@@ -1805,8 +1742,6 @@ describe("independent month browser (issue #641)", () => {
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(calls()[1].bucket).toBe("year");
 
-    // A year-bucketed overview with a new category is not a monthly source. The
-    // browser must load the exact annual monthly snapshot for that category.
     await choose("Category", "Unassigned");
     await flush();
     expect(reportMock).toHaveBeenCalledTimes(4);
@@ -1886,8 +1821,6 @@ describe("independent month browser (issue #641)", () => {
     expect(reportMock).toHaveBeenCalledTimes(2);
     reportMock.mockImplementationOnce(() => pending.promise);
 
-    // December 2026 is covered by the cached year snapshot; January 2027 is a
-    // new year and starts the one in-flight annual read.
     await act(async () => {
       button("Next month").click();
     });
@@ -1987,8 +1920,6 @@ describe("independent month browser (issue #641)", () => {
     expect(monthBrowser().textContent).toContain("Rp190.000.000");
     reportMock.mockImplementationOnce(() => pending.promise);
 
-    // Move through the cached December into an uncached January 2027, whose
-    // annual source is still in flight.
     await act(async () => {
       button("Next month").click();
     });
@@ -2084,8 +2015,6 @@ describe("independent month browser (issue #641)", () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
     await renderPage();
 
-    // December 2026 is already in the cached annual source; January 2027 is a
-    // new year whose annual read stays in flight.
     await act(async () => {
       button("Next month").click();
     });
@@ -2099,8 +2028,6 @@ describe("independent month browser (issue #641)", () => {
     expect(monthBrowser().textContent).toContain("Loading January 2027");
     expect(monthBrowser().textContent).toContain("January 2027");
     assertExactValuesTarget("loading", monthBrowser());
-    // The description no longer promises a ready table while the section is
-    // still fetching.
     expect(exactValuesDescription()).toContain(
       "the selected month section after this chart lists every exact value once it loads"
     );
@@ -2168,15 +2095,11 @@ describe("independent month browser (issue #641)", () => {
     });
     await flush();
 
-    // No independent month browser in this legacy shape: the embedded anchor
-    // falls back to the legacy period table rather than dangling.
     expect(document.querySelector("[data-month-browser]")).toBeNull();
     const target = assertExactValuesTarget("no month readout", null);
     expect(target.tagName).toBe("TABLE");
     expect(target.getAttribute("aria-label")).toBe("Period totals");
 
-    // An explicit null readout takes the same legacy path instead of dropping
-    // the table and leaving the anchor with nothing to name.
     await act(async () => {
       root.render(view(null));
     });
@@ -2281,7 +2204,6 @@ describe("independent month browser (issue #641)", () => {
     expect(view.periods.sources).toEqual([1]);
     expect("currentMonthSource" in view.periods).toBe(false);
 
-    // A later selection cannot alter the envelope already handed over.
     const frozen = JSON.stringify(view);
     await act(async () => {
       button("Next month").click();
@@ -2312,10 +2234,6 @@ describe("independent month browser (issue #641)", () => {
     }[] = [];
 
     reportMock.mockImplementation(async (query: Query) => {
-      // The mocked source must match the requested scope. A default
-      // Year/monthly request is answered by the coherent year fixture; only an
-      // actual Month/day request may receive the day fixture. Any other query
-      // is an unsupported relabelling and must fail loudly.
       if (sameQuery(query, annualQuery)) {
         const report = purchaseOrderReportYearWithRecordedFutureFixture();
         report.filter = { ...query };
@@ -2374,9 +2292,6 @@ describe("independent month browser (issue #641)", () => {
     expect(
       monthBrowser().querySelector("table")?.getAttribute("data-estimated")
     ).toBeNull();
-    // The future order is in the raw totals/period/category rows (coherent
-    // day fixture), but the month actual remains month-to-date and the
-    // estimate stays a separate alternative. No cell renders recorded+forecast.
     expect(
       document.querySelector('[aria-label="Report KPIs"]')?.textContent
     ).toContain("Rp190.777.000");
@@ -2657,8 +2572,6 @@ describe("month comparison (issue #642)", () => {
     expect(reportMock).toHaveBeenCalledTimes(1);
     await clickPicker(pickerClose());
 
-    // Reopening starts at the active/selected month's year, not the page last
-    // browsed.
     await openPicker();
     expect(pickerItem("2026-11")).not.toBeNull();
     expect(document.querySelector('[data-picker-key="2028-01"]')).toBeNull();
@@ -2668,8 +2581,6 @@ describe("month comparison (issue #642)", () => {
     reportMock.mockImplementation(async (query: Query) => {
       const report = respond(query);
       if (annualQueryFor(query) === 2026) {
-        // A total that deliberately differs from the row sum: the aggregate
-        // must print the server total, never add the rows itself.
         report.totals = { ...report.totals, amountMinor: 999_000_000 };
       }
       return report;
@@ -2718,7 +2629,6 @@ describe("month comparison (issue #642)", () => {
       categoryTable
     );
 
-    // All months is exactly the year, and the picker marks it checked.
     await openPicker();
     expect(pickerAll().getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("[data-picker-count]")?.textContent).toContain(
@@ -2741,7 +2651,6 @@ describe("month comparison (issue #642)", () => {
     await openPicker();
     await clickPicker(pickerAll());
     await clickPicker(pickerClose());
-    // The initial annual overview is retained, so All adds no request.
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(aggregate().textContent).toContain("2026 monthly comparison");
 
@@ -2849,7 +2758,6 @@ describe("month comparison (issue #642)", () => {
     expect(cards()).toHaveLength(2);
     expect(activeCard()?.getAttribute("data-month-key")).toBe("2026-11");
 
-    // All/Individual arrows move focus among the twelve cards, not membership.
     await openPicker();
     await clickPicker(pickerAll());
     await clickPicker(pickerClose());
@@ -2875,7 +2783,6 @@ describe("month comparison (issue #642)", () => {
     expect(scrollCalls.at(-1)).toBe(activeCard()?.parentElement);
     expect(reportMock).toHaveBeenCalledTimes(1);
 
-    // Aggregate has no card target, so its navigation is absent.
     await act(async () => {
       button("Aggregate").click();
     });
@@ -2957,11 +2864,6 @@ describe("month comparison (issue #642)", () => {
   });
 
   it("shows no independent-snapshot note above an Aggregate built from one annual source", async () => {
-    // Year view → Month view reads a day snapshot; the retained annual
-    // snapshot is a different generation. All/Aggregate still reads every row
-    // and the Recorded total from that one annual source and renders no cards,
-    // so the cards-only note must not appear above it. Individual keeps the
-    // note, because its current-month card really is the day snapshot.
     reportMock.mockImplementation(async (query: Query) => {
       const report = respond(query);
       if (query.bucket === "day") {
@@ -3019,7 +2921,6 @@ describe("month comparison (issue #642)", () => {
     );
     await clickPicker(pickerClose());
 
-    // With no selected month, the picker opens at the server's current year.
     await openPicker();
     expect(pickerItem("2026-01")).not.toBeNull();
     expect(document.querySelector('[data-picker-key="2025-01"]')).toBeNull();
@@ -3072,7 +2973,6 @@ describe("month comparison (issue #642)", () => {
       "1 selected"
     );
 
-    // An accepted action clears the message.
     await nextPage(11);
     await clickPicker(pickerItem("2026-10"));
     expect(document.querySelector("[data-month-limit-notice]")).toBeNull();
@@ -3180,7 +3080,6 @@ describe("month comparison (issue #642)", () => {
       "2026-11",
     ]);
 
-    // Picker paging and re-selecting loaded months make no request.
     await openPicker();
     await nextPage();
     await clickPicker(pickerItem("2026-05"));
@@ -3212,8 +3111,6 @@ describe("month comparison (issue #642)", () => {
     });
     await flush();
     expect(pickerDialog()).not.toBeNull();
-    // The open picker's marks updated in place; the background cards became
-    // real zero evidence without a remount.
     expect(pickerItem("2025-01").getAttribute("aria-pressed")).toBe("true");
     expect(card("2025-01").textContent).toContain("Recorded");
     expect(
@@ -3238,8 +3135,6 @@ describe("month comparison (issue #642)", () => {
     await choose("Category", "Unassigned");
     await flush();
 
-    // The partial UNASSIGNED overview arrived; its annual source is still in
-    // flight. The card must not keep the old ALL money under the new heading.
     expect(calls().at(-1)).toMatchObject({
       from: "2026-01-01",
       to: "2027-01-01",
@@ -3249,8 +3144,6 @@ describe("month comparison (issue #642)", () => {
     });
     expect(cards()[0].textContent).toContain("Loading November 2026");
     expect(cards()[0].textContent).not.toContain("Rp190.000.000");
-    // rc3: the default overview-scope export needs only the ready overview;
-    // the comparison card's in-flight annual source does not gate it.
     expect(button("Export PDF").disabled).toBe(false);
 
     await act(async () => {
@@ -3421,9 +3314,6 @@ describe("Performance overview integration (issue #644)", () => {
       document.querySelector("[data-report-coverage]")?.closest("details")
     ).toBeNull();
     const bodyText = document.body.textContent ?? "";
-    // The default fixture is a historical range, so the current-period
-    // basis/method prose does not exist at all — certainly not duplicated in
-    // the visible page.
     expect(bodyText.match(/Basis:/g) ?? []).toHaveLength(0);
     expect(bodyText.match(/Method:/g) ?? []).toHaveLength(0);
 
@@ -3443,9 +3333,6 @@ describe("Performance overview integration (issue #644)", () => {
     expect(category).not.toBeNull();
     expect(month).not.toBeNull();
     expect(periodTable).not.toBeNull();
-    // The chart and pipeline/variance cards are separate cards now, never
-    // inside the Overview. The export actions live in the Overview toolbar;
-    // the heading, tables, notes and Refresh stay at page root.
     expect(overview?.querySelector("[data-report-chart]")).toBeNull();
     expect(overview?.querySelector("[data-report-pipeline-card]")).toBeNull();
     expect(overview?.querySelector("[data-report-variance-card]")).toBeNull();
@@ -3581,11 +3468,6 @@ describe("category comparison (issue #643)", () => {
     vi.useRealTimers();
   });
 
-  /**
-   * A Performance snapshot restricted to one Business category with no
-   * purchase orders. The category comparison must still render genuine
-   * all-category evidence below it, outside the overview's empty gate.
-   */
   function emptyRestricted(query: Query): PurchaseOrderReportData {
     const report = reportFor(query);
     report.filter = { ...query };
@@ -3710,13 +3592,11 @@ describe("category comparison (issue #643)", () => {
       empty!.compareDocumentPosition(browser!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
 
-    // The section is the all-category universe, not the restricted snapshot.
     expect(categoryScope().textContent).toContain("All categories");
     expect(categoryScope().textContent).toContain(reportRangeLabel(calls()[0]));
     expect(categoryScope().textContent).toContain("IDR");
     expect(categoryScope().textContent).toContain("As of 19 Nov 2026");
     expect(categoryScope().textContent).not.toContain("Facility Management");
-    // By period still inherits Performance's own restricted category.
     expect(
       document.querySelector("[data-month-scope]")?.textContent
     ).toContain("Facility Management");
@@ -3743,16 +3623,12 @@ describe("category comparison (issue #643)", () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
     await renderPage({ onExport });
 
-    // Restrict Performance so the overview's own request stays answerable while
-    // the independent all-category scope is the one that cannot resolve.
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
 
     await openCategoryPicker();
-    // A specific click while All is selected focuses that category only.
     await clickPickerNode(categoryPickerKey("FAB"));
     expect(document.querySelector("[data-category-card]")).not.toBeNull();
-    // The next click toggles it off, leaving the explicit empty selection.
     await clickPickerNode(categoryPickerKey("FAB"));
     expect(document.querySelector("[data-category-empty]")).not.toBeNull();
     expect(
@@ -3765,8 +3641,6 @@ describe("category comparison (issue #643)", () => {
     await clickPickerNode(close);
     expect(document.querySelector("[data-report-picker]")).toBeNull();
 
-    // The empty selection needs no financial category source: a still-loading
-    // all-category scope cannot block its explicit empty section.
     reportMock.mockImplementation(async (query: Query) => {
       if (query.category === "all" && query.currency === "USD") {
         return new Promise<PurchaseOrderReportData>(() => undefined);
@@ -3776,9 +3650,6 @@ describe("category comparison (issue #643)", () => {
     await choose("Currency", "USD");
     await flush();
 
-    // The explicit empty selection survives the inherited scope change. While
-    // the unrestricted snapshot loads it shows no old-scope money, and because
-    // no selected category evidence is required the export stays available.
     expect(document.querySelector("[data-category-metric]")).toBeNull();
     expect(document.body.textContent).toContain("Loading categories");
     expect(button("Export PDF").disabled).toBe(false);
@@ -3795,7 +3666,6 @@ describe("category comparison (issue #643)", () => {
       codes: [],
       layout: "individual",
     });
-    // Empty categories add no extra snapshot; the overview remains source 0.
     expect(view.sources).toHaveLength(1);
     expect(view.overview).toBe(0);
   });
@@ -3820,8 +3690,6 @@ describe("category comparison (issue #643)", () => {
       category!.compareDocumentPosition(notes!) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // One By category heading and one Category totals table: the live browser
-    // owns both, and the legacy direct-view table is not duplicated beside it.
     expect(
       Array.from(document.querySelectorAll("h2")).filter(
         (node) => node.textContent === "By category"
@@ -3852,7 +3720,6 @@ describe("category comparison (issue #643)", () => {
     expect(dialog).not.toBeNull();
     await clickPickerNode(categoryPickerKey("FAB"));
 
-    // The modal stays open and updates its mark and count in place.
     expect(document.querySelector("[data-report-picker]")).toBe(dialog);
     expect(categoryPickerKey("FAB").getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector("[data-picker-count]")?.textContent).toContain(
@@ -3872,7 +3739,6 @@ describe("category comparison (issue #643)", () => {
       card?.querySelector('[data-category-metric="PO margin"]')?.className
     ).toContain("text-danger-700");
 
-    // Performance, its chart node and By period are untouched.
     expect(document.querySelector("[data-chart-marks]")).toBe(marks);
     expect(document.querySelector('[aria-label="Report KPIs"]')?.textContent).toBe(
       kpis
@@ -3920,8 +3786,6 @@ describe("category comparison (issue #643)", () => {
     expect(document.querySelector("[data-report-picker]")).toBeNull();
     expect(document.activeElement).toBe(opener);
 
-    // An inherited category change keeps the trigger node and the local
-    // selection, and asks the shared registry for no new all-category read.
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(categoryTrigger()).toBe(opener);
@@ -3947,7 +3811,6 @@ describe("category comparison (issue #643)", () => {
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
     expect(calls()[1]).toMatchObject({ category: "FM", currency: "IDR" });
-    // The all-category snapshot at the same range was already cached.
     expect(calls().filter((call) => call.category === "all")).toHaveLength(1);
 
     await choose("Category", "Fabrication");
@@ -3965,9 +3828,6 @@ describe("category comparison (issue #643)", () => {
       category: "all",
       currency: "USD",
     });
-    // Exactly two all-category reads over the whole journey: the initial
-    // overview and the one new inherited scope. No query names the selected
-    // category for the local comparison.
     expect(calls().filter((call) => call.category === "all")).toHaveLength(2);
     expect(
       calls()
@@ -4046,8 +3906,6 @@ describe("category comparison (issue #643)", () => {
 
     reportMock.mockImplementation(async (query: Query) => {
       if (query.category === "all" && query.currency === "USD") {
-        // A stale IDR snapshot returned for the USD request: it must be an
-        // error, never rendered as zero under the USD caption.
         return reportFor({ ...query, currency: "IDR" });
       }
       return reportFor(query);
@@ -4070,9 +3928,6 @@ describe("category comparison (issue #643)", () => {
     await choose("Category", "Facility Management");
     expect(reportMock).toHaveBeenCalledTimes(2);
 
-    // An explicit category choice binds the section to the unrestricted
-    // all-category source; the untouched default would export the overview's
-    // own categories.
     await openCategoryPicker();
     await clickPickerNode(categoryAll());
     await clickPickerNode(categoryClose());
@@ -4119,8 +3974,6 @@ describe("category comparison (issue #643)", () => {
     expect(document.body.textContent).toContain(
       "different business date from the overview"
     );
-    // The default export does not read the stale all-category snapshot: it
-    // carries the overview's own fresh category rows.
     expect(button("Export PDF").disabled).toBe(false);
     await exportPdf();
     expect(onExport).toHaveBeenCalledTimes(1);
@@ -4185,8 +4038,6 @@ describe("category comparison (issue #643)", () => {
       document.querySelector('[data-category-card][data-category-key="FAB"]')
     ).toBeNull();
 
-    // All remembers the display preference: Individual then Aggregate are pure
-    // presentation over the same loaded snapshot.
     await openCategoryPicker();
     await clickPickerNode(categoryAll());
     await clickPickerNode(categoryClose());
@@ -4269,21 +4120,10 @@ describe("category comparison (issue #643)", () => {
       codes: FIVE_CATEGORY_CODES,
       layout: "individual",
     });
-    // The whole journey is the initial overview only: every category action is
-    // local state over the already loaded all-category snapshot.
     expect(reportMock).toHaveBeenCalledTimes(1);
   });
 });
 
-// Issue #645: report freshness, bounded lifecycle and safe export.
-//
-// One shared source registry serves Performance and both comparison browsers.
-// These tests pin the user-visible contract: a hidden page fetches nothing, a
-// return revalidates only the scopes the screen needs, Refresh keeps every
-// local selection, same-scope failures retain honestly-stale figures, a late
-// old-scope reply never repaints a newer one, a WIB midnight (or a focus after
-// sleep) revalidates without a polling interval, and an export freezes its
-// envelope before the save starts.
 describe("report freshness lifecycle (issue #645)", () => {
   const PINNED_TODAY = "2026-11-19";
   const ZERO = {
@@ -4474,7 +4314,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     await renderLifecycle();
     expect(calls()).toEqual([initial]);
 
-    // An ordinary parent re-render is not a scope change.
     await renderLifecycle();
     expect(calls()).toEqual([initial]);
 
@@ -4486,14 +4325,12 @@ describe("report freshness lifecycle (issue #645)", () => {
     await selectCategory("FAB");
 
     expect(calls()).toEqual([initial]);
-    // Both local selections took effect without a read.
     expect(monthTrigger().getAttribute("data-month-selection-summary")).toBe(
       "2 months · 2026"
     );
     expect(
       categoryTrigger().getAttribute("data-category-selection-summary")
     ).toBe("Fabrication");
-    // The chart is the same SVG and the same geometry nodes.
     expect(document.querySelector("[data-chart-svg]")).toBe(svgBefore);
     const nodesAfter = chartNodes();
     expect(nodesAfter).toHaveLength(nodesBefore.length);
@@ -4510,8 +4347,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     await selectMonth("2026-10");
     await selectCategory("FAB");
 
-    // Four distinct scopes were already read: the initial annual overview,
-    // the this-year overview, the restricted overview and its annual source.
     expect(calls()).toEqual([initial, thisYear, thisYearFM, annual2026FM]);
     const beforeRefresh = calls().length;
 
@@ -4520,9 +4355,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     });
     await flush();
 
-    // Exactly the three scopes this screen needs: Performance, the annual
-    // source By period still shows, and the unrestricted all-category source.
-    // Each appears once even though two cards and both surfaces share them.
     expect(calls().slice(beforeRefresh)).toEqual([
       thisYearFM,
       annual2026FM,
@@ -4541,29 +4373,24 @@ describe("report freshness lifecycle (issue #645)", () => {
   it("a hidden page fetches nothing and a return revalidates once, deduplicated with a hidden mutation", async () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
 
-    // active=false at mount: no request at all.
     await renderLifecycle({ active: false });
     expect(reportMock).not.toHaveBeenCalled();
 
     await renderLifecycle({ active: true });
     expect(calls()).toEqual([initial]);
 
-    // Give the screen a second required scope: a month outside the overview's
-    // calendar year needs its own annual source.
     await selectMonth("2025-01", 1);
     expect(calls()).toEqual([initial, annual2025All]);
     const monthSummary = monthTrigger().getAttribute(
       "data-month-selection-summary"
     );
 
-    // Hide and return with no mutation: one revalidation pass, no more.
     await renderLifecycle({ active: false });
     expect(calls()).toHaveLength(2);
     await renderLifecycle({ active: true });
     expect(calls().slice(2)).toEqual([initial, annual2025All]);
     expect(calls()).toHaveLength(4);
 
-    // Hide, mutate, return: still one pass per required scope, never two.
     await renderLifecycle({ active: false });
     await renderLifecycle({ active: false, mutationEpoch: 1 });
     expect(calls()).toHaveLength(4);
@@ -4633,8 +4460,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     });
     await flush();
 
-    // Three distinct sources are re-reading, and every surface says so while
-    // keeping the figures it already had.
     expect(replies.size).toBe(3);
     expect(monthCard("2026-11").querySelector("[data-month-stale]")).not.toBeNull();
     expect(document.querySelector("[data-month-browser-stale]")).not.toBeNull();
@@ -4663,7 +4488,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(button("Retry categories")).not.toBeNull();
     expect(button("Export PDF").disabled).toBe(true);
 
-    // Retry month re-reads only that month's annual source.
     reportMock.mockImplementation(async (query: Query) => respond(query));
     const beforeMonthRetry = calls().length;
     await act(async () => {
@@ -4673,7 +4497,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(calls()).toHaveLength(beforeMonthRetry + 1);
     expect(calls().at(-1)).toEqual(annual2026FM);
     expect(monthCard("2026-11").querySelector("[data-month-stale]")).toBeNull();
-    // Performance and the category browser are still honestly failed.
     expect(button("Export PDF").disabled).toBe(true);
 
     const beforeReportRetry = calls().length;
@@ -4683,8 +4506,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     await flush();
     expect(calls()).toHaveLength(beforeReportRetry + 1);
     expect(calls().at(-1)).toEqual(thisYearFM);
-    // rc3: the default overview/month/category export needs only the ready
-    // overview; the failed comparison sources no longer gate it.
     expect(button("Export PDF").disabled).toBe(false);
 
     const beforeCategoryRetry = calls().length;
@@ -4701,11 +4522,8 @@ describe("report freshness lifecycle (issue #645)", () => {
   it("labels the annual aggregate stale and keeps its recorded total on failure", async () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
     await renderLifecycle({ onExport: async () => "/tmp/opencode/645.pdf" });
-    // A relative preset makes the overview non-annual, so the Aggregate has a
-    // distinct annual source of its own.
     await choose("Date range preset", "This year");
     await choose("Category", "Facility Management");
-    // All twelve 2026 months in Aggregate read the restricted annual source.
     await clickNode(monthTrigger());
     await clickNode(pickerNode("[data-picker-all]"));
     await clickNode(pickerNode("[data-picker-close]"));
@@ -4746,10 +4564,6 @@ describe("report freshness lifecycle (issue #645)", () => {
   });
 
   it("does not stale-mark an independent annual aggregate from a current-month overview (NB1)", async () => {
-    // January is the only month where the annual aggregate's first month is
-    // also the current month. Performance on Current month (bucket "day") then
-    // looks like the aggregate's owner, but the aggregate is backed by its own
-    // annual registry entry. Only that entry's freshness may label it.
     vi.setSystemTime(new Date("2027-01-15T03:00:00Z"));
     function januaryDay(query: Query): PurchaseOrderReportData {
       const report = purchaseOrderReportMonthFixture();
@@ -4775,8 +4589,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     });
     await renderLifecycle({ onExport: async () => "/tmp/opencode/645.pdf" });
 
-    // All twelve 2027 months in Aggregate, then Current month makes the
-    // overview a day report so the aggregate needs its own annual source.
     await clickNode(monthTrigger());
     await clickNode(pickerNode("[data-picker-all]"));
     await clickNode(pickerNode("[data-picker-close]"));
@@ -4791,9 +4603,6 @@ describe("report freshness lifecycle (issue #645)", () => {
       aggregate.querySelector("[data-month-aggregate-stale]")
     ).toBeNull();
 
-    // Edit the Performance range only. The annual source stays cached and
-    // fresh while the overview re-reads; the aggregate must not inherit that
-    // overview staleness.
     await clickNode(
       document.querySelector<HTMLElement>('button[data-report-period="custom"]')!
     );
@@ -4843,7 +4652,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(failed.textContent).toContain("The 2025 annual API is unreachable.");
     expect(failed.querySelector("[data-month-stale]")).not.toBeNull();
     expect(failed.textContent).toContain("Rp0");
-    // Sibling surfaces are untouched and still show their evidence.
     expect(
       document.querySelector('[aria-label="Report KPIs"]')?.textContent
     ).toContain("Rp641.200.000");
@@ -4870,8 +4678,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     await renderLifecycle({ onExport: async () => "/tmp/opencode/usd.pdf" });
     expect(calls()).toEqual([initial]);
 
-    // A second IDR scope is in flight when the user switches to USD: the
-    // yearly IDR read still belongs to the previous view.
     const pendingIDR = deferred<PurchaseOrderReportData>();
     const yearlyIDR: Query = { ...initial, bucket: "year" };
     reportMock.mockImplementation((query: Query) =>
@@ -4906,7 +4712,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
     await renderLifecycle({ onExport });
 
-    // Remove the only selected month and every category.
     await selectMonth("2026-11");
     await selectCategory("FAB");
     await selectCategory("FAB");
@@ -4918,8 +4723,6 @@ describe("report freshness lifecycle (issue #645)", () => {
       button("Refresh report").click();
     });
     await flush();
-    // No financial source is required for empty sections; only Performance
-    // revalidates.
     expect(calls().slice(beforeRefresh)).toEqual([initial]);
     expect(document.querySelector("[data-month-empty]")).not.toBeNull();
     expect(document.querySelector("[data-category-empty]")).not.toBeNull();
@@ -4968,7 +4771,6 @@ describe("report freshness lifecycle (issue #645)", () => {
       layout: "individual",
     });
 
-    // A Refresh and local selection changes start while the save is pending.
     const refreshReplies = new Map<
       string,
       {
@@ -5001,7 +4803,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(button("Refresh report").disabled).toBe(true);
     expect(button("Export PDF").disabled).toBe(true);
 
-    // The refresh answers with decisively different numbers.
     act(() => {
       for (const [key, pending] of refreshReplies) {
         const query = refreshQueries.get(key);
@@ -5019,7 +4820,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     });
     await flush();
 
-    // The document being saved is still the envelope captured at click time.
     expect(frozen.sources[0].totals.amountMinor).toBe(
       original.totals.amountMinor
     );
@@ -5044,10 +4844,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     reportMock.mockImplementation(async (query: Query) => respond(query));
     await renderLifecycle({ onExport });
 
-    // Explicit empty sections need no financial source, so both selections
-    // can stay resolvable while the overview re-reads. That is the one state
-    // where the button is disabled but the handler's own gate is the only
-    // thing refusing a stale Performance snapshot.
     await selectMonth("2026-11");
     await selectCategory("FAB");
     await selectCategory("FAB");
@@ -5063,9 +4859,6 @@ describe("report freshness lifecycle (issue #645)", () => {
     expect(button("Export PDF").disabled).toBe(true);
 
     const exportButton = button("Export PDF");
-    // React suppresses a real click on a button whose *prop* is disabled, so
-    // the only way to reach the handler is the programmatic path the guard
-    // exists for: the component's own onClick closure.
     const propsKey = Object.keys(exportButton).find((candidate) =>
       candidate.startsWith("__reactProps$")
     );
@@ -5087,10 +4880,6 @@ describe("report freshness lifecycle (issue #645)", () => {
   });
 });
 
-// Issue #645 Q645-5: one WIB-midnight timeout while active, a focus/visibility
-// recheck after sleep, and a return from hidden. Time-dependent evidence is
-// revalidated; a relative control rebases to the new WIB date; custom dates and
-// explicit local month/category selections are never rewritten.
 describe("WIB midnight freshness (issue #645)", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -5213,8 +5002,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     });
     await settle();
 
-    // The single midnight timeout re-reads the required overview exactly once;
-    // the month and category sources share it at this scope.
     expect(calls().slice(1)).toEqual([initial]);
     expect(
       button("Choose months").getAttribute("data-month-selection-summary")
@@ -5225,7 +5012,6 @@ describe("WIB midnight freshness (issue #645)", () => {
       )
     ).toBe("Fabrication");
 
-    // No polling: a minute of idle time after the boundary reads nothing more.
     const afterMidnight = calls().length;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
@@ -5250,8 +5036,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     });
     await settle();
 
-    // WIB moved to 1 December, but the user's own range is untouched: the
-    // revalidation repeats the same query instead of moving it.
     expect(calls()).toEqual([initial, initial]);
   });
 
@@ -5272,9 +5056,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     });
     await settle();
 
-    // The rebased 2027 relative range is a new scope; the still-selected
-    // November 2026 card needs its own annual source, which the invalidation
-    // made stale. Both are fetched once, in surface order.
     expect(calls().slice(1)).toEqual([
       {
         from: "2027-01-01",
@@ -5285,7 +5066,6 @@ describe("WIB midnight freshness (issue #645)", () => {
       },
       toReportQuery(initialReportFilters("2026-12-31", "IDR")),
     ]);
-    // The explicit local month selection is not rewritten by the rebase.
     expect(
       button("Choose months").getAttribute("data-month-selection-summary")
     ).toBe("2 months · 2026");
@@ -5309,10 +5089,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     });
     await settle();
 
-    // The toggle rebases to the new WIB month. The category section still
-    // shows the inherited previous scope until the new overview lands, so that
-    // scope is revalidated too; the retained November section then refreshes
-    // its own annual source. Each is read once.
     expect(calls().slice(2)).toEqual([
       {
         from: "2026-12-01",
@@ -5366,8 +5142,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     await renderWib();
     const initial = calls()[0];
 
-    // The machine slept past midnight: no timeout fired, then the window is
-    // focused.
     vi.setSystemTime(new Date("2026-11-20T00:00:05Z"));
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
@@ -5376,7 +5150,6 @@ describe("WIB midnight freshness (issue #645)", () => {
     await settle();
     expect(calls().slice(1)).toEqual([initial]);
 
-    // A second day passes behind a hidden tab; the tab becomes visible again.
     vi.setSystemTime(new Date("2026-11-21T00:00:05Z"));
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));

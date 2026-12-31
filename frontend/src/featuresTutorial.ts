@@ -1,11 +1,5 @@
 import type { SettingsStorage } from "./workspaceSettings";
 
-// Issue #595: the Features Tutorial is a per-account, device-local learning
-// state. It is a preference, not company data: completion lives beside the
-// workspace defaults, never in Postgres, and a corrupt record simply means the
-// tutorial is offered again. The tour itself may never write a quotation or
-// purchase order; this module only remembers which workspace tours were seen.
-
 export type FeaturesTutorialWorkspace = "quotation" | "purchase-order";
 
 export const FEATURES_TUTORIAL_VERSION = 1;
@@ -42,7 +36,6 @@ function completionFromRecord(
   };
 }
 
-/** Reads one account's completion. A missing/corrupt store means "not seen". */
 export function readFeaturesTutorial(
   storage: SettingsStorage | null,
   userId: number | null
@@ -69,11 +62,6 @@ export function readFeaturesTutorial(
   }
 }
 
-/**
- * Marks one workspace tour as seen. Completion is monotonic: replaying a tour
- * never clears the flag, and a storage failure leaves the in-memory answer
- * truthful for this session (the next reload offers it again).
- */
 export function markFeaturesTutorialComplete(
   storage: SettingsStorage | null,
   userId: number | null,
@@ -92,13 +80,10 @@ export function markFeaturesTutorialComplete(
     };
     storage.setItem(featuresTutorialKey(userId), JSON.stringify(record));
   } catch {
-    // A locked-down profile is the same as a missing store: the tour has been
-    // seen for this session; a reload may offer it again.
   }
   return next;
 }
 
-/** Clears one account's learning state. Used by tests and future reset tooling. */
 export function clearFeaturesTutorial(
   storage: SettingsStorage | null,
   userId: number | null
@@ -107,7 +92,6 @@ export function clearFeaturesTutorial(
     try {
       storage.removeItem(featuresTutorialKey(userId));
     } catch {
-      // Same fallback as the read/write paths.
     }
   }
   return { ...EMPTY_FEATURES_TUTORIAL };

@@ -13,20 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Migration 044 installs the one construction window a saved record's
-// reconciliation history is allowed to grow through (#518, B1).
-//
-// These tests pin the boundary, not the repair feature:
-//
-//   - a session row for a saved (or read-only) PO exists only because a real
-//     source repair created it, inside the transaction that wrote the repair
-//     audit and the new PO version;
-//   - the terminal items of that session are written in the same transaction,
-//     by the same actor, already resolved, and never again afterwards.
-//
-// Everything here drives raw SQL on purpose. The Go repair path is B2; these
-// tests must survive any rewrite of it.
-
 func isSQLState(t *testing.T, err error, code string) bool {
 	t.Helper()
 	if err == nil {
@@ -43,8 +29,6 @@ func isSQLState(t *testing.T, err error, code string) bool {
 	return true
 }
 
-// po518HasColumn reports whether a migration has already added a column, so one
-// test body can assert pre- and post-migration behaviour.
 func po518HasColumn(t *testing.T, pool interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, schema, table, column string) bool {
@@ -60,13 +44,11 @@ func po518HasColumn(t *testing.T, pool interface {
 	return exists
 }
 
-// po518Querier is the read side both a pool and a transaction satisfy.
 type po518Querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }
 
-// po518RevisionID resolves the exact revision row for one source pair.
 func po518RevisionID(t *testing.T, q po518Querier, schema string, quotationID int64, revision int16) int64 {
 	t.Helper()
 	var id int64
@@ -79,8 +61,6 @@ func po518RevisionID(t *testing.T, q po518Querier, schema string, quotationID in
 	return id
 }
 
-// po518SavedFixture finalizes one real PO from an issued revision, which leaves
-// exactly one active, read-only reconciliation session for a saved record.
 func po518SavedFixture(t *testing.T, schema, number string) (*Store, context.Context, PurchaseOrder, QuotationRecord, AuthUser, string, int64) {
 	t.Helper()
 	database := openTestSchema(t, schema)
@@ -107,15 +87,11 @@ func po518SavedFixture(t *testing.T, schema, number string) (*Store, context.Con
 	return database, ctx, saved, quotation, staff, orgID, revisionID
 }
 
-// po518NextRevision issues revision 1 of the same quotation. A repair must move
-// the link (036), and a revision move keeps the customer and tax basis while
-// proving the new-pair checks without a second quotation's occupancy.
 func po518NextRevision(t *testing.T, database *Store, first QuotationRecord) QuotationRecord {
 	t.Helper()
 	return po518RevisionN(t, database, first, 1)
 }
 
-// po518RevisionN issues revision n of the same quotation.
 func po518RevisionN(t *testing.T, database *Store, first QuotationRecord, revision int16) QuotationRecord {
 	t.Helper()
 	record, err := database.SaveRevision(context.Background(), RevisionDraft{
@@ -174,8 +150,6 @@ func po518RevisionN(t *testing.T, database *Store, first QuotationRecord, revisi
 	return record
 }
 
-// po518Repair is the state a mid-transaction repair holds after moving the
-// record: enough for any guard case to attempt the terminal write.
 type po518Repair struct {
 	Tx               pgx.Tx
 	CorrectionID     int64
@@ -188,17 +162,11 @@ type po518Repair struct {
 	POID             int64
 }
 
-// po518BeginRepair performs the audit half of a real repair in one transaction
-// and leaves the terminal session uninstalled, so a test can install it with
-// exactly one thing wrong.
 func po518BeginRepair(t *testing.T, database *Store, ctx context.Context, saved PurchaseOrder,
 	target QuotationRecord, orgID string) po518Repair {
 	return po518BeginRepairStamped(t, database, ctx, saved, target, orgID, nil)
 }
 
-// po518BeginRepairStamped also lets a test choose the transaction stamp the
-// satellite carries. A nil override lets the column default write the current
-// transaction; "" writes NULL; any other value is the literal stamp.
 func po518BeginRepairStamped(t *testing.T, database *Store, ctx context.Context, saved PurchaseOrder,
 	target QuotationRecord, orgID string, stamp *string) po518Repair {
 	t.Helper()
@@ -214,7 +182,6 @@ func po518BeginRepairStamped(t *testing.T, database *Store, ctx context.Context,
 	}
 	t.Cleanup(func() { _ = tx.Rollback(ctx) })
 
-	// An admin repair. The stored role is what the guard re-reads.
 	admin := poRepairAdmin(t, database)
 	correctionID, err := insertPurchaseOrderCorrection(ctx, tx, schema, saved, orgID,
 		PurchaseOrderCorrectionKindSourceRepair, "bootstrap proof", admin.ID)
@@ -282,8 +249,6 @@ func po518BeginRepairStamped(t *testing.T, database *Store, ctx context.Context,
 	}
 }
 
-// po518SessionParams is one attempt to install a terminal session. A nil pointer
-// means "the genuine value"; tests override one field at a time.
 type po518SessionParams struct {
 	QuotationID        *int64
 	Revision           *int16
@@ -373,10 +338,6 @@ func po518InstallItem(ctx context.Context, schema string, q po518Querier,
 	return err
 }
 
-// TestMigration044SavedParentSessionInsertRequiresRepairSeed is B1's first red
-// proof. At ecbd3b3 migration 041's session INSERT guard only re-checks that the
-// source revision exists, so a hand-written session row for a saved PO is
-// accepted. After 044 the same statement must raise 23514.
 func TestMigration044SavedParentSessionInsertRequiresRepairSeed(t *testing.T) {
 	database, ctx, saved, _, staff, orgID, revisionID := po518SavedFixture(
 		t, "vera_po_518_guard", "PO-518-GUARD")
@@ -404,10 +365,6 @@ func TestMigration044SavedParentSessionInsertRequiresRepairSeed(t *testing.T) {
 		t.Fatalf("next generation: %v", err)
 	}
 
-	// A forged historical generation: inactive so it cannot collide with the
-	// one-active-per-PO index, read-only, with a real source pointer and a real
-	// actor. It is exactly what the history read would otherwise surface as a
-	// truthful generation.
 	_, err = pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_reconciliation_sessions (
 			org_id, purchase_order_id, source_quotation_id, source_revision,
@@ -424,8 +381,6 @@ func TestMigration044SavedParentSessionInsertRequiresRepairSeed(t *testing.T) {
 	}
 }
 
-// TestMigration044SeedRefusals holds the predicate's shape: every near-miss of
-// a genuine repair is refused, not merely the obvious forgery.
 func TestMigration044SeedRefusals(t *testing.T) {
 	database, ctx, saved, seed, staff, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_seed", "PO-518-SEED")
@@ -482,9 +437,6 @@ func TestMigration044SeedRefusals(t *testing.T) {
 	}
 }
 
-// TestMigration044OrdinaryCorrectionCannotSeed proves the link is not enough:
-// the audit must be a source repair, so an ordinary correction of the saved
-// record cannot install a session even in its own transaction.
 func TestMigration044OrdinaryCorrectionCannotSeed(t *testing.T) {
 	database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_kind", "PO-518-KIND")
@@ -550,11 +502,6 @@ func TestMigration044OrdinaryCorrectionCannotSeed(t *testing.T) {
 	}
 }
 
-// TestMigration044ItemBootstrapInsideRepairTransaction is the item half of the
-// red proof. At ecbd3b3 the session insert above is accepted and the item
-// insert is then refused by 041 because the session is read-only. After 044 the
-// same repair transaction may write its terminal items once, and a later
-// transaction may not.
 func TestMigration044ItemBootstrapInsideRepairTransaction(t *testing.T) {
 	database, ctx, saved, seed, staff, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_bootstrap", "PO-518-BOOT")
@@ -566,10 +513,6 @@ func TestMigration044ItemBootstrapInsideRepairTransaction(t *testing.T) {
 	repair := po518BeginRepair(t, database, ctx, saved,
 		po518NextRevision(t, database, seed), orgID)
 
-	// `repair_correction_id` only exists once 044 has been applied. The column
-	// is optional in this INSERT so the *assertion* below is the same on both
-	// sides of the migration: before 044 the terminal item is refused by 041
-	// (this test fails), after 044 it is accepted inside the repair transaction.
 	columns := `org_id, purchase_order_id, source_quotation_id, source_revision,
 			source_revision_id, generation, active, readonly, po_version,
 			line_identities, created_by`
@@ -598,7 +541,6 @@ func TestMigration044ItemBootstrapInsideRepairTransaction(t *testing.T) {
 		t.Fatalf("commit repair fixture: %v", err)
 	}
 
-	// The construction window is this transaction only.
 	if err := po518InstallItem(ctx, schema, pool, repair, sessionID,
 		repair.Actor.ID, "resolved", "kept_po"); err == nil {
 		t.Fatalf("a later transaction appended to a terminal session; the window did not close")
@@ -606,9 +548,6 @@ func TestMigration044ItemBootstrapInsideRepairTransaction(t *testing.T) {
 		t.Fatalf("post-commit item insert error = %v; want SQLSTATE 23514", err)
 	}
 
-	// The seed authorises construction, not authorship: the same transaction
-	// cannot borrow another actor or leave an item unresolved. Each case gets a
-	// fresh record so it starts from a saved PO with a new target revision.
 	for index, tc := range []struct {
 		name       string
 		actorID    int64
@@ -658,8 +597,6 @@ func ptrInt64(value int64) *int64 { return &value }
 func ptrInt16(value int16) *int16 { return &value }
 func ptrBool(value bool) *bool    { return &value }
 
-// po518Unmigrated opens a schema without running Migrate, so a test can build a
-// real historical schema by applying the production migrations itself.
 func po518Unmigrated(t *testing.T, schema string) *Store {
 	t.Helper()
 	resetTestSchema(t, testDSN(t), schema)
@@ -671,8 +608,6 @@ func po518Unmigrated(t *testing.T, schema string) *Store {
 	return &Store{pool: pool, config: Config{DSN: testDSN(t), Schema: schema}}
 }
 
-// po518ApplyThrough applies the real migrations up to and including maxVersion,
-// exactly as Migrate does: one transaction per file and one ledger row.
 func po518ApplyThrough(t *testing.T, database *Store, maxVersion int) {
 	t.Helper()
 	ctx := context.Background()
@@ -720,9 +655,6 @@ func po518ApplyThrough(t *testing.T, database *Store, maxVersion int) {
 	}
 }
 
-// po518ApplyOnly applies one production migration without applying the ones
-// before it. The 044 upgrade test needs 045's additive columns for the current
-// store read path while 044 itself remains the migration under test.
 func po518ApplyOnly(t *testing.T, database *Store, version int) {
 	t.Helper()
 	ctx := context.Background()
@@ -761,9 +693,6 @@ func po518ApplyOnly(t *testing.T, database *Store, version int) {
 	t.Fatalf("migration %d not found", version)
 }
 
-// po518RetainedJSON captures the complete retained history content for one PO,
-// excluding only the columns 044 adds, so a pre/post upgrade comparison proves
-// 044 rewrote nothing.
 func po518RetainedJSON(t *testing.T, ctx context.Context, database *Store, poID int64) map[string]string {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -813,21 +742,9 @@ func po518RetainedJSON(t *testing.T, ctx context.Context, database *Store, poID 
 	return out
 }
 
-// TestMigration044Genuine043Upgrade builds a real pre-044 schema by applying the
-// production migrations 1..43, writes the old-shape history rows, then lets
-// Migrate apply 044. It is not a downgrade simulation: every object below 044
-// is created by its own migration file.
 func TestMigration044Genuine043Upgrade(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_518_upgrade")
 	po518ApplyThrough(t, database, 43)
-	// The current store read and write paths use the additive columns from
-	// 045-052, 054's aggregate membership (the PO line SELECT now reads
-	// poi.aggregate_group_id), 055's line kind (the same SELECT reads
-	// poi.line_kind) and 056's closure columns (the availability read selects
-	// them): the report index, the allocation table every quotation-backed
-	// draft now writes, the aggregate group layer, the line kind and the
-	// quotation closure columns. Apply those without 044 so 044 remains the
-	// migration this test exercises.
 	for _, version := range []int{45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56} {
 		po518ApplyOnly(t, database, version)
 	}
@@ -845,8 +762,6 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 		t.Fatalf("the pre-044 schema already has 044's column")
 	}
 
-	// Real 043-era data: a saved record with its session, a repair audit and a
-	// satellite row.
 	staff := poTestUser(t, database)
 	admin := poRepairAdmin(t, database)
 	original := seedFinalizeQuotation(t, database, 2, "PT. Buyer", "B1 upgrade")
@@ -890,11 +805,8 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 		t.Fatalf("read version: %v", err)
 	}
 
-	// Complete retained content before the upgrade, excluding only 044's new
-	// columns: the migration must rewrite nothing.
 	retainedBefore := po518RetainedJSON(t, ctx, database, saved.ID)
 
-	// The migration under test.
 	if err := database.Migrate(ctx); err != nil {
 		t.Fatalf("apply 044 to a real 043 schema: %v", err)
 	}
@@ -940,7 +852,6 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 		}
 	}
 
-	// The guards are live on the upgraded schema.
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_reconciliation_sessions (
 			org_id, purchase_order_id, source_quotation_id, source_revision,
@@ -955,8 +866,6 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 	}
 }
 
-// TestMigration044RepairChainCascadesWithWholePO proves the deferred foreign
-// keys do not break #480's whole-PO deletion: both chains leave together.
 func TestMigration044RepairChainCascadesWithWholePO(t *testing.T) {
 	database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_cascade", "PO-518-CASC")
@@ -1009,9 +918,6 @@ func columnForPO(table string) string {
 	return "purchase_order_id"
 }
 
-// TestMigration044LinkedAuditCannotBeDeletedDirectly proves the deferred foreign
-// keys are real: while a terminal session still references its repair, deleting
-// only the audit row must fail instead of orphaning history.
 func TestMigration044LinkedAuditCannotBeDeletedDirectly(t *testing.T) {
 	database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_audit", "PO-518-AUDIT")
@@ -1034,7 +940,6 @@ func TestMigration044LinkedAuditCannotBeDeletedDirectly(t *testing.T) {
 			SELECT repair_correction_id FROM %s.purchase_order_reconciliation_sessions
 			WHERE purchase_order_id = $1 AND repair_correction_id IS NOT NULL)`,
 		schema, schema), repaired.ID); err != nil {
-		// An immediate refusal is also correct.
 		return
 	}
 	if err := tx.Commit(ctx); err == nil {
@@ -1042,8 +947,6 @@ func TestMigration044LinkedAuditCannotBeDeletedDirectly(t *testing.T) {
 	}
 }
 
-// po518InsertItemRow writes one raw terminal item with caller-chosen shapes, so
-// the shape guard can be exercised independently of the composer.
 func po518InsertItemRow(ctx context.Context, schema string, q po518Querier,
 	repair po518Repair, sessionID int64, key, field, kind string,
 	lineKey, sourceRef *string, poValue, sourceValue any, history, status, resolution string) error {
@@ -1069,10 +972,6 @@ func po518InsertItemRow(ctx context.Context, schema string, q po518Querier,
 	return err
 }
 
-// TestMigration044ItemBootstrapRequiresActiveCanonicalItems pins the stricter
-// bootstrap: only an active generation may be seeded, and every item must match
-// the frozen contract shapes (key/field/value/history), not merely the 041
-// CHECKs.
 func TestMigration044ItemBootstrapRequiresActiveCanonicalItems(t *testing.T) {
 	database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_shape", "PO-518-SHAPE")
@@ -1183,7 +1082,6 @@ func TestMigration044ItemBootstrapRequiresActiveCanonicalItems(t *testing.T) {
 	}
 }
 
-// po518HistoryEvent builds one canonical HistoryEvent JSON document.
 func po518HistoryEvent(t *testing.T, kind, status, resolution, poValue, sourceValue string, actor int, at string) string {
 	t.Helper()
 	resolutionJSON := "null"
@@ -1199,8 +1097,6 @@ func po518HistoryEvent(t *testing.T, kind, status, resolution, poValue, sourceVa
 		kind, poValue, sourceValue, status, resolutionJSON, actor, at)
 }
 
-// TestMigration044CanonicalShapeRejections is the fail-closed half of the shape
-// guard: every near-miss must raise 23514 rather than slip through a NULL.
 func TestMigration044CanonicalShapeRejections(t *testing.T) {
 	database, ctx, saved, seed, _, orgID, _ := po518SavedFixture(
 		t, "vera_po_518_shape_reject", "PO-518-REJECT")
@@ -1384,10 +1280,6 @@ func TestMigration044CanonicalShapeRejections(t *testing.T) {
 	}
 }
 
-// TestMigration044ShapeFunctionFailsClosedOnSQLNull calls the canonical shape
-// function directly with SQL-NULL value columns. The function must return
-// exactly FALSE, never SQL NULL: the caller is `IF NOT shape_ok(...)`, and
-// `NOT NULL` is NULL, so a NULL answer is an acceptance, not a refusal.
 func TestMigration044ShapeFunctionFailsClosedOnSQLNull(t *testing.T) {
 	database, ctx, _, _, _, _, _ := po518SavedFixture(
 		t, "vera_po_518_shape_null", "PO-518-NULL")

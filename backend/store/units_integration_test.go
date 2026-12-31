@@ -9,15 +9,6 @@ import (
 	"testing"
 )
 
-// The company's unit list and the canonical unit it feeds are stored state,
-// so their contracts live here with a database behind them. Each test opens
-// its own throwaway schema (openTestSchema drops it first), so a rerun on a
-// warm database behaves exactly like the first run.
-
-// companyUnitsSeeds is today's frontend catalog verbatim, as migration 026
-// seeds it: value = label, in display order. The test pins the exact order,
-// because the array order IS the order contract the wire and the dropdown
-// both lean on.
 var companyUnitsSeeds = []string{
 	"Lot", "Pc", "EA", "LS", "set", "meter", "m2", "m3",
 	"Hour", "Day", "Week", "Month", "Year", "Quarter",
@@ -69,9 +60,6 @@ func TestCompanyUnitsRoundTripPreservesOrder(t *testing.T) {
 	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_roundtrip")
 
-	// A label that differs from its value is the whole point of the field:
-	// "m2" stores and signs, "m²" prints. SortOrder is the store's assignment
-	// from the array position; the deep comparison below expects it filled.
 	want := []CompanyUnit{
 		{Value: "EA", Label: "each"},
 		{Value: "Pc", Label: "piece"},
@@ -81,8 +69,6 @@ func TestCompanyUnitsRoundTripPreservesOrder(t *testing.T) {
 	for i := range want {
 		want[i].SortOrder = i + 1
 	}
-	// A list-only save: the canonical argument is empty, so the stored
-	// canonical unit has to survive the replacement.
 	updated, err := database.UpdateCompanyUnits(ctx, want, "")
 	if err != nil {
 		t.Fatalf("update company units: %v", err)
@@ -116,7 +102,7 @@ func TestCompanyUnitsRejectsInvalidInput(t *testing.T) {
 	cases := []struct {
 		name  string
 		units []CompanyUnit
-		want  string // a fragment of the error, so the message names the problem
+		want  string
 	}{
 		{"empty list", nil, "at least one unit"},
 		{"empty value", []CompanyUnit{{Value: "", Label: "Lot"}}, `unit 1: value is required`},
@@ -167,10 +153,6 @@ func TestCanonicalUnitMustSurviveListReplacement(t *testing.T) {
 	}
 }
 
-// TestCanonicalUnitUpdateAndEmptyKeepsStored covers UpdateCompanyProfile's
-// canonical contract: a non-empty value must name a live list member exactly
-// (case-sensitive, like the FK compares), and an empty value keeps whatever is
-// stored so an old desktop client that does not know the field cannot move it.
 func TestCanonicalUnitUpdateAndEmptyKeepsStored(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -179,8 +161,6 @@ func TestCanonicalUnitUpdateAndEmptyKeepsStored(t *testing.T) {
 	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_canonical_update")
 
-	// A canonical must name the list exactly: "lot" matches only
-	// case-insensitively, and the FK compares byte for byte.
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:    "PT Arcon Penta Persada",
 		CanonicalUoM: "lot",
@@ -196,8 +176,6 @@ func TestCanonicalUnitUpdateAndEmptyKeepsStored(t *testing.T) {
 		t.Fatalf("set canonical unit to m2: %v", err)
 	}
 
-	// Empty canonical keeps the stored value, even though the profile save
-	// otherwise goes through.
 	updated, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName: "PT Arcon Penta Persada (renamed)",
 	})
@@ -210,10 +188,6 @@ func TestCanonicalUnitUpdateAndEmptyKeepsStored(t *testing.T) {
 	}
 }
 
-// TestCompanyUnitsForeignKeyRefusesCanonicalRemoval proves the DEFERRABLE FK
-// from migration 026 actually fires: bypassing the store check and deleting
-// the canonical row directly is refused at commit, so the DB-level existence
-// guarantee is real and not just a comment.
 func TestCompanyUnitsForeignKeyRefusesCanonicalRemoval(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -226,9 +200,6 @@ func TestCompanyUnitsForeignKeyRefusesCanonicalRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	// The seeded canonical is the migration default "Lot" — guaranteed
-	// present because 026_company_uom.sql seeds the list before it adds the
-	// canonical_uom column and the FK.
 	profile, err := database.GetCompanyProfile(ctx)
 	if err != nil {
 		t.Fatalf("get company profile: %v", err)
@@ -239,8 +210,6 @@ func TestCompanyUnitsForeignKeyRefusesCanonicalRemoval(t *testing.T) {
 			"FK did not fire at commit", profile.CanonicalUoM)
 	}
 
-	// Neither side of the constraint may be left missing: the row is still
-	// there, and the profile still names it.
 	units, err := database.GetCompanyUnits(ctx)
 	if err != nil {
 		t.Fatalf("get company units: %v", err)
@@ -258,11 +227,6 @@ func TestCompanyUnitsForeignKeyRefusesCanonicalRemoval(t *testing.T) {
 	}
 }
 
-// TestCanonicalUnitMovesWithTheListInOneTransaction covers the Units tab's own
-// canonical field: a save that renames the canonical unit to a value the new
-// list carries commits both, and the value is validated against the list being
-// written — never the stored one — because after this transaction the new list
-// is the only list there is.
 func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -271,9 +235,6 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_canonical_together")
 
-	// The new list deliberately drops the seeded canonical "Lot" and names
-	// "Pc" in its place, so a validation that read the stored list instead of
-	// the new one would accept this and the FK would refuse it at commit.
 	if _, err := database.UpdateCompanyUnits(ctx, []CompanyUnit{
 		{Value: "Pc", Label: "piece"},
 		{Value: "EA", Label: "each"},
@@ -296,8 +257,6 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 		t.Errorf("canonical unit = %q; want the %q the save named", profile.CanonicalUoM, "Pc")
 	}
 
-	// A canonical the new list does not carry is refused before anything is
-	// written, and the refusal names the unit.
 	if _, err := database.UpdateCompanyUnits(ctx, []CompanyUnit{
 		{Value: "Lot", Label: "Lot"},
 		{Value: "EA", Label: "EA"},
@@ -305,8 +264,6 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 		`company canonical unit "m2" is not on the company's unit list`) {
 		t.Errorf("off-list canonical: err = %v; want a refusal naming the unit", err)
 	}
-	// The refusal left both sides alone: the list is still the two rows above
-	// and the canonical is still Pc.
 	units, err = database.GetCompanyUnits(ctx)
 	if err != nil {
 		t.Fatalf("get company units after refusal: %v", err)
@@ -322,9 +279,6 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 		t.Errorf("canonical unit = %q after a refused save; want it kept \"Pc\"", profile.CanonicalUoM)
 	}
 
-	// An empty canonical keeps the stored one even when the list changes:
-	// the canonical must survive the replacement, which is the list-only save
-	// the Units tab makes when the unit dropdown is untouched.
 	if _, err := database.UpdateCompanyUnits(ctx, []CompanyUnit{
 		{Value: "EA", Label: "each"},
 		{Value: "Pc", Label: "piece"},
@@ -340,10 +294,6 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 	}
 }
 
-// TestRemovedUnitRevisionStillReadsBack is the read-compatibility promise:
-// revisions self-snapshot their row's UoM (migration 016/017), so removing a
-// unit from the company list — which blocks nothing new being written — never
-// breaks reading a quotation that carries it.
 func TestRemovedUnitRevisionStillReadsBack(t *testing.T) {
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
@@ -360,7 +310,6 @@ func TestRemovedUnitRevisionStillReadsBack(t *testing.T) {
 		t.Fatalf("save revision with UoM Pc: %v", err)
 	}
 
-	// Drop Pc from the list, keeping the canonical default.
 	if _, err := database.UpdateCompanyUnits(ctx, []CompanyUnit{
 		{Value: "Lot", Label: "Lot"},
 		{Value: "EA", Label: "EA"},

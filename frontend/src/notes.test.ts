@@ -43,7 +43,6 @@ describe("parseInline", () => {
   });
 
   it("does not parse inside a code span", () => {
-    // Backticks in a note show a literal command; ** inside one stays literal.
     expect(parseInline("`**not bold**`")).toEqual([
       { kind: "code", value: "**not bold**" },
     ]);
@@ -62,8 +61,6 @@ describe("parseInline", () => {
   });
 
   it("refuses to link a dangerous scheme and shows the source instead", () => {
-    // The notes render inside a privileged WebView. A hand-edited release
-    // note must not be able to introduce a javascript: or data: URL.
     for (const raw of [
       "[click](javascript:alert)",
       "[click](data:text/html,boom)",
@@ -78,8 +75,6 @@ describe("parseInline", () => {
   });
 
   it("refuses a link carrying control characters", () => {
-    // A control character inside a URL can smuggle a scheme past a parser
-    // downstream, so it disqualifies the link outright.
     const nodes = parseInline("[x](https://a.co/" + String.fromCharCode(0) + "evil)");
     expect(nodes.some((n) => n.kind === "link")).toBe(false);
   });
@@ -96,9 +91,6 @@ describe("parseInline", () => {
   });
 
   it("keeps the tail after recursing into a link label", () => {
-    // The label is parsed by this same function. If the scan position were
-    // shared between the nested and outer call, the trailing text would be
-    // swallowed -- this is the regression test for exactly that.
     const nodes = parseInline("[**b** c](https://a.co) and then more");
     expect(allText(nodes)).toContain("and then more");
     expect(nodes[nodes.length - 1]).toEqual({ kind: "text", value: " and then more" });
@@ -113,8 +105,6 @@ describe("parseInline", () => {
   });
 
   it("never produces markup as a link or element", () => {
-    // The point of emitting nodes: React escapes these text nodes, so an HTML
-    // string in a release note is displayed, not interpreted.
     const nodes = parseInline("<img src=x onerror=alert(1)> **bold**");
     expect(allText(nodes)).toContain("<img src=x onerror=alert(1)>");
     expect(kinds(nodes)).toContain("bold");
@@ -182,8 +172,6 @@ describe("the real changelog", () => {
   });
 
   it("loses no bullet from any entry", () => {
-    // A release note that silently disappeared is worse than one that reads
-    // as preformatted text.
     const sourceBullets = (raw.match(/^\s*[-*] /gm) ?? []).length;
     const parsedBullets = notes.reduce(
       (total, entry) =>

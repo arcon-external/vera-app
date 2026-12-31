@@ -11,14 +11,6 @@ import { Button, Card, SectionHeading, fieldClass } from "./ui";
 import { FeaturesTutorialCard } from "./FeaturesTutorialCard";
 import { NumberSetting, SettingsField } from "./WorkspaceSettingsFields";
 
-// Issue #492: the Purchase Order defaults surface. A profile surface like
-// Account settings: no workspace tabs, and the shell's back arrow returns Home.
-//
-// A PO draft is always born from an issued quotation revision, so these are
-// fallbacks, not replacements: payment terms and Incoterms only fill a field
-// the revision left empty, and the received date is a PO fact the quotation
-// never supplies. Every change is written as it is made.
-
 const INCOTERM_OPTIONS = SETTINGS_INCOTERMS.map((value) => ({
   value,
   label: value,

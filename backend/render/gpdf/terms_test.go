@@ -1,22 +1,5 @@
 package gpdf
 
-// Guard: the native terms card must be the template's terms card.
-//
-// The template's .tnc block no longer carries the sentences -- #339 moved the
-// wording into backend/labels, so the template interpolates the heading and
-// prints the four sentences the seam hands it. This file therefore pins two
-// things instead of the old one:
-//
-//  1. the template's .tnc block carries no wording of its own (it reads from
-//     the seam), so a template-only change cannot pass silently, and
-//  2. the four sentences this engine prints are the ones the seam carried,
-//     substituted by the application -- including that the service category
-//     never becomes a fifth term.
-//
-// The defaults those sentences come from are pinned against the pre-#339
-// literals in backend/labels/labels_test.go, which is where a wording change
-// has to be made and therefore where it is checked.
-
 import (
 	"os"
 	"strings"
@@ -26,12 +9,8 @@ import (
 	"vera-app/backend/render/quotation"
 )
 
-// templateTermsPath is the source of truth, relative to this package's
-// directory (go test runs with the package directory as the working
-// directory; layout_test.go already relies on the same with ../../assets).
 const templateTermsPath = "../../template/html/template-fixed.html"
 
-// readTemplateTnC returns the .tnc block's inner markup.
 func readTemplateTnC(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(templateTermsPath)
@@ -51,11 +30,6 @@ func readTemplateTnC(t *testing.T) string {
 	return rest[:end]
 }
 
-// TestTemplateTermsCarryNoWordingOfTheirOwn is the other half of the old
-// guard: the block must take its heading from the label set and its sentences
-// from the seam, because a sentence hard-coded back into the template would
-// print in the browser and not in this engine -- the divergence #339 exists to
-// end.
 func TestTemplateTermsCarryNoWordingOfTheirOwn(t *testing.T) {
 	block := readTemplateTnC(t)
 	if !strings.Contains(block, "{{.Labels.TermsHeading}}") {
@@ -71,17 +45,12 @@ func TestTemplateTermsCarryNoWordingOfTheirOwn(t *testing.T) {
 	}
 }
 
-// TestNativeTermsMatchTheSeam pins that this engine prints exactly the
-// sentences the seam carried: four of them, in order, with the service
-// category among them nowhere.
 func TestNativeTermsMatchTheSeam(t *testing.T) {
 	base := quotation.Input{
 		PaymentTerm:     90,
 		Validity:        30,
 		DisplayLeadTime: "60 Days",
 		Incoterm:        "FOB",
-		// The seam carries the substituted sentences, exactly as the
-		// application's renderInput builds them from the label set.
 		Terms: labels.DefaultLabels().Terms(labels.TermsValues{
 			PaymentTerm: 90,
 			Validity:    30,
@@ -112,9 +81,6 @@ func TestNativeTermsMatchTheSeam(t *testing.T) {
 	}
 }
 
-// TestRewordedTermsReachTheEngine pins the point of #339: a reworded sentence
-// on the seam prints, so a company's wording reaches the native PDF rather
-// than being replaced by this engine's own.
 func TestRewordedTermsReachTheEngine(t *testing.T) {
 	set := labels.DefaultLabels()
 	set.TermsIncoterm = "4. Trading term: {incoterm}"
@@ -147,7 +113,6 @@ func containsString(haystack []string, needle string) bool {
 	return false
 }
 
-// diffTerms fails naming each extra, missing, or differing term.
 func diffTerms(t *testing.T, what string, got, want []string) {
 	t.Helper()
 	n := len(got)
@@ -176,17 +141,10 @@ func quoteCategory(s string) string {
 	return `"` + s + `"`
 }
 
-// TestTermsHeightIgnoresServiceCategory pins the pagination consequence:
-// the terms card's height must not depend on the service category, so a
-// services quotation lays out exactly like a goods one.
 func TestTermsHeightIgnoresServiceCategory(t *testing.T) {
 	e := testEngine(t)
 	var heights []float64
 	for _, category := range []string{"", "NonConstruction", "Construction"} {
-		// The application substitutes the terms from the label set before the
-		// seam, so the engine's input carries the four sentences whatever the
-		// tax treatment was -- this is the whole reason the height cannot move
-		// with the category.
 		in := quotation.Input{
 			PaymentTerm:     90,
 			Validity:        30,

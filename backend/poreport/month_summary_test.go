@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Issue #641: the current month's server-owned readout. These tests pin the
-// arithmetic contract the screen and the PDF consume: actual-to-date comes from
-// the elapsed-day sample, recorded future-dated evidence is separate, the daily
-// remainder is the exact sum of the supplied rounded buckets, and an unavailable
-// forecast never erases actual evidence.
-
 func monthTestDate(t *testing.T, value string) time.Time {
 	t.Helper()
 	date, err := time.Parse(time.DateOnly, value)
@@ -37,8 +31,6 @@ func monthTestMetrics(t *testing.T, count, amount, costed, capital int64) Metric
 	return monthTestMetricsExtra(t, count, amount, 0, costed, capital)
 }
 
-// monthTestMetricsExtra builds a metrics row whose amount includes a
-// pass-through extra expense. Uncosted is derived from the non-extra portion.
 func monthTestMetricsExtra(t *testing.T, count, amount, extra, costed, capital int64) Metrics {
 	t.Helper()
 	metrics, err := currentMetrics(count, amount, costed, capital, extra)
@@ -64,8 +56,6 @@ func monthPeriod(t *testing.T, start string, count, amount, costed, capital int6
 	}
 }
 
-// monthPeriodExtra is one supplied day row whose amount includes a pass-through
-// extra expense.
 func monthPeriodExtra(t *testing.T, start string, count, amount, extra, costed, capital int64) Period {
 	t.Helper()
 	return Period{
@@ -96,8 +86,6 @@ func currentYearMonthQuery() Query {
 	}
 }
 
-// dailySample is three elapsed POs in November 2026, enough to pass the daily
-// 5-day/3-PO guard. The as-of date makes 19 days elapsed.
 func dailySample(t *testing.T) []HistoryDay {
 	t.Helper()
 	return []HistoryDay{
@@ -176,10 +164,6 @@ func TestBuildMonthSummarySumsTheSuppliedDailyBucketsExactly(t *testing.T) {
 	}
 }
 
-// TestBuildMonthSummaryRollsOverAtTheWIBMonthBoundary crosses 23:59:59 to
-// 00:00:01 WIB through the existing asOf/project/summary seam. Both instants
-// fall on 30 November in UTC, so only the WIB business date can explain the
-// December readout; no fake clock API is involved.
 func TestBuildMonthSummaryRollsOverAtTheWIBMonthBoundary(t *testing.T) {
 	before := time.Date(2026, time.November, 30, 23, 59, 59, 0, companyLocation)
 	after := time.Date(2026, time.December, 1, 0, 0, 1, 0, companyLocation)
@@ -213,8 +197,6 @@ func TestBuildMonthSummaryRollsOverAtTheWIBMonthBoundary(t *testing.T) {
 		t.Fatalf("pre-boundary projection = %s/%s; want available on the month's last day",
 			novemberCurrent.Status, novemberCurrent.Reason)
 	}
-	// The last day of a month has no remaining day, but a zero remainder is an
-	// available forecast, not an unavailable one.
 	if novemberSummary.Projection.Status != ProjectionStatusAvailable ||
 		novemberSummary.Projection.Remainder == nil {
 		t.Fatalf("pre-boundary month forecast = %s/%+v; want an available zero remainder",
@@ -300,7 +282,6 @@ func TestBuildMonthSummarySeparatesRecordedFutureFromActual(t *testing.T) {
 	daily := dailySample(t)
 	current := ProjectCurrent(nil, daily, query, asOf, false, false)
 
-	// One future-dated saved PO, already inside the report's half-open month.
 	future := monthPeriod(t, "2026-11-25", 1, 777_000, 700_000, 600_000)
 	periods := []Period{
 		monthPeriod(t, "2026-11-01", 1, 1_000_000, 1_000_000, 700_000),
@@ -326,7 +307,6 @@ func TestBuildMonthSummarySeparatesRecordedFutureFromActual(t *testing.T) {
 		t.Errorf("recordedFuture = %+v; want the future period's exact metrics %+v",
 			*summary.RecordedFuture, future.Metrics)
 	}
-	// The forecast remainder is not the recorded row, and no field adds them.
 	if summary.Projection.Remainder == nil {
 		t.Fatal("remainder = nil; want the daily forecast")
 	}
@@ -351,9 +331,6 @@ func TestBuildMonthSummaryMonthModeUsesTheRemainderAndRecordedDifference(t *test
 			current.Mode, current.Status, current.Reason, current.CurrentMonth)
 	}
 
-	// The raw current-month period row includes the three elapsed POs and one
-	// future-dated row. Actual must be month-to-date; the difference is recorded
-	// future evidence.
 	raw := monthPeriod(t, "2026-11-01", 4, 4_777_000, 4_700_000, 3_400_000)
 	periods := []Period{raw}
 
@@ -466,10 +443,6 @@ func TestBuildMonthSummaryIsAbsentWhenTheDailySampleIsCorrupt(t *testing.T) {
 	}
 }
 
-// Issue #646: a query that cannot be normalized is refused, never folded into
-// the absent readout. A valid shape outside the exact current periods still
-// returns nil (pinned above), so "not this report" and "corrupt filter" stay
-// distinguishable to the API.
 func TestBuildMonthSummaryRefusesACorruptQuery(t *testing.T) {
 	asOf := monthTestDate(t, "2026-11-19")
 	daily := dailySample(t)
@@ -623,9 +596,6 @@ func equalMonthMetrics(left, right Metrics) bool {
 		sameOptionalInt64(left.CoverageBps, right.CoverageBps)
 }
 
-// TestBuildMonthSummaryKeepsAnExtraExpenseOutOfUncostedAndCoverage pins the
-// month readout's identity: amount = costed + uncosted + extra, so a
-// pass-through day is neither unknown cost nor coverage the office is missing.
 func TestBuildMonthSummaryKeepsAnExtraExpenseOutOfUncostedAndCoverage(t *testing.T) {
 	asOf := monthTestDate(t, "2026-11-19")
 	query := currentMonthDayQuery()
@@ -663,7 +633,6 @@ func TestBuildMonthSummaryKeepsAnExtraExpenseOutOfUncostedAndCoverage(t *testing
 			showOptionalInt64(summary.Actual.CoverageBps))
 	}
 
-	// Recorded future-dated evidence carries the same split.
 	if summary.RecordedFuture == nil {
 		t.Fatal("recordedFuture = nil; want the future-dated extra day")
 	}
@@ -677,9 +646,6 @@ func TestBuildMonthSummaryKeepsAnExtraExpenseOutOfUncostedAndCoverage(t *testing
 	}
 }
 
-// TestRecordedDifferenceSubtractsExtraExpense covers month mode: the whole-month
-// row includes future-dated extras, and the difference from Actual must keep
-// them in the Extra Expense bucket rather than in uncosted.
 func TestRecordedDifferenceSubtractsExtraExpense(t *testing.T) {
 	raw := monthTestMetricsExtra(t, 1, 1_500_000, 500_000, 1_000_000, 600_000)
 	actual := monthTestMetricsExtra(t, 1, 1_000_000, 0, 1_000_000, 600_000)

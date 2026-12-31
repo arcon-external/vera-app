@@ -45,11 +45,6 @@ func TestValidateTargetDefaultsTheSchema(t *testing.T) {
 	}
 }
 
-// TestValidateTargetRefusesBeforeAnyWrite is the regression guard for the
-// safety rule: a remote, multi-host, unparseable or unconfirmed target must be
-// refused by the dry check, which runs before the store is opened (and before
-// migrations or fixtures). The integration test additionally proves no schema
-// is created for these refusals.
 func TestValidateTargetRefusesBeforeAnyWrite(t *testing.T) {
 	for _, testCase := range []struct {
 		name      string

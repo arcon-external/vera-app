@@ -10,10 +10,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// TestRenderedThemeRolesReachCSS proves every palette role lands in the
-// executed stylesheet, so no paint in the document can sit outside the
-// theme. It complements TestRenderedThemeColorsReachCSS, which pins the four
-// bases: this one pins the thirteen derived roles plus the two fixed colours.
 func TestRenderedThemeRolesReachCSS(t *testing.T) {
 	q := newTestQuotation()
 	q.SetAuthService(auth.StaffTestService())
@@ -47,12 +43,6 @@ func TestRenderedThemeRolesReachCSS(t *testing.T) {
 	}
 }
 
-// TestStylesheetHasNoColourLiterals guards the single-source contract on the
-// browser side: the stylesheet must name no colour directly. Every paint
-// resolves through a :root variable executed from theme.Palette, so a hex
-// literal here means a spot a rebrand cannot reach — the exact defect issue
-// #335 removed. (The :root block itself carries {{.Palette.*}} actions, not
-// literals, so the whole file must be clean.)
 func TestStylesheetHasNoColourLiterals(t *testing.T) {
 	raw, err := os.ReadFile("template/css/template-fixed.css")
 	if err != nil {
@@ -63,10 +53,6 @@ func TestStylesheetHasNoColourLiterals(t *testing.T) {
 	}
 }
 
-// TestStylesheetVarsResolve proves every var(--x) the stylesheet uses is
-// defined in its :root block. A typo makes the declaration invalid at
-// computed-value time — the fill silently becomes transparent, with no failure
-// anywhere — so the reference set must be a subset of the definition set.
 func TestStylesheetVarsResolve(t *testing.T) {
 	raw, err := os.ReadFile("template/css/template-fixed.css")
 	if err != nil {

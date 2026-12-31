@@ -7,12 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #641/#642: the selected-month section replaces the legacy
-// bucket-following period table in a view export. It prints exactly the chosen
-// months' six metrics from their frozen sources, then the separate
-// recorded-future and estimated lines. Nothing here adds an estimate to an
-// actual, sums months, or recomputes a figure.
-
 func monthHeading(month string) string {
 	parsed, err := time.Parse("2006-01", month)
 	if err != nil {
@@ -35,9 +29,6 @@ func (r *reportRenderer) drawSelectedMonthSections() {
 	}
 }
 
-// drawEmptyMonthSection prints the explicit empty state. It is not a
-// zero-valued financial report: it has no metric rows, no total and no
-// estimate, only the section scope and a direction to choose a month.
 func (r *reportRenderer) drawEmptyMonthSection() {
 	overview := r.resolved.Overview
 	scope := fmt.Sprintf("0 months selected  ·  %s  ·  %s  ·  As of %s  ·  Snapshot %s",
@@ -57,10 +48,6 @@ type monthEvidence struct {
 	estimated bool
 }
 
-// monthEvidenceItems returns the separate evidence lines for one selected
-// month. A current month adds its recorded future-dated evidence and its
-// remainder estimate; a future month adds its full-month estimate or the stable
-// unavailable reason. A past month has none.
 func (r *reportRenderer) monthEvidenceItems(month resolvedMonth) []monthEvidence {
 	var items []monthEvidence
 	if month.IsCurrent && month.Summary != nil && month.Summary.RecordedFuture != nil {
@@ -167,9 +154,6 @@ func estimateEvidence(r *reportRenderer, remainder poreport.CurrentProjectionRem
 		projectionSourceLabel(remainder.Source))
 }
 
-// drawEvidenceLine prints one explicitly labelled line outside the comparison
-// cards or the aggregate table. An estimated line is muted and says
-// "estimated" in its label; the label is text, not colour alone.
 func (r *reportRenderer) drawEvidenceLine(label, body string, estimated bool) {
 	prefix := label
 	if estimated {

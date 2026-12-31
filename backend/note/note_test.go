@@ -1,20 +1,10 @@
 package note
 
-// Guards for the restricted Markdown subset a quotation note may carry (#540).
-//
-// The note is one signed string. The parser is the single place that decides
-// what the source means, so the HTML card and the native renderer cannot
-// disagree about the subset. What it pins is external behaviour: the rendered
-// HTML, the escaped text, and the block/line structure both renderers consume.
-
 import (
 	"strings"
 	"testing"
 )
 
-// TestPlainTextKeepsItsLineBreaks is the compatibility rule: a note written
-// before the rich-text editor existed must still print every line, with no
-// markup interpretation.
 func TestPlainTextKeepsItsLineBreaks(t *testing.T) {
 	doc := Parse("Delivery is ex-works.\nInstallation by the customer.")
 	if len(doc.Blocks) != 1 {
@@ -32,8 +22,6 @@ func TestPlainTextKeepsItsLineBreaks(t *testing.T) {
 	}
 }
 
-// TestBlankLineSeparatesParagraphs pins the paragraph rule: one blank line ends
-// a paragraph and the next non-blank line starts a new one.
 func TestBlankLineSeparatesParagraphs(t *testing.T) {
 	doc := Parse("First paragraph.\n\nSecond paragraph.")
 	if len(doc.Blocks) != 2 {
@@ -45,8 +33,6 @@ func TestBlankLineSeparatesParagraphs(t *testing.T) {
 	}
 }
 
-// TestBoldAndItalicRenderAsStrongAndEm proves the two inline markers become
-// semantic tags and their text is escaped exactly like any other text.
 func TestBoldAndItalicRenderAsStrongAndEm(t *testing.T) {
 	doc := Parse("Please **confirm** access and *arrive early*.")
 	want := "<p>Please <strong>confirm</strong> access and <em>arrive early</em>.</p>"
@@ -60,9 +46,6 @@ func TestBoldAndItalicRenderAsStrongAndEm(t *testing.T) {
 	}
 }
 
-// TestSpacedMarkersPrintLiterally keeps multiplication and spaced asterisks
-// from being read as emphasis: a marker pair whose content starts or ends with
-// whitespace is text, not formatting.
 func TestSpacedMarkersPrintLiterally(t *testing.T) {
 	for _, source := range []string{"2 * 3 * 4", "a ** b ** c", "a _ b _ c"} {
 		if got, want := Parse(source).HTML(), "<p>"+source+"</p>"; got != want {
@@ -71,8 +54,6 @@ func TestSpacedMarkersPrintLiterally(t *testing.T) {
 	}
 }
 
-// TestUnmatchedMarkersPrintLiterally keeps a stray marker from swallowing the
-// rest of the note: it is text, not a formatting instruction.
 func TestUnmatchedMarkersPrintLiterally(t *testing.T) {
 	for _, source := range []string{"2 * 3 = 6", "unclosed **bold", "snake_case_name"} {
 		doc := Parse(source)
@@ -82,7 +63,6 @@ func TestUnmatchedMarkersPrintLiterally(t *testing.T) {
 	}
 }
 
-// TestBulletListRendersAsUL covers the bullet block and bold inside an item.
 func TestBulletListRendersAsUL(t *testing.T) {
 	doc := Parse("Before:\n- **First** item\n- Second item")
 	want := "<p>Before:</p><ul><li><strong>First</strong> item</li><li>Second item</li></ul>"
@@ -91,9 +71,6 @@ func TestBulletListRendersAsUL(t *testing.T) {
 	}
 }
 
-// TestNumberedListRenumbersFromItsFirstItem pins the list semantics: the first
-// source number sets the start, and the rest are sequential, exactly as an
-// <ol> renders. The editor may emit every marker as "1.".
 func TestNumberedListRenumbersFromItsFirstItem(t *testing.T) {
 	doc := Parse("1. Notify security\n1. Log the visit")
 	want := "<ol><li>Notify security</li><li>Log the visit</li></ol>"
@@ -113,8 +90,6 @@ func TestNumberedListRenumbersFromItsFirstItem(t *testing.T) {
 	}
 }
 
-// TestRawHTMLIsEscaped is the security rule: pasted markup is text. No tag in
-// the source may become a tag in the document.
 func TestRawHTMLIsEscaped(t *testing.T) {
 	source := `Delivery <script>alert("x")</script> & <b>bold</b>.`
 	doc := Parse(source)
@@ -130,8 +105,6 @@ func TestRawHTMLIsEscaped(t *testing.T) {
 	}
 }
 
-// TestCRLFAndOuterBlankLinesAreNormalized proves a Windows source and a source
-// with surrounding blank lines produce the same document.
 func TestCRLFAndOuterBlankLinesAreNormalized(t *testing.T) {
 	want := Parse("Line one\nLine two").HTML()
 	for _, source := range []string{"Line one\r\nLine two", "\nLine one\nLine two\n", "  \nLine one\nLine two\n\n"} {
@@ -141,7 +114,6 @@ func TestCRLFAndOuterBlankLinesAreNormalized(t *testing.T) {
 	}
 }
 
-// TestEmptySourceProducesNothing is the no-card rule at the parser seam.
 func TestEmptySourceProducesNothing(t *testing.T) {
 	for _, source := range []string{"", " ", "\n\t\n"} {
 		doc := Parse(source)
@@ -154,9 +126,6 @@ func TestEmptySourceProducesNothing(t *testing.T) {
 	}
 }
 
-// TestEmptyListItemsAreDropped keeps an empty bullet from drawing a marker
-// with no line box, which the browser and the native renderer would size
-// differently.
 func TestEmptyListItemsAreDropped(t *testing.T) {
 	doc := Parse("- First\n- \n- Third")
 	if got, want := doc.HTML(), "<ul><li>First</li><li>Third</li></ul>"; got != want {

@@ -49,7 +49,6 @@ func TestEmailChangeRequestRejectsInvalidEmailAndNormalizes(t *testing.T) {
 	}
 }
 
-// emailStaff seeds a staff user and returns its ID plus bearer token.
 func emailStaff(t *testing.T, server *Server, database *store.Store, email string) (int64, string) {
 	t.Helper()
 	hash, err := auth.HashPassword("staff-password")
@@ -80,7 +79,6 @@ func TestAdminSetsUserEmailDirectly(t *testing.T) {
 	if body["email"] != "email-renamed@example.com" {
 		t.Errorf("email = %v; want trimmed rename", body["email"])
 	}
-	// Old address is dead, new address logs in.
 	service := auth.NewService(database)
 	if _, _, err := service.Login(context.Background(), "email-target@example.com", "staff-password", false); err == nil {
 		t.Error("login with old email succeeded; want failure")
@@ -89,7 +87,6 @@ func TestAdminSetsUserEmailDirectly(t *testing.T) {
 		t.Errorf("login with new email failed: %v", err)
 	}
 
-	// Collision, malformed, and unknown targets are rejected cleanly.
 	staffID2, _ := emailStaff(t, server, database, "email-other@example.com")
 	if code, _ := doAdminRequest(t, server, token, http.MethodPatch,
 		"/v1/admin/users/"+strconv.FormatInt(staffID2, 10)+"/email", `{"email":"EMAIL-RENAMED@example.com"}`); code != http.StatusConflict {
@@ -112,7 +109,6 @@ func TestStaffEmailChangeRequestFlow(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_email_flow")
 	staffID, staffToken := emailStaff(t, server, database, "email-staff@example.com")
 
-	// Staff cannot use the admin endpoint.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodPatch,
 		"/v1/admin/users/"+strconv.FormatInt(staffID, 10)+"/email", `{"email":"x@example.com"}`); code != http.StatusForbidden {
 		t.Fatalf("staff direct set = %d; want 403", code)
@@ -128,7 +124,6 @@ func TestStaffEmailChangeRequestFlow(t *testing.T) {
 	}
 	id := int64(body["id"].(float64))
 
-	// Own-address and taken-address proposals are rejected.
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodPost,
 		"/v1/auth/email-change-request", `{"proposedEmail":"email-staff@example.com"}`); code != http.StatusUnprocessableEntity {
 		t.Errorf("own email = %d; want 422", code)
@@ -138,7 +133,6 @@ func TestStaffEmailChangeRequestFlow(t *testing.T) {
 		t.Errorf("taken email = %d; want 409", code)
 	}
 
-	// Staff sees their pending status; admin sees the queue.
 	code, mine := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/auth/email-change-requests/mine", "")
 	if code != http.StatusOK {
 		t.Fatalf("mine = %d; want 200", code)
@@ -154,7 +148,6 @@ func TestStaffEmailChangeRequestFlow(t *testing.T) {
 		t.Fatalf("queue rows = %d; want 1", len(rows))
 	}
 
-	// Approve flips the email and kills the old login.
 	if code, decided := doAdminRequest(t, server, token, http.MethodPost,
 		"/v1/admin/email-change-requests/"+strconv.FormatInt(id, 10)+"/approve", ""); code != http.StatusOK {
 		t.Fatalf("approve = %d; want 200 (%v)", code, decided)
@@ -168,7 +161,6 @@ func TestStaffEmailChangeRequestFlow(t *testing.T) {
 	if _, _, err := service.Login(context.Background(), "email-proposed@example.com", "staff-password", false); err != nil {
 		t.Errorf("login with approved email failed: %v", err)
 	}
-	// Re-deciding is a 404 (already-decided maps there, like deletions).
 	if code, _ := doAdminRequest(t, server, token, http.MethodPost,
 		"/v1/admin/email-change-requests/"+strconv.FormatInt(id, 10)+"/reject", ""); code != http.StatusNotFound {
 		t.Errorf("re-decide = %d; want 404", code)

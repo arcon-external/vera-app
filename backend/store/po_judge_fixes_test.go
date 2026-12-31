@@ -7,11 +7,6 @@ import (
 	"time"
 )
 
-// Issue #496 Judge round 1 fixes. Every test here is red against 415b74c and
-// green only after the corresponding fix: legacy basis saves, never-draft
-// deletion, former overwrite history, partial-basis keep and the confirmation
-// nullable scan.
-
 func legacyBasis(t *testing.T, database *Store, id int64, taxCategory string) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -38,8 +33,6 @@ func TestLegacyLinkedDraftSavesWithTheEditorBasis(t *testing.T) {
 		t.Fatalf("reopen legacy linked draft after legacy setup: %v", err)
 	}
 
-	// The editor derives Goods from the legacy category. A linked row must
-	// accept that one-time population rather than reject it as a frozen change.
 	update := PurchaseOrderUpdate{
 		ID:              legacy.ID,
 		Currency:        legacy.Currency,
@@ -112,8 +105,6 @@ func TestLegacyFormerDraftSavesWithTheEditorBasis(t *testing.T) {
 		t.Errorf("legacy former basis after save = %q/%q; want Services/NonConstruction",
 			saved.TaxType, saved.ServiceCategory)
 	}
-	// The stored PPN is frozen at creation. Populating the display labels must
-	// not recalculate the money on a former legacy row.
 	if saved.PpnBps != 0 {
 		t.Errorf("legacy former PPN = %d bps after the editor basis save; want the frozen 0", saved.PpnBps)
 	}

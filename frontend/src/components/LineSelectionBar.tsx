@@ -2,11 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteKeyLabel } from "../selectionKeys";
 import { Button } from "./ui";
 
-/**
- * #740: the selection bar the quotation editor shows (count, Delete, Clear
- * Esc). It carries the purchase order bar's look, without Aggregate.
- * #747: `summary` names what is selected ("1 line · 2 sub-items").
- */
 const barControlClass =
   "inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-small font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45";
 
@@ -24,7 +19,6 @@ export function LineSelectionBar({
   summary?: string;
   onDelete: () => void;
   onClear: () => void;
-  /** #746: move a contiguous same-parent block one place. */
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   canMoveUp?: boolean;
@@ -90,10 +84,6 @@ export function LineSelectionBar({
 const NOT_CONTIGUOUS =
   "Select rows next to each other, at one level, to move them together";
 
-/**
- * #746: Move up / Move down for the selection, shared by the quotation bar
- * and the purchase order's. Icon buttons with names; a disabled one says why.
- */
 export function BarMoveButtons({
   onMoveUp,
   onMoveDown,
@@ -137,9 +127,7 @@ export function BarMoveButtons({
 }
 
 export interface DeleteNotice {
-  /** "3 lines deleted". */
   message: string;
-  /** Optional second sentence, e.g. which line was kept and why. */
   detail?: string;
   restore: () => void;
 }
@@ -147,12 +135,6 @@ export interface DeleteNotice {
 const NOTICE_MS = 10_000;
 const UNSET = Symbol("unset");
 
-/**
- * One "N lines deleted · Undo" notice for both editors. The owner passes what
- * its lines are (`watched`); any later change to them is the next edit and
- * dismisses the notice, so Undo can only ever restore the exact state it
- * snapshotted. It also lapses after ten seconds.
- */
 export function useDeleteNotice(watched: unknown) {
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
   const baseline = useRef<unknown>(UNSET);
@@ -177,7 +159,6 @@ export function useDeleteNotice(watched: unknown) {
   useEffect(() => {
     if (notice === null) return;
     if (baseline.current === UNSET) {
-      // The first render after the delete: that is the state to guard.
       baseline.current = watched;
       return;
     }

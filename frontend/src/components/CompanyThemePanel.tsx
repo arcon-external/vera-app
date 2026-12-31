@@ -4,16 +4,9 @@ import { DEFAULT_THEME, THEME_FIELDS } from "../company";
 import { ThemeColorField } from "./ThemeColorField";
 import { Card, SectionHeading } from "./ui";
 
-// Presentational slice of the company form: the parent (CompanyProfileCard)
-// owns the full theme and the whole-record save; see profilePayload in
-// frontend/src/company.ts for why a slice must never save on its own.
-// This panel holds no state.
 export function CompanyThemePanel(props: {
-  /** Which half of the theme this panel edits. */
   section: "Quotation" | "Portal";
-  /** The full eight-colour theme — the parent owns it, both panels share it. */
   theme: CompanyTheme;
-  /** Called with the field key and its new raw value. The parent stores it. */
   onChange: (key: keyof CompanyTheme, next: string) => void;
 }): JSX.Element {
   const { section, theme, onChange } = props;

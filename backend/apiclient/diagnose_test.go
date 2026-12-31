@@ -69,7 +69,7 @@ func TestDiagnoseTLS(t *testing.T) {
 	defer server.Close()
 
 	opts := diagnoseOptions()
-	opts.TLSConfig = &tls.Config{InsecureSkipVerify: true} // test-only self-signed server
+	opts.TLSConfig = &tls.Config{InsecureSkipVerify: true}
 	report := Diagnose(context.Background(), server.URL, opts)
 	if !report.OK {
 		t.Fatalf("TLS diagnosis failed: stage %q: %v", report.ErrorStage, report.Error)

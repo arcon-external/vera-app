@@ -8,10 +8,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// newTestQuotation builds a Quotation with the legacy client directory and
-// company identity seeded, mirroring the mock-era rows the dev database
-// carries. Production code never hard-codes these; this fixture exists only
-// so unit tests can exercise Prepare without a store or a server.
 func newTestQuotation() *Quotation {
 	q := &Quotation{}
 	q.customerDirectory = testCustomerDirectory()
@@ -51,8 +47,6 @@ func TestResolveCustomerFromDirectory(t *testing.T) {
 func TestResolveCustomerRefreshesOnMiss(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	q := &Quotation{}
-	// Empty directory with no server behind api(): the miss must fail
-	// loudly, never invent a client.
 	if _, _, err := q.resolveCustomer(2); err == nil {
 		t.Error("empty directory resolved; want invalid customer ID")
 	}
@@ -85,8 +79,6 @@ func TestCompanyHeaderPrintsStoredProfile(t *testing.T) {
 func TestCompanyHeaderFallsBackOffline(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
 	q := &Quotation{}
-	// No cache, no server: the documented last-resort defaults render,
-	// never a blank header.
 	identity, err := q.resolveCompanyIdentity()
 	if err != nil {
 		t.Fatalf("resolve: %v", err)

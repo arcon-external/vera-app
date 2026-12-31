@@ -16,11 +16,6 @@ import (
 	"vera-app/backend/apicontract"
 )
 
-// Issue #472: the desktop binding shapes for the customer PO PDF. The API
-// suite proves the server; these prove the wrapper sends a real multipart file
-// from either bytes or a local path, returns the metadata the panel renders,
-// and asks for content with the version/SHA headers the viewer needs.
-
 func documentTestBytes(label string) []byte {
 	return []byte("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Root 1 0 R /Label (" + label + ") >>\nendobj\n" +
 		"trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n9\n%%EOF\n")
@@ -181,12 +176,7 @@ func TestRemovePurchaseOrderDocumentSendsTheConfirmation(t *testing.T) {
 func int64Ptr(value int64) *int64    { return &value }
 func stringPtr(value string) *string { return &value }
 
-// Problem: Wails serializes a Go []byte as base64 *text*, but the generated
-// TypeScript declared number[] and the panel built a zero-length array from
-// it. The wire representation is therefore made explicit as a base64 string on
-// both directions, and these tests pin the JSON shapes rather than the Go
-// fields, because the JSON shape is what crosses the boundary.
-const pdfHeaderBase64 = "JVBERi0xLjcK" // %PDF-1.7\n
+const pdfHeaderBase64 = "JVBERi0xLjcK"
 
 func TestPurchaseOrderDocumentContentWireValueIsBase64(t *testing.T) {
 	encoded, err := json.Marshal(PurchaseOrderDocumentContentDTO{DataBase64: pdfHeaderBase64})
@@ -235,16 +225,12 @@ func TestDecodePurchaseOrderPDFBase64(t *testing.T) {
 		!strings.Contains(err.Error(), "base64") {
 		t.Fatalf("malformed base64 error = %v; want a decode refusal", err)
 	}
-	// The boundary belongs to the accepted side: a file of exactly 20 MiB is
-	// encoded, accepted, and decoded intact.
 	exactData := bytes.Repeat([]byte("A"), int(20<<20))
 	exact := base64.StdEncoding.EncodeToString(exactData)
 	decodedExact, err := decodePurchaseOrderPDFBase64(exact)
 	if err != nil || len(decodedExact) != len(exactData) {
 		t.Fatalf("exactly 20 MiB base64 = %d bytes (%v); want %d", len(decodedExact), err, len(exactData))
 	}
-	// The encoded bound is checked before decoding, so an oversized string is
-	// refused without first building its decoded copy.
 	oversized := base64.StdEncoding.EncodeToString(make([]byte, int(20<<20)+1))
 	if _, err := decodePurchaseOrderPDFBase64(oversized); err == nil ||
 		!strings.Contains(err.Error(), "20 MB") {
@@ -267,7 +253,6 @@ func TestPurchaseOrderDocumentUploadAcceptsTheBase64JSONShape(t *testing.T) {
 			ID: 5, PurchaseOrderID: 7, Version: 1, Active: true,
 		})
 	})
-	// The exact JSON a Wails client sends for the argument struct.
 	wire := fmt.Sprintf(`{"PurchaseOrderID":7,"DataBase64":%q,"Filename":"Customer PO.pdf"}`,
 		base64.StdEncoding.EncodeToString(data))
 	var input PurchaseOrderDocumentUploadInput

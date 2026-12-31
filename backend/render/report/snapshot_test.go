@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// sharedSnapshotFixture is the one report JSON both surfaces read. The report
-// is the only source of the figures; the expected block is the hand-checked
-// formatting contract, so a money, percentage or date rendering change cannot
-// land on one surface only.
 type sharedSnapshotFixture struct {
 	Description string `json:"description"`
 	Expected    struct {
@@ -47,11 +43,6 @@ func loadSharedSnapshotFixture(t *testing.T) sharedSnapshotFixture {
 	return fixture
 }
 
-// TestSharedSnapshotIsTheSampleFixture pins one canonical fixture: the shared
-// file is the sample report, not a second financial example that could drift
-// away from the guards on the programmatic fixture. Regenerate it with:
-//
-//	UPDATE_REPORT_SNAPSHOT=1 go test ./backend/render/report -run TestSharedSnapshotIsTheSampleFixture
 func TestSharedSnapshotIsTheSampleFixture(t *testing.T) {
 	fixture := loadSharedSnapshotFixture(t)
 	snapshot, err := DecodeSnapshot(fixture.Report)
@@ -59,10 +50,6 @@ func TestSharedSnapshotIsTheSampleFixture(t *testing.T) {
 		t.Fatalf("decode shared snapshot: %v", err)
 	}
 	if os.Getenv("UPDATE_REPORT_SNAPSHOT") != "" {
-		// Regenerate from sampleReport, the single source of the fixture. The
-		// decoded copy is deliberately not the source: it cannot add a field
-		// the committed file predates, which is exactly what a new projection
-		// shape needs.
 		raw, err := json.MarshalIndent(sampleReport(), "", "  ")
 		if err != nil {
 			t.Fatalf("marshal shared snapshot: %v", err)
@@ -91,11 +78,6 @@ func TestSharedSnapshotIsTheSampleFixture(t *testing.T) {
 	}
 }
 
-// TestSharedSnapshotPDFPrintsTheSameMetricsAsTheScreen is the PDF half of the
-// cross-surface contract. It renders the committed JSON through the real
-// export path and extracts the text from the finished PDF, then requires every
-// metric the TypeScript screen test requires. The negative money, the real
-// zero and the null percentage therefore cannot render differently.
 func TestSharedSnapshotPDFPrintsTheSameMetricsAsTheScreen(t *testing.T) {
 	fixture := loadSharedSnapshotFixture(t)
 	snapshot, err := DecodeSnapshot(fixture.Report)
@@ -119,9 +101,6 @@ func TestSharedSnapshotPDFPrintsTheSameMetricsAsTheScreen(t *testing.T) {
 		t.Errorf("the shared PDF printed the costed-denominator percentage 11.11%%")
 	}
 
-	// The in-memory page text is the same layout before PDF encoding. It is the
-	// stricter read for the unknown-percentage placeholder, which some external
-	// readers transliterate.
 	renderer, err := testReportRenderer(snapshot)
 	if err != nil {
 		t.Fatalf("layout shared snapshot: %v", err)

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -175,9 +174,6 @@ describe("PO descriptions wrap (#739)", () => {
   });
 
   it("gives the description the full card width when the row stacks", () => {
-    // Below 48rem a wrapped description beside the number and ⋯ would be a
-    // narrow column many lines tall; like the quotation rows it takes the
-    // full width under them. DOM (and Tab) order stays number, field, menu.
     mount({ items: [editorItem(), splitItem()] });
     for (const label of ["Description for line 1", "Description for sub-item 1 of line 2"]) {
       const cell = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
@@ -220,8 +216,6 @@ describe("PO line grid header", () => {
     expect(header.getAttribute("role")).toBeNull();
     expect(header.className).toContain("@3xl:grid");
     expect(header.textContent).toContain("#");
-    // #747: tier 1 is the full-width description, so (as in the quotation)
-    // the header labels only the tier-2 columns.
     expect(header.textContent).not.toContain("Description");
     expect(header.textContent).toContain("UoM");
     expect(header.textContent).toContain("Qty");
@@ -232,8 +226,6 @@ describe("PO line grid header", () => {
   it("is absent in quotation mode, and the row grid template is applied to PO rows", () => {
     mount({ mode: "quotation" });
     expect(host.querySelector("[data-po-line-header]")).toBeNull();
-    // #735: the quotation has its own two-tier grid and header (with a row
-    // menu of its own), never the PO's.
     expect(host.querySelector("[data-quote-line-header]")).not.toBeNull();
     expect(host.querySelector("[data-po-line-editor]")).toBeNull();
 
@@ -370,7 +362,6 @@ describe("PO split line and sub-item grid rows", () => {
       expect(subRow.className).toContain("@3xl:grid");
       expect(subRow.className).toContain(PO_LINE_GRID);
     }
-    // The old sub-item panel banner is replaced by the tree itself.
     expect(host.textContent).not.toContain("Sub-items: priced individually");
 
     openRowMenu("sub-item 2 of line 1");
@@ -483,7 +474,6 @@ describe("PO line grid composition (#722 rc4)", () => {
     if (rail === null || rail === undefined) throw new Error("no lead cell");
     expect(rail.className).toContain("@3xl:col-start-1");
     expect(rail.querySelector('input[aria-label="Select line 2"]')).not.toBeNull();
-    // Unpadded, so line 2 and sub-item 2.1 read in one numbering system.
     expect(rail.querySelector("[data-po-row-number]")?.textContent).toBe("2");
     expect(
       rail.querySelector("[data-po-row-number]")?.className
@@ -499,8 +489,6 @@ describe("PO line grid composition (#722 rc4)", () => {
 
     const parent = host.querySelector<HTMLElement>('[data-item-key="1"]');
     if (parent === null) throw new Error("no split parent");
-    // Only the sub-items carry UoM / Qty / Unit price; the parent shows its
-    // summed total and no "—" placeholders in three different alignments.
     expect(
       parent.querySelector('select[aria-label="Unit of measure for line 1"]')
     ).toBeNull();
@@ -532,7 +520,6 @@ describe("PO line grid composition (#722 rc4)", () => {
     );
     const describedBy = qty?.getAttribute("aria-describedby") ?? "";
     expect(strip.querySelector(`[id="${describedBy}"]`)).not.toBeNull();
-    // The quantity cell itself holds only its input: no message inside it.
     expect(qty?.parentElement?.querySelector("p")).toBeNull();
   });
 

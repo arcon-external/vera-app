@@ -1,12 +1,3 @@
-// Synthetic scanned PDFs for the local seed.
-//
-// The seed wraps a full-page image into a PDF whose page content is only an
-// image, so a fixture can represent a scanned document without committing a
-// customer document or a binary fixture.
-//
-// This file is test support: one full-page image per page, an optional
-// rotation (to make a skewed scan), the default A4 page size, and Flate for the
-// image data. It is not a production renderer.
 package pdfgen
 
 import (
@@ -17,8 +8,6 @@ import (
 	"math"
 )
 
-// ImagePage is one raster page. RGB holds three bytes per pixel, row-major,
-// top-to-bottom, and must be Width*Height*3 bytes long.
 type ImagePage struct {
 	Width         int
 	Height        int
@@ -26,7 +15,6 @@ type ImagePage struct {
 	RotateDegrees float64
 }
 
-// NewImagePage copies an image into the RGB form an image-only PDF page needs.
 func NewImagePage(source image.Image, rotateDegrees float64) ImagePage {
 	bounds := source.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
@@ -44,7 +32,6 @@ func NewImagePage(source image.Image, rotateDegrees float64) ImagePage {
 	return ImagePage{Width: width, Height: height, RGB: rgb, RotateDegrees: rotateDegrees}
 }
 
-// BuildImagePDF renders pages whose only content is one image each.
 func BuildImagePDF(pages []ImagePage) []byte {
 	converted := make([]Page, len(pages))
 	for index := range pages {
@@ -77,9 +64,6 @@ func pageDictionaryWithImage(imageObject, contentObject int) []byte {
 		pageWidth, pageHeight, imageObject, contentObject))
 }
 
-// imageContent scales the image to the page and, when asked, rotates it about
-// the page centre. A few degrees is enough to produce a skewed scan without
-// pushing content off the page.
 func imageContent(page ImagePage) string {
 	radians := page.RotateDegrees * math.Pi / 180
 	cosine, sine := math.Cos(radians), math.Sin(radians)

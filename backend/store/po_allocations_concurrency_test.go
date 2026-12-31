@@ -12,17 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #650: finalize and correction take the global lock order (quotation,
-// then purchase order). A PO deletion is the other writer of both rows, so it
-// must take the same pair in the same order. These tests start both operations
-// on one record at the same time; a lock-order inversion shows up as a
-// PostgreSQL deadlock (40P01) or as a hung transaction, and the child context
-// turns the hang into a failure instead of a stuck suite.
-
-// runDeletionRace starts both operations together under one timeout and fails
-// the test on a deadlock or a context timeout. Any other outcome is a clean
-// refusal (not found, version conflict, changed chain, source missing) and is
-// acceptable: this test proves order, not the winner.
 func runDeletionRace(
 	t *testing.T,
 	label string,

@@ -8,16 +8,6 @@ import (
 
 const reportDateLayout = "2006-01-02"
 
-// NormalizeQuery validates the report filter and returns its canonical form.
-// It requires half-open YYYY-MM-DD dates (from inclusive, to exclusive), one of
-// the four buckets, one of the six categories (empty means all), a nonempty
-// currency, and a range intersecting at most MaxPeriods actual calendar
-// buckets. A day bucket is additionally confined to one calendar month and at
-// most MaxDayPeriods days.
-//
-// Currency catalogue membership is deliberately not checked here: the API and
-// the store own the currency list. Empty category is normalized to "all" so a
-// caller that omits the filter gets the documented default.
 func NormalizeQuery(query Query) (Query, error) {
 	query.From = strings.TrimSpace(query.From)
 	query.To = strings.TrimSpace(query.To)
@@ -85,9 +75,6 @@ func NormalizeQuery(query Query) (Query, error) {
 	return query, nil
 }
 
-// parseReportDate accepts only a zero-padded, real calendar date. time.Parse
-// alone would also accept a value that formats differently, so the round trip
-// is what pins the wire spelling.
 func parseReportDate(value string) (time.Time, error) {
 	date, err := time.Parse(reportDateLayout, value)
 	if err != nil {
@@ -102,9 +89,6 @@ func parseReportDate(value string) (time.Time, error) {
 	return date, nil
 }
 
-// intersectedPeriods counts the calendar buckets a half-open range touches.
-// The day before To is the last included day, so a range ending exactly on a
-// month, quarter or year start does not count the empty bucket.
 func intersectedPeriods(from, to time.Time, bucket string) int64 {
 	lastIncluded := to.AddDate(0, 0, -1)
 	switch bucket {
@@ -121,8 +105,6 @@ func intersectedPeriods(from, to time.Time, bucket string) int64 {
 	}
 }
 
-// monthIndex gives a month a single increasing integer. Years are positive and
-// bounded by the parsed four-digit date, so the value cannot overflow int64.
 func monthIndex(date time.Time) int64 {
 	return int64(date.Year())*12 + int64(date.Month()) - 1
 }

@@ -7,10 +7,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// TestSignableMappersAgree is the load-bearing invariant of the whole
-// verification scheme: the bytes signed at export must equal the bytes
-// recomputed from stored rows. If these ever drift, every printed code
-// reports tampering against an untouched document.
 func TestSignableMappersAgree(t *testing.T) {
 	data := QuotationData{
 		QuoteNumber:      "15020005",
@@ -74,9 +70,6 @@ func TestSignableMappersAgree(t *testing.T) {
 	}
 }
 
-// TestUnsignedLegacyEvidenceStillVerifies proves the documented migration
-// story: a revision stored before signing existed (empty signature) must
-// self-heal to a signature that verifies against the same evidence.
 func TestUnsignedLegacyEvidenceStillVerifies(t *testing.T) {
 	key := testPrivateKey()
 	signer := NewSigner(key)
@@ -114,8 +107,6 @@ func TestUnsignedLegacyEvidenceStillVerifies(t *testing.T) {
 	}
 }
 
-// TestIssuerRenameDoesNotBreakOldSignatures documents the reason issuer_name
-// is stored per revision rather than read from the live company profile.
 func TestIssuerRenameDoesNotBreakOldSignatures(t *testing.T) {
 	key := testPrivateKey()
 	signer := NewSigner(key)
@@ -123,16 +114,12 @@ func TestIssuerRenameDoesNotBreakOldSignatures(t *testing.T) {
 	revision.IssuerName = "PT Arcon Penta Persada"
 	signature, _ := signer.SignRevision(revision)
 
-	// The company is renamed; a stored revision keeps its original issuer,
-	// so verification still succeeds.
 	stored := revision
 	stored.IssuerName = "PT Arcon Penta Persada"
 	if !VerifyRevision(signer.publicKey, stored, signature) {
 		t.Error("historical signature failed after a company rename")
 	}
 
-	// Had we recomputed the issuer from the live profile instead, the
-	// signature would break — this is the regression the column prevents.
 	rewritten := revision
 	rewritten.IssuerName = "PT Arcon Penta Persada (New Name)"
 	if VerifyRevision(signer.publicKey, rewritten, signature) {

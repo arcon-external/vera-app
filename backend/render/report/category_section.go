@@ -7,12 +7,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #643: the selected-category section of a versioned export view. It is
-// the category analogue of month_section.go and deliberately shares the card
-// grid in comparison.go. Every figure is a supplied category row or the
-// category source's own server totals; nothing here sums rows, forecasts, or
-// re-orders the source.
-
 var categoryMetricLabels = []string{
 	"POs", "PO amount", "Costed amount", "Capital", "PO margin", "PO margin %",
 }
@@ -32,15 +26,10 @@ func (r *reportRenderer) drawSelectedCategorySection() {
 	r.drawIndividualCategories()
 }
 
-// categoryRangeText is the inherited date range the category section prints,
-// in the same half-open spelling as the report header.
 func (r *reportRenderer) categoryRangeText(source poreport.Report) string {
 	return source.Filter.From + " → " + source.Filter.To + " (exclusive)"
 }
 
-// categoryScopeText is the scope every category card and the aggregate table
-// inherit. It names the category section's own source, never the Performance
-// filter that may have restricted the overview.
 func (r *reportRenderer) categoryScopeText(source poreport.Report) string {
 	return fmt.Sprintf("%s  ·  %s  ·  As of %s  ·  Snapshot %s",
 		r.categoryRangeText(source),
@@ -49,9 +38,6 @@ func (r *reportRenderer) categoryScopeText(source poreport.Report) string {
 		generatedLabel(source.GeneratedAt))
 }
 
-// categorySourceCaption names what the aggregate rows are. A category=all
-// source prints the supplied row count; a #641 compatibility source that is
-// restricted to the overview's own category prints that filter honestly.
 func (r *reportRenderer) categorySourceCaption(source poreport.Report) string {
 	if source.Filter.Category == poreport.CategoryAll {
 		return fmt.Sprintf("All categories (%d)", len(source.Categories))
@@ -59,9 +45,6 @@ func (r *reportRenderer) categorySourceCaption(source poreport.Report) string {
 	return categoryFilterLabel(source.Filter.Category)
 }
 
-// categoryHeadings maps each supplied row to its printed heading. An empty
-// supplied label falls back to the workbook name; a label shared by more than
-// one row gains its stable code only where that is what tells the rows apart.
 func categoryHeadings(rows []poreport.Category) map[string]string {
 	bases := make(map[string]string, len(rows))
 	counts := make(map[string]int, len(rows))
@@ -84,9 +67,6 @@ func categoryHeadings(rows []poreport.Category) map[string]string {
 	return headings
 }
 
-// drawEmptyCategorySection prints the explicit empty selection. It is not a
-// zero-valued comparison: it has no metric row, no total and no estimate, only
-// the inherited scope and a direction to choose a category.
 func (r *reportRenderer) drawEmptyCategorySection() {
 	source := r.resolved.Categories
 	scope := "0 categories selected  ·  " + r.categoryScopeText(source)
@@ -96,9 +76,6 @@ func (r *reportRenderer) drawEmptyCategorySection() {
 		"Choose at least one business category to print a category comparison. No figures and no total are shown here.")
 }
 
-// planCategoryCard lays out one category's six actual metrics. There is no
-// evidence block: a category row is supplied actual evidence, never a forecast.
-// The only disclosure is the uncosted amount, which is never counted as profit.
 func (r *reportRenderer) planCategoryCard(item resolvedCategory, width float64, heading string) comparisonCardPlan {
 	inner := width - 2*cardPad
 	plan := comparisonCardPlan{Key: item.Code, Heading: heading}
@@ -173,9 +150,6 @@ func (r *reportRenderer) drawIndividualCategories() {
 		})
 }
 
-// drawAggregateCategories prints the combined wide table over every supplied
-// row. Its one total is the category source's server total, labelled Total; no
-// row is summed and no forecast enters the table.
 func (r *reportRenderer) drawAggregateCategories() {
 	source := r.resolved.Categories
 	headings := categoryHeadings(source.Categories)
@@ -205,7 +179,6 @@ func (r *reportRenderer) drawAggregateCategories() {
 	note := fmt.Sprintf(
 		"%s  ·  %s. The Total row is this snapshot's server total, not a sum of the printed rows; no forecast or estimate is included.",
 		r.categorySourceCaption(source), r.categoryScopeText(source))
-	// Keep the table title, its note, the header and several rows together.
 	r.canvas.ensure(170)
 	r.drawTable("By business category", note, columns, rows, &total)
 }

@@ -6,19 +6,6 @@ import {
   type RefObject,
 } from "react";
 
-// The one modal shell for Vera's confirmations (issue #731).
-//
-// Every confirmation used to carry its own layout: a danger-bordered card with
-// small left-aligned buttons here, a header/body/footer panel there. This shell
-// fixes the shape once: backdrop, a centred panel, title (+ description), a
-// body slot, and a footer whose actions sit on the right with Cancel left of
-// the primary. It also owns the behaviour every caller used to hand-roll: a
-// focus trap, Escape as Cancel, initial focus on the safe action, and focus
-// restoration to whatever opened it.
-//
-// It renders in place (no portal): the snapshot harness and the SSR suites see
-// the markup, and a caller keeps deciding when the dialog exists by mounting it.
-
 type DialogSize = "sm" | "md" | "lg" | "xl";
 
 const sizeClass: Record<DialogSize, string> = {
@@ -36,37 +23,19 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
 }
 
 export interface DialogProps {
-  /** `alertdialog` for confirmations, `dialog` for anything with a form. */
   role?: "alertdialog" | "dialog";
   size?: DialogSize;
   title: ReactNode;
   description?: ReactNode;
-  /**
-   * An explicit accessible name, for callers whose tests and assistive tech
-   * already know the dialog by a name that differs from its heading. When set
-   * it replaces `aria-labelledby`.
-   */
   ariaLabel?: string;
-  /** Escape (and a backdrop click, if enabled) call this. */
   onCancel: () => void;
-  /** False while a request is in flight: Escape and the backdrop do nothing. */
   dismissible?: boolean;
-  /** Treat a click on the scrim as Cancel. Off by default: confirmations are explicit. */
   dismissOnBackdrop?: boolean;
-  /**
-   * Initial focus. Defaults to the element marked `data-autofocus` (put it on
-   * the safe action of a destructive dialog), then the first control in the
-   * body, then the first control in the footer.
-   */
   initialFocusRef?: RefObject<HTMLElement | null>;
-  /** Where focus returns on close; defaults to the element focused on mount. */
   returnFocus?: HTMLElement | null;
-  /** Muted text left of the actions (a requirement reminder, a count). */
   footerNote?: ReactNode;
-  /** The actions: Cancel/secondary first, the primary last. */
   actions: ReactNode;
   children?: ReactNode;
-  /** Extra `data-*` hooks keep working through this passthrough. */
   dataAttributes?: Record<`data-${string}`, string | boolean | undefined>;
 }
 
@@ -89,8 +58,6 @@ export function Dialog({
   const panelRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   const descriptionId = useId();
-  // The mount effect owns focus; everything it calls stays fresh through refs
-  // so a parent re-render can neither re-run it nor steal focus a second time.
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   const canDismiss = useRef(dismissible);
@@ -100,7 +67,6 @@ export function Dialog({
   initialRef.current = initialFocusRef;
 
   useEffect(() => {
-    // A newer opener (a tab click replacing the Cancel action) moves the target.
     if (returnFocus !== null && returnFocus !== undefined) {
       restoreTo.current = returnFocus;
     }
@@ -126,8 +92,6 @@ export function Dialog({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // The dialog owns Escape; the app's global shortcut listener must not
-        // read the same key as a page action.
         event.preventDefault();
         event.stopPropagation();
         if (canDismiss.current) cancel.current();

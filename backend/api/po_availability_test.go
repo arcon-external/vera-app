@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// Issue #651: availability is the workspace's bought-state read. It lists the
-// remaining leaves with customer-facing sell figures only (Story 42), and the
-// create endpoint returns a typed 409 when the quotation or the requested leaf
-// is exhausted.
-
 type availabilityItemRow struct {
 	QuotationItemNo          int    `json:"quotationItemNo"`
 	QuotationSubNo           *int   `json:"quotationSubNo"`
@@ -68,8 +63,6 @@ func TestPOSourceAvailabilityShapeAndFullBoughtRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal availability: %v", err)
 	}
-	// Story 42: availability is a customer-facing shape. No supplier cost or
-	// margin may appear anywhere in it.
 	lower := strings.ToLower(string(raw))
 	for _, forbidden := range []string{"cost", "margin", "profit", "pph"} {
 		if strings.Contains(lower, forbidden) {
@@ -92,8 +85,6 @@ func TestPOSourceAvailabilityShapeAndFullBoughtRefusal(t *testing.T) {
 		t.Errorf("quoted price = %d; want the source sell 100000", item.QuotedUnitPriceMinor)
 	}
 
-	// Finalize one PO for the whole leaf; availability then says All bought and
-	// the next create is a typed 409.
 	code, body = createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d (%v); want 201", code, body)
@@ -139,8 +130,6 @@ func TestPOSourceAvailabilityExhaustedItemRefusal(t *testing.T) {
 		t.Fatalf("draft items = %d; want both leaves", len(draft.Items))
 	}
 
-	// Finalize a PO that takes only the first leaf and acknowledges the second
-	// as not ordered. The second leaf stays orderable.
 	finalize := finalizeBody(draft, "PO-API-651-PART")
 	finalize["items"] = []map[string]any{{
 		"quotationItemNo": draft.Items[0].QuotationItemNo,
@@ -180,8 +169,6 @@ func TestPOSourceAvailabilityExhaustedItemRefusal(t *testing.T) {
 			first.RemainingQuantityScaled, second.RemainingQuantityScaled)
 	}
 
-	// Explicitly selecting the exhausted first leaf is the item refusal; an
-	// empty selection defaults to the remaining second leaf and is allowed.
 	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
 		"items": []map[string]any{{"quotationItemNo": 1}},
 	})
@@ -221,8 +208,6 @@ func TestPOSourceListCarriesBoughtStateBadges(t *testing.T) {
 		t.Errorf("fresh row badges = %+v; want open with one remaining leaf", row)
 	}
 
-	// A draft is advisory: the row says Partial, shows the draft count, and is
-	// still selectable.
 	code, body = createPODraft(t, server, token, quotationID, 0, nil)
 	if code != http.StatusCreated {
 		t.Fatalf("create draft = %d (%v)", code, body)
@@ -237,10 +222,6 @@ func TestPOSourceListCarriesBoughtStateBadges(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderDraftExposesTheQuotedBaselineWithoutSupplierCost pins the
-// #653 workspace shape: each source-backed PO line carries the frozen
-// row-discounted quotation price and the quantity still orderable, and neither
-// field is a supplier cost (Story 42).
 func TestPurchaseOrderDraftExposesTheQuotedBaselineWithoutSupplierCost(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_po_baseline")
 	quotationID, _ := exportForSelector(t, server, token, quotationInput())
@@ -254,8 +235,6 @@ func TestPurchaseOrderDraftExposesTheQuotedBaselineWithoutSupplierCost(t *testin
 		t.Fatalf("lines = %d; want 2", len(draft.Items))
 	}
 	first, second := draft.Items[0], draft.Items[1]
-	// The broad fixture has 2 x 120000 at a 10% row discount, and 1 x 50000 at
-	// the same discount. The baseline is what the customer agreed to.
 	if first.QuotedUnitPriceMinor == nil || *first.QuotedUnitPriceMinor != 108_000 ||
 		first.RemainingQuantityScaled == nil || *first.RemainingQuantityScaled != 20_000 {
 		t.Errorf("line 1 baseline/remaining = %v/%v; want 108000/20000",

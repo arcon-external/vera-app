@@ -1,25 +1,4 @@
 #!/bin/bash
-# Dependabot status: the open alerts and the open Dependabot pull requests.
-#
-# The release checklist (docs/agents/release.md) reads this before a tag, and
-# every PR body carries the alert read (AGENTS.md §11). Doing it by hand is how
-# six open Dependabot PRs got rediscovered mid-release: the queries are easy to
-# half-remember, and an empty answer is indistinguishable from a query that
-# failed unless the failure is loud.
-#
-# So this script:
-#   - reads the alerts endpoint and the Dependabot-authored open PRs;
-#   - merges every page of the alerts response into one list;
-#   - prints `Dependabot: 0 open` when nothing is open, the literal AGENTS.md
-#     §11 asks a PR body to carry, rather than printing nothing;
-#   - fails with the API's own message when a read fails, never with an empty
-#     list that looks like "nothing open".
-#
-# It is a status command: exit 0 means the read succeeded, not that the lists
-# are empty. Whether an open item blocks the release is the checklist's call.
-#
-# Usage: scripts/dependabot-status.sh [--json] [--repo owner/name]
-# Needs: gh (authenticated), jq
 set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-arcon-external/vera-app}"
@@ -76,9 +55,6 @@ done
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT
 
-# report_failure HEADLINE ERRFILE -- the headline, then whatever the tool said,
-# indented. gh's own message is the useful part (a 403 names the permission it
-# wanted); swallowing it would leave "cannot read alerts" with no next step.
 report_failure() {
   printf 'dependabot-status: %s\n' "$1" >&2
   if [ -s "$2" ]; then
@@ -86,12 +62,6 @@ report_failure() {
   fi
 }
 
-# ---------------------------------------------------------------------------
-# Alerts. --paginate prints each page as its own JSON array, so they are merged
-# with `jq -s add`. A response that is not an array is a failure, not an empty
-# list: the endpoint returns an object for some errors, and counting that as
-# zero is the exact bug this script exists to avoid.
-# ---------------------------------------------------------------------------
 ALERTS_RAW="$WORKDIR/alerts.json"
 ALERTS_ERR="$WORKDIR/alerts.err"
 if ! gh api --paginate "repos/$REPO/dependabot/alerts?state=open&per_page=100" \
@@ -115,10 +85,6 @@ if ! ALERTS_JSON=$(printf '%s' "$ALERTS" | jq -c '[.[] | {
   exit 1
 fi
 
-# ---------------------------------------------------------------------------
-# Open Dependabot pull requests. app/dependabot is how gh names the bot; the
-# JSON fields are exactly what the release issue needs to act on one.
-# ---------------------------------------------------------------------------
 PRS_RAW="$WORKDIR/prs.json"
 PRS_ERR="$WORKDIR/prs.err"
 if ! gh pr list --repo "$REPO" --author app/dependabot --state open --limit 100 \

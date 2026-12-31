@@ -2,14 +2,6 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SummaryRail, computePricing, type PricedItem } from "./SummaryRail";
 
-// Issue #622: the Quotation editor computes pricing once and hands the same
-// object to both the hero and this rail, so the two figures cannot disagree.
-// These cases pin the rail's side of that contract: a supplied `pricing` is
-// authoritative, and the rail still prices by itself when nobody supplies one.
-//
-// What this cannot show: the App wiring (the Quotation DOM suite drives the
-// real editor) and pixel placement.
-
 const LINE: PricedItem = {
   qty: "2",
   unitPrice: "1000",
@@ -35,8 +27,6 @@ describe("SummaryRail pricing", () => {
   });
 
   it("renders the caller's pricing instead of computing a second one", () => {
-    // The line would price at Rp1.000.000 on its own. The injected object says
-    // Rp777, so a rail that recomputed would print the other figure.
     const supplied = {
       ...computePricing([], 0, "FTZ", "Goods", ""),
       costSubtotal: 777,

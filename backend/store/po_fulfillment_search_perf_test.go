@@ -11,12 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestPurchaseOrderFulfillmentSearchPerformance seeds a deterministic scale
-// fixture and measures the search read over 20 runs. The budget is part of the
-// rc3 contract: the multi-field search must stay under 300 ms p95 without a
-// pg_trgm extension or a new migration. The test also logs an EXPLAIN (ANALYZE,
-// BUFFERS) plan for the search count so a regression report carries evidence,
-// not only a number.
 func TestPurchaseOrderFulfillmentSearchPerformance(t *testing.T) {
 	database := openTestSchema(t, "vera_po_rc3_search_perf")
 	ctx := context.Background()
@@ -47,8 +41,6 @@ func TestPurchaseOrderFulfillmentSearchPerformance(t *testing.T) {
 		}
 	}
 
-	// Log the actual search count plan once. The same filter CTE feeds both the
-	// count and the page, so this is the plan search predicates are measured on.
 	filterSQL := purchaseOrderFulfillmentFilterSQL(schema)
 	explainRows, err := pool.Query(ctx,
 		"EXPLAIN (ANALYZE, BUFFERS) "+filterSQL+"\nSELECT COUNT(*) FROM filtered",
@@ -207,9 +199,6 @@ func seedFulfillmentSearchScale(
 		  ON r.quotation_id = po.quotation_id AND r.revision_number = 0
 		WHERE po.org_id = $1 AND po.po_number LIKE 'CUST-PO-%%'`, schema), orgID)
 
-	// Freshly bulk-inserted tables have no planner statistics until autovacuum
-	// notices them; analyze them here so the measured plan is the one a real
-	// populated database plans, not a guess over empty stats.
 	exec("analyze", fmt.Sprintf(`
 		ANALYZE %[1]s.quotations, %[1]s.quotation_revisions,
 		        %[1]s.quotation_revision_items, %[1]s.quotation_revision_sub_items,

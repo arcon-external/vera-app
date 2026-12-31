@@ -11,12 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// extremeMoneyRow is the widest accepted money row that still obeys the
-// domain identities: amount is the exact maximum, all of it except one minor
-// unit is uncosted, capital is the exact maximum, and the margin is the signed
-// difference. The percentage and coverage are therefore derived, not the
-// synthetic ±MaxExactMinor placeholders this fixture used to carry. Only the
-// standalone formatting/width guard below uses a maximum percentage string.
 func extremeMoneyRow() poreport.Metrics {
 	costed := int64(1)
 	capital := poreport.MaxExactMinor
@@ -98,18 +92,10 @@ func TestWrapCellKeepsEveryCharacterAndFits(t *testing.T) {
 	}
 }
 
-// productionTableColumns is every column the report tables actually draw. The
-// retired projection table is gone, so the actual tables' definitions are the
-// whole set; a new table added to the renderer must join this list or the width
-// guard cannot see it.
 func productionTableColumns() []tableColumn {
 	return actualTableColumns("CATEGORY")
 }
 
-// TestEveryAcceptedTableAmountFitsItsColumn pins the width half of the extreme
-// snapshot contract: for every supported currency and every production column
-// width, the largest exact amount is split into lines that each fit a table
-// cell. No figure is truncated and no line crosses into the next column.
 func TestEveryAcceptedTableAmountFitsItsColumn(t *testing.T) {
 	faces := testFonts()
 	for _, code := range currency.Codes() {
@@ -130,9 +116,6 @@ func TestEveryAcceptedTableAmountFitsItsColumn(t *testing.T) {
 	}
 }
 
-// TestEveryAcceptedPercentageFitsItsColumn covers the actual tables' MARGIN %
-// column. The maximum percentage text is the synthetic widest case for this
-// width guard; the assembled reports themselves carry derived percentages.
 func TestEveryAcceptedPercentageFitsItsColumn(t *testing.T) {
 	faces := testFonts()
 	widths := []float64{}

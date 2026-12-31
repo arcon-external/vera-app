@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -157,11 +156,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-
 describe("PO editor blur auto-match performance", () => {
   it("a blur auto-match on a 200-line order completes in under 50ms CPU", () => {
     act(() => root.render(<Harness order={BLUR_ORDER} />));
-    // Warm up the matcher and render path with a non-matching blur first.
     for (let warm = 0; warm < 2; warm++) {
       const warmLine = host.querySelector<HTMLInputElement>(
         `[aria-label="Description for line ${warm + 2}"]`

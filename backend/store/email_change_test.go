@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// emailTestUsers creates two staff users with test-scoped emails, cleaning
-// any leftovers first so reruns on a warm database behave like a fresh one.
 func emailTestUsers(t *testing.T, database *Store) (userA, userB AuthUser) {
 	t.Helper()
 	ctx := context.Background()
@@ -23,7 +21,6 @@ func emailTestUsers(t *testing.T, database *Store) (userA, userB AuthUser) {
 			t.Fatalf("clean user %s: %v", email, err)
 		}
 	}
-	// CreateUser only requires a non-empty hash; these rows never log in.
 	const hash = "test-hash-not-for-login"
 	if userA, err = database.CreateUser(ctx, "email-a@example.com", "Email A", hash, "staff"); err != nil {
 		t.Fatalf("create user A: %v", err)
@@ -88,7 +85,6 @@ func TestEmailChangeRequestFlow(t *testing.T) {
 	if first.Status != "pending" || first.ProposedEmail != "email-new@example.com" {
 		t.Errorf("request = %+v; want pending email-new", first)
 	}
-	// Second request while pending returns the existing row, not a new one.
 	again, err := database.RequestEmailChange(ctx, userA.ID, "email-other@example.com")
 	if err != nil {
 		t.Fatalf("duplicate request: %v", err)
@@ -186,8 +182,6 @@ func TestEmailWritesNormalizeAndLegacyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mimic a row written before migration 028; then execute the embedded
-	// migration twice to prove normalization and idempotence.
 	if _, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s.users SET email = $1 WHERE id = $2", database.configSchema()),
 		"  LeGaCy@Example.COM  ", created.ID); err != nil {
 		t.Fatal(err)
@@ -224,7 +218,6 @@ func TestMigration028SkipsCollidingEmails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Both legacy spellings are legal under the unique LOWER(email) index.
 	legacy := []struct {
 		email string
 		want  string

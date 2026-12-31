@@ -9,13 +9,6 @@ import type { ReactNode, WheelEvent } from "react";
 import type { AppPage } from "../poLeaveGuard";
 import type { FeaturesTutorialWorkspace } from "../featuresTutorial";
 
-// Issue #595: the Features Tutorial engine. It is deliberately a coach-mark
-// layer, not a modal: the spotlight leaves the real target clickable, while
-// every other pointer target is dimmed. The step content and navigation are
-// supplied by the workspace scripts; this component owns only geometry,
-// keyboard/focus, and the Back/Next/Skip state machine.
-
-/** Window event used by a step that waits for the app to finish an action. */
 export const FEATURES_TUTORIAL_ADVANCE_EVENT = "vera:features-tutorial-advance";
 
 export function emitFeaturesTutorialAdvance(key: string): void {
@@ -31,48 +24,19 @@ export interface FeaturesTutorialAction {
 
 export interface FeaturesTutorialStep {
   id: string;
-  /** Full CSS selector, normally `[data-tutorial="..."]`. */
   target: string;
   title: string;
   body: ReactNode;
-  /** Navigate before locating the target. */
   page?: AppPage;
   placement?: "auto" | "top" | "bottom" | "left" | "right";
-  /**
-   * `next` is a read-only explanation. `click` and `focus` advance when the
-   * user actually uses the highlighted control. `event` waits for the app to
-   * emit FEATURES_TUTORIAL_ADVANCE_EVENT with the matching key.
-   */
   advance?: "next" | "click" | "focus" | "event";
   advanceEvent?: string;
-  /** Label for the target-side cue. Interactive steps default by action. */
   beaconLabel?: string;
-  /**
-   * A key the App can use to force a surface open for this step (the PO quote
-   * bar is the first one). Reported through `onReveal` while the step is live.
-   */
   reveal?: string;
-  /** Optional action shown in the tooltip, e.g. reopening the practice selector. */
   action?: FeaturesTutorialAction;
-  /**
-   * A modal owns its own focus and backdrop. `none` leaves it fully usable
-   * and docks the guide at the bottom-left instead of drawing a box around it.
-   */
   spotlight?: "target" | "none";
-  /**
-   * An unfulfilled exit action, run when the step is left with Back or Next
-   * rather than by its own click/focus/event. A modal the step guides through
-   * stays open when the user really performs the action; Back and Next close
-   * it with the step.
-   */
   onLeave?: string;
-  /**
-   * Step id Back returns to instead of the previous index. A guided modal's
-   * micro-steps use it so Back closes the modal and lands on the step that
-   * opened it, never on another step pointing inside the closed dialog.
-   */
   backTo?: string;
-  /** The last step's primary button is Finish. */
   final?: boolean;
 }
 
@@ -82,23 +46,13 @@ export interface FeaturesTutorialProps {
   onNavigate: (page: AppPage) => void;
   onClose: (reason: "finished" | "skipped") => void;
   onAction?: (action: string) => void;
-  /** Reports the active step's reveal key, then null when the tour closes. */
   onReveal?: (reveal: string | null) => void;
 }
 
-/**
- * The guide's transition state. A step change is never an instant swap:
- * the old step fades out (`leaving`), the page/navigation and target
- * measurement happen behind the veil, then the new step fades in
- * (`entering`) and settles (`idle`).
- */
 export type FeaturesTutorialMotionPhase = "idle" | "leaving" | "entering";
 
-/** How long the current step fades out before the swap. */
 const LEAVE_MS = 120;
-/** How long the next step fades in; geometry keeps animating through it. */
 const ENTER_MS = 220;
-/** The page veil stays up at least this long, so a swap never flashes. */
 const PAGE_VEIL_MS = 160;
 
 interface TooltipPosition {
@@ -133,7 +87,6 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-/** Avoids stealing arrow keys from a field the user is typing in. */
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName.toLowerCase();
@@ -145,7 +98,6 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-/** The action an interactive step expects, written on its beacon. */
 function beaconLabelFor(step: FeaturesTutorialStep): string | null {
   if (step.beaconLabel !== undefined) return step.beaconLabel;
   if (step.advance === "click") return "Click";
@@ -159,15 +111,9 @@ interface TutorialBeaconProps {
   rect: DOMRect;
   reducedMotion: boolean;
   transition: string;
-  /** Preferred pill side, chosen opposite the tooltip when it can fit. */
   prefer?: "top" | "bottom";
 }
 
-/**
- * A target-side cue, never a cover: the ring sits outside the control and the
- * pill sits above or below it, and the whole layer ignores pointer events so
- * the control stays fully usable while the label explains it.
- */
 function TutorialBeacon({
   label,
   rect,
@@ -215,8 +161,6 @@ function TutorialBeacon({
     Math.min(pillLeft, viewportWidth - chipWidth / 2 - 8)
   );
 
-  // The chevron always points from the pill back at the control: down when
-  // the pill sits above it, up when below, and sideways on a tight viewport.
   const chevronRotation =
     side === "top" ? 0 : side === "bottom" ? 180 : side === "right" ? 90 : -90;
   const ringStyle = {
@@ -283,17 +227,11 @@ export function FeaturesTutorial({
 }: FeaturesTutorialProps) {
   const safeSteps = steps.length > 0 ? steps : [];
   const [index, setIndex] = useState(0);
-  // The first appearance starts in the entering phase, so mount and every
-  // later step change run the same settle timer and release the same way.
   const [phase, setPhase] = useState<FeaturesTutorialMotionPhase>("entering");
-  // A page swap is hidden behind paper, not left as a white flash.
   const [veil, setVeil] = useState(false);
   const [rect, setRect] = useState<DOMRect | null>(null);
   const [targetMissing, setTargetMissing] = useState(false);
   const [position, setPosition] = useState<TooltipPosition | null>(null);
-  // A guide that covers the control it is explaining is worse than no guide.
-  // Hide collapses the overlay so the user can use the selector or form; the
-  // next step re-opens it with the next explanation.
   const [collapsed, setCollapsed] = useState(false);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -303,14 +241,9 @@ export function FeaturesTutorial({
   const revealRef = useRef(onReveal);
   revealRef.current = onReveal;
   const phaseTimerRef = useRef<number | undefined>(undefined);
-  // The DOM click/key listener can hold a handler from the previous render;
-  // a ref makes the leaving guard truthful at the moment of the event.
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  /** The step a leaving transition started from, so a second click on the
-   * same step cannot advance twice while a new step's effects settle. */
   const transitionFromRef = useRef<string | null>(null);
-  /** Whether the pending step change swaps pages and therefore owns a veil. */
   const pageVeilRef = useRef(false);
   const revealedRef = useRef<string | null>(null);
   const reducedMotion = useReducedMotion();
@@ -321,8 +254,6 @@ export function FeaturesTutorial({
     setCollapsed(false);
   }, [index]);
 
-  // Report the reveal key while the step is live, and clear it when the tour
-  // closes so a forced-open surface is released with the guide.
   useEffect(() => {
     const key = step?.reveal ?? null;
     if (revealedRef.current === key) return;
@@ -340,12 +271,8 @@ export function FeaturesTutorial({
     []
   );
 
-  // Leaving is a real phase, not a delay on the content swap: the old step is
-  // still readable while it fades, and a page is only navigated afterwards.
   const changeStep = useCallback(
     (target: number) => {
-      // Only a real page swap is hidden behind paper; moving between two steps
-      // of the same page slides the spotlight and tooltip in place.
       const pageChange =
         safeSteps[target]?.page !== undefined &&
         safeSteps[target]?.page !== safeSteps[index]?.page;
@@ -366,12 +293,6 @@ export function FeaturesTutorial({
     if (step?.onLeave !== undefined) onAction?.(step.onLeave);
   }, [step?.onLeave, onAction]);
 
-  /**
-   * Moves to the next step. `fulfilled` is true when the step's own action
-   * fired — the click, focus or app event it was waiting for. Only an
-   * unfulfilled exit runs `onLeave`: a guided modal must stay open when the
-   * user performed the step, and must close when the guide moves on by itself.
-   */
   const advance = useCallback(
     (fulfilled: boolean) => {
       if (
@@ -421,10 +342,6 @@ export function FeaturesTutorial({
     };
   }, []);
 
-  // Enter a step: navigate, wait for the target, measure it, and bring it into
-  // view. Entering is gated on the measurement, so the spotlight never points
-  // at the previous target while the new one is still mounting. A missing
-  // target is a graceful state, never a crash or a dead tour.
   useEffect(() => {
     if (step === undefined) return;
     setTargetMissing(false);
@@ -438,10 +355,6 @@ export function FeaturesTutorial({
 
     const enter = () => {
       if (cancelled || !measured || !veilDone) return;
-      // A step that is already being left must not enter again. A target that
-      // mounts late — a forced-open surface revealed after the step — would
-      // otherwise clear the pending leave timer and strand the tour on the
-      // step the user just answered.
       if (
         phaseRef.current === "leaving" &&
         transitionFromRef.current === step?.id
@@ -461,8 +374,6 @@ export function FeaturesTutorial({
     };
 
     if (veilActive) {
-      // The page swap is already under the veil; keep it up long enough to be
-      // seen as a transition rather than a one-frame flash.
       veilTimer = window.setTimeout(() => {
         veilDone = true;
         enter();
@@ -477,9 +388,6 @@ export function FeaturesTutorial({
       const element = document.querySelector<HTMLElement>(step.target);
       if (element !== null) {
         if (typeof element.scrollIntoView === "function") {
-          // The spotlight is measured immediately after this call. A smooth
-          // scroll would leave the first measurement at the old position and
-          // briefly cover the target; an instant scroll keeps the guide honest.
           element.scrollIntoView({
             block: "center",
             inline: "nearest",
@@ -490,10 +398,6 @@ export function FeaturesTutorial({
           if (cancelled) return;
           setRect(element.getBoundingClientRect());
         };
-        // Measure now so entering is not held hostage by a frame callback,
-        // then re-measure on the frame to catch layout that settles after the
-        // commit. `measured` is set before `enter`, so the guide never enters
-        // before it has a target rectangle.
         measure();
         measured = true;
         enter();
@@ -515,10 +419,6 @@ export function FeaturesTutorial({
       findTimer = window.setTimeout(find, 80);
     };
     find();
-    // Only a read-only step announces itself by taking focus. An interactive
-    // step hands the user a control: focusing the guide heading 30 ms after it
-    // opens would pull focus out of the field they just pressed, and would
-    // race the target's own click/focus handling.
     const readOnly = step.advance === undefined || step.advance === "next";
     const focusTimer = readOnly
       ? window.setTimeout(() => {
@@ -535,16 +435,12 @@ export function FeaturesTutorial({
 
   useEffect(() => () => window.clearTimeout(phaseTimerRef.current), []);
 
-  // Keep the hole and the tooltip attached while the page or a modal scrolls.
   useEffect(() => {
     if (step === undefined) return;
     const update = () => {
       const element = document.querySelector<HTMLElement>(step.target);
       if (element !== null) {
         setRect(element.getBoundingClientRect());
-        // A target that mounts after the step opened — a modal the step's own
-        // action reopened — gets its spotlight back instead of staying
-        // "missing" for the rest of the step.
         setTargetMissing(false);
       }
     };
@@ -559,7 +455,6 @@ export function FeaturesTutorial({
     };
   }, [step]);
 
-  // Recompute the tooltip after its real height is known.
   const placeTooltip = useCallback(() => {
     const tip = tooltipRef.current;
     if (tip === null) return;
@@ -581,8 +476,6 @@ export function FeaturesTutorial({
       return;
     }
     if (rect === null || step?.spotlight === "none") {
-      // A modal already centers itself. Docking the guide in the lower-left
-      // corner keeps the form and the modal's own actions uncovered.
       if (step?.spotlight === "none") {
         setPosition({
           left: TOOLTIP_MARGIN + 4,
@@ -613,8 +506,6 @@ export function FeaturesTutorial({
       largeTarget &&
       rect.left - TOOLTIP_GAP - width >= TOOLTIP_MARGIN
     ) {
-      // A modal or full-page target leaves no room above/below. Put the guide
-      // in the side margin instead of covering its content.
       placement = "left";
     } else if (
       largeTarget &&
@@ -675,7 +566,6 @@ export function FeaturesTutorial({
     placeTooltip();
   }, [placeTooltip, index, targetMissing]);
 
-  // A click or focus on the highlighted control is the step's action.
   useEffect(() => {
     if (step === undefined || step.advance === undefined || step.advance === "next") {
       return;
@@ -713,7 +603,6 @@ export function FeaturesTutorial({
     return;
   }, [advance, step]);
 
-  // Keyboard navigation. Escape means Skip, matching the visible button.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -768,9 +657,6 @@ export function FeaturesTutorial({
     zIndex: 80,
     background: "rgba(28, 27, 25, 0.34)",
   };
-  // Reduced motion keeps the fade (opacity is not movement) and drops the
-  // geometry slide. The phase machine still runs, so the guide still eases
-  // out and in rather than snapping.
   const geometryTransition = reducedMotion
     ? "opacity 120ms linear"
     : "top 220ms cubic-bezier(0.25, 1, 0.5, 1), left 220ms cubic-bezier(0.25, 1, 0.5, 1), width 220ms cubic-bezier(0.25, 1, 0.5, 1), height 220ms cubic-bezier(0.25, 1, 0.5, 1), opacity 120ms linear";
@@ -788,9 +674,6 @@ export function FeaturesTutorial({
   const beaconLabel = beaconLabelFor(step);
   const showBeacon =
     beaconLabel !== null && rect !== null && !targetMissing && phase !== "leaving";
-  // Four panels, each covering one side of the hole and none overlapping the
-  // others. Overlapping semi-transparent panels made the target's row or
-  // column visibly darker than the rest of the dimmed page.
   const holeTop = showHole ? Math.max(0, rect.top - TARGET_PADDING) : 0;
   const holeLeft = showHole ? Math.max(0, rect.left - TARGET_PADDING) : 0;
   const holeRight = showHole
@@ -809,8 +692,6 @@ export function FeaturesTutorial({
       }
     : null;
 
-  // The arrow follows the target, clamped to the card so it never escapes a
-  // rounded corner. It is omitted for docked/centered positions.
   const arrow =
     position !== null &&
     rect !== null &&
@@ -971,10 +852,6 @@ export function FeaturesTutorial({
           zIndex: 82,
           left: position?.left ?? 0,
           top: position?.top ?? 0,
-          // A guide that is still fading or sliding into place must not eat a
-          // click aimed at the control it points at. The wrapper takes pointer
-          // events back only once the step is idle; the spotlight and beacon
-          // layers ignore them throughout.
           pointerEvents: phase === "idle" ? "auto" : "none",
           width:
             position?.placement === "sheet"

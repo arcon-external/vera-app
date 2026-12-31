@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,13 +7,6 @@ import type { PurchaseOrderDTO, PurchaseOrderDTOItem } from "../purchaseOrder";
 import { PurchaseOrderEditorPage, type POEditorShellActions } from "./PurchaseOrderEditor";
 import type { ReconciliationSession } from "../poReconciliation";
 import type { ReconciliationTransport } from "../poReconciliationAdapter";
-
-// Ticket 05: line-level reconciliation in the real editor. The reducer, the
-// hook's line-set sync, the pane cards and the shell gate are production
-// code; only the desktop bindings are replaced and the reconciliation
-// transport is a fake. Covers: blur commits create line items, rematch and
-// removal flow through the declarative sync, the duplicate blocker (red
-// proof), the totals strip and LineIdentities on save.
 
 const {
   reviewMock,
@@ -165,7 +157,6 @@ function linkedOrder(overrides: Partial<PurchaseOrderDTO> = {}): PurchaseOrderDT
   };
 }
 
-/** The review source matches the order except for payment terms. */
 function reviewSource(lines: PurchaseOrderSourceLineDTO[]) {
   return {
     QuotationID: 12,
@@ -355,7 +346,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     const transport = fakeTransport(null);
     await renderEditor(transport);
 
-    // The match chip names the linked quotation line.
     expect(document.body.textContent).toContain("Quotation 1");
 
     const quantity = input("Quantity for line 1");
@@ -363,8 +353,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await blur(quantity);
     await flush();
 
-    // The typed value is untouched, and the inline editor records the keep
-    // immediately: there is no pane item left to resolve.
     expect(input("Quantity for line 1").value).toBe("3");
     expect(
       document.querySelector('button[aria-label="Keep PO entry for Line 1 quantity"]')
@@ -404,7 +392,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
       })
     );
 
-    // Both lines claim quotation line 1: the duplicate blocks by name.
     await flush();
     if (shellActions === null) throw new Error("no shell actions reported");
     expect(shellActions.blockedMessage).toContain("Duplicate match · Quotation 1");
@@ -412,8 +399,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
     expect(document.body.textContent).toContain("Duplicate match · Quotation 1");
 
-    // Correcting line 2 to an extra line clears the duplicate blocker (the
-    // resolved duplicate stays visible as history; the gate moves on).
     button("Quotation match for Line 2").click();
     await flush();
     const extra = Array.from(
@@ -427,8 +412,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
 
     if (shellActions === null) throw new Error("no shell actions reported");
-    // D4: the plain extra line is advisory now, so the duplicate was the only
-    // blocker and all blockers clear.
     expect(shellActions.blockedMessage).toBeNull();
     expect(shellActions.unresolvedCount).toBe(0);
   });
@@ -443,7 +426,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
       })
     );
 
-    // The canonical unknown reference blocks until it is corrected.
     await flush();
     if (shellActions === null) throw new Error("no shell actions reported");
     expect(shellActions.blockedMessage).toContain("Unknown reference · 99");
@@ -451,7 +433,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
     expect(document.body.textContent).toContain("Unknown reference · 99");
 
-    // Correcting the match to the valid reference keeps a valid shape.
     act(() => button("Quotation match for Line 1").click());
     await flush();
     const allOptions = Array.from(
@@ -463,7 +444,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await flush();
     await flush();
 
-    // The correction resolves everything: no blocker remains.
     expect(shellActions.blockedMessage).toBeNull();
   });
 
@@ -477,7 +457,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     await blur(quantity);
     await flush();
 
-    // Add a second line so the matched one can be removed while a line remains.
     button("Add extra line").click();
     await flush();
     typeInto(input("Description for line 2"), "Extra line");
@@ -485,15 +464,12 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     act(() => button("Delete line 1").click());
     await flush();
 
-    // The removed row is gone; the extra line moved up into its place.
     const remainingDescriptions = Array.from(
       document.querySelectorAll<HTMLInputElement>('[aria-label^="Description for line"]')
     ).filter((entry) => entry.closest("[data-quotation-ghost]") === null);
     expect(remainingDescriptions).toHaveLength(1);
     expect(remainingDescriptions[0]?.value).toBe("Extra line");
 
-    // The now-unclaimed quotation line becomes a ghost card and advisory
-    // evidence; under D4 it never blocks Final Save.
     if (shellActions === null) throw new Error("no shell actions reported");
     expect(shellActions.unresolvedCount).toBe(0);
     expect(document.body.textContent).toContain("Quotation 1");
@@ -554,7 +530,6 @@ describe("line reconciliation in the editor (ticket 05)", () => {
     expect(sent.Items?.[0]?.ID).toBe(101);
     expect(sent.Items?.[0]?.ClientKey).toBe("client:aaa");
 
-    // The session sync records the same alias as the line identity.
     const save = transport.save as ReturnType<typeof vi.fn>;
     expect(save).toHaveBeenCalledTimes(1);
     const session = save.mock.calls[0][1] as ReconciliationSession;
@@ -595,8 +570,6 @@ describe("committed select and checkbox values (F3)", () => {
     const transport = fakeTransport(null);
     await renderEditor(transport);
 
-    // The negotiated unit price is the only price input on a PO line; there is
-    // no discount, margin or adjustment control to commit.
     expect(
       document.querySelector('button[aria-label="Enable a discount for line 1"]')
     ).toBeNull();
@@ -631,12 +604,9 @@ describe("committed select and checkbox values (F3)", () => {
     );
     await flush();
 
-    // Display-only legacy state: loaded quotation kind with both references
-    // null. It is never submitted as a third kind.
     expect(document.body.textContent).toContain(
       "Legacy line — no quotation match"
     );
-    // No discount control is rendered in PO mode; the stored value is kept.
     expect(
       document.querySelector('button[aria-label="Enable a discount for line 1"]')
     ).toBeNull();
@@ -721,8 +691,6 @@ describe("line identity and match control (U1)", () => {
     const transport = fakeTransport(null);
     await renderEditor(transport);
 
-    // The row identity is the numbered description input; the match control
-    // names the linked quotation line and its picker stays closed until used.
     expect(document.querySelector('[aria-label="Description for line 1"]')).not.toBeNull();
     const match = document.querySelector<HTMLElement>('[data-line-match="matched"]');
     expect(match?.textContent).toContain("Quotation 1");
@@ -742,7 +710,6 @@ describe("line identity and match control (U1)", () => {
     button("Add extra line").click();
     await flush();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Description for line 2");
-    // #655: the explicit add is the extra line, and it is announced as one.
     expect(document.body.textContent).toContain("Extra line 2 added.");
     expect(document.body.textContent).toContain("Extra line");
 
@@ -754,9 +721,6 @@ describe("line identity and match control (U1)", () => {
   });
 });
 
-// Issue #573: the line rows are the quotation ItemEditor. Splitting a plain
-// line keeps its priced row as the first sub-item and adds one empty sibling,
-// with the same sub-item and sub-sub controls the quotation uses.
 describe("split lines in the PO editor (#573)", () => {
   it("splits a plain line into a parent and two sub-items", async () => {
     reviewMock.mockResolvedValue({
@@ -786,10 +750,6 @@ describe("split lines in the PO editor (#573)", () => {
   });
 });
 
-// Issue #580: the workspace is PO-centric -- the hero names the customer's PO
-// number, the PO-owned details sit directly under it, and the quotation
-// identity stays in the Source quotation block. The same issue lets the last
-// line or split group be removed and saves a zero-line draft.
 describe("PO workspace header and line controls (#580)", () => {
   function heroText(): string {
     return document.querySelector("section")?.textContent ?? "";
@@ -827,7 +787,6 @@ describe("PO workspace header and line controls (#580)", () => {
     await renderEditor(fakeTransport(null), linkedOrder({ PONumber: "" }));
 
     expect(document.querySelector("h1")?.textContent).toBe("New purchase order");
-    // The source quotation block still says which revision this follows.
     expect(heroText()).toContain("1502260052");
     expect(heroText()).toContain("rev 01");
   });
@@ -842,9 +801,6 @@ describe("PO workspace header and line controls (#580)", () => {
     const hero = document.querySelector("section");
     const linkCard = document.querySelector('[data-tutorial="po-link"]');
     const card = detailsCard();
-    // #723: the quotation link and its comparison moved into the rail card
-    // above Totals; the hero stays the first block of the main column and the
-    // comparison lives inside the card rather than beside the lines.
     const rail = document.querySelector<HTMLElement>(
       'aside[aria-label="Source, totals and customer PO document"]'
     );
@@ -866,11 +822,9 @@ describe("PO workspace header and line controls (#580)", () => {
       "Incoterms",
     ]) {
       expect(card.querySelector(`[aria-label="${label}"]`)).not.toBeNull();
-      // One control per value: the fields moved here, they were not copied.
       expect(document.querySelectorAll(`[aria-label="${label}"]`)).toHaveLength(1);
     }
 
-    // Customer and quotation identity remain read-only snapshots.
     expect(document.querySelector('[aria-label="Customer name"]')).toBeNull();
     expect(document.querySelector('[aria-label="Quote number"]')).toBeNull();
     expect(document.querySelector('[aria-label="Revision"]')).toBeNull();
@@ -903,7 +857,6 @@ describe("PO workspace header and line controls (#580)", () => {
 
     openRowMenu("line 1");
     const remove = button("Delete line 1");
-    // A visible, enabled control: the last line is no longer protected.
     expect(remove.disabled).toBe(false);
     act(() => remove.click());
     await flush();
@@ -913,7 +866,6 @@ describe("PO workspace header and line controls (#580)", () => {
     );
     expect(lineInput("Description for line 1")).toBeNull();
 
-    // Zero lines is a valid draft: the save sends an empty Items list.
     if (shellActions === null) throw new Error("no shell actions reported");
     await act(async () => {
       shellActions?.onSave();
@@ -923,7 +875,6 @@ describe("PO workspace header and line controls (#580)", () => {
     const sent = updateMock.mock.calls[0]?.[0] as { Items?: unknown[] };
     expect(sent.Items).toEqual([]);
 
-    // Reopen the stored zero-line draft: the empty state is what loads.
     act(() => root.unmount());
     root = createRoot(container);
     await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
@@ -939,8 +890,6 @@ describe("PO workspace header and line controls (#580)", () => {
     });
     await renderEditor(fakeTransport(null), linkedOrder({ Items: [] }));
 
-    // The live-source load reads the review once on mount; Final Save must not
-    // ask for another one after the zero-line blocker refuses it.
     reviewMock.mockClear();
     if (shellActions === null) throw new Error("no shell actions reported");
     await act(async () => {
@@ -971,7 +920,6 @@ describe("PO workspace header and line controls (#580)", () => {
     act(() => remove.click());
     await flush();
 
-    // The parent takes its sub-items with it: no orphan rows remain.
     expect(lineInput("Description for line 1")).toBeNull();
     expect(lineInput("Description for sub-item 1 of line 1")).toBeNull();
     expect(document.body.textContent).toContain(
@@ -989,7 +937,6 @@ describe("PO workspace header and line controls (#580)", () => {
     splitLine("line 1");
     await flush();
 
-    // The sub-item controls stay distinct in their own row menus.
     openRowMenu("sub-item 1 of line 1");
     expect(button("Delete sub-item 1 of line 1")).toBeTruthy();
     act(() => button("Delete sub-item 1 of line 1").click());
@@ -1003,9 +950,6 @@ describe("PO workspace header and line controls (#580)", () => {
   });
 });
 
-// Issue #581: the confirmation-number request is a draft preference. It starts
-// off, travels with Save draft, survives reopen, and seeds (but does not bind)
-// the final confirmation checkbox.
 describe("confirmation-number request (#581)", () => {
   it("starts off, saves with the draft and survives reopen", async () => {
     reviewMock.mockResolvedValue({
@@ -1033,7 +977,6 @@ describe("confirmation-number request (#581)", () => {
 
     const sent = updateMock.mock.calls[0]?.[0] as { ConfirmationRequested?: boolean };
     expect(sent.ConfirmationRequested).toBe(true);
-    // The save round-trip returns the persisted request; the toggle stays on.
     expect(checkbox(label).checked).toBe(true);
 
     act(() => root.unmount());
@@ -1043,10 +986,6 @@ describe("confirmation-number request (#581)", () => {
   });
 });
 
-// Issue #655: the line kind follows the reference. The explicit add is an
-// extra with editable values and no quotation reference; choosing a match
-// flips it to a quotation-backed line, and clearing the match returns it to
-// an extra instead of leaving a silent legacy quotation row.
 describe("line kind in the editor (#655)", () => {
   it("adds an extra line with editable values and saves it as extra", async () => {
     reviewMock.mockResolvedValue({
@@ -1059,12 +998,10 @@ describe("line kind in the editor (#655)", () => {
     button("Add extra line").click();
     await flush();
 
-    // The row is an extra by name and has no quotation reference.
     const rows = Array.from(document.querySelectorAll("[data-item-key]"));
     expect(rows[1]?.textContent).toContain("Extra expense");
     expect(rows[1]?.textContent).not.toContain("Quotation 1");
 
-    // Description, quantity, UoM and price are editable on the extra.
     typeInto(input("Description for line 2"), "Freight surcharge");
     typeInto(input("Quantity for line 2"), "2");
     typeInto(input("Unit price for line 2"), "500000");
@@ -1109,8 +1046,6 @@ describe("line kind in the editor (#655)", () => {
       QuotationSubNo: null,
     });
 
-    // Story 42: an extra is named as one in the match control, and the line
-    // stays a customer document line with no internal economics.
     expect(rows[1]?.textContent).toContain("Extra expense");
     expect(document.body.textContent).not.toMatch(/margin/i);
     expect(document.body.textContent).not.toMatch(/variance/i);
@@ -1128,8 +1063,6 @@ describe("line kind in the editor (#655)", () => {
       Source: reviewSource([sourceLine(), second]),
       DocumentState: "none",
     });
-    // Echo the saved rows back, so the editor keeps the extra after the save
-    // and the match can be exercised a second time.
     updateMock.mockImplementation(async (input: unknown) => {
       const fields = input as {
         Items: {
@@ -1172,7 +1105,6 @@ describe("line kind in the editor (#655)", () => {
     await flush();
     expect(document.body.textContent).toContain("Extra expense");
 
-    // Choose quotation item 2: the row becomes quotation-backed.
     button("Quotation match for Line 2").click();
     await flush();
     const options = Array.from(
@@ -1201,7 +1133,6 @@ describe("line kind in the editor (#655)", () => {
       QuotationSubNo: null,
     });
 
-    // Clear the match: the same row returns to an explicit extra.
     button("Quotation match for Line 2").click();
     await flush();
     const clearOptions = Array.from(

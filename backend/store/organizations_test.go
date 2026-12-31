@@ -7,12 +7,6 @@ import (
 	"testing"
 )
 
-// Tenancy boundary (issue #465): the fleet is single-tenant today and the PO
-// sprint must not create another global singleton. Migration 029 seeds exactly
-// one organization from the company profile, and new tenant-owned operations
-// require that organization in the context. These tests run at the existing
-// store seam against disposable Postgres.
-
 func TestOrganizationsSeedExactlyOneMatchingProfile(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN")) == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
@@ -109,11 +103,6 @@ func TestRequireOrgRefusesSuspendedOrg(t *testing.T) {
 	}
 }
 
-// TestOrganizationSeedFollowsProfileAndFallsBack replays the migration 029
-// seed statement against a live schema: a customized profile name wins on
-// upgrade, and a missing profile row still yields the sensible default. It
-// reads the real migration SQL so the assertion pins the shipped artifact,
-// not a copy of it.
 func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN")) == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
@@ -156,14 +145,11 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		return name, count
 	}
 
-	// Idempotent: replaying the seed on an already-seeded schema changes nothing.
 	execSeed()
 	if _, count := readOrgName(); count != 1 {
 		t.Fatalf("organization count after replay = %d; want 1", count)
 	}
 
-	// Upgrade: a customized profile name is picked up when the seed runs
-	// before any organization exists.
 	if _, err := database.UpdateCompanyGeneral(ctx, CompanyProfile{LegalName: "Custom Tenant Co"}); err != nil {
 		t.Fatalf("customize profile: %v", err)
 	}
@@ -175,8 +161,6 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		t.Errorf("reseeded organization = %q (count %d); want %q (count 1)", name, count, "Custom Tenant Co")
 	}
 
-	// Fresh database without a profile row: the seed falls back instead of
-	// inserting an empty name.
 	if _, err := pool.Exec(ctx, "DELETE FROM "+schema+".organizations"); err != nil {
 		t.Fatalf("clear organizations: %v", err)
 	}

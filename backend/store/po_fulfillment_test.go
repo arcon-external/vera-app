@@ -10,15 +10,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// Issue #657: the PO Fulfillment drill-down. These tests drive the store seam
-// against disposable Postgres: one quotation in each derived status, aggregate
-// decomposition, extra expense lines, pagination and filters, the currency
-// partition, a leaf removed by a later revision, and the exclusions the store
-// document states.
-
-// fulfillmentNow is the report's fixed as-of instant: noon WIB on 2026-11-19.
-// Status depends on the company calendar day, so the test pins the clock instead
-// of depending on the day it runs.
 func fulfillmentNow() time.Time {
 	return reportNow()
 }
@@ -57,10 +48,6 @@ func fulfillmentQuotation(
 	return poreport.FulfillmentQuotation{}
 }
 
-// TestPurchaseOrderFulfillmentDecomposesAnAggregateGroup pins #654's read: a
-// grouped depth-1 line and a depth-3 split child each appear as their own row
-// carrying the group title, the header is never a third row, and every child
-// keeps its own realized margin.
 func TestPurchaseOrderFulfillmentDecomposesAnAggregateGroup(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_group")
 	ctx := poContext(t, database)
@@ -87,8 +74,6 @@ func TestPurchaseOrderFulfillmentDecomposesAnAggregateGroup(t *testing.T) {
 		t.Fatalf("fulfillment items = %d; want the three priced children only:\n%+v",
 			len(fulfilled.Items), fulfilled.Items)
 	}
-	// The quotation's source costs, in the same order as the saved lines: the
-	// plain line, then the package's two children.
 	costs := []int64{500, 300, 200}
 	for index, item := range fulfilled.Items {
 		if item.GroupTitle != "Combined items" {
@@ -111,10 +96,6 @@ func TestPurchaseOrderFulfillmentDecomposesAnAggregateGroup(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentListsExtrasSeparately pins #655 at the
-// fulfillment seam: an extra expense line has its own entry and amount, never a
-// quoted/bought/unsold quantity, and it carries the aggregate title when it was
-// grouped with a quotation child.
 func TestPurchaseOrderFulfillmentListsExtrasSeparately(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_extras")
 	ctx := poContext(t, database)
@@ -197,10 +178,6 @@ func TestPurchaseOrderFulfillmentListsExtrasSeparately(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging pins the paging
-// contract: 26 quotations page as 25/1, a status filter lowers the total before
-// the page is cut, search matches the quote number and the customer snapshot,
-// and an unknown status is a typed invalid query.
 func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_paging")
 	ctx := poContext(t, database)
@@ -238,8 +215,6 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 		t.Fatalf("distinct paged quotations = %d; want 26", len(seen))
 	}
 
-	// A filter is applied before the page is cut: closing one quotation makes
-	// the open total 25 and the closed total 1, not a page of 25 then a filter.
 	closed := records[7]
 	if _, err := database.CloseQuotation(ctx, closed.ID, "filter proof", admin.ID); err != nil {
 		t.Fatalf("CloseQuotation: %v", err)
@@ -256,7 +231,6 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 			closedPage.Total, closedPage.Quotations)
 	}
 
-	// Search runs over the same filtered population.
 	byNumber := mustFulfillment(t, database,
 		fulfillmentQuery("IDR", "all", records[17].QuoteNumber, 1, 0))
 	if byNumber.Total != 1 || byNumber.Quotations[0].QuoteNumber != records[17].QuoteNumber {
@@ -270,7 +244,6 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 			byCustomer.Total, byCustomer.Quotations)
 	}
 
-	// A page past the end keeps the true total and returns no rows.
 	pastTheEnd := mustFulfillment(t, database, fulfillmentQuery("IDR", "all", "", 3, 25))
 	if pastTheEnd.Total != 26 || len(pastTheEnd.Quotations) != 0 {
 		t.Errorf("page past the end = total %d / rows %d; want 26/0",
@@ -287,9 +260,6 @@ func TestPurchaseOrderFulfillmentPaginatesAndFiltersBeforePaging(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentPartitionsByCurrency proves the page is a
-// currency partition, not a converted total: an IDR page never lists a USD
-// quotation or its leaves, even when both were issued from the same customer.
 func TestPurchaseOrderFulfillmentPartitionsByCurrency(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_currency")
 	ctx := poContext(t, database)
@@ -323,10 +293,6 @@ func TestPurchaseOrderFulfillmentPartitionsByCurrency(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentKeepsARemovedBoughtLeaf proves the cross-revision
-// half: a leaf bought on revision 0 and removed by revision 1 stays listed with
-// its frozen realized variance, reports zero quoted/unsold/over-bought, and can
-// never read as a false over-buy.
 func TestPurchaseOrderFulfillmentKeepsARemovedBoughtLeaf(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_removed")
 	ctx := poContext(t, database)
@@ -381,8 +347,6 @@ func TestPurchaseOrderFulfillmentKeepsARemovedBoughtLeaf(t *testing.T) {
 			placeholder)
 	}
 
-	// The report still owns the removed leaf's realized variance; fulfillment
-	// lists it under the quotation, and the price loss must appear in both.
 	report := varianceReport(t, database)
 	if report.Variance.PriceLossMinor != 3_000 {
 		t.Errorf("report price loss = %d; want the removed leaf's 3.000",
@@ -390,10 +354,6 @@ func TestPurchaseOrderFulfillmentKeepsARemovedBoughtLeaf(t *testing.T) {
 	}
 }
 
-// TestPurchaseOrderFulfillmentExcludesDraftsAndUnlinkedSources pins the two
-// documented exclusions: a draft buys nothing, a source-less blank draft has no
-// quotation to list, and a deleted source has no quotation row (while its
-// realized variance still lives in the Actual report).
 func TestPurchaseOrderFulfillmentExcludesDraftsAndUnlinkedSources(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_exclusions")
 	ctx := poContext(t, database)
@@ -444,8 +404,6 @@ func TestPurchaseOrderFulfillmentExcludesDraftsAndUnlinkedSources(t *testing.T) 
 		t.Errorf("deleted quotation %s is still listed", deleted.QuoteNumber)
 	}
 
-	// The exclusion is disclosed, not lost: the Actual report still counts the
-	// surviving purchase order whose source is gone.
 	report := mustReport(t, database, ctx,
 		reportQuery("2026-01-01", "2027-01-01", poreport.BucketYear, poreport.CategoryAll, "IDR"))
 	if report.Totals.PoCount != 1 || report.Totals.AmountMinor != 20_000 {
@@ -487,14 +445,6 @@ func fulfillmentItem(
 	return poreport.FulfillmentItem{}
 }
 
-// ageFulfillmentRevision moves a quotation's only revision into the past, so the
-// expiry boundary is exercised without waiting for a real month.
-//
-// The age is measured from fulfillmentNow(), the report's pinned as-of
-// instant, never the wall clock: the report is read at that pinned instant, so
-// a wall-clock age drifts toward it as real days pass and an "expired"
-// revision silently becomes "open" (#709). The API test ages from the stored
-// created_at instead, because its handler reads the real clock.
 func ageFulfillmentRevision(t *testing.T, database *Store, quotationID int64, days int) {
 	t.Helper()
 	pool, err := database.poolOrError()
@@ -522,10 +472,6 @@ func buyQuotedQuantity(
 		})
 }
 
-// TestPurchaseOrderFulfillmentStatusesAndItemFigures is the acceptance proof:
-// one quotation in each status, with the exact quoted/bought/unsold/closed
-// figures. Expiry never becomes a loss, and a fully bought quotation is
-// all_bought even when its validity window has passed.
 func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 	database := openTestSchema(t, "vera_po_657_statuses")
 	ctx := poContext(t, database)
@@ -544,8 +490,6 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 	allBought := seedReportQuotation(t, database, 4, "PT. All bought", "All bought source", "IDR", "FTZ",
 		[]reportQuotationLine{{Description: "Bought line", UoM: "Pc", Qty: 2, Cost: 6_000, Sell: 10_000}})
 	buyQuotedQuantity(t, database, ctx, user, allBought, "PO-657-ALL-BOUGHT", 2)
-	// Expired AND fully bought: all_bought wins, because there is no open
-	// remainder left to lapse.
 	ageFulfillmentRevision(t, database, allBought.ID, 45)
 
 	closed := seedReportQuotation(t, database, 5, "PT. Closed", "Closed source", "IDR", "FTZ",
@@ -576,7 +520,6 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 		}
 	}
 
-	// Open 5/3: two still orderable at the quotation baseline, never a loss.
 	openItem := fulfillmentItem(t, fulfillmentQuotation(t, page, open.QuoteNumber), 1, nil)
 	if openItem.QuotedQuantityScaled != 5*QuantityScale ||
 		openItem.BoughtQuantityScaled != 3*QuantityScale ||
@@ -606,7 +549,6 @@ func TestPurchaseOrderFulfillmentStatusesAndItemFigures(t *testing.T) {
 			openItem.PurchaseOrders)
 	}
 
-	// Expired and unclosed: the same Unsold remainder, never Closed Loss.
 	expiredItem := fulfillmentItem(t, fulfillmentQuotation(t, page, expired.QuoteNumber), 1, nil)
 	if expiredItem.UnsoldQuantityScaled != 2*QuantityScale ||
 		expiredItem.UnsoldAmountMinor != 20_000 ||

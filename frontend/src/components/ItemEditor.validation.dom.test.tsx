@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -192,7 +191,6 @@ describe("ItemEditor field errors", () => {
       "line-1-2-unitPrice",
       "Enter a valid price."
     );
-    // Fields with no error stay untouched.
     expectValidField(byLabel("Description for sub-item 1 of line 1"));
     expectValidField(byLabel("Unit of measure for sub-item 1 of line 1"));
   });

@@ -13,68 +13,27 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Issue #471: comparing an entered Purchase Order with the exact Quotation
-// revision it was born from, and deciding what the final save may record.
-//
-// The comparison is deliberately narrow and customer-facing: descriptions,
-// quantities, units, the negotiated unit price against the row-discounted
-// quotation baseline, payment terms and Incoterms. Row discounts are already
-// inside that baseline and are not a PO input (#653); supplier cost, margin,
-// PPH23 and profit never appear here (parent story 42).
-//
-// Matching is by the stored item/sub reference, never by line position. A
-// customer may reorder or flatten the printed table, so position says nothing
-// about which quotation line a PO line follows. Every line keeps its customer
-// line number untouched while its reference is corrected.
-//
-// A value is "different" only when the commercial value differs: surrounding
-// text whitespace is ignored (the parent decision), quantities compare as the
-// exact scaled integers, and money compares in minor units. A discount is one
-// value (enabled + percent), so 0% disabled and 5% enabled are different while
-// 0% disabled and 0% enabled are not.
-
-// The two explicit choices a difference review can record. Under D4 the
-// choices are advisory evidence on Final Save and draft link, while the admin
-// source repair still requires one for every observed difference.
 const (
 	PurchaseOrderChoicePO        = "po"
 	PurchaseOrderChoiceQuotation = "quotation"
 )
 
-// PurchaseOrderSourceLine is one customer-facing line of the frozen source
-// revision. For a package whose parts print with prices (show_sub_prices), the
-// parts are the lines, because that is what the customer document shows; every
-// other line is itself.
 type PurchaseOrderSourceLine struct {
-	QuotationItemNo int
-	QuotationSubNo  *int
-	Description     string
-	UoM             string
-	QuantityScaled  int64
-	UnitPriceMinor  int64
-	DiscountEnabled bool
-	DiscountPercent int16
-	// ParentDescription is the split item's title, used to seed the PO's
-	// grouped rows (#573). Empty for a line that is not a priced part.
-	ParentDescription string
-	// GroupKey is the persisted grouping key the seed writes: `q:<itemNo>`
-	// for a priced part, empty for a plain line.
-	GroupKey string
-	// DescriptionLines are the part's sub-sub lines, seeded from the frozen
-	// revision. Empty when the part has none.
-	DescriptionLines []string
-	// QuotedUnitPriceMinor is the frozen row-discounted quotation baseline.
-	// It is the customer's agreed unit price, exposed to the PO workspace for
-	// the negotiated-price badges and stamped into the allocation. It is never
-	// a supplier cost.
+	QuotationItemNo      int
+	QuotationSubNo       *int
+	Description          string
+	UoM                  string
+	QuantityScaled       int64
+	UnitPriceMinor       int64
+	DiscountEnabled      bool
+	DiscountPercent      int16
+	ParentDescription    string
+	GroupKey             string
+	DescriptionLines     []string
 	QuotedUnitPriceMinor int64
-	// costUnitMinor is the frozen supplier unit cost from the pinned revision.
-	// It is internal to allocation persistence and the report only.
-	costUnitMinor int64
+	costUnitMinor        int64
 }
 
-// Label renders the source line as the customer document numbers it: "3" for
-// an item, "3.1" for a priced part.
 func (line PurchaseOrderSourceLine) Label() string {
 	if line.QuotationSubNo == nil {
 		return strconv.Itoa(line.QuotationItemNo)
@@ -82,10 +41,6 @@ func (line PurchaseOrderSourceLine) Label() string {
 	return fmt.Sprintf("%d.%d", line.QuotationItemNo, *line.QuotationSubNo)
 }
 
-// PurchaseOrderSource is the exact source revision's customer-facing values.
-// Printed totals are the document evidence the review shows beside the entered
-// order; they are copied from the revision, never recalculated, and never a
-// target the saved total must equal.
 type PurchaseOrderSource struct {
 	QuoteNumber            string
 	CustomerName           string
@@ -109,19 +64,11 @@ type PurchaseOrderSource struct {
 	DiscountPercent        int16
 }
 
-// SemanticTaxTriple projects the exact revision's normalized tax triple:
-// the persisted type/service where the revision carries them, resolved
-// through the legacy TaxCategory resolver otherwise. It is the same triple
-// the recorded link:taxBasis item carries, exposed here for review DTOs.
 func (source PurchaseOrderSource) SemanticTaxTriple() (zone, taxType, serviceCategory string) {
 	triple := reconciliationTaxTriple(source.TaxZone, source.TaxType, source.ServiceCategory, source.TaxCategory)
 	return triple.TaxZone, triple.TaxType, triple.ServiceCategory
 }
 
-// PurchaseOrderReviewState is the entered side of the comparison: the header
-// wording plus the lines, with their references and values. It is built from
-// the values a final save would store, so the review and the saved row cannot
-// disagree.
 type PurchaseOrderReviewState struct {
 	PaymentTerms    string
 	Incoterms       string
@@ -129,8 +76,6 @@ type PurchaseOrderReviewState struct {
 	Lines           []PurchaseOrderItem
 }
 
-// PurchaseOrderDifference is one named value the review must decide. Key is
-// stable and is what a decision records; Label is what staff read.
 type PurchaseOrderDifference struct {
 	Key         string
 	Label       string
@@ -138,12 +83,6 @@ type PurchaseOrderDifference struct {
 	SourceValue string
 }
 
-// PurchaseOrderComparison is the full review surface. Differences are the
-// differing values; Missing and Extra are the lines that do not pair at all;
-// DuplicateLineNumbers are PO lines that claim a source line another line
-// already claimed. ComparableKeys is every slot a decision may name, including
-// values that already agree, so a "Use Quotation" decision for an applied value
-// is still recognised as real.
 type PurchaseOrderComparison struct {
 	Missing              []PurchaseOrderSourceLine
 	ExtraLineNumbers     []int
@@ -157,9 +96,6 @@ type purchaseOrderPair struct {
 	line        PurchaseOrderItem
 }
 
-// ComparePurchaseOrder matches the entered lines to the source by reference and
-// names every difference. It is pure: the same inputs always produce the same
-// report, and the store and its tests both read this one implementation.
 func ComparePurchaseOrder(source PurchaseOrderSource, entered PurchaseOrderReviewState) PurchaseOrderComparison {
 	byRef := make(map[string]int, len(source.Lines))
 	for index, line := range source.Lines {
@@ -188,8 +124,6 @@ func ComparePurchaseOrder(source PurchaseOrderSource, entered PurchaseOrderRevie
 		}
 		index, ok := byRef[label]
 		if !ok {
-			// An unknown reference is not a match. The store refuses it before
-			// a save; here it is also an unpaired line so a reviewer sees it.
 			comparison.ExtraLineNumbers = append(comparison.ExtraLineNumbers, line.LineNumber)
 			continue
 		}
@@ -234,9 +168,6 @@ func ComparePurchaseOrder(source PurchaseOrderSource, entered PurchaseOrderRevie
 	return comparison
 }
 
-// addTextDifference records a text slot and compares it with surrounding
-// whitespace ignored. Internal whitespace is real content: "30 days  after"
-// is not "30 days after".
 func (comparison *PurchaseOrderComparison) addTextDifference(key, label, entered, source string) {
 	comparison.ComparableKeys = append(comparison.ComparableKeys, key)
 	if strings.TrimSpace(entered) == strings.TrimSpace(source) {
@@ -263,11 +194,6 @@ func (comparison *PurchaseOrderComparison) addValueDifference(key, label, entere
 	})
 }
 
-// ValidatePurchaseOrderDecisions is the relaxed Final Save and draft-link rule
-// under D4: duplicate quotation matches still block, while differences (header,
-// line values and tax basis), missing quotation lines and extra PO lines are
-// advisory evidence. Decisions and acknowledgements from older desktops are
-// accepted; stale ones are ignored, but a malformed choice is still refused.
 func ValidatePurchaseOrderDecisions(
 	comparison PurchaseOrderComparison,
 	decisions []PurchaseOrderDecision,
@@ -278,10 +204,6 @@ func ValidatePurchaseOrderDecisions(
 		comparison, decisions, acknowledgedMissing, acknowledgedExtra, false)
 }
 
-// validatePurchaseOrderDecisionsStrict is the admin source repair rule: it
-// keeps the explicit review gate (every difference decided, the quotation
-// choice matching the submitted value, and every missing or extra line
-// acknowledged) because a repair can rewrite saved report evidence.
 func validatePurchaseOrderDecisionsStrict(
 	comparison PurchaseOrderComparison,
 	decisions []PurchaseOrderDecision,
@@ -385,9 +307,6 @@ func validatePurchaseOrderDecisions(
 	return nil
 }
 
-// formatReviewQuantity renders the exact scaled quantity as the shortest
-// decimal with at most four places, the same shape the editor's quantity field
-// holds.
 func formatReviewQuantity(scaled int64) string {
 	if scaled <= 0 {
 		return "0"
@@ -404,9 +323,6 @@ func formatReviewQuantity(scaled int64) string {
 	return strconv.FormatInt(whole, 10) + "." + fraction
 }
 
-// formatReviewDiscount shows a row discount as one value. A disabled discount
-// is "None" whatever percentage sits beside it, because the row prints no
-// discount then.
 func formatReviewDiscount(enabled bool, percent int16) string {
 	if !enabled {
 		return "None"
@@ -422,14 +338,6 @@ func joinInts(values []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// errInvalidDecision is kept unexported: callers classify with errors.Is on
-// ErrPurchaseOrderUnresolvedDifference, never on message text.
-
-// GetPurchaseOrderReview opens one record beside the exact source revision it
-// is checked against, inside the caller's organization. The source is read
-// fresh from the frozen revision; a record whose stored currency or customer
-// disagrees with that revision is refused rather than compared as if the two
-// sides were the same money (parent story 37).
 func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseOrderReview, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -444,9 +352,6 @@ func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseO
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
-	// #496: a never-linked or formerly-linked draft has no frozen revision to
-	// compare against. The server refuses the review by name so the UI can
-	// show its Link guidance without a broken source read.
 	if order.SourceState != PurchaseOrderSourceStateLive {
 		return PurchaseOrderReview{}, ErrPurchaseOrderSourceMissing
 	}
@@ -468,9 +373,6 @@ func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseO
 	}, nil
 }
 
-// purchaseOrderDocumentState answers which document branch a record is in:
-// "attached" when one active customer PO PDF exists, "none" otherwise. The
-// final save asks for the no-PDF confirmation only in the "none" branch.
 func purchaseOrderDocumentState(ctx context.Context, q purchaseOrderQuerier, schema string, purchaseOrderID int64) (string, error) {
 	var attached bool
 	err := q.QueryRow(ctx, fmt.Sprintf(`
@@ -487,10 +389,6 @@ func purchaseOrderDocumentState(ctx context.Context, q purchaseOrderQuerier, sch
 	return PurchaseOrderDocumentNone, nil
 }
 
-// checkPurchaseOrderSourceMatches is the one place the currency rule is
-// structural: the PO is denominated in the source revision's currency and has
-// no editable currency, so a disagreement means the link is broken. Amounts
-// are never converted; the comparison simply refuses to happen.
 func checkPurchaseOrderSourceMatches(order PurchaseOrder, source PurchaseOrderSource) error {
 	if order.Currency != source.Currency {
 		return fmt.Errorf("%w: record is %q, revision is %q",
@@ -503,18 +401,6 @@ func checkPurchaseOrderSourceMatches(order PurchaseOrder, source PurchaseOrderSo
 	return nil
 }
 
-// FinalizePurchaseOrder is the one-way draft -> saved transition. It re-reads
-// the source, recomputes the calculation from the submitted values, treats
-// comparison outcomes as advisory evidence (D4), and asks for the no-PDF
-// confirmation while no attachment exists. Only purchase_orders and
-// purchase_order_items are written; the Quotation revision is never touched.
-//
-// The saved grand total belongs to the purchase order, not to the quotation.
-// Differences, missing and extra lines are recorded as advisory evidence; the
-// source's printed total stays available as document evidence, and the signed
-// adjustment is optional: it reconciles what the customer's PO document
-// actually printed, and is never required to reverse an accepted difference
-// (parent stories 41, 45-48 and 51).
 func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFinalize) (PurchaseOrder, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -552,9 +438,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	var quotationID, customerID int64
 	var sourceRevision, ppnBps int16
 	var storedReceived time.Time
-	// #650 global lock order: quotation first, then PO. The unlocked peek lets
-	// us acquire the parent lock before lockPurchaseOrderWrite; the version and
-	// link are rechecked after the PO lock.
 	peekedQuotationID, err := peekPurchaseOrderQuotationID(ctx, tx, schema, org.ID, input.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -570,21 +453,13 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if lock.LiveQuotationID != peekedQuotationID {
 		return PurchaseOrder{}, ErrPurchaseOrderVersionConflict
 	}
-	// #496: a never-linked or formerly-linked draft cannot be finalized. The
-	// refusal happens here, at the server boundary, before any confirmation
-	// number or saved state is written.
 	if err := requirePurchaseOrderSource(lock); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #654: the final save cannot silently ungroup a record saved by a newer
-	// client. Refuse before the overwrite snapshot or any other write.
 	if err := refuseLegacyAggregateOverwrite(
 		ctx, tx, schema, org.ID, input.ID, input.AggregateGroups); err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #658: the cutover gates run before the source load, the availability read
-	// and the overwrite snapshot. A stored legacy line passes only because it is
-	// unchanged; a new one is refused.
 	if err := s.enforceStrictPurchaseOrderSave(ctx, tx, org.ID, input.ID, input.PurchaseOrderUpdate); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -603,20 +478,11 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if source.DiscountPercent > 0 {
 		return PurchaseOrder{}, ErrPurchaseOrderLegacyHeaderDiscount
 	}
-	// #651: the final save is the authoritative remaining-quantity gate. It runs
-	// under the quotation lock, so a concurrent finalize that took the last
-	// quantity makes this one refuse cleanly instead of double-booking it.
-	// Quantity above the remaining amount is allowed (it becomes quantity extra
-	// income later); only an exhausted leaf is refused.
 	availability, err := getQuotationAvailability(
 		ctx, tx, schema, org.ID, quotationID, sourceRevision)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	// #656: a draft opened before the close must not be finalizable after it,
-	// or a stale tab would silently buy back part of the Closed Loss. The read
-	// is under the quotation lock, so a close cannot slip between the check and
-	// the save.
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
@@ -624,8 +490,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		if item.QuotationItemNo == nil {
 			continue
 		}
-		// A missing leaf is the reference validation's refusal, with its own
-		// precise wording; only an exhausted, known leaf is this gate's.
 		leaf, ok := availabilityLeaf(availability, *item.QuotationItemNo, item.QuotationSubNo)
 		if !ok {
 			continue
@@ -643,11 +507,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		return PurchaseOrder{}, err
 	}
 
-	// The final-save minimum: source revision (loaded above), a customer PO
-	// number, a received date, the customer snapshot, the currency, and at
-	// least one valid item. A draft may be missing any of them. The item and PO
-	// number rules are shared with a saved-record correction, so the two can
-	// never drift.
 	received := normalizeDate(input.ReceivedDate)
 	if received.IsZero() {
 		received = normalizeDate(&storedReceived)
@@ -699,16 +558,11 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	// The confirmation is only for a save that genuinely has no PDF. An
-	// attached save leaves the absence fields null even if the client sent the
-	// checkbox, so a stray flag cannot record a missing document that exists.
 	recordAbsence := documentState == PurchaseOrderDocumentNone
 	if recordAbsence && !input.DocumentConfirmed {
 		return PurchaseOrder{}, ErrPurchaseOrderPDFConfirmationRequired
 	}
 
-	// A final save that replaced a draft the caller was warned about keeps the
-	// replaced draft, including its attachment reference, before the transition.
 	if input.Overwrite {
 		stored, err := getPurchaseOrder(ctx, tx, schema, org.ID, input.ID)
 		if err != nil {
@@ -726,11 +580,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		}
 	}
 
-	// #502 ticket 04: freeze the live reconciliation session before the PO
-	// leaves draft. The gate above has already refused blocking items. The
-	// session update runs while the PO is still a draft so the 041 immutability
-	// guard allows the readonly transition; pre-041 records have no session and
-	// this is a no-op (R-07, no backfill).
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_reconciliation_sessions SET
 			readonly = TRUE, po_version = $3, updated_at = NOW()
@@ -740,8 +589,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		return PurchaseOrder{}, fmt.Errorf("freeze reconciliation session: %w", err)
 	}
 
-	// #579: the stored request is the final checkbox itself, never the draft
-	// preference that pre-filled it. One answer, one source of truth.
 	confirmationRequested := input.AssignConfirmationNumber
 	numberKey := PurchaseOrderNumberKey(input.PONumber)
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`
@@ -792,9 +639,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		}
 		return PurchaseOrder{}, fmt.Errorf("save purchase order %d: %w", input.ID, err)
 	}
-	// The row lock makes a zero-row update impossible; checking anyway means a
-	// future change to the predicate cannot silently leave a draft draft while
-	// its lines are replaced.
 	if tag.RowsAffected() != 1 {
 		return PurchaseOrder{}, ErrPurchaseOrderNotDraft
 	}
@@ -810,9 +654,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		return PurchaseOrder{}, err
 	}
 
-	// #474: when staff ask for a confirmation number, allocate it in this same
-	// transaction, after the record is saved. A later refusal or commit failure
-	// rolls the counter back with the save, so a failed attempt leaves no gap.
 	if input.AssignConfirmationNumber {
 		if err := allocatePurchaseOrderConfirmationTx(
 			ctx, tx, schema, org.ID, input.ID, input.UpdatedBy, time.Now()); err != nil {
@@ -830,8 +671,6 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	return saved, nil
 }
 
-// PurchaseOrderNumberKey is the stored uniqueness key: the trimmed number,
-// lower-cased. The same policy is documented in migration 032.
 func PurchaseOrderNumberKey(number string) string {
 	return strings.ToLower(strings.TrimSpace(number))
 }

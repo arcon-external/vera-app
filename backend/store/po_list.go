@@ -10,81 +10,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// Issue #469: the Purchase Order archive. A PO is found by its customer PO
-// number, its source Quotation number, or its customer snapshot; the list is
-// paged 15 rows at a time unless the caller asks for another size (#492), and
-// never leaves the caller's organization.
-
-// PurchaseOrderListPageSize is the archive's default page size: what an absent
-// page size means. It is part of the API contract, not a caller preference.
 const PurchaseOrderListPageSize = 15
 
-// PurchaseOrderListMaxPageSize bounds a caller-supplied page size (#492). A
-// larger request is refused rather than silently clamped, so the caller learns
-// its page size was not honoured instead of paging through a shorter list than
-// it asked for.
 const PurchaseOrderListMaxPageSize = 100
 
-// The source-missing filter values. "any" is the default; "only" and "exclude"
-// make the source-missing state an independent predicate. #480 makes the state
-// real: deletion releases purchase_orders.quotation_id and keeps a former
-// source reference, while #481 repairs it through the admin link flow.
 const (
 	PurchaseOrderSourceMissingAny     = "any"
 	PurchaseOrderSourceMissingOnly    = "only"
 	PurchaseOrderSourceMissingExclude = "exclude"
 )
 
-// PurchaseOrderListQuery is one archive page request. PageSize 0 keeps the
-// default; otherwise it must be 1..PurchaseOrderListMaxPageSize.
 type PurchaseOrderListQuery struct {
-	Search        string
-	State         string
-	CustomerIDs   []int64
-	ReceivedFrom  *time.Time
-	ReceivedTo    *time.Time
-	SourceMissing string
-	// BusinessCategory filters to exactly one of the four #628 codes. Empty
-	// means All categories, including the Unassigned records saved before the
-	// category existed; an unknown value is refused, never read as All.
+	Search           string
+	State            string
+	CustomerIDs      []int64
+	ReceivedFrom     *time.Time
+	ReceivedTo       *time.Time
+	SourceMissing    string
 	BusinessCategory string
 	Page             int
 	PageSize         int
 }
 
-// PurchaseOrderListRow is one archive row. The customer name is the PO's own
-// snapshot, not the live client directory, so a rename never rewrites history.
 type PurchaseOrderListRow struct {
-	UUID           string
-	State          string
-	PONumber       string
-	QuoteNumber    string
-	CustomerName   string
-	ReceivedDate   time.Time
-	Currency       string
-	ID             int64
-	CustomerID     int64
-	SourceRevision int16
-	SourceMissing  bool
-	// SourceState is "live", "never" or "former" (#496). The row keeps numeric
-	// ids for older readers; this state is what the copy branches on, so a
-	// never-linked draft is not described as a former revision 0.
-	SourceState string
-	// BusinessCategory is the #628 reporting category. Empty is Unassigned and
-	// renders as such; it is never inferred from the customer or the lines.
+	UUID             string
+	State            string
+	PONumber         string
+	QuoteNumber      string
+	CustomerName     string
+	ReceivedDate     time.Time
+	Currency         string
+	ID               int64
+	CustomerID       int64
+	SourceRevision   int16
+	SourceMissing    bool
+	SourceState      string
 	BusinessCategory string
 }
 
-// PurchaseOrderListCustomer is one option of the customer multi-select. The
-// facet is org-wide: filtering by another field must not hide a customer from
-// the picker.
 type PurchaseOrderListCustomer struct {
 	Name string
 	ID   int64
 }
 
-// PurchaseOrderListPage is one page plus the unpaged match count and the
-// org-wide customer facet.
 type PurchaseOrderListPage struct {
 	Rows       []PurchaseOrderListRow
 	Customers  []PurchaseOrderListCustomer
@@ -94,24 +62,6 @@ type PurchaseOrderListPage struct {
 	TotalPages int
 }
 
-// ListPurchaseOrders returns one page of the archive, newest received first.
-//
-// PageSize is the caller's page size: 0 keeps the contract default of
-// PurchaseOrderListPageSize, and any other value must be 1..100. Everything
-// paging-related -- LIMIT, OFFSET and the reported total pages -- uses that same
-// effective size, and the returned PageSize echoes it.
-//
-// Search is case-insensitive over the customer PO number, the source Quotation
-// number and the customer snapshot; LIKE wildcards in the term are escaped, so
-// "50%" is a literal and not "everything". The customer filter takes one or
-// more ids, the received-date range is inclusive, and Draft/Saved is the stored
-// entry state -- never an invented fulfilment or payment status.
-//
-// SourceMissing is derived from the Quotation join, not from a column: a
-// retained PO keeps reading without its source because deletion nulls
-// quotation_id and copies the former number and revision onto the row. "only"
-// therefore answers the survivors #481 repairs, and "exclude" hides them
-// without changing the stored entry state.
 func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQuery) (PurchaseOrderListPage, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -130,13 +80,6 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 	if err != nil {
 		return PurchaseOrderListPage{}, err
 	}
-	// PostgreSQL's OFFSET is a signed 64-bit integer and the offset is
-	// (page-1)*pageSize. Validate before multiplying: the product wraps for a
-	// page this function otherwise accepts, and the negative offset that
-	// reaches Postgres is a database error, not a malformed query (issue #469).
-	// This is the one authoritative guard: the HTTP handler maps
-	// ErrPurchaseOrderInvalid to 400, and the desktop binding sends its page
-	// through that same endpoint.
 	size := int64(pageSize)
 	if int64(page-1) > math.MaxInt64/size {
 		return PurchaseOrderListPage{}, fmt.Errorf(
@@ -276,17 +219,11 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 		return PurchaseOrderListPage{}, err
 	}
 
-	// Divide before adding: `total + pageSize - 1` is the same
-	// add-before-divide class as the old offset. COUNT(*) cannot reach
-	// MaxInt-pageSize in a real table, but the safe form costs nothing and
-	// leaves no wrapping arithmetic here.
 	totalPages := total / pageSize
 	if total%pageSize != 0 {
 		totalPages++
 	}
 	if totalPages < 1 {
-		// One empty page, not "page 1 of 0": the archive still shows its
-		// empty state with working pagination controls.
 		totalPages = 1
 	}
 	return PurchaseOrderListPage{
@@ -299,9 +236,6 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 	}, nil
 }
 
-// purchaseOrderEffectivePageSize resolves a requested page size into the LIMIT
-// this query uses. Zero means the default (PurchaseOrderListPageSize); a value
-// outside 1..PurchaseOrderListMaxPageSize is invalid input, never a clamp.
 func purchaseOrderEffectivePageSize(requested int) (int, error) {
 	switch {
 	case requested == 0:
@@ -313,10 +247,6 @@ func purchaseOrderEffectivePageSize(requested int) (int, error) {
 	return requested, nil
 }
 
-// listPurchaseOrderCustomers returns the customers that actually own POs in
-// this organization, newest snapshot name per customer, alphabetical. It runs
-// without the page's filters on purpose: choosing customer B must stay possible
-// while the current result happens to contain only customer A.
 func listPurchaseOrderCustomers(ctx context.Context, q purchaseOrderQuerier, schema, orgID string) ([]PurchaseOrderListCustomer, error) {
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT customer_id, customer_name FROM (

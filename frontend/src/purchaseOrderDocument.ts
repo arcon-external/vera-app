@@ -1,14 +1,5 @@
-// Issue #472: the pure decisions behind the single customer PO PDF.
-//
-// The panel renders these, and buildFinalizeInput reads the same confirmation
-// rules, so a checkbox on screen and the payload that is sent cannot disagree.
-// Nothing here parses a PDF: the server is the validation authority. The
-// client only bounds the file size before uploading, because a 20 MB rejected
-// round trip is wasteful.
-
 import { errorMessage } from "./errors";
 
-/** The one active PDF as the desktop binding returns it (PascalCase = Wails). */
 export interface PurchaseOrderDocumentDTO {
   UUID: string;
   SHA256: string;
@@ -26,20 +17,11 @@ export interface PurchaseOrderDocumentDTO {
   Active: boolean;
 }
 
-/** The active document plus retained history, newest first. */
 export interface PurchaseOrderDocumentStateDTO {
   Document?: PurchaseOrderDocumentDTO | null;
   Versions: PurchaseOrderDocumentDTO[];
 }
 
-/**
- * The uploaded PDF and the headers identifying the version served.
- *
- * DataBase64 is the explicit wire representation: Wails serializes a Go []byte
- * as base64 text, so a number[] declaration (the generated binding's first
- * shape) described a value that never arrived. The panel decodes this string
- * with base64ToBytes, and those are the only bytes it previews.
- */
 export interface PurchaseOrderDocumentContentDTO {
   DataBase64: string;
   ContentType: string;
@@ -48,20 +30,16 @@ export interface PurchaseOrderDocumentContentDTO {
   Version: number;
 }
 
-/** The attach/replace payload (PascalCase = Wails binding). */
 export interface PurchaseOrderDocumentUploadInput {
   PurchaseOrderID: number;
   DataBase64: string;
   Filename: string;
 }
 
-/** The review/finalize document branch. */
 export type PurchaseOrderDocumentState = "none" | "attached";
 
-/** The upload bound shared with the Go validator and the schema. */
 export const MAX_PURCHASE_ORDER_DOCUMENT_BYTES = 20 * 1024 * 1024;
 
-/** The exact empty-state sentence staff see, pinned by tests. */
 export const NO_DOCUMENT_TEXT = "No customer PO PDF attached";
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -70,10 +48,6 @@ for (let index = 0; index < BASE64_ALPHABET.length; index += 1) {
   BASE64_VALUES[BASE64_ALPHABET.charCodeAt(index)] = index;
 }
 
-/**
- * Encodes file bytes for the binding. Chunked so a 20 MB attachment does not
- * build its base64 text by one-character string concatenation.
- */
 export function bytesToBase64(bytes: Uint8Array): string {
   const chunks: string[] = [];
   let chunk = "";
@@ -96,11 +70,6 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return chunks.join("");
 }
 
-/**
- * Decodes the binding's base64 text into the exact bytes. Padding is required
- * and must be at the end: silently accepting a short or malformed value would
- * preview a truncated PDF as if it were the stored one.
- */
 export function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
   if (typeof value !== "string") {
     throw new Error("the customer PO PDF content is not base64 text");
@@ -149,14 +118,12 @@ export function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** Reads the branch from the server state. */
 export function documentStateOf(
   state: PurchaseOrderDocumentStateDTO | null | undefined
 ): PurchaseOrderDocumentState {
   return state?.Document != null ? "attached" : "none";
 }
 
-/** "Version 2 of 2", or the empty-state sentence. */
 export function documentVersionLabel(
   state: PurchaseOrderDocumentStateDTO | null | undefined
 ): string {
@@ -165,14 +132,12 @@ export function documentVersionLabel(
   return `Version ${state.Document.Version} of ${total}`;
 }
 
-/** Removal always asks first when there is a current PDF to remove. */
 export function removalRequiresConfirmation(
   state: PurchaseOrderDocumentStateDTO | null | undefined
 ): boolean {
   return documentStateOf(state) === "attached";
 }
 
-/** The final save's no-PDF confirmation applies only in the "none" branch. */
 export function finalSaveNeedsConfirmation(
   documentState: PurchaseOrderDocumentState,
   confirmed: boolean
@@ -180,10 +145,6 @@ export function finalSaveNeedsConfirmation(
   return documentState === "none" && !confirmed;
 }
 
-/**
- * Whether the final-save payload records the absence. An attached save never
- * does, even if a client sent the checkbox; the server also nulls it.
- */
 export function finalSaveSendsAbsenceConfirmation(
   documentState: PurchaseOrderDocumentState,
   confirmed: boolean
@@ -195,10 +156,6 @@ function messageOf(error: unknown): string {
   return errorMessage(error, "").trim();
 }
 
-/**
- * Turns a server refusal into the sentence staff read. Encryption is checked
- * before the generic invalid-PDF wording because both messages contain "PDF".
- */
 export function documentErrorMessage(error: unknown): string {
   const message = messageOf(error);
   const lower = message.toLowerCase();
@@ -223,10 +180,6 @@ export function documentErrorMessage(error: unknown): string {
   return message === "" ? "The customer PO PDF could not be updated. Try again." : message;
 }
 
-/**
- * Binary file size with one decimal place, computed with integers. No float
- * arithmetic and no locale-dependent formatting.
- */
 export function formatDocumentSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "-";
   if (bytes < 1024) return `${Math.round(bytes)} B`;

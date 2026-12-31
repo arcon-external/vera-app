@@ -7,11 +7,6 @@ import (
 	"testing"
 )
 
-// Issue #470 wave 3: the contracts the Go calculator, the Postgres schema and
-// the editor share. The TypeScript suite reads the same two fixture files
-// (frontend/src/purchaseOrder.test.ts), so a rule changed on one side breaks
-// the other instead of quietly disagreeing.
-
 type poCalcFixtureLine struct {
 	QuantityScaled  int64 `json:"quantityScaled"`
 	UnitPriceMinor  int64 `json:"unitPriceMinor"`
@@ -83,11 +78,6 @@ func poWhitespaceFixture(t *testing.T) poWhitespace {
 	return fixture
 }
 
-// TestPurchaseOrderCalculationMatchesTheSharedFixture pins the Judge's
-// round-two case: two individually exact maximum lines, each fully discounted,
-// so the aggregate gross is twice the exact bound while the subtotal is zero.
-// Go bounds each stored/transported amount and the summed net, not the display-
-// only aggregate gross, which is why this order is valid.
 func TestPurchaseOrderCalculationMatchesTheSharedFixture(t *testing.T) {
 	for _, testCase := range poCalculationCases(t) {
 		t.Run(testCase.Name, func(t *testing.T) {
@@ -107,8 +97,6 @@ func TestPurchaseOrderCalculationMatchesTheSharedFixture(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: calculate: %v", testCase.Why, err)
 			}
-			// Every line in this fixture carries the same figures; assert both
-			// ends so a one-line implementation cannot pass by accident.
 			for _, index := range []int{0, len(calculation.Lines) - 1} {
 				row := calculation.Lines[index]
 				if row.GrossMinor != testCase.Want.LineGrossMinor ||

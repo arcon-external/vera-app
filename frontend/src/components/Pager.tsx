@@ -1,40 +1,24 @@
-// rc4 (#725): one pager for every paged list — quotation drafts and archive,
-// PO drafts and archive, Reports fulfillment. "Showing a–b of n <noun>",
-// a rows-per-page choice and numbered pages with Previous/Next.
-//
-// FROZEN INTERFACE — implemented by ticket 725-lists-fe; consumed by the list
-// screens. Do not change the props without the lead.
-
 import { Select } from "./Select";
 
 export const DEFAULT_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
 export interface PagerProps {
-  /** 1-based current page. */
   page: number;
   pageSize: number;
-  /** Total rows across all pages (server count). */
   total: number;
   pageSizeOptions?: readonly number[];
-  /** Plural-aware noun: { one: "quotation", other: "quotations" }. */
   noun: { one: string; other: string };
   onPageChange: (page: number) => void;
-  /** Callers reset to page 1 when the size changes: the old page number no
-   * longer points at the same rows. */
   onPageSizeChange: (pageSize: number) => void;
-  /** Disables navigation while a page is loading. */
   busy?: boolean;
-  /** Accessible name of the nav landmark, e.g. "Archive pages". */
   ariaLabel: string;
 }
 
 export type PageItem = number | "gap-start" | "gap-end";
 
-/** 1 … 4 5 6 … 12: first, last, and the current page with a neighbour each side. */
 export function pageItems(page: number, pages: number): PageItem[] {
   if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
   const keep = new Set<number>([1, pages, page - 1, page, page + 1]);
-  // Near an edge, show a longer run so the strip keeps a steady width.
   if (page <= 3) for (let n = 1; n <= 4; n += 1) keep.add(n);
   if (page >= pages - 2) for (let n = pages - 3; n <= pages; n += 1) keep.add(n);
   const sorted = [...keep].filter((n) => n >= 1 && n <= pages).sort((x, y) => x - y);
@@ -80,9 +64,6 @@ export function Pager(props: PagerProps) {
   if (!sizes.includes(pageSize)) sizes.push(pageSize);
   sizes.sort((a, b) => a - b);
 
-  // Wide: summary left, rows-per-page and pages right on one line. Narrow: the
-  // summary (with "Page x of y") takes row one; rows-per-page and the two
-  // arrow buttons share row two. Numbered pages are for wide screens only.
   return (
     <div
       data-pager=""

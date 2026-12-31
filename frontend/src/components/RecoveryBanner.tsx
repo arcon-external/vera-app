@@ -1,15 +1,6 @@
 import type { JSX } from "react";
 import { Button, StatusBanner } from "./ui";
 
-/**
- * Issue #537: the local recovery snapshot.
- *
- * A crash or power loss can leave unsaved work on disk. The banner offers it
- * back after the next sign-in. It is never modal: the editor stays usable, and
- * Restore and Discard are the only two answers. Dismissing it by navigating
- * away is not an option the user is forced to make; the editor's own state is
- * untouched until they choose.
- */
 export function RecoveryBanner({
   label,
   busy,
@@ -17,11 +8,8 @@ export function RecoveryBanner({
   onRestore,
   onDiscard,
 }: {
-  /** The time the snapshot was saved, e.g. "2:14 PM". */
   label: string;
-  /** True while the restore or discard is in flight. */
   busy: boolean;
-  /** A failure that did not silently discard the snapshot. */
   error: string | null;
   onRestore: () => void;
   onDiscard: () => void;

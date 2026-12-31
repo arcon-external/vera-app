@@ -9,10 +9,6 @@ import (
 	"vera-app/backend/store"
 )
 
-// TestDraftCurrencyStampedFromLiveProfile pins the server side of the B4
-// contract: creation stamps the live company currency (never anything the
-// client sent), the load returns it, and a later save under a new profile
-// keeps the original stamp rather than relabelling old integers.
 func TestDraftCurrencyStampedFromLiveProfile(t *testing.T) {
 	server, token, _, database := draftTestServer(t, "vera_api_drafts_currency")
 
@@ -42,7 +38,6 @@ func TestDraftCurrencyStampedFromLiveProfile(t *testing.T) {
 		t.Errorf("draft currency = %q; want the live profile's USD", got)
 	}
 
-	// The profile moves on; the stored stamp must not follow it.
 	setProfileCurrency("IDR")
 	body := draftSaveBody(`{"v":2}`, 1)
 	body["id"] = draftID
@@ -54,7 +49,6 @@ func TestDraftCurrencyStampedFromLiveProfile(t *testing.T) {
 		t.Errorf("draft currency after resave = %q; want the original USD", got)
 	}
 
-	// A fresh draft under the new profile stamps the new code.
 	freshID := saveDraft(t, server, token, draftSaveBody(`{"v":1}`, 1))
 	if got := getCurrency(freshID); got != "IDR" {
 		t.Errorf("fresh draft currency = %q; want the live profile's IDR", got)

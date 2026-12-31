@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,14 +5,6 @@ import type { CurrencyInfo } from "../format";
 import type { PurchaseOrderReviewDTO } from "../poFinalize";
 import type { PurchaseOrderDTO } from "../purchaseOrder";
 import { PurchaseOrderRepairPage } from "./PurchaseOrderRepair";
-
-// Issue #475: the admin repair flow in a real DOM.
-//
-// The SSR suite proves the markup; this suite drives the decisions the ticket
-// is about: no difference is preselected, the reason is required before the
-// write, the exact payload names the target revision and the loaded version,
-// a stale version is shown as the named conflict (never an overwrite), and
-// Cancel leaves the saved record untouched.
 
 const { repairMock } = vi.hoisted(() => ({ repairMock: vi.fn() }));
 
@@ -146,11 +137,6 @@ function review(): PurchaseOrderReviewDTO {
   };
 }
 
-/**
- * The Judge's scenario: the candidate shares no line reference, unit price,
- * payment terms or Incoterms with the record, so the review can only pass after
- * the match is corrected and the quotation values are chosen.
- */
 function mismatchedReview(): PurchaseOrderReviewDTO {
   return {
     Order: order(),
@@ -191,7 +177,6 @@ let root: Root;
 
 beforeEach(() => {
   repairMock.mockReset();
-  // jsdom has no layout, so the Select's scroll-into-view effect would throw.
   Element.prototype.scrollIntoView = () => undefined;
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -230,7 +215,6 @@ async function renderPage(props: {
   await flush();
 }
 
-/** Chooses a quotation line in one line's match picker. */
 async function chooseMatch(lineNumber: number, label: string): Promise<void> {
   await click(button(`Line ${lineNumber} quotation match`));
   const option = Array.from(
@@ -339,8 +323,6 @@ describe("PurchaseOrderRepairPage (issue #475)", () => {
     await renderPage({ review: mismatchedReview() });
 
     await chooseMatch(1, "2: Revised widget");
-    // The corrected match moves the comparison to the candidate's own line:
-    // only its description, price, payment terms and Incoterms differ now.
     expect(document.body.textContent).toContain("Currently quotation line 2");
     for (const label of [
       "Payment terms",
@@ -423,8 +405,6 @@ describe("PurchaseOrderRepairPage (issue #475)", () => {
     expect(document.body.textContent).toContain(
       "reload the purchase order and review the new source again"
     );
-    // A stale base cannot be retried with the same values: the save is
-    // disabled until the record is reloaded.
     expect(button("Repair source link").disabled).toBe(true);
     expect(repaired).toHaveLength(0);
   });

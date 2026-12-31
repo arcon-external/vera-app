@@ -8,19 +8,6 @@ import (
 	"time"
 )
 
-// Issue #654: the PO-only aggregate layer. An aggregate line is a presentation
-// header in purchase_order_item_groups; its children stay ordinary priced
-// purchase_order_items rows that carry an aggregate_group_id. There is one
-// aggregate level only, and a composite foreign key refuses a child from
-// another purchase order.
-//
-// These tests prove the schema the store helpers rely on: the forward migration
-// from 053 leaves every existing line ungrouped, the constraints refuse what the
-// application must never write, and the correction snapshot stays immutable.
-
-// seedItemGroupPurchaseOrder writes one pre-054 purchase order with two priced
-// lines through raw SQL, so the migration under test is the only code that adds
-// the aggregate columns.
 func seedItemGroupPurchaseOrder(t *testing.T, database *Store) (orderID, firstLineID, secondLineID int64) {
 	t.Helper()
 	ctx := context.Background()
@@ -71,9 +58,6 @@ func seedItemGroupPurchaseOrder(t *testing.T, database *Store) (orderID, firstLi
 	return orderID, firstLineID, secondLineID
 }
 
-// TestItemGroupMigrationFrom053AddsTheAggregateLayer proves the additive
-// upgrade: the tables and the membership column appear, and no existing line is
-// silently grouped.
 func TestItemGroupMigrationFrom053AddsTheAggregateLayer(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_654_migration")
 	po518ApplyThrough(t, database, 53)
@@ -81,8 +65,6 @@ func TestItemGroupMigrationFrom053AddsTheAggregateLayer(t *testing.T) {
 
 	orderID, _, _ := seedItemGroupPurchaseOrder(t, database)
 	schema := database.configSchema()
-	// configSchema() returns a quoted identifier for interpolation; the
-	// information_schema predicates need the bare name.
 	schemaName := database.config.Schema
 
 	if err := database.Migrate(ctx); err != nil {
@@ -115,8 +97,6 @@ func TestItemGroupMigrationFrom053AddsTheAggregateLayer(t *testing.T) {
 		t.Errorf("purchase_order_items.aggregate_group_id columns = %d; want 1", membershipColumn)
 	}
 
-	// Proof the fixture rows survive the migration as ungrouped rows: a
-	// backfill that invented a group would contradict §3.2's no-inference rule.
 	var grouped int
 	if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT count(*) FROM %s.purchase_order_items
@@ -148,8 +128,6 @@ func TestItemGroupMigrationFrom053AddsTheAggregateLayer(t *testing.T) {
 	}
 }
 
-// insertItemGroupHeader writes one aggregate header through raw SQL; the tests
-// below exercise the constraints rather than the store helper.
 func insertItemGroupHeader(t *testing.T, database *Store, orderID int64, displayOrder int, title string, quantity int64, uom string) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -171,11 +149,6 @@ func insertItemGroupHeader(t *testing.T, database *Store, orderID int64, display
 	return id
 }
 
-// TestItemGroupCrossPurchaseOrderAttachmentIsRefused proves the composite key
-// is the guard, not the application: a raw statement that moves a line of one
-// purchase order onto another record's group is refused with a foreign-key
-// violation. The subtest removes the constraint and shows the same statement
-// succeed, so the refusal is attributable to the key (§10.6 red proof 1).
 func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_cross_po")
 	ctx := context.Background()
@@ -187,13 +160,11 @@ func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 	attach := `UPDATE ` + schema + `.purchase_order_items
 		SET aggregate_group_id = $1 WHERE id = $2`
 
-	// The child's own purchase order is not the group's: refused.
 	_, err := database.pool.Exec(ctx, attach, groupID, secondLine)
 	if !isSQLState(t, err, "23503") {
 		t.Fatalf("cross-PO attach error = %v; want SQLSTATE 23503", err)
 	}
 
-	// The child's own purchase order is the group's: accepted.
 	if _, err := database.pool.Exec(ctx, attach, groupID, firstLine); err != nil {
 		t.Fatalf("same-PO attach: %v", err)
 	}
@@ -224,9 +195,6 @@ func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 	})
 }
 
-// TestItemGroupDeleteClearsMembershipAndPurchaseOrderDeleteCascades proves the
-// two deletion paths: removing a group returns its children to normal lines,
-// and removing the purchase order removes its groups.
 func TestItemGroupDeleteClearsMembershipAndPurchaseOrderDeleteCascades(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_cascade")
 	ctx := context.Background()
@@ -278,8 +246,6 @@ func TestItemGroupDeleteClearsMembershipAndPurchaseOrderDeleteCascades(t *testin
 	}
 }
 
-// TestItemGroupSchemaChecksAndUniqueness proves the header's own bounds and the
-// one-level shape: no parent column exists, so a group cannot be a child.
 func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_checks")
 	ctx := context.Background()
@@ -324,8 +290,6 @@ func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 		})
 	}
 
-	// A valid header, then a second one at the same display_order: the uniqueness
-	// that keeps the read order deterministic refuses it.
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_item_groups (
 			org_id, purchase_order_id, display_order, title)
@@ -337,7 +301,6 @@ func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 		t.Fatalf("duplicate display_order error = %v; want SQLSTATE 23505", err)
 	}
 
-	// One level is structural: the header table has no parent pointer at all.
 	var parentColumns int
 	if err := database.pool.QueryRow(ctx, `
 		SELECT count(*) FROM information_schema.columns
@@ -364,9 +327,6 @@ func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 	}
 }
 
-// TestItemGroupCorrectionSnapshotIsImmutable proves the snapshot tables exist,
-// the composite key ties a snapshot line to a group in the same snapshot, and
-// the existing immutability trigger refuses a rewrite.
 func TestItemGroupCorrectionSnapshotIsImmutable(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_correction")
 	ctx := context.Background()

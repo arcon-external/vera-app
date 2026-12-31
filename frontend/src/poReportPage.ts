@@ -1,12 +1,3 @@
-// Issue #630: the pure decisions behind the global Reports workspace.
-//
-// A report fetches exactly one filter, and the screen may not invent a figure
-// to fill a gap. These helpers own the date translation (inclusive UI range to
-// the API's exclusive `to`), the preset calendar windows, the filter key that
-// decides when one fetch is enough, and the exact basis-point rendering the
-// KPI strip and both tables share. They import the normalized desktop report
-// shape from `poReport.ts`; the generated Wails model is never read here.
-
 import type { PurchaseOrderReportData, PurchaseOrderReportQuery } from "./poReport";
 
 export type ReportPreset =
@@ -18,23 +9,14 @@ export type ReportPreset =
 
 export type ReportBucket = "day" | "year" | "quarter" | "month";
 
-/** The two current-period windows the Performance toggle can select. */
 export type ReportPeriodMode = "month" | "year";
 
-/** The filter as the controls hold it: an inclusive calendar range. */
 export interface ReportFilterState {
   preset: ReportPreset;
-  /**
-   * The selected current-period window, or null when the range is historical
-   * or custom. The toggle owns from/to/bucket while a mode is active.
-   */
   period: ReportPeriodMode | null;
-  /** Inclusive first day, YYYY-MM-DD. */
   from: string;
-  /** Inclusive last day, YYYY-MM-DD; the API receives the next day. */
   to: string;
   bucket: ReportBucket;
-  /** "all", one business code, or "UNASSIGNED". */
   category: string;
   currency: string;
 }
@@ -44,13 +26,6 @@ export interface ReportOption<T extends string = string> {
   label: string;
 }
 
-/**
- * The KPI strip's responsive geometry, named so the layout and its width guard
- * cannot drift apart. `columns` is the number of KPI cells on one row at the
- * named viewport and `valueFontPx` is the font size the money value uses
- * there. The breakpoints are the AppShell/Card paddings plus Tailwind's
- * sm/lg/xl stops; a viewport below the first entry is one column at 19px.
- */
 export interface ReportKpiLayout {
   viewport: number;
   columns: number;
@@ -65,24 +40,12 @@ export const REPORT_KPI_LAYOUT: readonly ReportKpiLayout[] = [
   { viewport: 1280, columns: 5, valueFontPx: 14 },
 ];
 
-/**
- * The class strings the KPI strip renders with. They are exported so a width
- * test can assert the named geometry above describes the real layout rather
- * than a parallel guess. Tailwind scans this module and the component both.
- */
 export const REPORT_KPI_GRID_CLASS =
   "grid grid-cols-1 gap-0 divide-y divide-rule sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-3 xl:grid-cols-5 xl:divide-x";
 export const REPORT_KPI_CELL_CLASS = "px-0 py-2 sm:px-3";
 export const REPORT_KPI_VALUE_CLASS =
   "tnum mt-1 whitespace-nowrap text-title font-semibold sm:text-[17px] xl:text-[14px]";
 
-/**
- * The usable width of one KPI cell at a viewport, after the page and card
- * padding and the cell's own horizontal padding. It mirrors AppShell's
- * `px-5 lg:px-8`, the Card's `p-5`, the strip's `gap-0`, and the cell's
- * `sm:px-3`; the width guard uses it to prove the widest exact figure still
- * fits at every named breakpoint.
- */
 export function reportKpiCellWidth(viewport: number, columns: number): number {
   const pagePadding = viewport >= 1024 ? 32 : 20;
   const cardPadding = 20;
@@ -108,14 +71,8 @@ export const REPORT_BUCKET_OPTIONS: readonly ReportOption<ReportBucket>[] = [
   { value: "day", label: "Day" },
 ];
 
-/** The maximum number of day buckets a valid report may request. */
 export const REPORT_MAX_DAY_PERIODS = 31;
 
-/**
- * The filter vocabulary in the client's workbook order. Unassigned is absent
- * from the base list because the endpoint reports whether the selected
- * population actually contains one.
- */
 export const REPORT_CATEGORY_OPTIONS: readonly ReportOption[] = [
   { value: "all", label: "All categories" },
   { value: "FM", label: "Facility Management" },
@@ -179,7 +136,6 @@ function isoDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-/** Adds calendar days to a YYYY-MM-DD date. An invalid input passes through. */
 export function addDaysIso(value: string, days: number): string {
   const date = parseIsoDate(value);
   if (date === null) return value;
@@ -187,7 +143,6 @@ export function addDaysIso(value: string, days: number): string {
   return isoDate(date);
 }
 
-/** The inclusive calendar range a preset means on `today` (WIB date). */
 export function reportPresetRange(
   preset: ReportPreset,
   today: string
@@ -199,9 +154,6 @@ export function reportPresetRange(
     case "last-year":
       return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` };
     case "last-12-months": {
-      // The trailing twelve calendar months, ending with today's partial
-      // month. The server marks the open bucket, so the screen does not need
-      // to pretend the month is complete.
       const start = new Date(Date.UTC(year, date.getUTCMonth() - 11, 1));
       return { from: isoDate(start), to: today };
     }
@@ -214,11 +166,6 @@ export function reportPresetRange(
   }
 }
 
-/**
- * The inclusive range a Month or Year toggle means on `today` (WIB date), so
- * the API receives exactly one current calendar month or the current year.
- * Month mode is daily; Year mode is monthly.
- */
 export function reportPeriodRange(
   period: ReportPeriodMode,
   today: string
@@ -239,12 +186,10 @@ export function reportPeriodRange(
   };
 }
 
-/** The bucket a period mode pins the report to. */
 export function reportPeriodBucket(period: ReportPeriodMode): ReportBucket {
   return period === "month" ? "day" : "month";
 }
 
-/** The number of days a day range touches, or null when it spans two months. */
 export function reportDaySpan(from: string, to: string): number | null {
   const start = parseIsoDate(from);
   const end = parseIsoDate(to);
@@ -258,7 +203,6 @@ export function reportDaySpan(from: string, to: string): number | null {
   return Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1;
 }
 
-/** The initial filter for a newly opened Reports workspace. */
 export function initialReportFilters(
   today: string,
   currency: string
@@ -273,11 +217,6 @@ export function initialReportFilters(
   };
 }
 
-/**
- * The reason the controls cannot be fetched, or "" when they can. Invalid
- * input never reaches the endpoint: a partial date field must not turn into a
- * silent default range.
- */
 export function reportFilterValidation(filters: ReportFilterState): string {
   if (parseIsoDate(filters.from) === null) {
     return "Choose a valid start date.";
@@ -309,10 +248,6 @@ export function reportFilterValidation(filters: ReportFilterState): string {
   return "";
 }
 
-/**
- * The exact request. `from` is the UI's first included day; `to` is the first
- * EXCLUDED day, so the last included day survives a month/year boundary.
- */
 export function toReportQuery(filters: ReportFilterState): PurchaseOrderReportQuery {
   return {
     from: filters.from,
@@ -323,7 +258,6 @@ export function toReportQuery(filters: ReportFilterState): PurchaseOrderReportQu
   };
 }
 
-/** A stable identity for one request; two equal keys are one fetch. */
 export function reportFilterKey(query: PurchaseOrderReportQuery): string {
   return [
     query.from,
@@ -334,7 +268,6 @@ export function reportFilterKey(query: PurchaseOrderReportQuery): string {
   ].join("|");
 }
 
-/** The readable name of a filter's category value. */
 export function reportCategoryLabel(value: string): string {
   if (value === REPORT_CATEGORY_UNASSIGNED) return "Unassigned";
   return (
@@ -343,11 +276,6 @@ export function reportCategoryLabel(value: string): string {
   );
 }
 
-/**
- * The per-period margin series label for the chart's displayed category scope.
- * All categories is an overall figure across the PO population; one category
- * names that category and never claims to be overall.
- */
 export function reportMarginScopeLabel(category: string): string {
   if (category === "" || category === "all") {
     return "Overall PO margin % (per period)";
@@ -355,7 +283,6 @@ export function reportMarginScopeLabel(category: string): string {
   return `PO margin % — ${reportCategoryLabel(category)}`;
 }
 
-/** The category selector's options, keeping a selected Unassigned visible. */
 export function categoryFilterOptions(
   hasUnassigned: boolean,
   selected: string
@@ -367,11 +294,6 @@ export function categoryFilterOptions(
   return options;
 }
 
-/**
- * The currency partition options. The current code is always present, even
- * when the previous snapshot's population did not list it, so changing
- * currency can never leave the selector on a value it cannot name.
- */
 export function reportCurrencyOptions(
   available: readonly string[],
   selected: string
@@ -385,30 +307,22 @@ export function reportCurrencyOptions(
   return options;
 }
 
-/** One calendar date as the screen reads it: "19 Nov 2026". */
 export function formatReportDate(value: string): string {
   const date = parseIsoDate(value);
   if (date === null) return value;
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-/** The inclusive range label derived from the API's exclusive filter. */
 export function reportRangeLabel(query: PurchaseOrderReportQuery): string {
   return `${formatReportDate(query.from)} – ${formatReportDate(
     addDaysIso(query.to, -1)
   )}`;
 }
 
-/** The requested inclusive range as the controls name it. */
 export function reportFilterRangeLabel(filters: ReportFilterState): string {
   return `${formatReportDate(filters.from)} – ${formatReportDate(filters.to)}`;
 }
 
-/**
- * The period the *displayed* snapshot describes. When a filter change is
- * still in flight, the controls name the requested range but the KPIs and
- * chart must keep naming the previous snapshot they are actually showing.
- */
 export function displayedReportPeriod(
   report: PurchaseOrderReportData,
   filters: ReportFilterState,
@@ -420,7 +334,6 @@ export function displayedReportPeriod(
   return null;
 }
 
-/** A period's start rendered in the bucket's own vocabulary. */
 export function reportPeriodLabel(periodStart: string, bucket: string): string {
   const date = parseIsoDate(periodStart);
   if (date === null) return periodStart;
@@ -434,11 +347,6 @@ export function reportPeriodLabel(periodStart: string, bucket: string): string {
   return `${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
-/**
- * A count with en-US grouping, matching the PDF's formatCount exactly.
- * `toLocaleString` is deliberately not used: ICU data varies by runtime, and
- * the screen and the document must print the same bytes for 1,234.
- */
 export function formatReportCount(value: number): string {
   if (!Number.isFinite(value)) return "-";
   const magnitude = Math.abs(Math.trunc(value));
@@ -446,11 +354,6 @@ export function formatReportCount(value: number): string {
   return value < 0 ? `-${digits}` : digits;
 }
 
-/**
- * Basis points as an exact percentage. Null is unknown and prints "-", while
- * zero prints "0.00%": a measured zero is real evidence. Integer math keeps
- * 1250 from ever rendering as 12.5% spelled by a float.
- */
 export function formatReportBps(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "-";
   const negative = value < 0;
@@ -460,7 +363,6 @@ export function formatReportBps(value: number | null | undefined): string {
   return `${negative ? "-" : ""}${whole}.${fraction}%`;
 }
 
-/** The sentence a projection's stable reason code stands for. */
 export function projectionReasonLabel(reason: string | undefined): string {
   switch (reason) {
     case "not_current_period":
@@ -488,7 +390,6 @@ export function projectionReasonLabel(reason: string | undefined): string {
   }
 }
 
-/** The method label for a projected bucket's observations. */
 export function projectionSourceLabel(source: string): string {
   switch (source) {
     case "elapsed_days":
@@ -506,10 +407,6 @@ export function projectionSourceLabel(source: string): string {
   }
 }
 
-/**
- * Whether the report on screen belongs to the current filter. Comparing the
- * exclusive `to` is intentional: the server echoes the same half-open range.
- */
 export function reportMatchesFilter(
   report: PurchaseOrderReportData,
   query: PurchaseOrderReportQuery

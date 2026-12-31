@@ -1,27 +1,3 @@
-// Issue #631: the Purchase Order performance chart.
-//
-// One hand-written SVG, one pure geometry module, no charting dependency. The
-// server's normalized report is the only source of every figure; this
-// component derives pixels, not money. It owns its hover/touch/keyboard state
-// so moving the cursor never re-renders the Reports page or its tables.
-//
-// Honesty rules encoded here:
-// - amount, capital and margin share one zero-inclusive money axis and a
-//   zero baseline, so a negative margin draws below zero;
-// - the uncosted part is a hatch inside the amount column, never an extra
-//   segment above it;
-// - issue #724: money bars live in the upper panel and margin % lives in its
-//   own lower panel on a left percentage axis aligned to the money axis;
-// - the margin percentage domain is built from complete actual periods only;
-//   partial/in-progress points are hollow with dashed connectors, and values
-//   outside the domain clamp to the edge with an outward arrow and true value;
-// - a null is a gap, never 0%;
-// - projected buckets are hatched, outlined, behind a labelled divider and in
-//   a low-high amount band (never a fake margin band); the margin % line and
-//   category lines stay on actual periods;
-// - the table is the keyboard/screen-reader path, and the chart adds one
-//   focus cursor rather than one tab stop per period.
-
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -74,32 +50,12 @@ import { Card, SectionHeading } from "./ui";
 
 export interface PurchaseOrderReportChartProps {
   report: PurchaseOrderReportData;
-  /** Null when the app's catalogue cannot name the report currency. */
   currency: CurrencyInfo | null;
-  /** The active Month/Year current-period mode, or null for a custom range. */
   period?: ReportPeriodMode | null;
   onPeriodChange?: (period: ReportPeriodMode | null) => void;
-  /**
-   * Issue #644: the Reports overview owns the heading, period toggle and card.
-   * Embedded mode therefore drops those three pieces and moves the detailed
-   * method/notes into one native Details region, while keeping the exact report
-   * reference, chart geometry and accessible description. The default keeps
-   * every existing standalone caller unchanged.
-   */
   embedded?: boolean;
-  /**
-   * The per-period margin series label. The Reports page passes
-   * "Overall PO margin % (per period)" for All categories, or
-   * "PO margin % — <category>" when one category is filtered. The default
-   * keeps the all-categories wording.
-   */
   marginScopeLabel?: string;
-  /**
-   * Issue #724: category lines to draw on first render. Omitted means every
-   * category line is drawn; the chart's own chips remain the toggles.
-   */
   initialVisibleCategories?: readonly string[];
-  /** Whether the overall PO margin % line starts shown. Defaults to true. */
   initialOverallVisible?: boolean;
 }
 
@@ -123,9 +79,6 @@ const SERIES = {
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
-// Before the first paint on the client, so the measured width and the entry
-// class land without a flash of the 960px fallback or of the final marks.
-// During SSR there is no layout pass, so the server uses the inert effect.
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -153,12 +106,6 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-/**
- * The width the chart lays out at before it can measure its container: the
- * server-rendered/static markup and the first client render. The app never
- * sets it; the UI snapshot harness provides the real container width for
- * each viewport, because a static page cannot run the measurement.
- */
 export const ReportChartInitialWidthContext = createContext(960);
 
 function useMeasuredWidth(): {
@@ -170,9 +117,6 @@ function useMeasuredWidth(): {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const [width, setWidth] = useState(initialWidth);
-  // A callback ref, not a mount-only effect: the surface can appear after the
-  // first render (an unknown currency resolving, a tab becoming visible), and
-  // it must be measured and observed whenever it does.
   const attachSurface = useCallback((node: HTMLDivElement | null) => {
     observerRef.current?.disconnect();
     observerRef.current = null;
@@ -220,8 +164,6 @@ function nearestBucket(layout: ReportChartLayout, contentX: number): number | nu
   );
 }
 
-// A label beside the projected divider reads to its right, unless that would
-// run off the drawing; then it ends just left of the divider instead.
 function dividerLabelFits(layout: ReportChartLayout, text: string): boolean {
   return (layout.dividerX ?? 0) + 6 + text.length * 6.4 <= layout.width - 2;
 }
@@ -568,7 +510,6 @@ function ChartLegend({
   onToggleOverall: () => void;
   highlightedCategory: string | null;
   onHighlight: (code: string | null) => void;
-  /** Embedded mode: the forecast status row, first in the same grid. */
   forecast?: ReactNode;
 }) {
   const moneyItems = [
@@ -577,9 +518,6 @@ function ChartLegend({
     { label: "Margin", color: SERIES.marginPositive },
   ];
   const projected = model.projectedCount > 0 || model.hasRemainder;
-  // One grid: the row labels share a column and every item is one 28px row
-  // high, so "Money" and "Margin %" sit on the same line as their first item
-  // and the category toggles are exactly as tall as the static keys.
   return (
     <div
       role="group"
@@ -800,8 +738,6 @@ export function PurchaseOrderReportChart({
   const animate = mounted && !reducedMotion;
 
   const { width: measuredWidth, surfaceRef, attachSurface } = useMeasuredWidth();
-  // Category margin lines start hidden; the overall PO margin % line starts
-  // shown. Both are toggles in the legend. The state is the set staff showed.
   const [shownCategories, setShownCategories] = useState<string[]>(() => [
     ...(initialVisibleCategories ?? []),
   ]);
@@ -962,9 +898,6 @@ export function PurchaseOrderReportChart({
 
   useEffect(() => () => cancelFrame(), []);
 
-  // A keyboard cursor that walks off the visible slice of a 120-bucket chart
-  // must bring its bucket into view. This scroll is a layout operation, not an
-  // animation: the marks do not replay and the table is untouched.
   useEffect(() => {
     if (!keyboardActive || activeIndex === null) return;
     const node = surfaceRef.current;
@@ -985,9 +918,6 @@ export function PurchaseOrderReportChart({
     }
   }, [activeIndex, keyboardActive, layout, surfaceRef]);
 
-  // A width change moves every bucket centre. A stationary pointer must still
-  // point at the bucket under it, not at the index that used to be there.
-  // Scrolling is handled by the surface; the resize case is this effect's job.
   useEffect(() => {
     const pointer = pointerRef.current;
     if (pointer === null) return;
@@ -996,9 +926,6 @@ export function PurchaseOrderReportChart({
     selectIndex(nearestBucket(layout, pointer.x + node.scrollLeft));
   }, [layout, surfaceRef]);
 
-  // Re-measure the card and re-anchor it whenever its content kind, the
-  // bucket, the width or the scroll position changes. Pointer moves inside one
-  // bucket never enter React state; they only update the transform via rAF.
   useIsomorphicLayoutEffect(() => {
     if (activeIndex === null) return;
     if (
@@ -1019,7 +946,6 @@ export function PurchaseOrderReportChart({
     viewportScroll,
   ]);
 
-  // A touch tap leaves the card pinned until the user taps somewhere else.
   useEffect(() => {
     if (activeIndex === null) return;
     const handleOutside = (event: Event) => {
@@ -1044,9 +970,6 @@ export function PurchaseOrderReportChart({
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // A touch drag pans a long chart horizontally. Selecting while the finger
-    // moves would fight the scroll, so a touch reads the value on touch-down
-    // and leaves movement to the surface.
     if (event.pointerType === "touch") return;
     const node = event.currentTarget;
     const rect = node.getBoundingClientRect();
@@ -1187,9 +1110,6 @@ export function PurchaseOrderReportChart({
   }
 
   const current = report.currentProjection;
-  // Everything explanatory lives behind one "How to read this chart"
-  // disclosure; the surface keeps one summary line. Each note is conditional
-  // on the chart actually drawing what it explains.
   const notes: string[] = [];
   if (model.projectionNote !== null) notes.push(model.projectionNote);
   if (
@@ -1522,12 +1442,6 @@ export function PurchaseOrderReportChart({
                 </pattern>
               </defs>
 
-              {/*
-                Each panel has its own title row above its plot, aligned with
-                the card's left edge like the legend above. The projected
-                region is shaded once across both panels and named in the money
-                title row, so the label never sits on a bar or a line.
-              */}
               {layout.projectedRegion !== null ? (
                 <g aria-hidden="true" data-chart-projected-region="">
                   <rect

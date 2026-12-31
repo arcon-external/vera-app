@@ -8,9 +8,6 @@ import (
 	"vera-app/backend/auth"
 )
 
-// TestRenderedThemeColorsReachCSS proves stored brand colors land in the
-// executed stylesheet, and that empty values fall back to the baked palette
-// instead of printing blanks.
 func TestRenderedThemeColorsReachCSS(t *testing.T) {
 	newPreparedQuotation := func(t *testing.T, themeQDeep string) *Quotation {
 		t.Helper()

@@ -22,14 +22,8 @@ import (
 	"vera-app/backend/testdb"
 )
 
-// dumpSchemaLine matches the one table-of-contents line per schema that
-// pg_restore --list prints: "<id>; <catalog> <oid> SCHEMA - <name> <owner>".
-// Parsing the TOC is deliberate: it is the tool's own statement of what the
-// restore would create, so the scope check sees exactly what pg_restore saw.
 var dumpSchemaLine = regexp.MustCompile(`^\d+; \d+ \d+ SCHEMA - (\S+) `)
 
-// dumpSchemas returns every schema a custom-format dump names in its table of
-// contents.
 func dumpSchemas(t *testing.T, dumpPath string) []string {
 	t.Helper()
 	out, err := exec.Command(pgRestoreBin, "--list", dumpPath).CombinedOutput()
@@ -39,8 +33,6 @@ func dumpSchemas(t *testing.T, dumpPath string) []string {
 	return parseDumpSchemas(string(out))
 }
 
-// parseDumpSchemas is the pure half of dumpSchemas, exercised on synthetic
-// tables of contents by TestTheDumpScopeGuardSeesAForeignSchema.
 func parseDumpSchemas(toc string) []string {
 	var schemas []string
 	for _, line := range strings.Split(toc, "\n") {
@@ -51,9 +43,6 @@ func parseDumpSchemas(toc string) []string {
 	return schemas
 }
 
-// schemasOutside returns the dump's schemas other than allowed. The restore
-// drill uses it to prove its dump is scoped to the test's own database; a
-// whole-database dump names every schema earlier tests left behind.
 func schemasOutside(t *testing.T, dumpPath, allowed string) []string {
 	t.Helper()
 	var outside []string
@@ -65,9 +54,6 @@ func schemasOutside(t *testing.T, dumpPath, allowed string) []string {
 	return outside
 }
 
-// requireScopedDump asserts the dump names the app schema and nothing else.
-// A whole-database dump would pass a marker-row assertion and still cost more
-// with every earlier test, which is what #670 measured.
 func requireScopedDump(t *testing.T, dumpPath string) {
 	t.Helper()
 	want := testdb.Schema
@@ -123,9 +109,6 @@ func postRestore(t *testing.T, server *Server, token string, body *bytes.Buffer,
 
 func requireBinaries(t *testing.T) {
 	t.Helper()
-	// pg_dump refuses to talk to a newer server, so the client must be at
-	// least as new as the test database (18, matching Neon production).
-	// Prefer an explicit bindir, then Homebrew, then whatever is on PATH.
 	candidates := []string{}
 	if dir := os.Getenv("VERA_PG_BIN_DIR"); dir != "" {
 		candidates = append(candidates, filepath.Join(dir, "pg_dump"))
@@ -148,8 +131,6 @@ func requireBinaries(t *testing.T) {
 	t.Skip("no pg_dump >= 16 found; set VERA_PG_BIN_DIR to run the restore drill locally")
 }
 
-// pgBinMajor reports the major version of a pg binary, or -1 if it cannot
-// be executed.
 func pgBinMajor(path string) int {
 	out, err := exec.Command(path, "--version").Output()
 	if err != nil {
@@ -245,7 +226,6 @@ func TestRestoreHappyPathRollsBackMarkerRow(t *testing.T) {
 	server.SetDSN(database.DSN())
 	ctx := context.Background()
 
-	// A genuine dump of the current test database.
 	dumpPath := filepath.Join(t.TempDir(), "source.dump")
 	if out, err := exec.Command(pgDumpBin, "-Fc", "-f", dumpPath, "-d", database.DSN()).CombinedOutput(); err != nil {
 		t.Fatalf("pg_dump source: %v (%s)", err, firstLine(out))
@@ -256,7 +236,6 @@ func TestRestoreHappyPathRollsBackMarkerRow(t *testing.T) {
 	}
 	requireScopedDump(t, dumpPath)
 
-	// Marker row created AFTER the dump: a successful restore must remove it.
 	hash, err := auth.HashPassword("marker-password")
 	if err != nil {
 		t.Fatalf("hash marker password: %v", err)
@@ -278,9 +257,6 @@ func TestRestoreHappyPathRollsBackMarkerRow(t *testing.T) {
 		t.Errorf("safety snapshot %q missing from backup dir: %v", snapshot, err)
 	}
 
-	// The dump's data really came back: the bootstrap admin existed when the
-	// dump was taken. Without this, a restore that merely wiped the schema and
-	// migrated an empty one would still pass the marker check below.
 	if _, err := database.GetUserByEmail(ctx, "api-admin@example.com"); err != nil {
 		t.Fatalf("bootstrap admin missing after restore: %v", err)
 	}
@@ -303,11 +279,6 @@ func TestRestoreHappyPathRollsBackMarkerRow(t *testing.T) {
 	}
 }
 
-// TestRestoreRevokesTheSessionsTheDumpBroughtBack pins the promise the
-// restore UI makes: "everyone has been signed out". A dump carries the
-// sessions that were live when it was taken, so without an explicit
-// revocation the restored database honors tokens the server can no longer
-// account for — and a remembered one lives a month.
 func TestRestoreRevokesTheSessionsTheDumpBroughtBack(t *testing.T) {
 	requireBinaries(t)
 	server, database, token := adminTestSetup(t, "vera_api_restore_sessions")
@@ -315,8 +286,6 @@ func TestRestoreRevokesTheSessionsTheDumpBroughtBack(t *testing.T) {
 	server.SetBackupDir(backupDir)
 	server.SetDSN(database.DSN())
 
-	// A genuine dump of the current test database, with the admin session
-	// from adminTestSetup inside it: a restore resurrects that row.
 	dumpPath := filepath.Join(t.TempDir(), "source.dump")
 	if out, err := exec.Command(pgDumpBin, "-Fc", "-f", dumpPath, "-d", database.DSN()).CombinedOutput(); err != nil {
 		t.Fatalf("pg_dump source: %v (%s)", err, firstLine(out))
@@ -342,7 +311,6 @@ func TestRestoreRevokesTheSessionsTheDumpBroughtBack(t *testing.T) {
 	}
 }
 
-// fakeBackupSink records snapshot uploads in memory, optionally failing.
 type fakeBackupSink struct {
 	files map[string][]byte
 	err   error
@@ -359,8 +327,6 @@ func (f *fakeBackupSink) put(ctx context.Context, name string, data []byte) erro
 	return nil
 }
 
-// stubDumpTools makes pg_dump write canned bytes to its -f target while
-// every other tool invocation exits 0 without touching anything.
 func stubDumpTools(t *testing.T, snapshotBytes string) {
 	t.Helper()
 	previous := execCommand
@@ -376,10 +342,6 @@ func stubDumpTools(t *testing.T, snapshotBytes string) {
 	t.Cleanup(func() { execCommand = previous })
 }
 
-// stubRestoreWarning makes pg_dump run for real while pg_restore is routed
-// through a wrapper that runs the real binary and then exits 1 with a
-// benign warning on stderr. It reproduces the production incident where a
-// non-superuser role is denied a privilege statement though all data lands.
 func stubRestoreWarning(t *testing.T, realRestore string) {
 	t.Helper()
 	wrapper := "#!/bin/sh\n" +
@@ -413,7 +375,6 @@ func TestRestoreBenignWarningStillSucceeds(t *testing.T) {
 	server.SetDSN(database.DSN())
 	ctx := context.Background()
 
-	// A genuine dump of the current test database.
 	dumpPath := filepath.Join(t.TempDir(), "source.dump")
 	if out, err := exec.Command(pgDumpBin, "-Fc", "-f", dumpPath, "-d", database.DSN()).CombinedOutput(); err != nil {
 		t.Fatalf("pg_dump source: %v (%s)", err, firstLine(out))
@@ -424,7 +385,6 @@ func TestRestoreBenignWarningStillSucceeds(t *testing.T) {
 	}
 	requireScopedDump(t, dumpPath)
 
-	// Marker row created AFTER the dump: a successful restore must remove it.
 	hash, err := auth.HashPassword("marker-password")
 	if err != nil {
 		t.Fatalf("hash marker password: %v", err)
@@ -447,8 +407,6 @@ func TestRestoreBenignWarningStillSucceeds(t *testing.T) {
 	if _, present := response["quotations"]; !present {
 		t.Error("response has no quotations count")
 	}
-	// The bootstrap admin comes back with the dump: the data restore
-	// really ran, this is not an empty-schema false success.
 	if _, err := database.GetUserByEmail(ctx, "api-admin@example.com"); err != nil {
 		t.Error("bootstrap admin missing after restore; want the dumped data back")
 	}
@@ -512,8 +470,6 @@ func TestRestoreSnapshotUploadsToSink(t *testing.T) {
 	if string(got) != "PGDMPsnapshot-bytes" {
 		t.Errorf("uploaded bytes = %q; want the pg_dump output", got)
 	}
-	// The staging file is dropped after a successful upload: the bucket
-	// copy is the snapshot now.
 	if entries, _ := os.ReadDir(backupDir); len(entries) != 0 {
 		t.Errorf("backup dir holds %d files after upload; want empty", len(entries))
 	}
@@ -547,10 +503,6 @@ func TestRestoreSnapshotUploadFailureLeavesDBUntouched(t *testing.T) {
 	}
 }
 
-// TestTheDumpScopeGuardSeesAForeignSchema is the red-capable proof for the
-// restore drill's scope check: a dump that carries another schema must make the
-// check name it. A clone that carries only the test's schema passes; the same
-// clone with one extra schema does not.
 func TestTheDumpScopeGuardSeesAForeignSchema(t *testing.T) {
 	requireBinaries(t)
 	const identity = "vera_api_dump_scope_proof"
@@ -566,12 +518,8 @@ func TestTheDumpScopeGuardSeesAForeignSchema(t *testing.T) {
 		return path
 	}
 
-	// The clone alone names only the test's schema, so the drill's assertion
-	// passes on a scoped dump.
 	requireScopedDump(t, dumpTo("scoped.dump"))
 
-	// One extra schema is exactly what a whole-database dump adds; the check
-	// has to see it and name it.
 	conn, err := pgx.Connect(ctx, clone.DSN)
 	if err != nil {
 		t.Fatalf("connect to add a foreign schema: %v", err)
@@ -595,8 +543,6 @@ func TestTheDumpScopeGuardSeesAForeignSchema(t *testing.T) {
 			"vera_api_dump_scope_foreign")
 	}
 
-	// The parser is also pinned on a synthetic TOC, so the guard stays
-	// testable on a host without a Postgres client.
 	synthetic := "1; 2615 1 SCHEMA - public vera\n" +
 		"2; 2615 2 SCHEMA - vera_api_dump_scope_foreign vera\n"
 	if got := parseDumpSchemas(synthetic); len(got) != 2 || got[1] != "vera_api_dump_scope_foreign" {

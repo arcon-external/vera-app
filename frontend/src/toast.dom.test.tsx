@@ -1,12 +1,7 @@
-// @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider, useToast } from "./toast";
-
-// Issue #634: a saved report prints an absolute path. An unbroken path is the
-// widest toast message the app produces, and the card must contain it at 360
-// and 1280 rather than letting the text run past the border.
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,12 +55,9 @@ describe("toast message containment", () => {
     );
     if (message === undefined) throw new Error("expected the path message");
 
-    // min-w-0 is what lets the flex child shrink below its content width;
-    // overflow-wrap:anywhere breaks the path at any character when it must.
     expect(message.className).toContain("min-w-0");
     expect(message.className).toContain("[overflow-wrap:anywhere]");
     expect(message.className).toContain("flex-1");
-    // The icon and dismiss button align to a multi-line message's first line.
     expect(status.className).toContain("items-start");
     expect(status.textContent).toContain(LONG_PATH);
   });

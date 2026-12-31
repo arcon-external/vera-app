@@ -11,11 +11,6 @@ import (
 	"vera-app/backend/poreport"
 )
 
-// categoryLabels is the workbook vocabulary. The report payload carries the
-// same label on each category row, but the filter carries only a code, and the
-// PDF must not print a bare SUPPLY_GEN where the screen says "Goods Supply &
-// General". The Unassigned row is the report sentinel for POs saved before the
-// business category existed; it is never inferred from a subject.
 var categoryLabels = map[string]string{
 	poreport.CategoryFm:            "Facility Management",
 	poreport.CategoryFab:           "Fabrication",
@@ -34,9 +29,6 @@ func categoryLabel(code string) string {
 	return code
 }
 
-// categoryRowLabel prints the row's own label when the server supplied one,
-// with its stable code beside it. The code is what the workbook and the filter
-// use, so a reader can move between the PDF and the app without guessing.
 func categoryRowLabel(code, label string) string {
 	if strings.TrimSpace(label) == "" {
 		label = categoryLabel(code)
@@ -121,11 +113,6 @@ func projectionStatusLabel(status string) string {
 	return "Unavailable"
 }
 
-// formatMoney renders a signed minor amount with the currency's own symbol
-// placement, exponent and separators. The sign goes inside the affixes
-// ("Rp-30.000.000", "$-1,234.56", "-1.234,56 €"), which is the established
-// app-wide convention (`formatMoney` in frontend/src/format.ts). An unresolved
-// code is refused during validation, so this helper never invents IDR.
 func formatMoney(code string, minor int64) string {
 	negative := minor < 0
 	magnitude := uint64(minor)
@@ -139,14 +126,8 @@ func formatMoney(code string, minor int64) string {
 	return currency.Decorate(code, bare)
 }
 
-// trueMinus is U+2212, the sign every Reports surface prints for a loss
-// (screen, PDF, and the workbook's visible text).
 const trueMinus = "\u2212"
 
-// formatSignedMoney is the Reports PDF's money: a negative amount prints the
-// true minus before the currency symbol ("−Rp30.000.000"), exactly like the
-// screen's reportMoney in frontend/src/poReportSigned.ts. formatMoney keeps the
-// sign inside the affixes for the quotation-era parity fixture.
 func formatSignedMoney(code string, minor int64) string {
 	if minor >= 0 {
 		return formatMoney(code, minor)
@@ -154,8 +135,6 @@ func formatSignedMoney(code string, minor int64) string {
 	return trueMinus + currency.Decorate(code, currency.FormatAmount(code, uint64(-(minor+1))+1))
 }
 
-// formatSignedPct is formatPct with the true minus ("−20.00%"), the screen's
-// reportBps. A nil ratio is still "-".
 func formatSignedPct(bps *int64) string {
 	if bps != nil && *bps < 0 {
 		return trueMinus + formatPct(intPtr(-*bps))
@@ -163,8 +142,6 @@ func formatSignedPct(bps *int64) string {
 	return formatPct(bps)
 }
 
-// formatCount renders a count with en-US grouping, matching the screen's
-// formatReportCount. A count is never abbreviated in a table: "1,234" is exact.
 func formatCount(value int64) string {
 	negative := value < 0
 	magnitude := value
@@ -191,11 +168,6 @@ func formatCount(value int64) string {
 	return grouped
 }
 
-// formatPct renders basis points as an exact two-decimal percentage using
-// integer arithmetic, matching the screen's formatReportBps. A nil ratio is
-// unknown and prints "-", never "0.00%": the report's whole point is that a
-// margin with no capital is unknowable, not zero. No floating-point division
-// is involved, so 1077 is always 10.77%, never a rounded 10.8%.
 func formatPct(bps *int64) string {
 	if bps == nil {
 		return "-"
@@ -215,15 +187,6 @@ func formatPct(bps *int64) string {
 	return fmt.Sprintf("%s%d.%02d%%", sign, whole, fraction)
 }
 
-// compactMoney is the axis label form: one significant decimal and K/M/B/T,
-// with the currency's own symbol placement. The KPI strip and the tables print
-// exact figures; an axis tick does not need every rupiah.
-//
-// Axis values arrive in minor units, exactly like the table's money. A currency
-// with an exponent must be converted to major units before compacting, or USD
-// 10,000 minor would print "$10K" beside a $100 table figure -- a 100x lie on
-// the same page. IDR's exponent is zero, so this is invisible there and easy to
-// miss; the currency catalogue owns the exponent, never a hard-coded 100.
 func compactMoney(code string, value float64) string {
 	info, ok := currency.Lookup(code)
 	if ok && info.Exponent > 0 {
@@ -266,9 +229,6 @@ func trimDecimal(value float64) string {
 	return strings.TrimSuffix(text, ".0")
 }
 
-// periodLabel is the short label under a chart column and in a period table.
-// The bucket decides whether "Jan 26" is a month, "Q1 26" a quarter or "2026"
-// a year, so the same periodStart cannot be read at the wrong resolution.
 func periodLabel(periodStart, bucket string) string {
 	date, err := time.Parse(time.DateOnly, periodStart)
 	if err != nil {
@@ -288,9 +248,6 @@ func periodLabel(periodStart, bucket string) string {
 	}
 }
 
-// periodTableLabel is the long form used in the period table, where there is
-// room for the year and the reader is looking up an exact bucket. A day bucket
-// prints the full date because 1 Jan 2026 and 1 Dec 2026 are different rows.
 func periodTableLabel(periodStart, bucket string) string {
 	date, err := time.Parse(time.DateOnly, periodStart)
 	if err != nil {
@@ -310,9 +267,6 @@ func periodTableLabel(periodStart, bucket string) string {
 	}
 }
 
-// humanDate renders a wire date for prose, where the ISO spelling would read
-// like an identifier rather than a day. An unparseable value is passed through
-// unchanged so the renderer never invents a date.
 func humanDate(value string) string {
 	date, err := time.Parse(time.DateOnly, value)
 	if err != nil {
@@ -321,8 +275,6 @@ func humanDate(value string) string {
 	return date.Format("2 Jan 2006")
 }
 
-// monthYear renders the calendar month a period belongs to, for a chart
-// subtitle such as "November 2026".
 func monthYear(value string) string {
 	date, err := time.Parse(time.DateOnly, value)
 	if err != nil {
@@ -357,8 +309,6 @@ func periodMarker(period poreport.Period) string {
 	}
 }
 
-// generatedLabel keeps the server's timestamp but replaces the T separator so
-// a reader does not have to parse ISO 8601 to see when the report was made.
 func generatedLabel(value string) string {
 	if date, err := time.Parse(time.RFC3339, value); err == nil {
 		return date.UTC().Format("02 Jan 2006 15:04:05 UTC")
@@ -366,10 +316,6 @@ func generatedLabel(value string) string {
 	return value
 }
 
-// fittedSize shrinks a single-line label to minimum. Its callers are labels
-// whose content is already bounded (dates, currency codes, chart ticks); table
-// cells and KPI values use wrapCell instead, because shrinking to a floor that
-// is still wider than the box would put text into the next column.
 func fittedSize(measure func(string, float64, bool) float64, text string, maxWidth, preferred, minimum float64, bold bool) float64 {
 	size := preferred
 	for size > minimum && measure(text, size, bold) > maxWidth {
