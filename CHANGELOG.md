@@ -4,6 +4,43 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.25.0] - 2027-01-01
+
+### Added
+
+- **Line-item detail popovers.** In the quotation editor, a subtle dot marks
+  Unit Cost and Sells For cells with extra figures. Hovering, focusing, or
+  tapping lifts the dot into the border and opens a floating details card
+  showing base cost, price after margin, discount amount, and profit or loss
+  in color while keeping the cell itself neutral. (#762, #763)
+- **Base unit cost and unified summary in Quotation Archive.** Saved quotation
+  details now show the base unit cost for every line item and nested sub-item
+  alongside a unified economics summary card with clearer PPN and PPh23
+  treatment. (#768, #770, #772)
+
+### Changed
+
+- **Purchase-order repurchase follows quotation validity.** As long as a
+  quotation is still within its validity date, customers can repurchase its
+  items even after the original quoted quantity is met. Fully met lines now
+  read **Target met** (pre-filling the original quantity for repeat orders),
+  received dates past the quotation validity date are rejected, and expired
+  unbought quantities are tracked separately from active unsold pipeline and
+  excluded from closed loss. (#764, #765)
+- **Workspaces moved to the top of Home.** The Workspaces dock now sits above
+  the Next up queue and monthly summary for both admins and staff. (#768, #769, #772)
+- **Reports Fulfillment aligned with quotation validity.** Fulfillment rows
+  now show four distinct status tones, an inline validity countdown, target
+  and extra quantities, an **Unsold / Expired** column, **Close quotation**
+  on Open, Target met, and Expired rows, **Reopen** on Closed rows, and a
+  compact narrow-width layout. (#768, #771, #772)
+
+### Fixed
+
+- **Year-rollover checks derive dates dynamically.** Automated verification
+  across purchase-order numbering, reports, and navigation no longer relies
+  on hardcoded years or reference dates across the new-year boundary. (#767)
+
 ## [0.24.1] - 2026-12-25
 
 ### Fixed
