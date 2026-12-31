@@ -42,6 +42,16 @@ import {
   QUOTE_LINE_WIDE_SPAN,
 } from "./quoteLineGrid";
 import {
+  DropletGooFilter,
+  LineDetailAnchor,
+  buildDiscountDetail,
+  buildLineSellsForDetail,
+  buildPackageSellsForDetail,
+  buildUnitCostDetail,
+  type LineDetailCardData,
+  type LineDetailTone,
+} from "./LineDetailPopover";
+import {
   PO_LINE_DESCRIPTION_INSET,
   PO_LINE_GRID,
   PO_LINE_META_SPAN,
@@ -829,7 +839,7 @@ export function ItemEditor({
       data-quote-line-editor=""
       className="@container rounded-xl border border-rule bg-white shadow-card"
     >
-      
+      <DropletGooFilter />
       <div
         aria-hidden="true"
         data-quote-line-header=""
@@ -841,8 +851,7 @@ export function ItemEditor({
         <span className="@3xl:pr-2.5 @3xl:text-right">Unit cost</span>
         <span>Margin</span>
         <span>Discount</span>
-        <span className="@3xl:text-right">Profit</span>
-        <span className="@3xl:text-right">Sells for</span>
+        <span className="@3xl:pr-2.5 @3xl:text-right">Sells for</span>
       </div>
       <div
         ref={gridRef}
@@ -869,7 +878,7 @@ export function ItemEditor({
             Add line
           </Button>
         </div>
-        <p className="text-caption text-ink-500 @3xl:col-start-5 @3xl:col-end-9 @3xl:text-right @3xl:leading-9">
+        <p className="text-caption text-ink-500 @3xl:col-start-5 @3xl:col-end-8 @3xl:text-right @3xl:leading-9">
           <span className="tnum">{filledLines}</span> of{" "}
           <span className="tnum">{items.length}</span> filled
           {marginedLines > 0 ? (
@@ -1393,8 +1402,10 @@ function DetailLines({
   );
 }
 
-const SELECT_CLICK_SKIP = 'input, select, textarea, button, a, [role="menu"]';
-const SELECT_PRESS_SKIP = 'select, textarea, button, a, [role="menu"]';
+const SELECT_CLICK_SKIP =
+  'input, select, textarea, button, a, [role="menu"], [data-line-detail-trigger], [data-line-detail-popover]';
+const SELECT_PRESS_SKIP =
+  'select, textarea, button, a, [role="menu"], [data-line-detail-popover]';
 
 type SelectGestureEvent = {
   shiftKey: boolean;
@@ -2537,6 +2548,10 @@ function PercentToggle({
   tutorialAnchor,
   onFocus,
   onBlur,
+  detail,
+  detailTone,
+  detailEnabled = false,
+  onDetailOpenChange,
 }: {
   enabled: boolean;
   percent: string;
@@ -2549,7 +2564,50 @@ function PercentToggle({
   tutorialAnchor?: string;
   onFocus?: () => void;
   onBlur?: () => void;
+  detail?: LineDetailCardData;
+  detailTone?: LineDetailTone;
+  detailEnabled?: boolean;
+  onDetailOpenChange?: (open: boolean) => void;
 }) {
+  const box = (
+    <div
+      className={`flex h-9 min-w-0 flex-1 items-center rounded-md border transition-colors duration-150 ${
+        detail !== undefined && detailEnabled ? "pl-2 pr-3" : "px-2"
+      } ${
+        enabled
+          ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
+          : "border-rule bg-paper-subtle"
+      }`}
+    >
+      <input
+        type="text"
+        {...(gridCell === undefined
+          ? {}
+          : {
+              "data-grid-cell": "",
+              "data-grid-row": gridCell.row,
+              "data-grid-col": gridCell.col,
+            })}
+        inputMode="numeric"
+        aria-label={inputLabel}
+        value={!enabled && parseIntOrZero(percent) === 0 ? "" : percent}
+        placeholder="–"
+        disabled={!enabled}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onChange={(event) =>
+          onPercent(
+            Math.min(
+              parseIntOrZero(event.target.value.replace(/\D/g, "")),
+              max
+            ).toString()
+          )
+        }
+        className="w-full min-w-0 flex-1 bg-transparent text-right text-body tnum text-ink-900 outline-hidden placeholder:text-ink-350 disabled:text-ink-350"
+      />
+      <span className="ml-0.5 shrink-0 text-body text-ink-400">%</span>
+    </div>
+  );
   return (
     <div className="flex h-9 items-center gap-1">
       <ToggleSwitch
@@ -2558,82 +2616,74 @@ function PercentToggle({
         onToggle={onToggle}
         tutorialAnchor={tutorialAnchor}
       />
-      <div
-        className={`flex h-9 min-w-0 flex-1 items-center rounded-md border px-2 transition-colors duration-150 ${
-          enabled
-            ? "border-rule bg-white focus-within:border-accent-400 focus-within:ring-2 focus-within:ring-accent-500/20"
-            : "border-rule bg-paper-subtle"
-        }`}
-      >
-        <input
-          type="text"
-          {...(gridCell === undefined
-            ? {}
-            : {
-                "data-grid-cell": "",
-                "data-grid-row": gridCell.row,
-                "data-grid-col": gridCell.col,
-              })}
-          inputMode="numeric"
-          aria-label={inputLabel}
-          value={!enabled && parseIntOrZero(percent) === 0 ? "" : percent}
-          placeholder="–"
-          disabled={!enabled}
-          onFocus={onFocus}
-          onBlur={onBlur}
-          onChange={(event) =>
-            onPercent(
-              Math.min(
-                parseIntOrZero(event.target.value.replace(/\D/g, "")),
-                max
-              ).toString()
-            )
-          }
-          className="w-full min-w-0 flex-1 bg-transparent text-right text-body tnum tabular-nums text-ink-900 outline-hidden placeholder:text-ink-350 disabled:text-ink-350"
-        />
-        <span className="ml-0.5 shrink-0 text-body text-ink-400">%</span>
-      </div>
+      {detail !== undefined && detailTone !== undefined ? (
+        <LineDetailAnchor
+          tone={detailTone}
+          enabled={detailEnabled}
+          card={detail}
+          className="min-w-0 flex-1"
+          onOpenChange={onDetailOpenChange}
+        >
+          {box}
+        </LineDetailAnchor>
+      ) : (
+        box
+      )}
     </div>
   );
 }
 
-function signedProfit(currency: CurrencyInfo, profit: number): string {
-  if (profit === 0) return "–";
-  return `${profit < 0 ? "−" : "+"}${formatMoney(currency, Math.abs(profit))}`;
+function uomDisplayLabel(
+  uomOptions: readonly { value: string; label: string }[],
+  value: string
+): string {
+  return uomOptions.find((option) => option.value === value)?.label ?? value;
 }
 
-function SellsFor({
+function SellsForBox({
   currency,
   total,
-  unit,
-  listTotal,
-  discounted,
   emphasis,
+  ariaLabel,
+  card,
+  onOpenChange,
 }: {
   currency: CurrencyInfo;
   total: number;
-  unit: number;
-  listTotal: number;
-  discounted: boolean;
   emphasis: "line" | "sub";
+  ariaLabel: string;
+  card: LineDetailCardData;
+  onOpenChange?: (open: boolean) => void;
 }) {
+  const formatted = formatMoney(currency, total);
   return (
-    <>
-      <GridAmount
-        value={formatMoney(currency, total)}
-        emphasis={emphasis}
-        title={`${formatMoney(currency, unit)} per unit`}
-      />
-      {discounted ? (
-        <p
-          data-quote-was=""
-          title={`${formatMoney(currency, listTotal - total)} off the list price`}
-          className="tnum whitespace-nowrap text-right text-caption tabular-nums text-ink-400"
+    <LineDetailAnchor
+      tone="sellsFor"
+      enabled
+      touchToggle
+      card={card}
+      onOpenChange={onOpenChange}
+    >
+      {({ cardId }) => (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label={`${ariaLabel}: ${formatted}`}
+          aria-describedby={cardId}
+          data-line-detail-trigger=""
+          data-quote-sells-for=""
+          className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-ink-300/80 bg-paper/45 px-2.5 select-text outline-hidden transition-colors duration-150 focus-visible:border-accent-400 focus-visible:ring-2 focus-visible:ring-accent-500/20"
         >
-          was {formatMoney(currency, listTotal)}
-        </p>
-      ) : null}
-    </>
+          <span
+            className={`tnum whitespace-nowrap text-body ${
+              emphasis === "line" ? "font-semibold text-ink-900" : "text-ink-700"
+            }`}
+          >
+            {formatted}
+          </span>
+        </div>
+      )}
+    </LineDetailAnchor>
   );
 }
 
@@ -2747,27 +2797,31 @@ const ItemRow = memo(function ItemRow({
   onPasteItems?: (key: number, event: React.ClipboardEvent<HTMLElement>) => void;
 }) {
   const rowRef = useRef<HTMLDivElement | null>(null);
+  const [openPopovers, setOpenPopovers] = useState(0);
+  const handlePopoverOpenChange = useCallback((open: boolean) => {
+    setOpenPopovers((count) => Math.max(0, count + (open ? 1 : -1)));
+  }, []);
+  const popoverOpen = openPopovers > 0;
   const hasSubItems = item.subItems.length > 0;
   const number = index + 1;
   const tourLine = tutorialAnchors && index === 0;
   const rollup = hasSubItems ? subItemsRollup(item.subItems) : null;
   const unitCost = parseIntOrZero(item.unitPrice);
-  const listUnit = applyMargin(
-    unitCost,
-    parseIntOrZero(item.marginPercent),
-    item.marginEnabled
-  );
-  const sellUnit = applyDiscount(
-    listUnit,
-    parseIntOrZero(item.discountPercent),
-    item.discountEnabled
-  );
+  const marginPercent = parseIntOrZero(item.marginPercent);
+  const listUnit = applyMargin(unitCost, marginPercent, item.marginEnabled);
+  const discountPercent = parseIntOrZero(item.discountPercent);
+  const sellUnit = applyDiscount(listUnit, discountPercent, item.discountEnabled);
+  const totalCost = quantityTimes(unitCost, item.qty);
+  const listTotal = quantityTimes(listUnit, item.qty);
   const sellTotal = quantityTimes(sellUnit, item.qty);
   const profit =
     rollup !== null
       ? rollup.sell - rollup.cost
-      : sellTotal - quantityTimes(unitCost, item.qty);
+      : sellTotal - totalCost;
   const loss = profit < 0;
+  const uomLabel = uomDisplayLabel(uomOptions, item.uom);
+  const hasUnitCostDetail = item.marginEnabled && unitCost > 0;
+  const hasDiscountDetail = item.discountEnabled && listTotal > sellTotal;
   const lineError = (field: ItemField): string | null =>
     fieldError?.(item, null, field) ?? null;
   const lineInvalidField = (field: ItemField): string =>
@@ -2911,7 +2965,7 @@ const ItemRow = memo(function ItemRow({
           }${hasSubItems ? " font-medium" : ""}`}
         />
       </div>
-      <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
+      <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-8 @3xl:row-start-1 @3xl:ml-0">
         <QuickAdd
           label={actionSet.label}
           action={hasSubItems ? actionSet.addChild : actionSet.addDescription}
@@ -2949,7 +3003,9 @@ const ItemRow = memo(function ItemRow({
         data-quote-line={item.key}
         data-selected={selected ? "true" : undefined}
         data-tutorial={tourLine ? "quotation-line-row" : undefined}
-        className="animate-item-in "
+        className={`animate-item-in relative${
+          popoverOpen ? " z-20" : ""
+        }`}
       >
         <div
           {...actions.rowProps}
@@ -2966,7 +3022,7 @@ const ItemRow = memo(function ItemRow({
         >
           {selectionBar}
           {tier1}
-          <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 @3xl:col-start-2 @3xl:col-end-5 @3xl:row-start-2">
+          <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5 @3xl:col-start-2 @3xl:col-end-7 @3xl:row-start-2">
             <button
               type="button"
               aria-expanded={showPanel}
@@ -2976,7 +3032,7 @@ const ItemRow = memo(function ItemRow({
               <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true" className={`transition-transform duration-150 ease-out-quart ${showPanel ? "rotate-90" : ""}`}>
                 <path d="M6 3.5l4 4.5-4 4.5" />
               </svg>
-              <span className="tnum tabular-nums">{count}</span>
+              <span className="tnum">{count}</span>
               {count === 1 ? " sub-item" : " sub-items"}
             </button>
             <span
@@ -2998,31 +3054,31 @@ const ItemRow = memo(function ItemRow({
                 Show prices to customer
               </span>
             </span>
-          </div>
-          <div className="grid grid-cols-2 items-start gap-x-3 gap-y-2 @3xl:contents">
-            <GridField label="Margin" className="col-span-2 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-2">
-              <div
-                className="tnum flex h-9 items-center whitespace-nowrap text-caption tabular-nums text-ink-600"
+            {rollup.cost > 0 ? (
+              <span
+                className="tnum inline-flex h-7 items-center whitespace-nowrap rounded-md border border-rule/80 bg-paper-subtle/80 px-2 text-caption text-ink-600 @3xl:ml-auto"
                 title="Overall margin across the sub-items: total profit over total cost. Updates as the sub-items change."
               >
-                {rollup.cost > 0 ? blendedMarginLabel(rollup.margin) : "–"}
-              </div>
-            </GridField>
-            <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
-              <GridAmount
-                value={signedProfit(currency, profit)}
-                emphasis={loss ? "loss" : "muted"}
-                startWhenStacked
-              />
-            </GridField>
-            <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
-              <GridAmount
-                value={formatMoney(currency, rollup.sell)}
-                emphasis="line"
-                title="The sum of the sub-items' sell prices, live as they change."
-              />
-            </GridField>
+                {blendedMarginLabel(rollup.margin)}
+              </span>
+            ) : null}
           </div>
+          <GridField label="Sells for" captionEnd className="@3xl:col-start-7 @3xl:row-start-2">
+            <SellsForBox
+              currency={currency}
+              total={rollup.sell}
+              emphasis="line"
+              ariaLabel={`Sells for line ${number}`}
+              card={buildPackageSellsForDetail(
+                currency,
+                rollup.cost,
+                rollup.margin,
+                rollup.sell,
+                profit
+              )}
+              onOpenChange={handlePopoverOpenChange}
+            />
+          </GridField>
           <RowErrors errors={rowErrors} span={QUOTE_LINE_WIDE_SPAN} />
           {metaStrip}
         </div>
@@ -3049,6 +3105,7 @@ const ItemRow = memo(function ItemRow({
                 onFieldBlur={onLineFieldBlur}
                 onDiscountCommit={onLineDiscountCommit}
                 onSelectCommit={onLineSelectCommit}
+                onPopoverOpenChange={handlePopoverOpenChange}
                 selection={
                   subSelectionEnabled && onSelectRow !== undefined
                     ? {
@@ -3101,6 +3158,14 @@ const ItemRow = memo(function ItemRow({
     );
   }
 
+  const unitCostBase =
+    unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass);
+  const unitCostClass = `${
+    hasUnitCostDetail
+      ? unitCostBase.replace("px-2.5", "pl-2.5 pr-3.5")
+      : unitCostBase
+  } text-right tnum`;
+
   return (
     <div
       {...actions.rowProps}
@@ -3109,7 +3174,9 @@ const ItemRow = memo(function ItemRow({
       data-below-cost={loss ? "" : undefined}
       data-selected={selected ? "true" : undefined}
       data-tutorial={tourLine ? "quotation-line-row" : undefined}
-      className={`animate-item-in transition-colors duration-150  ${quoteRowGrid} ${
+      className={`animate-item-in transition-colors duration-150 ${
+        popoverOpen ? "z-20 " : ""
+      }${quoteRowGrid} ${
         selected
           ? "bg-accent-50"
           : loss
@@ -3165,29 +3232,34 @@ const ItemRow = memo(function ItemRow({
           />
         </GridField>
         <GridField label="Unit cost" className="col-span-2 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-2">
-          <input
-            type="text"
-            {...gridCell(3)}
-            data-tutorial={tourLine ? "quotation-line-cost" : undefined}
-            inputMode="numeric"
-            aria-label={`Unit price for line ${number}`}
-            placeholder="0"
-            value={formatMoneyInput(currency, item.unitPrice)}
-            {...invalidFieldAttrs(unitPriceError, lineInvalidField("unitPrice"))}
-            onChange={(event) =>
-              onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, event.target.value))
-            }
-            onPaste={(event) => {
-              event.preventDefault();
-              const raw = event.clipboardData?.getData("text") ?? "";
-              onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, raw));
-            }}
-            onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
-            onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
-            className={`${
-              unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass)
-            } text-right tnum`}
-          />
+          <LineDetailAnchor
+            tone="unitCost"
+            enabled={hasUnitCostDetail}
+            card={buildUnitCostDetail(currency, unitCost, marginPercent, listUnit)}
+            onOpenChange={handlePopoverOpenChange}
+          >
+            <input
+              type="text"
+              {...gridCell(3)}
+              data-tutorial={tourLine ? "quotation-line-cost" : undefined}
+              inputMode="numeric"
+              aria-label={`Unit price for line ${number}`}
+              placeholder="0"
+              value={formatMoneyInput(currency, item.unitPrice)}
+              {...invalidFieldAttrs(unitPriceError, lineInvalidField("unitPrice"))}
+              onChange={(event) =>
+                onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, event.target.value))
+              }
+              onPaste={(event) => {
+                event.preventDefault();
+                const raw = event.clipboardData?.getData("text") ?? "";
+                onChange(item.key, "unitPrice", parseMoneyKeystroke(currency, raw));
+              }}
+              onFocus={() => onLineFieldFocus?.(item.key, "unitPrice")}
+              onBlur={() => onLineFieldBlur?.(item.key, "unitPrice")}
+              className={unitCostClass}
+            />
+          </LineDetailAnchor>
         </GridField>
         <GridField label="Margin" className="@3xl:col-start-5 @3xl:row-start-2">
           <PercentToggle
@@ -3219,23 +3291,38 @@ const ItemRow = memo(function ItemRow({
               onLineDiscountCommit?.(item.key, enabled, item.discountPercent);
             }}
             onPercent={(value) => onChange(item.key, "discountPercent", value)}
+            detailTone="discount"
+            detailEnabled={hasDiscountDetail}
+            detail={buildDiscountDetail(
+              currency,
+              item.qty,
+              uomLabel,
+              listTotal,
+              discountPercent,
+              sellTotal,
+              sellUnit
+            )}
+            onDetailOpenChange={handlePopoverOpenChange}
           />
         </GridField>
-        <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
-          <GridAmount
-            value={signedProfit(currency, profit)}
-            emphasis={loss ? "loss" : "muted"}
-            startWhenStacked
-          />
-        </GridField>
-        <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
-          <SellsFor
+        <GridField
+          label="Sells for"
+          captionEnd
+          className="col-span-2 @3xl:col-span-1 @3xl:col-start-7 @3xl:row-start-2"
+        >
+          <SellsForBox
             currency={currency}
             total={sellTotal}
-            unit={sellUnit}
-            listTotal={quantityTimes(listUnit, item.qty)}
-            discounted={item.discountEnabled}
             emphasis="line"
+            ariaLabel={`Sells for line ${number}`}
+            card={buildLineSellsForDetail(
+              currency,
+              sellUnit,
+              totalCost,
+              sellTotal,
+              profit
+            )}
+            onOpenChange={handlePopoverOpenChange}
           />
         </GridField>
       </div>
@@ -3279,6 +3366,7 @@ function SubRow({
   onFieldBlur,
   onDiscountCommit,
   onSelectCommit,
+  onPopoverOpenChange,
   selection,
   onPatch,
   onRemove,
@@ -3321,6 +3409,7 @@ function SubRow({
     value: string,
     subId?: number
   ) => void;
+  onPopoverOpenChange?: (open: boolean) => void;
   selection?: SubRowSelection;
   onPatch: (patch: Partial<EditorSubItem>) => void;
   onRemove: () => void;
@@ -3331,15 +3420,18 @@ function SubRow({
 }) {
   const [focusTick, setFocusTick] = useState(0);
   const unitCost = parseIntOrZero(sub.unitCost);
-  const listUnit = applyMargin(
-    unitCost,
-    parseIntOrZero(sub.marginPercent),
-    sub.marginEnabled
-  );
+  const marginPercent = parseIntOrZero(sub.marginPercent);
+  const listUnit = applyMargin(unitCost, marginPercent, sub.marginEnabled);
+  const discountPercent = parseIntOrZero(sub.discountPercent);
   const sellUnit = subItemSellUnit(sub);
+  const totalCost = quantityTimes(unitCost, sub.qty);
+  const listTotal = quantityTimes(listUnit, sub.qty);
   const sellTotal = quantityTimes(sellUnit, sub.qty);
-  const profit = sellTotal - quantityTimes(unitCost, sub.qty);
+  const profit = sellTotal - totalCost;
   const loss = profit < 0;
+  const uomLabel = uomDisplayLabel(uomOptions, sub.uom);
+  const hasUnitCostDetail = sub.marginEnabled && unitCost > 0;
+  const hasDiscountDetail = sub.discountEnabled && listTotal > sellTotal;
   const label = `sub-item ${subIndex + 1} of line ${index + 1}`;
   const removeTitle =
     boughtQuantityScaled !== undefined && boughtQuantityScaled > 0
@@ -3388,6 +3480,14 @@ function SubRow({
       ? undefined
       : rowSelection(subKey, `Select ${label}`, selection.state, selection.select);
   const selected = selection?.state === "checked";
+  const unitCostBase =
+    unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass);
+  const unitCostClass = `${
+    hasUnitCostDetail
+      ? unitCostBase.replace("px-2.5", "pl-2.5 pr-3.5")
+      : unitCostBase
+  } text-right tnum`;
+
   return (
     <div
       {...actions.rowProps}
@@ -3430,7 +3530,7 @@ function SubRow({
             }
           />
         </div>
-        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-9 @3xl:row-start-1 @3xl:ml-0">
+        <div className="ml-auto flex h-9 items-center justify-end @3xl:col-start-8 @3xl:row-start-1 @3xl:ml-0">
           <QuickAdd label={label} action={actionSet.addChild} kind="addChild" />
         </div>
       </div>
@@ -3475,27 +3575,32 @@ function SubRow({
           />
         </GridField>
         <GridField label="Unit cost" className="col-span-2 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-2">
-          <input
-            type="text"
-            inputMode="numeric"
-            aria-label={`Unit cost for ${label}`}
-            placeholder="0"
-            value={formatMoneyInput(currency, sub.unitCost)}
-            {...invalidFieldAttrs(unitPriceError, subInvalidField("unitPrice"))}
-            onChange={(event) =>
-              onPatch({ unitCost: parseMoneyKeystroke(currency, event.target.value) })
-            }
-            onPaste={(event) => {
-              event.preventDefault();
-              const raw = event.clipboardData?.getData("text") ?? "";
-              onPatch({ unitCost: parseMoneyKeystroke(currency, raw) });
-            }}
-            onFocus={() => onFieldFocus?.(itemKey, "unitPrice", sub.id)}
-            onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
-            className={`${
-              unitPriceError === null ? gridCellClass : invalidCellClass(gridCellClass)
-            } text-right tnum`}
-          />
+          <LineDetailAnchor
+            tone="unitCost"
+            enabled={hasUnitCostDetail}
+            card={buildUnitCostDetail(currency, unitCost, marginPercent, listUnit)}
+            onOpenChange={onPopoverOpenChange}
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label={`Unit cost for ${label}`}
+              placeholder="0"
+              value={formatMoneyInput(currency, sub.unitCost)}
+              {...invalidFieldAttrs(unitPriceError, subInvalidField("unitPrice"))}
+              onChange={(event) =>
+                onPatch({ unitCost: parseMoneyKeystroke(currency, event.target.value) })
+              }
+              onPaste={(event) => {
+                event.preventDefault();
+                const raw = event.clipboardData?.getData("text") ?? "";
+                onPatch({ unitCost: parseMoneyKeystroke(currency, raw) });
+              }}
+              onFocus={() => onFieldFocus?.(itemKey, "unitPrice", sub.id)}
+              onBlur={() => onFieldBlur?.(itemKey, "unitPrice", sub.id)}
+              className={unitCostClass}
+            />
+          </LineDetailAnchor>
         </GridField>
         <GridField label="Margin" className="@3xl:col-start-5 @3xl:row-start-2">
           <PercentToggle
@@ -3523,23 +3628,38 @@ function SubRow({
               onDiscountCommit?.(itemKey, enabled, sub.discountPercent, sub.id);
             }}
             onPercent={(value) => onPatch({ discountPercent: value })}
+            detailTone="discount"
+            detailEnabled={hasDiscountDetail}
+            detail={buildDiscountDetail(
+              currency,
+              sub.qty,
+              uomLabel,
+              listTotal,
+              discountPercent,
+              sellTotal,
+              sellUnit
+            )}
+            onDetailOpenChange={onPopoverOpenChange}
           />
         </GridField>
-        <GridField label="Profit" className="@3xl:col-start-7 @3xl:row-start-2">
-          <GridAmount
-            value={signedProfit(currency, profit)}
-            emphasis={loss ? "loss" : "muted"}
-            startWhenStacked
-          />
-        </GridField>
-        <GridField label="Sells for" captionEnd className="@3xl:col-start-8 @3xl:row-start-2">
-          <SellsFor
+        <GridField
+          label="Sells for"
+          captionEnd
+          className="col-span-2 @3xl:col-span-1 @3xl:col-start-7 @3xl:row-start-2"
+        >
+          <SellsForBox
             currency={currency}
             total={sellTotal}
-            unit={sellUnit}
-            listTotal={quantityTimes(listUnit, sub.qty)}
-            discounted={sub.discountEnabled}
             emphasis="sub"
+            ariaLabel={`Sells for ${label}`}
+            card={buildLineSellsForDetail(
+              currency,
+              sellUnit,
+              totalCost,
+              sellTotal,
+              profit
+            )}
+            onOpenChange={onPopoverOpenChange}
           />
         </GridField>
       </div>
@@ -3555,7 +3675,7 @@ function SubRow({
       {sub.bullets.length > 0 ? (
         <DetailLines
             layout={{
-              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-10",
+              container: "min-w-0 @3xl:col-start-1 @3xl:col-end-9",
               grid: QUOTE_LINE_GRID,
               span: QUOTE_LINE_WIDE_SPAN,
             }}
