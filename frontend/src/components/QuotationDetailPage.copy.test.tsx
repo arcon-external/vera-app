@@ -103,4 +103,14 @@ describe("QuotationDetailPage copy action", () => {
     expect(html).toContain("Copy to clipboard");
     expect(html).toContain("disabled=");
   });
+
+  it("keeps internal economics out of the copy button output", () => {
+    const html = renderToString(
+      <QuotationCopyButton quotation={archived()} disabled={false} onCopy={noop} />
+    );
+    expect(html).toContain("Copy to clipboard");
+    expect(html).not.toContain("Line economics and totals");
+    expect(html).not.toContain("Unit cost");
+    expect(html).not.toContain("Nett profit");
+  });
 });

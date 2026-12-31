@@ -17,13 +17,16 @@ import {
   formatFulfillmentLoss,
   formatFulfillmentMoney,
   formatFulfillmentQuantity,
-  fulfillmentLeafSummary,
+  fulfillmentCloseDescription,
   fulfillmentMoneySummary,
   fulfillmentPageBounds,
   fulfillmentPageOutOfRange,
+  fulfillmentProgressSummary,
   fulfillmentQueryKey,
   fulfillmentStatusLabel,
   fulfillmentStatusTone,
+  fulfillmentTargetMetBanner,
+  fulfillmentValiditySummary,
   groupFulfillmentItems,
   highlightFulfillmentText,
   normalizePurchaseOrderFulfillmentPage,
@@ -32,6 +35,7 @@ import {
   type PurchaseOrderFulfillmentQuery,
   type PurchaseOrderFulfillmentQuotation,
 } from "../poFulfillment";
+import { todayWIB } from "../workspaceSettings";
 import { Badge, Button, Card, StatusBanner } from "./ui";
 import { Pager } from "./Pager";
 import { Select } from "./Select";
@@ -39,7 +43,11 @@ import { ListToolbar } from "./search/ListToolbar";
 import { SearchEmptyState } from "./search/SearchEmptyState";
 import { SearchField } from "./search/SearchField";
 import { useSearchShortcut } from "./search/useSearchShortcut";
-import { QuotationCloseDialog } from "./QuotationCloseDialog";
+import { Dialog } from "./Dialog";
+import {
+  QUOTATION_CLOSE_REASON_MAX,
+  closeReasonError,
+} from "./QuotationCloseDialog";
 
 export type PurchaseOrderFulfillmentLoader = (
   query: PurchaseOrderFulfillmentQuery
@@ -74,6 +82,25 @@ const EMPTY_EXPANDED_IDS: ReadonlySet<number> = new Set();
 
 function money(entry: CurrencyInfo | null, minor: number): string {
   return formatFulfillmentMoney(entry, minor);
+}
+
+function progressBarTone(status: string): string {
+  switch (status) {
+    case "all_bought":
+      return "bg-success-600";
+    case "expired_unclosed":
+      return "bg-internal-500";
+    case "closed":
+      return "bg-ink-300";
+    default:
+      return "bg-accent-600";
+  }
+}
+
+function validityTone(status: string): string {
+  return status === "expired_unclosed"
+    ? "font-medium text-internal-700"
+    : "text-ink-600";
 }
 
 function HighlightText({
@@ -162,6 +189,140 @@ function MoneyLine({
         {value}
       </dd>
     </div>
+  );
+}
+
+function SummaryMoneyRow({
+  name,
+  label,
+  value,
+  columnClass,
+  negative = false,
+  showLabelOnDesktop = false,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  columnClass: string;
+  negative?: boolean;
+  showLabelOnDesktop?: boolean;
+}) {
+  return (
+    <span
+      className={`flex min-w-0 items-baseline justify-between gap-2 border-t border-rule px-3 py-1.5 first:border-t-0 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:flex-col @min-[70rem]:items-end @min-[70rem]:justify-start @min-[70rem]:gap-0 @min-[70rem]:border-t-0 @min-[70rem]:px-0 @min-[70rem]:py-0 @min-[70rem]:self-center ${columnClass}`}
+    >
+      <span
+        className={`text-caption text-ink-500 ${
+          showLabelOnDesktop ? "" : "@min-[70rem]:sr-only"
+        }`}
+      >
+        {label}
+      </span>
+      <span
+        data-fulfillment-summary-money={name}
+        className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
+          negative ? "text-danger-700" : "text-ink-950"
+        }`}
+      >
+        {value}
+      </span>
+    </span>
+  );
+}
+
+function FulfillmentCloseDialog({
+  open,
+  isAdmin,
+  quotationNumber,
+  status,
+  pending,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  isAdmin: boolean;
+  quotationNumber: string;
+  status: string;
+  pending: boolean;
+  error: string | null;
+  onCancel: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    setReason("");
+  }, [open]);
+  if (!open || !isAdmin) return null;
+  const validation = closeReasonError(reason);
+  const length = Array.from(reason.trim()).length;
+  return (
+    <Dialog
+      role="dialog"
+      size="lg"
+      title="Close this quotation?"
+      ariaLabel={`Close quotation ${quotationNumber}`}
+      description={fulfillmentCloseDescription(status)}
+      dismissible={!pending}
+      dismissOnBackdrop
+      initialFocusRef={fieldRef}
+      onCancel={onCancel}
+      actions={
+        <>
+          <Button
+            aria-label="Cancel closing the quotation"
+            disabled={pending}
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            aria-label="Confirm close quotation"
+            busy={pending}
+            disabled={validation !== null}
+            onClick={() => {
+              if (validation !== null || pending) return;
+              onConfirm(reason.trim());
+            }}
+          >
+            {pending ? "Closing…" : "Close quotation"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-2">
+        <label className="grid gap-1.5">
+          <span className="text-small font-medium text-ink-700">
+            Why is it closing?
+          </span>
+          <textarea
+            ref={fieldRef}
+            aria-label="Close reason"
+            className="min-h-24 w-full resize-y rounded-md border border-rule bg-white px-3 py-2 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
+            value={reason}
+            disabled={pending}
+            placeholder="For example: the customer cancelled the remaining quantity"
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+        <p className="tnum text-right text-caption text-ink-500">
+          {length} / {QUOTATION_CLOSE_REASON_MAX} characters
+        </p>
+        {validation !== null && reason !== "" ? (
+          <p role="alert" className="text-small text-danger-600">
+            {validation}
+          </p>
+        ) : null}
+        {error !== null ? (
+          <p role="alert" className="text-small text-danger-600">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }
 
@@ -514,7 +675,7 @@ function NarrowItem({
         )}
         <NarrowQuantity
           name="over-bought"
-          label="Over-bought"
+          label="Extra qty"
           value={formatFulfillmentQuantity(item.overBoughtQuantityScaled)}
         />
       </dl>
@@ -619,7 +780,7 @@ function NarrowQuotationItems({
   if (quotation.items.length === 0) {
     return (
       <p className="px-3 py-3 text-small text-ink-500">
-        No priced leaves on this quotation.
+        No priced items on this quotation.
       </p>
     );
   }
@@ -659,6 +820,7 @@ const FULFILLMENT_COLUMN_HEAD =
 function QuotationBlock({
   quotation,
   entry,
+  asOf,
   isAdmin,
   closurePending,
   expanded,
@@ -669,6 +831,7 @@ function QuotationBlock({
 }: {
   quotation: PurchaseOrderFulfillmentQuotation;
   entry: CurrencyInfo | null;
+  asOf: string;
   isAdmin: boolean;
   closurePending: boolean;
   expanded: boolean;
@@ -678,13 +841,19 @@ function QuotationBlock({
   onReopenQuotation?: (quotation: PurchaseOrderFulfillmentQuotation) => void;
 }) {
   const groups = groupFulfillmentItems(quotation.items);
-  const leafSummary = fulfillmentLeafSummary(quotation.items);
+  const progressSummary = fulfillmentProgressSummary(quotation.items);
   const moneySummary = fulfillmentMoneySummary(quotation.items);
+  const validity = fulfillmentValiditySummary(
+    quotation.status,
+    quotation.validUntil,
+    asOf
+  );
+  const targetMetBanner = fulfillmentTargetMetBanner(
+    quotation.status,
+    quotation.validUntil,
+    asOf
+  );
   const isExpired = quotation.status === "expired_unclosed";
-  const progress =
-    leafSummary.leaves === 0
-      ? 0
-      : Math.round((leafSummary.fullyBought / leafSummary.leaves) * 100);
   const panelId = `fulfillment-panel-${quotation.quotationId}`;
   const subject = quotation.subject ?? "";
   let closureButton: ReactNode = null;
@@ -707,6 +876,7 @@ function QuotationBlock({
   } else if (
     isAdmin &&
     (quotation.status === "open" ||
+      quotation.status === "all_bought" ||
       quotation.status === "expired_unclosed") &&
     onCloseQuotation !== undefined
   ) {
@@ -775,21 +945,31 @@ function QuotationBlock({
             <HighlightText text={subject} search={search} />
           </span>
           <span
-            data-fulfillment-leaf-summary=""
+            data-fulfillment-target-summary=""
             className="col-span-6 flex min-w-0 flex-col gap-1 @min-[70rem]:col-span-1 @min-[70rem]:col-start-2 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center"
           >
-            <span className="flex items-baseline justify-between gap-2 text-caption text-ink-600">
-              <span
-                className="tnum tabular-nums truncate"
-                title={`${leafSummary.fullyBought} of ${leafSummary.leaves} leaves fully bought`}
-              >
-                {leafSummary.fullyBought} of {leafSummary.leaves} fully bought
+            <span className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className="tnum tabular-nums truncate text-caption text-ink-700"
+                  title={progressSummary.targetLabel}
+                >
+                  {progressSummary.targetLabel}
+                </span>
+                {progressSummary.extraLabel === "" ? null : (
+                  <span
+                    data-fulfillment-extra-pill=""
+                    className="tnum tabular-nums shrink-0 rounded-md border border-success-200 bg-success-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success-700"
+                  >
+                    {progressSummary.extraLabel}
+                  </span>
+                )}
               </span>
               <span
                 data-fulfillment-percent=""
-                className="tnum tabular-nums shrink-0 text-ink-500"
+                className="tnum tabular-nums shrink-0 text-caption text-ink-500"
               >
-                {progress}%
+                {progressSummary.progressPercent}%
               </span>
             </span>
             <span
@@ -797,66 +977,56 @@ function QuotationBlock({
               className="block h-1.5 w-full overflow-hidden rounded-full bg-paper-muted"
             >
               <span
-                data-fulfillment-progress={`${leafSummary.fullyBought}/${leafSummary.leaves}`}
-                className="block h-full rounded-full bg-success-500"
-                style={{ width: `${progress}%` }}
+                data-fulfillment-progress={`${progressSummary.atTargetItems}/${progressSummary.activeItems}`}
+                className={`block h-full rounded-full ${progressBarTone(
+                  quotation.status
+                )}`}
+                style={{ width: `${progressSummary.progressPercent}%` }}
               />
             </span>
+            <span
+              data-fulfillment-validity={quotation.status}
+              title={validity.text}
+              className={`block truncate text-caption ${validityTone(
+                quotation.status
+              )}`}
+            >
+              {validity.text}
+            </span>
           </span>
-          <span data-fulfillment-summary-totals="" className="contents">
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-3 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
-              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
-                Realized
-              </span>
-              <span
-                data-fulfillment-summary-money="realized"
-                className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
-              >
-                {money(entry, moneySummary.realizedMinor)}
-              </span>
-            </span>
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-4 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
-              {isExpired ? (
-                <>
-                  <span className="text-caption text-ink-500">
-                    Expired unbought
-                  </span>
-                  <span
-                    data-fulfillment-summary-money="expired-unbought"
-                    className="tnum whitespace-nowrap text-small font-medium text-ink-950"
-                  >
-                    {money(entry, moneySummary.expiredUnboughtMinor)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
-                    Unsold
-                  </span>
-                  <span
-                    data-fulfillment-summary-money="unsold"
-                    className="tnum tabular-nums whitespace-nowrap text-small font-medium text-ink-950"
-                  >
-                    {money(entry, moneySummary.unsoldMinor)}
-                  </span>
-                </>
-              )}
-            </span>
-            <span className="col-span-2 flex min-w-0 flex-col items-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-5 @min-[70rem]:row-span-2 @min-[70rem]:row-start-1 @min-[70rem]:self-center">
-              <span className="text-caption text-ink-500 @min-[70rem]:sr-only">
-                Closed loss
-              </span>
-              <span
-                data-fulfillment-summary-money="closed-loss"
-                className={`tnum tabular-nums whitespace-nowrap text-small font-medium ${
-                  moneySummary.closedLossMinor !== 0
-                    ? "text-danger-700"
-                    : "text-ink-950"
-                }`}
-              >
-                {formatFulfillmentLoss(entry, moneySummary.closedLossMinor)}
-              </span>
-            </span>
+          <span
+            data-fulfillment-summary-totals=""
+            className="col-span-6 flex min-w-0 flex-col overflow-hidden rounded-lg border border-rule bg-paper-subtle/30 @min-[70rem]:contents"
+          >
+            <SummaryMoneyRow
+              columnClass="@min-[70rem]:col-start-3"
+              name="realized"
+              label="Realized"
+              value={money(entry, moneySummary.realizedMinor)}
+            />
+            {isExpired ? (
+              <SummaryMoneyRow
+                columnClass="@min-[70rem]:col-start-4"
+                name="expired-unbought"
+                label="Expired unbought"
+                value={money(entry, moneySummary.expiredUnboughtMinor)}
+                showLabelOnDesktop
+              />
+            ) : (
+              <SummaryMoneyRow
+                columnClass="@min-[70rem]:col-start-4"
+                name="unsold"
+                label="Unsold"
+                value={money(entry, moneySummary.unsoldMinor)}
+              />
+            )}
+            <SummaryMoneyRow
+              columnClass="@min-[70rem]:col-start-5"
+              name="closed-loss"
+              label="Closed loss"
+              value={formatFulfillmentLoss(entry, moneySummary.closedLossMinor)}
+              negative={moneySummary.closedLossMinor !== 0}
+            />
           </span>
           <svg
             width="14"
@@ -878,7 +1048,7 @@ function QuotationBlock({
         {closureButton === null ? null : (
           <span
             data-fulfillment-closure-action={quotation.status}
-            className="justify-self-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-7 @min-[70rem]:row-start-1"
+            className="justify-self-end @min-[70rem]:col-span-1 @min-[70rem]:col-start-7 @min-[70rem]:row-start-1 @min-[70rem]:self-center"
           >
             {closureButton}
           </span>
@@ -911,6 +1081,16 @@ function QuotationBlock({
                   {quotation.validUntil}
                 </span>
               </span>
+              {targetMetBanner === "" ? null : (
+                <span
+                  data-fulfillment-target-met-banner=""
+                  className={`font-medium ${
+                    validity.expired ? "text-ink-600" : "text-success-700"
+                  }`}
+                >
+                  {targetMetBanner}
+                </span>
+              )}
             </div>
 
       <div className="@min-[70rem]:hidden" data-fulfillment-narrow="">
@@ -936,7 +1116,7 @@ function QuotationBlock({
               <th scope="col" className={TABLE_HEAD_QUANTITY}>
                 {isExpired ? "Expired unbought" : "Unsold"}
               </th>
-              <th scope="col" className={TABLE_HEAD_QUANTITY}>Over</th>
+              <th scope="col" className={TABLE_HEAD_QUANTITY}>Extra qty</th>
               <th scope="col" className={TABLE_HEAD_CELL}>Realized</th>
               <th scope="col" className={TABLE_HEAD_CELL}>
                 {isExpired ? "Expired unbought" : "Unsold value"}
@@ -949,7 +1129,7 @@ function QuotationBlock({
             <tbody>
               <tr>
                 <td colSpan={10} className="px-2 py-3 text-small text-ink-500 @min-[70rem]:px-3">
-                  No priced leaves on this quotation.
+                  No priced items on this quotation.
                 </td>
               </tr>
             </tbody>
@@ -1320,12 +1500,14 @@ export function PurchaseOrderFulfillmentCardView({
                   className={`hidden border-x border-transparent px-4 pb-1.5 @min-[70rem]:grid ${FULFILLMENT_SUMMARY_TRACKS}`}
                 >
                   <span className={FULFILLMENT_COLUMN_HEAD}>Quotation</span>
-                  <span className={FULFILLMENT_COLUMN_HEAD}>Fulfillment</span>
+                  <span className={FULFILLMENT_COLUMN_HEAD}>
+                    Target &amp; validity
+                  </span>
                   <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
                     Realized
                   </span>
                   <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
-                    Unsold
+                    Unsold / expired
                   </span>
                   <span className={`${FULFILLMENT_COLUMN_HEAD} text-right`}>
                     Closed loss
@@ -1339,6 +1521,9 @@ export function PurchaseOrderFulfillmentCardView({
                       key={quotation.quotationId}
                       quotation={quotation}
                       entry={entry}
+                      asOf={
+                        page.asOf.trim() === "" ? todayWIB() : page.asOf
+                      }
                       isAdmin={isAdmin}
                       closurePending={
                         closurePendingId === quotation.quotationId
@@ -1642,10 +1827,11 @@ export function PurchaseOrderFulfillmentCard({
         }
         actionError={closureActionError}
       />
-      <QuotationCloseDialog
+      <FulfillmentCloseDialog
         open={closureTarget !== null}
         isAdmin={isAdmin}
         quotationNumber={closureTarget?.quoteNumber ?? ""}
+        status={closureTarget?.status ?? "open"}
         pending={closurePending}
         error={closureError}
         onCancel={cancelClose}

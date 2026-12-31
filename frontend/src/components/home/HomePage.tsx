@@ -916,7 +916,7 @@ function WorkspaceDock({
                 disabled={disabled}
                 aria-disabled={disabled ? "true" : undefined}
                 onClick={destination.onClick}
-                className={`flex w-full min-w-0 items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                className={`flex w-full min-w-0 items-center gap-2.5 rounded-xl border px-3 py-3 text-left transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
                   disabled
                     ? "border-dashed border-rule bg-transparent"
                     : "border-rule bg-white shadow-card hover:border-accent-200 hover:bg-accent-50/40"
@@ -949,13 +949,19 @@ export function HomePage(props: HomePageProps) {
   const { data, asOf, displayName, isAdmin, currency, onRetry } = props;
   const range = useMemo(() => monthRange(asOf), [asOf]);
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6 sm:gap-7">
       <HomeHeader
         asOf={asOf}
         displayName={displayName}
         status={homeStatusLine(data)}
         onNewQuotation={props.onNewQuotation}
         onNewPurchaseOrder={props.onNewPurchaseOrder}
+      />
+      <WorkspaceDock
+        isAdmin={isAdmin}
+        draftCount={data.drafts.status === "ready" ? data.drafts.data.total : null}
+        poDraftCount={data.poDrafts.status === "ready" ? data.poDrafts.data.total : null}
+        nav={props}
       />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
         <NextUp
@@ -981,12 +987,6 @@ export function HomePage(props: HomePageProps) {
           />
         </div>
       </div>
-      <WorkspaceDock
-        isAdmin={isAdmin}
-        draftCount={data.drafts.status === "ready" ? data.drafts.data.total : null}
-        poDraftCount={data.poDrafts.status === "ready" ? data.poDrafts.data.total : null}
-        nav={props}
-      />
     </div>
   );
 }

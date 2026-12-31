@@ -8,16 +8,21 @@ import {
   FULFILLMENT_STATUS_ORDER,
   formatFulfillmentLoss,
   formatFulfillmentMoney,
-  fulfillmentLeafSummary,
+  fulfillmentCloseDescription,
+  fulfillmentCloseToastMessage,
   fulfillmentMoneySummary,
   fulfillmentPageBounds,
   fulfillmentPageNumbers,
   fulfillmentPageOutOfRange,
+  fulfillmentProgressSummary,
   fulfillmentQueryKey,
   fulfillmentRangeLabel,
+  fulfillmentReopenToastMessage,
   fulfillmentSearchTokens,
   fulfillmentStatusLabel,
   fulfillmentStatusTone,
+  fulfillmentTargetMetBanner,
+  fulfillmentValiditySummary,
   groupFulfillmentItems,
   highlightFulfillmentText,
   normalizePurchaseOrderFulfillmentPage,
@@ -215,13 +220,25 @@ describe("status vocabulary", () => {
     ]);
   });
 
-  it("labels a known status and echoes an unknown one rather than inventing a name", () => {
+  it("labels a known status, gives all four distinct tones, and echoes an unknown one", () => {
+    expect(fulfillmentStatusLabel("open")).toBe("Open");
     expect(fulfillmentStatusLabel("expired_unclosed")).toBe("Expired");
     expect(fulfillmentStatusLabel("all_bought")).toBe("Target met");
+    expect(fulfillmentStatusLabel("closed")).toBe("Closed");
     expect(fulfillmentStatusLabel("mystery")).toBe("mystery");
-    expect(fulfillmentStatusTone("open")).toBe("success");
-    expect(fulfillmentStatusTone("expired_unclosed")).toBe("accent");
+    expect(fulfillmentStatusTone("open")).toBe("accent");
+    expect(fulfillmentStatusTone("all_bought")).toBe("success");
+    expect(fulfillmentStatusTone("expired_unclosed")).toBe("internal");
     expect(fulfillmentStatusTone("closed")).toBe("danger");
+    expect(fulfillmentStatusTone("mystery")).toBe("neutral");
+    expect(
+      new Set([
+        fulfillmentStatusTone("open"),
+        fulfillmentStatusTone("all_bought"),
+        fulfillmentStatusTone("expired_unclosed"),
+        fulfillmentStatusTone("closed"),
+      ]).size
+    ).toBe(4);
   });
 });
 
@@ -438,29 +455,200 @@ describe("summary totals and token highlighting", () => {
     ...overrides,
   });
 
-  it("counts latest-revision leaves fully bought, excluding removed leaves and closed remainders", () => {
+  it("summarizes target count, value-weighted progress and extra repurchases without removed items", () => {
     const items = [
-      leaf({ quotationItemNo: 1, boughtQuantityScaled: 50000 }),
-      leaf({ quotationItemNo: 2, boughtQuantityScaled: 60000 }),
-      leaf({ quotationItemNo: 3, boughtQuantityScaled: 20000 }),
+      leaf({
+        quotationItemNo: 1,
+        quotedQuantityScaled: 50000,
+        boughtQuantityScaled: 50000,
+        unsoldQuantityScaled: 0,
+        realizedAmountMinor: 100000,
+        unsoldAmountMinor: 0,
+      }),
+      leaf({
+        quotationItemNo: 2,
+        quotedQuantityScaled: 50000,
+        boughtQuantityScaled: 60000,
+        unsoldQuantityScaled: 0,
+        overBoughtQuantityScaled: 10000,
+        realizedAmountMinor: 120000,
+        quantityExtraIncomeAmountMinor: 20000,
+        unsoldAmountMinor: 0,
+      }),
+      leaf({
+        quotationItemNo: 3,
+        quotedQuantityScaled: 50000,
+        boughtQuantityScaled: 20000,
+        unsoldQuantityScaled: 30000,
+        realizedAmountMinor: 40000,
+        unsoldAmountMinor: 60000,
+      }),
       leaf({
         quotationItemNo: 4,
-        quotedQuantityScaled: 0,
         boughtQuantityScaled: 0,
+        unsoldQuantityScaled: 50000,
+        realizedAmountMinor: 0,
+        unsoldAmountMinor: 100000,
       }),
-      leaf({ quotationItemNo: 5, boughtQuantityScaled: 0 }),
       leaf({
-        quotationItemNo: 6,
+        quotationItemNo: 5,
         removed: true,
         quotedQuantityScaled: 0,
         boughtQuantityScaled: 50000,
         unsoldQuantityScaled: 0,
+        realizedAmountMinor: 200000,
       }),
     ];
-    expect(fulfillmentLeafSummary(items)).toEqual({
-      leaves: 5,
-      fullyBought: 2,
+    expect(fulfillmentProgressSummary(items)).toEqual({
+      activeItems: 4,
+      atTargetItems: 2,
+      targetLabel: "2/4 target",
+      progressPercent: 60,
+      overBoughtItemCount: 1,
+      overBoughtQuantityScaled: 10000,
+      extraLabel: "+1 extra",
     });
+  });
+
+  it("shows honest partial progress for a single partially bought item", () => {
+    const summary = fulfillmentProgressSummary([
+      leaf({
+        quotedQuantityScaled: 50000,
+        boughtQuantityScaled: 30000,
+        unsoldQuantityScaled: 20000,
+        realizedAmountMinor: 60000,
+        unsoldAmountMinor: 40000,
+      }),
+    ]);
+    expect(summary.targetLabel).toBe("0/1 target");
+    expect(summary.progressPercent).toBe(60);
+    expect(summary.extraLabel).toBe("");
+  });
+
+  it("falls back to item-target count when quoted value is zero and never sums mixed-UoM extras", () => {
+    const zeroValue = fulfillmentProgressSummary([
+      leaf({
+        quotedQuantityScaled: 10000,
+        boughtQuantityScaled: 10000,
+        unsoldQuantityScaled: 0,
+        realizedAmountMinor: 0,
+        unsoldAmountMinor: 0,
+      }),
+      leaf({
+        quotationItemNo: 2,
+        quotedQuantityScaled: 10000,
+        boughtQuantityScaled: 5000,
+        unsoldQuantityScaled: 5000,
+        realizedAmountMinor: 0,
+        unsoldAmountMinor: 0,
+      }),
+    ]);
+    expect(zeroValue.targetLabel).toBe("1/2 target");
+    expect(zeroValue.progressPercent).toBe(50);
+
+    const mixedExtras = fulfillmentProgressSummary([
+      leaf({
+        quotedQuantityScaled: 50000,
+        boughtQuantityScaled: 60000,
+        overBoughtQuantityScaled: 10000,
+        unsoldQuantityScaled: 0,
+        realizedAmountMinor: 60000,
+        unsoldAmountMinor: 0,
+        quantityExtraIncomeAmountMinor: 10000,
+      }),
+      leaf({
+        quotationItemNo: 2,
+        quotedQuantityScaled: 40000,
+        boughtQuantityScaled: 60000,
+        overBoughtQuantityScaled: 20000,
+        unsoldQuantityScaled: 0,
+        realizedAmountMinor: 90000,
+        unsoldAmountMinor: 0,
+        quantityExtraIncomeAmountMinor: 30000,
+      }),
+    ]);
+    expect(mixedExtras.overBoughtItemCount).toBe(2);
+    expect(mixedExtras.overBoughtQuantityScaled).toBe(30000);
+    expect(mixedExtras.extraLabel).toBe("+2 items extra");
+    expect(mixedExtras.extraLabel).not.toContain("3");
+  });
+
+  it("renders a zero-active-items state instead of dividing by zero", () => {
+    const summary = fulfillmentProgressSummary([
+      leaf({ removed: true, quotedQuantityScaled: 0, boughtQuantityScaled: 50000 }),
+    ]);
+    expect(summary).toEqual({
+      activeItems: 0,
+      atTargetItems: 0,
+      targetLabel: "No active items",
+      progressPercent: 0,
+      overBoughtItemCount: 0,
+      overBoughtQuantityScaled: 0,
+      extraLabel: "",
+    });
+  });
+
+  it("frames validity countdowns, expiry and early closure on the report as-of date", () => {
+    expect(fulfillmentValiditySummary("open", "2026-02-09", "2026-01-10")).toEqual({
+      daysLeft: 30,
+      text: "Valid until 9 Feb · 30d left",
+      expired: false,
+    });
+    expect(fulfillmentValiditySummary("all_bought", "2026-02-09", "2026-02-09")).toEqual({
+      daysLeft: 0,
+      text: "Valid until 9 Feb · Last valid day",
+      expired: false,
+    });
+    expect(
+      fulfillmentValiditySummary("all_bought", "2026-02-09", "2026-02-10")
+    ).toEqual({
+      daysLeft: -1,
+      text: "Validity ended 9 Feb",
+      expired: true,
+    });
+    expect(
+      fulfillmentValiditySummary("expired_unclosed", "2026-02-08", "2026-02-09")
+    ).toEqual({
+      daysLeft: -1,
+      text: "Expired 8 Feb",
+      expired: true,
+    });
+    expect(fulfillmentValiditySummary("closed", "2026-02-08", "2026-02-09")).toEqual({
+      daysLeft: -1,
+      text: "Closed early · valid until 8 Feb",
+      expired: true,
+    });
+    expect(
+      fulfillmentTargetMetBanner("all_bought", "2026-02-09", "2026-02-09")
+    ).toBe("Original target reached · still orderable for repurchases");
+    expect(
+      fulfillmentTargetMetBanner("all_bought", "2026-02-08", "2026-02-09")
+    ).toBe("Original target reached · validity has ended");
+    expect(fulfillmentTargetMetBanner("open", "2026-02-09", "2026-02-09")).toBe("");
+  });
+
+  it("states closure and reopening outcomes without mislabelling expired remainders as Unsold", () => {
+    expect(fulfillmentCloseDescription("open")).toContain("stops being Unsold");
+    expect(fulfillmentCloseDescription("expired_unclosed")).toContain(
+      "expired unbought remainder becomes Closed loss"
+    );
+    expect(fulfillmentCloseDescription("expired_unclosed")).not.toContain(
+      "stops being Unsold"
+    );
+    expect(fulfillmentCloseDescription("all_bought")).toContain(
+      "stops further repurchase orders"
+    );
+    expect(fulfillmentCloseToastMessage()).toContain("Closed loss");
+    expect(fulfillmentCloseToastMessage()).not.toContain("Unsold");
+    expect(fulfillmentReopenToastMessage({ ExpiredUnclosed: true })).toContain(
+      "Expired again"
+    );
+    expect(fulfillmentReopenToastMessage({ ExpiredUnclosed: true })).not.toContain(
+      "Unsold"
+    );
+    expect(fulfillmentReopenToastMessage(undefined)).toContain(
+      "validity-derived status"
+    );
   });
 
   it("sums page-currency realized, unsold, expired unbought and closed loss exactly, never quantities", () => {

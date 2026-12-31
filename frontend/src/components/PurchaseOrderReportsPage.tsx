@@ -67,6 +67,10 @@ import { PurchaseOrderReportOverview } from "./PurchaseOrderReportOverview";
 import { PurchaseOrderReportPipelineVarianceCards } from "./PurchaseOrderReportPipelineVarianceCard";
 import { PurchaseOrderReportPicker } from "./PurchaseOrderReportPicker";
 import { PurchaseOrderFulfillmentCard } from "./PurchaseOrderFulfillmentCard";
+import {
+  fulfillmentCloseToastMessage,
+  fulfillmentReopenToastMessage,
+} from "../poFulfillment";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 
 export interface PurchaseOrderReportsPageProps {
@@ -949,6 +953,26 @@ export function PurchaseOrderReportsPage({
     setFulfillmentRefresh((current) => current + 1);
   }, [invalidateAll]);
 
+  const handleCloseQuotation = useCallback(
+    async (quotationID: number, reason: string) => {
+      if (onCloseQuotation === undefined) return undefined;
+      const updated = await onCloseQuotation(quotationID, reason);
+      pushToast("success", fulfillmentCloseToastMessage());
+      return updated;
+    },
+    [onCloseQuotation, pushToast]
+  );
+
+  const handleReopenQuotation = useCallback(
+    async (quotationID: number) => {
+      if (onReopenQuotation === undefined) return undefined;
+      const updated = await onReopenQuotation(quotationID);
+      pushToast("success", fulfillmentReopenToastMessage(updated));
+      return updated;
+    },
+    [onReopenQuotation, pushToast]
+  );
+
   const freezeExportView = useCallback((): PurchaseOrderReportView | null => {
     if (report === null) return null;
     const monthSelection = monthComparison.exportSelection;
@@ -1116,8 +1140,16 @@ export function PurchaseOrderReportsPage({
             mutationEpoch={mutationEpoch}
             refreshToken={fulfillmentRefresh}
             isAdmin={isAdmin}
-            onCloseQuotation={onCloseQuotation}
-            onReopenQuotation={onReopenQuotation}
+            onCloseQuotation={
+              onCloseQuotation === undefined
+                ? undefined
+                : handleCloseQuotation
+            }
+            onReopenQuotation={
+              onReopenQuotation === undefined
+                ? undefined
+                : handleReopenQuotation
+            }
           />
         }
       />

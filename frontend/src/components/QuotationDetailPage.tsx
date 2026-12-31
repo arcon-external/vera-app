@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   GetPOSourceOccupancy,
   GetQuotationRevision,
 } from "@backend/backend/Quotation";
 import { GetCurrencyCatalogue } from "@backend/backend/AdminAPI";
-import type { ArchivedQuotation } from "../archive";
+import type {
+  ArchivedQuotation,
+  ArchivedQuotationItem,
+  ArchivedQuotationSubItem,
+} from "../archive";
 import { resolveCurrencyEntry } from "../archive";
 import { errorMessage } from "../errors";
 import {
+  blendedMargin,
   decorateMoney,
   formatMoney,
   type CurrencyInfo,
@@ -36,6 +41,142 @@ function taxDetailLabel(quotation: ArchivedQuotation): string {
     return "Non-construction 2% PPh23";
   }
   return quotation.TaxCategory || quotation.TaxZone;
+}
+
+function displayOrMoney(
+  currency: CurrencyInfo,
+  display: string,
+  minor: number
+): string {
+  return display !== ""
+    ? decorateMoney(currency, display)
+    : formatMoney(currency, minor);
+}
+
+function signedProfitMoney(currency: CurrencyInfo, value: number): string {
+  return value < 0
+    ? `−${formatMoney(currency, Math.abs(Math.trunc(value)))}`
+    : formatMoney(currency, Math.trunc(value));
+}
+
+function formatRatioPercent(delta: number, base: number): string | null {
+  const safeBase = Math.trunc(base);
+  if (!Number.isFinite(delta) || !Number.isFinite(base) || safeBase <= 0) {
+    return null;
+  }
+  const abs = Math.abs(Math.trunc(delta));
+  const sign = delta < 0 ? "−" : "";
+  const tenths = Math.floor((abs * 2000 + safeBase) / (2 * safeBase));
+  const whole = Math.trunc(tenths / 10);
+  const fraction = tenths % 10;
+  return `${sign}${whole}${fraction === 0 ? "" : `,${fraction}`}%`;
+}
+
+function itemBaseUnit(item: ArchivedQuotationItem): {
+  amount: number;
+  display: string;
+} {
+  const raw = item as ArchivedQuotationItem & {
+    OriginalUnitPrice?: number;
+    DisplayOriginalUnit?: string;
+    DisplayOriginalUnitPrice?: string;
+  };
+  const amount =
+    typeof raw.OriginalUnitPrice === "number"
+      ? raw.OriginalUnitPrice
+      : item.UnitPrice;
+  const display =
+    raw.DisplayOriginalUnit ??
+    raw.DisplayOriginalUnitPrice ??
+    item.DisplayUnitPrice ??
+    "";
+  return { amount, display };
+}
+
+function effectiveNetMargin(marginAmount: number, computed: number): number {
+  const field = Math.trunc(marginAmount);
+  return field !== 0 ? field : computed;
+}
+
+function lineMarginCue(
+  currency: CurrencyInfo,
+  marginEnabled: boolean,
+  marginPercent: number,
+  netMargin: number
+): { text: string; negative: boolean } {
+  if (marginEnabled) {
+    return {
+      text: `+${marginPercent}% · ${signedMoney(currency, netMargin)}`,
+      negative: netMargin < 0,
+    };
+  }
+  if (netMargin < 0) {
+    return { text: signedMoney(currency, netMargin), negative: true };
+  }
+  if (netMargin === 0) {
+    return { text: "No margin", negative: false };
+  }
+  return { text: signedMoney(currency, netMargin), negative: false };
+}
+
+function packageBlendedCue(
+  currency: CurrencyInfo,
+  costTotal: number,
+  sellTotal: number
+): { text: string; negative: boolean } {
+  const delta = sellTotal - costTotal;
+  if (delta === 0) {
+    return { text: "No margin", negative: false };
+  }
+  const signed = signedMoney(currency, delta);
+  if (costTotal <= 0) {
+    return { text: signed, negative: delta < 0 };
+  }
+  const blended = blendedMargin(costTotal, sellTotal);
+  const sign = blended.percent < 0 ? "−" : "";
+  const percentText = `${blended.approx ? "≈" : ""}${sign}${Math.abs(
+    blended.percent
+  )}%`;
+  return {
+    text: `${percentText} blended · ${signed}`,
+    negative: delta < 0,
+  };
+}
+
+function packageTotals(subs: ArchivedQuotationSubItem[]): {
+  cost: number;
+  sell: number;
+  list: number;
+} {
+  let cost = 0;
+  let sell = 0;
+  let list = 0;
+  for (const sub of subs) {
+    const qty = Math.trunc(sub.Qty);
+    cost += qty * Math.trunc(sub.OriginalUnitPrice);
+    const subSell = Math.trunc(sub.MarginalizedTotal);
+    sell +=
+      subSell !== 0
+        ? subSell
+        : qty * Math.trunc(sub.MarginalizedUnitPrice);
+    list += qty * Math.trunc(sub.ListUnitPrice);
+  }
+  return { cost, sell, list };
+}
+
+function packageDiscountLabel(
+  currency: CurrencyInfo,
+  listTotal: number,
+  sellTotal: number,
+  discountPercent: number
+): string | null {
+  if (listTotal <= 0) return null;
+  const discountTotal = listTotal - sellTotal;
+  const effective =
+    discountTotal > 0
+      ? Math.floor((discountTotal * 100) / listTotal)
+      : discountPercent;
+  return `−${effective}% off · was ${formatMoney(currency, listTotal)}`;
 }
 import { useToast } from "../toast";
 import { copyQuotationToClipboard } from "../quotationClipboard";
@@ -547,6 +688,66 @@ export function QuotationDetailPage({
     expiredUnclosed: quotation.ExpiredUnclosed,
   };
 
+  const customerTotal =
+    Math.trunc(quotation.MarginalizedGrand) + Math.trunc(quotation.PpnAmount);
+  const grandAfterTaxLabel =
+    quotation.PpnAmount > 0
+      ? "Grand total after tax — Customer grand total (incl. PPN)"
+      : quotation.TaxAmount > 0
+        ? "Grand total after tax (internal)"
+        : "Grand total after tax";
+  const grandAfterTaxValue =
+    quotation.PpnAmount > 0
+      ? customerTotal
+      : quotation.TaxAmount > 0
+        ? Math.trunc(quotation.MarginalizedGrand) -
+          Math.trunc(quotation.TaxAmount)
+        : Math.trunc(quotation.MarginalizedGrand);
+  const customerSubtitle =
+    quotation.PpnAmount > 0
+      ? `Incl. 11% PPN · before tax ${formatMoney(
+          entry,
+          Math.trunc(quotation.MarginalizedGrand)
+        )}`
+      : quotation.MarginalizedDiscount > 0
+        ? `${quotation.DiscountPercent}% discount · ex-tax`
+        : quotation.TaxAmount > 0
+          ? "Ex-tax · before PPH23"
+          : "Ex-tax · no PPN added";
+  const nett = Math.trunc(quotation.NettProfit);
+  const sellRatio = formatRatioPercent(
+    nett,
+    Math.trunc(quotation.MarginalizedGrand)
+  );
+  const nettSubtitleParts: string[] = [];
+  if (sellRatio !== null) nettSubtitleParts.push(`${sellRatio} of sell`);
+  if (quotation.PpnAmount > 0) {
+    nettSubtitleParts.push("excludes PPN");
+  } else if (quotation.TaxAmount > 0) {
+    nettSubtitleParts.push("after PPH23");
+  }
+  const nettSubtitle = nettSubtitleParts.join(" · ");
+  const nettToneClass =
+    nett > 0
+      ? "text-success-700"
+      : nett < 0
+        ? "text-danger-700"
+        : "text-ink-950";
+  const nettLabelToneClass =
+    nett > 0
+      ? "text-success-700"
+      : nett < 0
+        ? "text-danger-700"
+        : "text-ink-500";
+  const taxNotes: string[] = [];
+  if (quotation.PpnAmount > 0) {
+    taxNotes.push("PPN is collected for the state and is not profit.");
+  }
+  if (quotation.TaxAmount > 0) {
+    taxNotes.push("PPH23 is deducted internally before nett profit.");
+  }
+  const taxNote = taxNotes.join(" ");
+
   return (
     <section
       aria-labelledby="quotation-detail-heading"
@@ -606,122 +807,641 @@ export function QuotationDetailPage({
           <Badge tone="internal">Internal only</Badge>
         </div>
 
-        <div className="mt-5 overflow-x-auto scroll-thin rounded-lg border border-internal-200 bg-white">
-          <table className="w-full min-w-[860px] table-fixed text-left text-body">
+        <div className="mt-5 hidden overflow-x-auto scroll-thin rounded-lg border border-internal-200 bg-white md:block">
+          <table className="w-full min-w-[960px] table-fixed text-left text-body">
+            <caption className="sr-only">Internal line economics</caption>
             <colgroup>
               <col className="w-12" />
               <col />
               <col className="w-24" />
-              <col className="w-56" />
-              <col className="w-48" />
+              <col className="w-40" />
+              <col className="w-52" />
+              <col className="w-40" />
             </colgroup>
             <thead>
               <tr className="border-b border-rule bg-paper-subtle text-micro uppercase tracking-[0.1em] text-ink-500">
-                <th className="px-4 py-2.5 font-medium">No</th>
-                <th className="px-4 py-2.5 font-medium">Description</th>
-                <th className="px-4 py-2.5 text-center font-medium">Qty</th>
-                <th className="px-4 py-2.5 text-right font-medium">
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  No
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
+                  Description
+                </th>
+                <th scope="col" className="px-4 py-2.5 text-center font-medium">
+                  Qty
+                </th>
+                <th scope="col" className="px-4 py-2.5 text-right font-medium">
+                  Unit cost
+                </th>
+                <th scope="col" className="px-4 py-2.5 text-right font-medium">
                   Unit after margin
                 </th>
-                <th className="px-4 py-2.5 text-right font-medium">
+                <th scope="col" className="px-4 py-2.5 text-right font-medium">
                   Total after margin
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-rule">
-              {quotation.Items.map((item) => (
-                <tr key={item.ItemNo} className="align-top">
-                  <td className="tnum px-4 py-2.5 text-ink-400">
-                    {item.ItemNo}
-                  </td>
-                  <td className="whitespace-pre-wrap break-words px-4 py-2.5 text-body leading-relaxed text-ink-700">
-                    {item.Description}
-                  </td>
-                  <td className="px-4 py-2.5 text-center text-body tnum text-ink-700">
-                    {item.Qty} {item.UoM}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    <div className="tnum text-body font-medium text-ink-900">
-                      {decorateMoney(entry, item.DisplayMarginalizedUnit)}
-                    </div>
-                    {item.DiscountEnabled ? (
-                      <div className="tnum mt-0.5 text-caption text-accent-700">
-                        −{item.DiscountPercent}% off · was{" "}
-                        {formatMoney(entry, item.ListUnitPrice)}
-                      </div>
-                    ) : null}
-                    <div className="tnum mt-0.5 text-caption text-internal-700">
-                      {item.MarginEnabled
-                        ? `+${item.MarginPercent}% · ${signedMoney(entry, item.MarginAmount)}`
-                        : "No margin"}
-                    </div>
-                  </td>
-                  <td className="tnum px-4 py-2.5 text-right text-body text-ink-900">
-                    {decorateMoney(entry, item.DisplayMarginalizedTotal)}
-                  </td>
-                </tr>
-              ))}
+              {quotation.Items.map((item) => {
+                const subs = item.Subs ?? [];
+                const isPackage = subs.length > 0;
+                const base = itemBaseUnit(item);
+                const totals = isPackage ? packageTotals(subs) : null;
+                const itemCue = lineMarginCue(
+                  entry,
+                  item.MarginEnabled,
+                  item.MarginPercent,
+                  effectiveNetMargin(
+                    item.MarginAmount,
+                    Math.trunc(item.MarginalizedUnitPrice) - base.amount
+                  )
+                );
+                const packageCue =
+                  totals === null
+                    ? null
+                    : packageBlendedCue(entry, totals.cost, totals.sell);
+                const hasSubDiscount = subs.some(
+                  (sub) => sub.DiscountEnabled || sub.DiscountAmount > 0
+                );
+                const packageDiscount =
+                  totals !== null && hasSubDiscount
+                    ? packageDiscountLabel(
+                        entry,
+                        totals.list,
+                        totals.sell,
+                        item.DiscountPercent
+                      )
+                    : null;
+                return (
+                  <Fragment key={item.ItemNo}>
+                    <tr
+                      className={`align-top ${
+                        isPackage ? "bg-internal-50/20" : ""
+                      }`}
+                    >
+                      <td className="tnum px-4 py-2.5 text-ink-400">
+                        {item.ItemNo}
+                      </td>
+                      <td className="whitespace-pre-wrap break-words px-4 py-2.5 text-body leading-relaxed text-ink-700">
+                        <div>{item.Description}</div>
+                        {isPackage ? (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <Badge tone="neutral">
+                              {`PACKAGE · ${subs.length} SUB-ITEMS`}
+                            </Badge>
+                            <span className="text-caption text-ink-500">
+                              {item.ShowSubPrices
+                                ? "Prices itemized on customer copy"
+                                : "Prices rolled up on customer copy"}
+                            </span>
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="tnum whitespace-nowrap px-4 py-2.5 text-center text-body text-ink-700">
+                        {item.Qty} {item.UoM}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="tnum whitespace-nowrap text-body font-medium text-ink-900">
+                          {totals !== null
+                            ? formatMoney(entry, totals.cost)
+                            : displayOrMoney(entry, base.display, base.amount)}
+                        </div>
+                        {totals !== null ? (
+                          <div className="mt-0.5 text-caption text-ink-500">
+                            sum of {subs.length} sub-items
+                          </div>
+                        ) : item.Qty > 1 ? (
+                          <div className="tnum mt-0.5 whitespace-nowrap text-caption text-ink-500">
+                            cost{" "}
+                            {formatMoney(entry, item.Qty * base.amount)}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {totals !== null ? (
+                          <>
+                            <div className="tnum whitespace-nowrap text-body font-medium text-ink-900">
+                              {formatMoney(entry, totals.sell)}
+                            </div>
+                            {packageDiscount !== null ? (
+                              <div className="tnum mt-0.5 text-caption text-accent-700">
+                                {packageDiscount}
+                              </div>
+                            ) : null}
+                            {packageCue !== null ? (
+                              <div
+                                className={`tnum mt-0.5 text-caption ${
+                                  packageCue.negative
+                                    ? "text-danger-700"
+                                    : "text-internal-700"
+                                }`}
+                              >
+                                {packageCue.text}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            <div className="tnum whitespace-nowrap text-body font-medium text-ink-900">
+                              {displayOrMoney(
+                                entry,
+                                item.DisplayMarginalizedUnit,
+                                item.MarginalizedUnitPrice
+                              )}
+                            </div>
+                            {item.DiscountEnabled ? (
+                              <div className="tnum mt-0.5 text-caption text-accent-700">
+                                −{item.DiscountPercent}% off · was{" "}
+                                {formatMoney(entry, item.ListUnitPrice)}
+                              </div>
+                            ) : null}
+                            <div
+                              className={`tnum mt-0.5 text-caption ${
+                                itemCue.negative
+                                  ? "text-danger-700"
+                                  : "text-internal-700"
+                              }`}
+                            >
+                              {itemCue.text}
+                            </div>
+                          </>
+                        )}
+                      </td>
+                      <td className="tnum whitespace-nowrap px-4 py-2.5 text-right text-body text-ink-900">
+                        {totals !== null
+                          ? formatMoney(entry, totals.sell)
+                          : displayOrMoney(
+                              entry,
+                              item.DisplayMarginalizedTotal,
+                              item.MarginalizedTotal
+                            )}
+                      </td>
+                    </tr>
+                    {subs.map((sub) => {
+                      const details = sub.Details ?? [];
+                      const subMargin = effectiveNetMargin(
+                        sub.MarginAmount,
+                        Math.trunc(sub.MarginalizedUnitPrice) -
+                          Math.trunc(sub.OriginalUnitPrice)
+                      );
+                      const subCue = lineMarginCue(
+                        entry,
+                        sub.MarginEnabled,
+                        sub.MarginPercent,
+                        subMargin
+                      );
+                      return (
+                        <tr
+                          key={`${item.ItemNo}.${sub.SubNo}`}
+                          className="align-top bg-paper-subtle/30"
+                        >
+                          <td className="tnum whitespace-nowrap px-4 py-2 pl-6 text-caption text-ink-400">
+                            {`${item.ItemNo}.${sub.SubNo}`}
+                          </td>
+                          <td className="whitespace-pre-wrap break-words border-l-2 border-internal-200 px-3 py-2 text-caption leading-relaxed text-ink-600">
+                            <div>{sub.Description}</div>
+                            {details.length > 0 ? (
+                              <ul className="mt-0.5 space-y-0.5">
+                                {details.map((detail, detailIndex) => (
+                                  <li
+                                    key={detailIndex}
+                                    className="text-ink-400"
+                                  >
+                                    · {detail}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </td>
+                          <td className="tnum whitespace-nowrap px-4 py-2 text-center text-caption text-ink-500">
+                            {sub.Qty} {sub.UoM}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <div className="tnum whitespace-nowrap text-caption font-medium text-ink-800">
+                              {displayOrMoney(
+                                entry,
+                                sub.DisplayOriginalUnit,
+                                sub.OriginalUnitPrice
+                              )}
+                            </div>
+                            {sub.Qty > 1 ? (
+                              <div className="tnum mt-0.5 whitespace-nowrap text-caption text-ink-500">
+                                cost{" "}
+                                {formatMoney(
+                                  entry,
+                                  Math.trunc(sub.Qty) *
+                                    Math.trunc(sub.OriginalUnitPrice)
+                                )}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <div className="tnum whitespace-nowrap text-caption font-medium text-ink-800">
+                              {displayOrMoney(
+                                entry,
+                                sub.DisplayMarginalizedUnit,
+                                sub.MarginalizedUnitPrice
+                              )}
+                            </div>
+                            {sub.DiscountEnabled ? (
+                              <div className="tnum mt-0.5 text-caption text-accent-700">
+                                −{sub.DiscountPercent}% off · was{" "}
+                                {formatMoney(entry, sub.ListUnitPrice)}
+                              </div>
+                            ) : null}
+                            <div
+                              className={`tnum mt-0.5 text-caption ${
+                                subCue.negative
+                                  ? "text-danger-700"
+                                  : "text-internal-700"
+                              }`}
+                            >
+                              {subCue.text}
+                            </div>
+                          </td>
+                          <td className="tnum whitespace-nowrap px-4 py-2 text-right text-caption text-ink-800">
+                            {displayOrMoney(
+                              entry,
+                              sub.DisplayMarginalizedTotal,
+                              sub.MarginalizedTotal
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2">
-          <div className="rounded-lg border border-rule bg-white p-4">
-            <p className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">
-              Original baseline
-            </p>
-            <dl className="mt-2.5 divide-y divide-rule">
-              <DetailRow
-                label="Cost total (undiscounted)"
-                value={quotation.DisplayOriginalGrand}
-                currency={entry}
-              />
-            </dl>
+        <div className="mt-5 space-y-3 md:hidden">
+          {quotation.Items.map((item) => {
+            const subs = item.Subs ?? [];
+            const isPackage = subs.length > 0;
+            const base = itemBaseUnit(item);
+            const totals = isPackage ? packageTotals(subs) : null;
+            const itemCue = lineMarginCue(
+              entry,
+              item.MarginEnabled,
+              item.MarginPercent,
+              effectiveNetMargin(
+                item.MarginAmount,
+                Math.trunc(item.MarginalizedUnitPrice) - base.amount
+              )
+            );
+            const packageCue =
+              totals === null
+                ? null
+                : packageBlendedCue(entry, totals.cost, totals.sell);
+            const hasSubDiscount = subs.some(
+              (sub) => sub.DiscountEnabled || sub.DiscountAmount > 0
+            );
+            const packageDiscount =
+              totals !== null && hasSubDiscount
+                ? packageDiscountLabel(
+                    entry,
+                    totals.list,
+                    totals.sell,
+                    item.DiscountPercent
+                  )
+                : null;
+            return (
+              <div
+                key={item.ItemNo}
+                className="min-w-0 rounded-lg border border-internal-200 bg-white p-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="tnum inline-flex min-w-6 items-center justify-center rounded-md bg-paper-subtle px-1.5 py-0.5 text-caption font-medium text-ink-500">
+                    {item.ItemNo}
+                  </span>
+                  <span className="tnum whitespace-nowrap text-caption text-ink-600">
+                    {item.Qty} {item.UoM}
+                  </span>
+                </div>
+                <div className="mt-2 whitespace-pre-wrap break-words text-body leading-relaxed text-ink-800">
+                  {item.Description}
+                </div>
+                {isPackage ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Badge tone="neutral">
+                      {`PACKAGE · ${subs.length} SUB-ITEMS`}
+                    </Badge>
+                    <span className="text-caption text-ink-500">
+                      {item.ShowSubPrices
+                        ? "Prices itemized on customer copy"
+                        : "Prices rolled up on customer copy"}
+                    </span>
+                  </div>
+                ) : null}
+                <dl className="mt-3 divide-y divide-rule overflow-hidden rounded-md border border-rule">
+                  <div className="flex items-start justify-between gap-2.5 px-2.5 py-2">
+                    <dt className="min-w-0 text-caption text-ink-500">
+                      Unit cost
+                    </dt>
+                    <dd className="min-w-0 text-right">
+                      <div className="tnum whitespace-nowrap text-caption font-medium text-ink-900">
+                        {totals !== null
+                          ? formatMoney(entry, totals.cost)
+                          : displayOrMoney(entry, base.display, base.amount)}
+                      </div>
+                      {totals !== null ? (
+                        <div className="mt-0.5 text-caption text-ink-500">
+                          sum of {subs.length} sub-items
+                        </div>
+                      ) : item.Qty > 1 ? (
+                        <div className="tnum mt-0.5 whitespace-nowrap text-caption text-ink-500">
+                          cost {formatMoney(entry, item.Qty * base.amount)}
+                        </div>
+                      ) : null}
+                    </dd>
+                  </div>
+                  <div className="flex items-start justify-between gap-2.5 px-2.5 py-2">
+                    <dt className="min-w-0 text-caption text-ink-500">
+                      Unit after margin
+                    </dt>
+                    <dd className="min-w-0 text-right">
+                      <div className="tnum whitespace-nowrap text-caption font-medium text-ink-900">
+                        {totals !== null
+                          ? formatMoney(entry, totals.sell)
+                          : displayOrMoney(
+                              entry,
+                              item.DisplayMarginalizedUnit,
+                              item.MarginalizedUnitPrice
+                            )}
+                      </div>
+                      {totals !== null ? (
+                        <>
+                          {packageDiscount !== null ? (
+                            <div className="tnum mt-0.5 text-caption text-accent-700">
+                              {packageDiscount}
+                            </div>
+                          ) : null}
+                          {packageCue !== null ? (
+                            <div
+                              className={`tnum mt-0.5 text-caption ${
+                                packageCue.negative
+                                  ? "text-danger-700"
+                                  : "text-internal-700"
+                              }`}
+                            >
+                              {packageCue.text}
+                            </div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          {item.DiscountEnabled ? (
+                            <div className="tnum mt-0.5 text-caption text-accent-700">
+                              −{item.DiscountPercent}% off · was{" "}
+                              {formatMoney(entry, item.ListUnitPrice)}
+                            </div>
+                          ) : null}
+                          <div
+                            className={`tnum mt-0.5 text-caption ${
+                              itemCue.negative
+                                ? "text-danger-700"
+                                : "text-internal-700"
+                            }`}
+                          >
+                            {itemCue.text}
+                          </div>
+                        </>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2.5 px-2.5 py-2">
+                    <dt className="min-w-0 text-caption text-ink-500">
+                      Total after margin
+                    </dt>
+                    <dd className="tnum min-w-0 whitespace-nowrap text-right text-caption font-semibold text-ink-950">
+                      {totals !== null
+                        ? formatMoney(entry, totals.sell)
+                        : displayOrMoney(
+                            entry,
+                            item.DisplayMarginalizedTotal,
+                            item.MarginalizedTotal
+                          )}
+                    </dd>
+                  </div>
+                </dl>
+                {isPackage ? (
+                  <div className="mt-3 border-l-2 border-internal-200 pl-2">
+                    <p className="text-micro font-medium uppercase tracking-[0.1em] text-ink-500">
+                      Sub-items
+                    </p>
+                    <div className="mt-2 space-y-2">
+                      {subs.map((sub) => {
+                        const details = sub.Details ?? [];
+                        const subMargin = effectiveNetMargin(
+                          sub.MarginAmount,
+                          Math.trunc(sub.MarginalizedUnitPrice) -
+                            Math.trunc(sub.OriginalUnitPrice)
+                        );
+                        const subCue = lineMarginCue(
+                          entry,
+                          sub.MarginEnabled,
+                          sub.MarginPercent,
+                          subMargin
+                        );
+                        return (
+                          <div
+                            key={`${item.ItemNo}.${sub.SubNo}`}
+                            className="min-w-0 rounded-md border border-rule bg-paper-subtle/30 p-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="tnum text-caption font-medium text-ink-500">
+                                {`${item.ItemNo}.${sub.SubNo}`}
+                              </span>
+                              <span className="tnum whitespace-nowrap text-caption text-ink-600">
+                                {sub.Qty} {sub.UoM}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 whitespace-pre-wrap break-words text-caption leading-relaxed text-ink-700">
+                              {sub.Description}
+                            </div>
+                            {details.length > 0 ? (
+                              <ul className="mt-0.5 space-y-0.5 text-caption">
+                                {details.map((detail, detailIndex) => (
+                                  <li
+                                    key={detailIndex}
+                                    className="break-words text-ink-400"
+                                  >
+                                    · {detail}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                            <dl className="mt-2 divide-y divide-rule overflow-hidden rounded-md border border-rule bg-white">
+                              <div className="flex items-start justify-between gap-2.5 px-2.5 py-2">
+                                <dt className="min-w-0 text-caption text-ink-500">
+                                  Unit cost
+                                </dt>
+                                <dd className="min-w-0 text-right">
+                                  <div className="tnum whitespace-nowrap text-caption font-medium text-ink-900">
+                                    {displayOrMoney(
+                                      entry,
+                                      sub.DisplayOriginalUnit,
+                                      sub.OriginalUnitPrice
+                                    )}
+                                  </div>
+                                  {sub.Qty > 1 ? (
+                                    <div className="tnum mt-0.5 whitespace-nowrap text-caption text-ink-500">
+                                      cost{" "}
+                                      {formatMoney(
+                                        entry,
+                                        Math.trunc(sub.Qty) *
+                                          Math.trunc(sub.OriginalUnitPrice)
+                                      )}
+                                    </div>
+                                  ) : null}
+                                </dd>
+                              </div>
+                              <div className="flex items-start justify-between gap-2.5 px-2.5 py-2">
+                                <dt className="min-w-0 text-caption text-ink-500">
+                                  Unit after margin
+                                </dt>
+                                <dd className="min-w-0 text-right">
+                                  <div className="tnum whitespace-nowrap text-caption font-medium text-ink-900">
+                                    {displayOrMoney(
+                                      entry,
+                                      sub.DisplayMarginalizedUnit,
+                                      sub.MarginalizedUnitPrice
+                                    )}
+                                  </div>
+                                  {sub.DiscountEnabled ? (
+                                    <div className="tnum mt-0.5 text-caption text-accent-700">
+                                      −{sub.DiscountPercent}% off · was{" "}
+                                      {formatMoney(entry, sub.ListUnitPrice)}
+                                    </div>
+                                  ) : null}
+                                  <div
+                                    className={`tnum mt-0.5 text-caption ${
+                                      subCue.negative
+                                        ? "text-danger-700"
+                                        : "text-internal-700"
+                                    }`}
+                                  >
+                                    {subCue.text}
+                                  </div>
+                                </dd>
+                              </div>
+                              <div className="flex items-baseline justify-between gap-2.5 px-2.5 py-2">
+                                <dt className="min-w-0 text-caption text-ink-500">
+                                  Sub-item total
+                                </dt>
+                                <dd className="tnum min-w-0 whitespace-nowrap text-right text-caption font-semibold text-ink-950">
+                                  {displayOrMoney(
+                                    entry,
+                                    sub.DisplayMarginalizedTotal,
+                                    sub.MarginalizedTotal
+                                  )}
+                                </dd>
+                              </div>
+                            </dl>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-5 overflow-hidden rounded-xl border border-rule bg-white">
+          <div className="grid grid-cols-1 divide-y divide-rule md:grid-cols-3 md:divide-x md:divide-y-0">
+            <div className="px-4 py-4">
+              <p className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">
+                Original baseline
+              </p>
+              <p className="tnum mt-1.5 whitespace-nowrap text-title font-semibold text-ink-950">
+                {formatMoney(entry, Math.trunc(quotation.OriginalGrand))}
+              </p>
+              <p className="mt-1 text-caption text-ink-500">
+                Undiscounted supplier cost
+              </p>
+            </div>
+            <div className="px-4 py-4">
+              <p className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">
+                Customer total
+              </p>
+              <p className="tnum mt-1.5 whitespace-nowrap text-title font-semibold text-ink-950">
+                {formatMoney(entry, customerTotal)}
+              </p>
+              <p className="mt-1 text-caption text-ink-500">
+                {customerSubtitle}
+              </p>
+            </div>
+            <div className="px-4 py-4">
+              <p
+                className={`text-caption font-medium uppercase tracking-[0.14em] ${nettLabelToneClass}`}
+              >
+                {nett < 0 ? "Nett loss" : "Nett profit"}
+              </p>
+              <p
+                className={`tnum mt-1.5 whitespace-nowrap text-title font-semibold ${nettToneClass}`}
+              >
+                {signedProfitMoney(entry, nett)}
+              </p>
+              {nettSubtitle !== "" ? (
+                <p className="mt-1 text-caption text-ink-500">
+                  {nettSubtitle}
+                </p>
+              ) : null}
+            </div>
           </div>
-          <div className="rounded-lg border border-rule bg-white p-4">
-            <p className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">
-              Marginalized result
+          <dl className="divide-y divide-rule border-t border-rule px-4">
+            <DetailRow
+              label="Customer subtotal"
+              value={formatMoney(entry, Math.trunc(quotation.MarginalizedSubtotal))}
+            />
+            {quotation.MarginalizedDiscount > 0 ? (
+              <DetailRow
+                label={`Discount ${quotation.DiscountPercent}% (on the price)`}
+                value={`−${formatMoney(
+                  entry,
+                  Math.trunc(quotation.MarginalizedDiscount)
+                )}`}
+              />
+            ) : null}
+            <DetailRow
+              label="Grand total before tax"
+              value={formatMoney(entry, Math.trunc(quotation.MarginalizedGrand))}
+            />
+            {quotation.TaxAmount > 0 ? (
+              <DetailRow
+                label="Profit before PPH23"
+                value={signedProfitMoney(entry, quotation.ProfitAmount)}
+              />
+            ) : null}
+            {quotation.PpnAmount > 0 ? (
+              <DetailRow
+                label="PPN 11% (on the quotation)"
+                value={`+${formatMoney(entry, Math.trunc(quotation.PpnAmount))}`}
+              />
+            ) : null}
+            {quotation.TaxAmount > 0 ? (
+              <DetailRow
+                label={`Services tax, internal: ${taxDetailLabel(quotation)}`}
+                value={`−${formatMoney(
+                  entry,
+                  Math.trunc(quotation.TaxAmount)
+                )}`}
+              />
+            ) : null}
+            <DetailRow
+              label={grandAfterTaxLabel}
+              value={formatMoney(entry, grandAfterTaxValue)}
+              strong
+            />
+          </dl>
+          {taxNote !== "" ? (
+            <p className="border-t border-rule px-4 py-3 text-caption text-ink-500">
+              {taxNote}
             </p>
-            <dl className="mt-2.5 divide-y divide-rule">
-              <DetailRow
-                label="Customer subtotal"
-                value={quotation.DisplayMarginalizedSubtotal}
-                currency={entry}
-              />
-              {quotation.MarginalizedDiscount > 0 ? (
-                <DetailRow
-                  label={`Discount ${quotation.DiscountPercent}% (on the price)`}
-                  value={`−${quotation.DisplayMarginalizedDiscount}`}
-                  currency={entry}
-                />
-              ) : null}
-              <DetailRow
-                label="Grand total before tax"
-                value={quotation.DisplayMarginalizedGrand}
-                currency={entry}
-              />
-              {quotation.PpnAmount > 0 ? (
-                <DetailRow
-                  label="PPN 11% (on the quotation)"
-                  value={`+${quotation.DisplayPpn}`}
-                  currency={entry}
-                />
-              ) : null}
-              {quotation.TaxAmount > 0 ? (
-                <DetailRow
-                  label={`Services tax, internal: ${taxDetailLabel(quotation)}`}
-                  value={quotation.DisplayTax}
-                  currency={entry}
-                />
-              ) : null}
-              <DetailRow
-                label="Grand total after tax"
-                value={quotation.DisplayMarginalizedAfterTax}
-                currency={entry}
-              />
-              <DetailRow label="Nett profit" value={quotation.DisplayNett} currency={entry} strong />
-            </dl>
-          </div>
+          ) : null}
         </div>
       </Card>
 
@@ -765,23 +1485,21 @@ export function QuotationDetailPage({
 function DetailRow({
   label,
   value,
-  currency,
   strong = false,
 }: {
   label: string;
   value: string;
-  currency: CurrencyInfo;
   strong?: boolean;
 }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2">
-      <dt className="text-small text-ink-500">{label}</dt>
+      <dt className="min-w-0 text-small text-ink-500">{label}</dt>
       <dd
-        className={`tnum text-small ${
+        className={`tnum shrink-0 whitespace-nowrap text-small ${
           strong ? "font-semibold text-ink-950" : "text-ink-900"
         }`}
       >
-        {decorateMoney(currency, value)}
+        {value}
       </dd>
     </div>
   );

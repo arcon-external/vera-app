@@ -2,7 +2,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ArchivedQuotation } from "../archive";
+import type {
+  ArchivedQuotation,
+  ArchivedQuotationItem,
+  ArchivedQuotationSubItem,
+} from "../archive";
 import { ToastProvider } from "../toast";
 import { NoteCard } from "./NoteCard";
 import {
@@ -234,10 +238,101 @@ function makeQuotation(
   };
 }
 
+function makeItem(
+  overrides: Partial<ArchivedQuotationItem> = {}
+): ArchivedQuotationItem {
+  return {
+    ItemNo: 1,
+    Description: "Item",
+    Qty: 1,
+    UoM: "Unit",
+    UnitPrice: 0,
+    DisplayUnitPrice: "",
+    MarginEnabled: false,
+    MarginPercent: 0,
+    MarginAmount: 0,
+    DiscountEnabled: false,
+    DiscountPercent: 0,
+    ListUnitPrice: 0,
+    DiscountAmount: 0,
+    DisplayMarginAmount: "",
+    OriginalTotal: 0,
+    DisplayOriginalTotal: "",
+    MarginalizedUnitPrice: 0,
+    DisplayMarginalizedUnit: "",
+    MarginalizedTotal: 0,
+    DisplayMarginalizedTotal: "",
+    Subs: [],
+    ShowSubPrices: false,
+    ...overrides,
+  };
+}
+
+function makeSub(
+  overrides: Partial<ArchivedQuotationSubItem> = {}
+): ArchivedQuotationSubItem {
+  return {
+    SubNo: 1,
+    Description: "Sub item",
+    Details: [],
+    Qty: 1,
+    UoM: "Lot",
+    OriginalUnitPrice: 0,
+    DisplayOriginalUnit: "",
+    DisplayOriginalTotal: "",
+    MarginEnabled: false,
+    MarginPercent: 0,
+    MarginAmount: 0,
+    DisplayMarginAmount: "",
+    MarginalizedUnitPrice: 0,
+    DisplayMarginalizedUnit: "",
+    MarginalizedTotal: 0,
+    DisplayMarginalizedTotal: "",
+    DiscountEnabled: false,
+    DiscountPercent: 0,
+    ListUnitPrice: 0,
+    DiscountAmount: 0,
+    ...overrides,
+  };
+}
+
 async function flush(): Promise<void> {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+}
+
+async function renderDetail(
+  quotation: ArchivedQuotation
+): Promise<{ container: HTMLElement; root: ReturnType<typeof createRoot> }> {
+  mocks.getCatalogue.mockResolvedValue([IDR_ENTRY]);
+  mocks.getOccupancy.mockResolvedValue({
+    ActivePO: null,
+    AllBought: false,
+    Closed: false,
+  });
+  mocks.getRevision.mockResolvedValue(quotation);
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(
+      <ToastProvider>
+        <QuotationDetailPage
+          quotationID={quotation.ID}
+          revision={quotation.RevisionNumber}
+          onBack={noop}
+          onEdit={noop}
+          onCreatePurchaseOrder={async () => {}}
+          onOpenPurchaseOrder={noop}
+          currency={IDR_ENTRY}
+        />
+      </ToastProvider>
+    );
+  });
+  await flush();
+  await flush();
+  return { container, root };
 }
 
 describe("Quotation detail legacy discount (issue #652)", () => {
@@ -581,6 +676,274 @@ describe("Quotation detail closure actions (issue #656)", () => {
       )?.value
     ).toBe("customer cancelled");
     expect(document.body.textContent).toContain("This quotation is already closed.");
+
+    act(() => root.unmount());
+  });
+});
+
+describe("Quotation detail internal line economics and unified summary (#770)", () => {
+  it("shows base unit cost, quantity cost, row discount, and signed net margin on a plain line", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        Items: [
+          makeItem({
+            ItemNo: 1,
+            Description: "Panel MCC 400A",
+            Qty: 2,
+            UoM: "Unit",
+            UnitPrice: 25000000,
+            DisplayUnitPrice: "25.000.000",
+            MarginEnabled: true,
+            MarginPercent: 20,
+            ListUnitPrice: 30000000,
+            DiscountEnabled: true,
+            DiscountPercent: 5,
+            MarginalizedUnitPrice: 28500000,
+            DisplayMarginalizedUnit: "28.500.000",
+            MarginalizedTotal: 57000000,
+            DisplayMarginalizedTotal: "57.000.000",
+            MarginAmount: 3500000,
+          }),
+        ],
+      })
+    );
+
+    const headers = Array.from(
+      container.querySelectorAll("table thead th")
+    ).map((cell) => cell.textContent?.trim());
+    expect(headers).toEqual([
+      "No",
+      "Description",
+      "Qty",
+      "Unit cost",
+      "Unit after margin",
+      "Total after margin",
+    ]);
+
+    const rows = container.querySelectorAll("table tbody tr");
+    expect(rows).toHaveLength(1);
+    const rowText = rows[0].textContent ?? "";
+    expect(rowText).toContain("Rp25.000.000");
+    expect(rowText).toContain("cost Rp50.000.000");
+    expect(rowText).toContain("−5% off · was Rp30.000.000");
+    expect(rowText).toContain("+20% · +Rp3.500.000");
+    expect(rowText).toContain("Rp28.500.000");
+    expect(rowText).toContain("Rp57.000.000");
+
+    act(() => root.unmount());
+  });
+
+  it("shows a below-cost loss with a signed danger margin instead of No margin", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        Items: [
+          makeItem({
+            ItemNo: 1,
+            Description: "Discounted line",
+            Qty: 1,
+            UoM: "Unit",
+            UnitPrice: 100000,
+            DisplayUnitPrice: "100.000",
+            DiscountEnabled: true,
+            DiscountPercent: 10,
+            ListUnitPrice: 100000,
+            MarginalizedUnitPrice: 90000,
+            DisplayMarginalizedUnit: "90.000",
+            MarginalizedTotal: 90000,
+            DisplayMarginalizedTotal: "90.000",
+            MarginAmount: -10000,
+          }),
+        ],
+      })
+    );
+
+    const row = container.querySelector("table tbody tr");
+    expect(row?.textContent).toContain("−10% off · was Rp100.000");
+    expect(row?.textContent).toContain("−Rp10.000");
+    expect(row?.textContent).not.toContain("No margin");
+    expect(row?.querySelector(".text-danger-700")).not.toBeNull();
+
+    act(() => root.unmount());
+  });
+
+  it("shows package and nested sub-item base unit costs without a false No margin parent cue", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        Items: [
+          makeItem({
+            ItemNo: 2,
+            Description: "Instalasi kabel tray",
+            Qty: 1,
+            UoM: "Lot",
+            UnitPrice: 40000000,
+            DisplayUnitPrice: "40.000.000",
+            ShowSubPrices: false,
+            MarginalizedUnitPrice: 44200000,
+            DisplayMarginalizedUnit: "44.200.000",
+            MarginalizedTotal: 44200000,
+            DisplayMarginalizedTotal: "44.200.000",
+            Subs: [
+              makeSub({
+                SubNo: 1,
+                Description: "Kabel power NYY",
+                Details: ["Pulling jalur cable tray elevasi +4.2 m"],
+                Qty: 120,
+                UoM: "m",
+                OriginalUnitPrice: 280000,
+                DisplayOriginalUnit: "280.000",
+                MarginEnabled: true,
+                MarginPercent: 25,
+                ListUnitPrice: 350000,
+                DiscountEnabled: true,
+                DiscountPercent: 10,
+                MarginalizedUnitPrice: 315000,
+                DisplayMarginalizedUnit: "315.000",
+                MarginalizedTotal: 37800000,
+                DisplayMarginalizedTotal: "37.800.000",
+                MarginAmount: 35000,
+                DiscountAmount: 4200000,
+              }),
+              makeSub({
+                SubNo: 2,
+                Description: "Testing megger",
+                Qty: 1,
+                UoM: "Lot",
+                OriginalUnitPrice: 6400000,
+                DisplayOriginalUnit: "6.400.000",
+                ListUnitPrice: 6400000,
+                MarginalizedUnitPrice: 6400000,
+                DisplayMarginalizedUnit: "6.400.000",
+                MarginalizedTotal: 6400000,
+                DisplayMarginalizedTotal: "6.400.000",
+              }),
+            ],
+          }),
+        ],
+      })
+    );
+
+    const rows = container.querySelectorAll("table tbody tr");
+    expect(rows).toHaveLength(3);
+    const parentText = rows[0].textContent ?? "";
+    expect(parentText).toContain("PACKAGE · 2 SUB-ITEMS");
+    expect(parentText).toContain("Prices rolled up on customer copy");
+    expect(parentText).toContain("Rp40.000.000");
+    expect(parentText).toContain("sum of 2 sub-items");
+    expect(parentText).toContain("Rp44.200.000");
+    expect(parentText).toContain("blended");
+    expect(parentText).not.toContain("No margin");
+    expect(parentText).toContain("−8% off · was Rp48.400.000");
+
+    const firstSub = rows[1].textContent ?? "";
+    expect(firstSub).toContain("2.1");
+    expect(firstSub).toContain("Rp280.000");
+    expect(firstSub).toContain("cost Rp33.600.000");
+    expect(firstSub).toContain("Pulling jalur cable tray elevasi +4.2 m");
+    expect(firstSub).toContain("−10% off · was Rp350.000");
+    expect(firstSub).toContain("+25% · +Rp35.000");
+    expect(firstSub).toContain("Rp37.800.000");
+
+    const secondSub = rows[2].textContent ?? "";
+    expect(secondSub).toContain("2.2");
+    expect(secondSub).toContain("No margin");
+    expect(secondSub).toContain("Rp6.400.000");
+
+    const mobile = container.querySelector(".md\\:hidden");
+    expect(mobile?.textContent).toContain("Sub-items");
+    expect(mobile?.textContent).toContain("Unit cost");
+    expect(mobile?.textContent).toContain("Unit after margin");
+    expect(mobile?.textContent).toContain("Sub-item total");
+    expect(mobile?.textContent).toContain("Rp280.000");
+
+    act(() => root.unmount());
+  });
+
+  it("renders the unified economics summary with PPN as a positive customer tax", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        OriginalGrand: 118000000,
+        MarginalizedSubtotal: 134900000,
+        MarginalizedDiscount: 0,
+        MarginalizedGrand: 134900000,
+        PpnAmount: 14839000,
+        DisplayPpn: "14.839.000",
+        TaxAmount: 0,
+        MarginalizedAfterTax: 134900000,
+        ProfitAmount: 16900000,
+        NettProfit: 16900000,
+      })
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Original baseline");
+    expect(text).toContain("Undiscounted supplier cost");
+    expect(text).toContain("Customer total");
+    expect(text).toContain("Incl. 11% PPN · before tax Rp134.900.000");
+    expect(text).toContain("Nett profit");
+    expect(text).toContain("12,5% of sell · excludes PPN");
+    expect(text).toContain("Customer subtotal");
+    expect(text).toContain("Grand total before tax");
+    expect(text).toContain("PPN 11% (on the quotation)");
+    expect(text).toContain("+Rp14.839.000");
+    expect(text).toContain("Customer grand total (incl. PPN)");
+    expect(text).toContain("Grand total after tax");
+    expect(text).toContain("Rp149.739.000");
+    expect(text).toContain("PPN is collected for the state");
+    expect(text).not.toContain("Marginalized result");
+    expect(text).not.toContain("Services tax, internal");
+    expect(container.innerHTML).toContain("md:grid-cols-3");
+
+    act(() => root.unmount());
+  });
+
+  it("renders PPH23 as an internal negative deduction with its own grand total label", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        ServiceCategory: "NonConstruction",
+        OriginalGrand: 68000000,
+        MarginalizedSubtotal: 100000000,
+        MarginalizedGrand: 100000000,
+        PpnAmount: 0,
+        TaxAmount: 2000000,
+        DisplayTax: "2.000.000",
+        MarginalizedAfterTax: 98000000,
+        ProfitAmount: 32000000,
+        NettProfit: 30000000,
+      })
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Services tax, internal: Non-construction 2% PPh23");
+    expect(text).toContain("−Rp2.000.000");
+    expect(text).toContain("Grand total after tax (internal)");
+    expect(text).toContain("Rp98.000.000");
+    expect(text).toContain("Profit before PPH23");
+    expect(text).toContain("Rp32.000.000");
+    expect(text).toContain("after PPH23");
+    expect(text).not.toContain("PPN 11% (on the quotation)");
+    expect(text).not.toContain("+Rp2.000.000");
+    expect(text).toContain("PPH23 is deducted internally");
+    expect(text).not.toContain("Customer grand total (incl. PPN)");
+
+    act(() => root.unmount());
+  });
+
+  it("styles a negative nett profit as a signed loss", async () => {
+    const { container, root } = await renderDetail(
+      makeQuotation({
+        OriginalGrand: 100000000,
+        MarginalizedSubtotal: 90000000,
+        MarginalizedGrand: 90000000,
+        NettProfit: -10000000,
+      })
+    );
+
+    const text = container.textContent ?? "";
+    expect(text).toContain("Nett loss");
+    expect(text).toContain("−Rp10.000.000");
+    expect(text).toContain("−11,1% of sell");
+    expect(container.querySelector(".text-danger-700")).not.toBeNull();
+    expect(container.innerHTML).not.toContain("text-success-700");
 
     act(() => root.unmount());
   });

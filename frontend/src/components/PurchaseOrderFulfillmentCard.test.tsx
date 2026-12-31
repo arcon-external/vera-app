@@ -2,11 +2,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CurrencyInfo } from "../format";
+import { shortDate } from "../home";
+import { addDaysIso } from "../poReportPage";
 import type {
   PurchaseOrderFulfillmentItem,
   PurchaseOrderFulfillmentPage,
   PurchaseOrderFulfillmentQuery,
 } from "../poFulfillment";
+import { todayWIB } from "../workspaceSettings";
 import {
   PurchaseOrderFulfillmentCard,
   type PurchaseOrderFulfillmentCardProps,
@@ -337,9 +340,9 @@ describe("PurchaseOrderFulfillmentCard", () => {
     );
     for (const label of [
       "Quotation",
-      "Fulfillment",
+      "Target & validity",
       "Realized",
-      "Unsold",
+      "Unsold / expired",
       "Closed loss",
     ]) {
       expect(header?.textContent).toContain(label);
@@ -348,9 +351,9 @@ describe("PurchaseOrderFulfillmentCard", () => {
     const headerCells = Array.from(header?.children ?? []) as HTMLElement[];
     expect(headerCells.map((cell) => cell.textContent)).toEqual([
       "Quotation",
-      "Fulfillment",
+      "Target & validity",
       "Realized",
-      "Unsold",
+      "Unsold / expired",
       "Closed loss",
       "",
       "",
@@ -395,7 +398,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(subject?.className).toContain("@min-[70rem]:row-start-2");
     expect(subject?.getAttribute("title")).toBe("Control panel retrofit");
     const progress = summary().querySelector<HTMLElement>(
-      "[data-fulfillment-leaf-summary]"
+      "[data-fulfillment-target-summary]"
     );
     expect(progress?.className).toContain("@min-[70rem]:col-start-2");
     for (const [name, column] of [
@@ -438,7 +441,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(subject?.textContent).toBe("");
     expect(
       summary()
-        .querySelector<HTMLElement>("[data-fulfillment-leaf-summary]")
+        .querySelector<HTMLElement>("[data-fulfillment-target-summary]")
         ?.className
     ).toContain("@min-[70rem]:col-start-2");
   });
@@ -1430,7 +1433,10 @@ describe("PurchaseOrderFulfillmentCard", () => {
     await flush();
 
     const row = summary();
-    expect(row.textContent).toContain("3 of 5 fully bought");
+    expect(row.textContent).toContain("3/5 target");
+    expect(row.textContent).toContain("60%");
+    expect(row.textContent).not.toContain("fully bought");
+    expect(row.textContent).not.toContain("leaves");
     expect(
       row.querySelector<HTMLElement>("[data-fulfillment-progress]")?.style.width
     ).toBe("60%");
@@ -1508,7 +1514,7 @@ describe("PurchaseOrderFulfillmentCard", () => {
     });
     const row = summary();
     const rowText = row.textContent ?? "";
-    expect(rowText).toContain("0 of 2 fully bought");
+    expect(rowText).toContain("0/2 target");
     expect(rowText).toContain("Rp3.000");
     expect(rowText).not.toContain("11");
     expect(rowText).not.toContain("Cable 7 m");
@@ -1576,6 +1582,314 @@ describe("PurchaseOrderFulfillmentCard", () => {
     expect(text()).toContain("1502260008");
     expect(text()).not.toContain("1502260007");
     expect(card().querySelector("[data-fulfillment-busy]")).toBeNull();
+  });
+
+  it("gives Open, Target met, Expired and Closed four distinct badge tones", async () => {
+    const base = page().quotations[0];
+    const cases = [
+      { status: "open", quote: "1502260101", bg: "bg-accent-50", text: "text-accent-700" },
+      { status: "all_bought", quote: "1502260102", bg: "bg-success-50", text: "text-success-700" },
+      { status: "expired_unclosed", quote: "1502260103", bg: "bg-internal-50", text: "text-internal-700" },
+      { status: "closed", quote: "1502260104", bg: "bg-danger-50", text: "text-danger-700" },
+    ];
+    const fixture = page({
+      quotations: cases.map((entry, index) => ({
+        ...base,
+        quotationId: index + 1,
+        quoteNumber: entry.quote,
+        status: entry.status,
+      })),
+    });
+    await render({ load: vi.fn(async () => fixture) });
+    for (const entry of cases) {
+      const badge = summary(entry.quote).querySelector<HTMLElement>(
+        "[data-fulfillment-status] span"
+      );
+      expect(badge?.textContent).toBe(
+        entry.status === "all_bought" ? "Target met" : entry.status === "expired_unclosed" ? "Expired" : entry.status === "open" ? "Open" : "Closed"
+      );
+      expect(badge?.className).toContain(entry.bg);
+      expect(badge?.className).toContain(entry.text);
+    }
+  });
+
+  it("shows inline validity dates and countdowns on collapsed rows without expansion", async () => {
+    const asOf = todayWIB();
+    const openUntil = addDaysIso(asOf, 27);
+    const targetUntil = addDaysIso(asOf, 14);
+    const expiredUntil = addDaysIso(asOf, -10);
+    const closedUntil = addDaysIso(asOf, 9);
+    const base = page().quotations[0];
+    const fixture = page({
+      asOf,
+      quotations: [
+        {
+          ...base,
+          quotationId: 1,
+          quoteNumber: "1502260111",
+          status: "open",
+          validUntil: openUntil,
+        },
+        {
+          ...base,
+          quotationId: 2,
+          quoteNumber: "1502260112",
+          status: "all_bought",
+          validUntil: targetUntil,
+          items: [
+            item({
+              quotedQuantityScaled: 50000,
+              boughtQuantityScaled: 50000,
+              unsoldQuantityScaled: 0,
+              realizedAmountMinor: 100000,
+              unsoldAmountMinor: 0,
+            }),
+          ],
+        },
+        {
+          ...base,
+          quotationId: 3,
+          quoteNumber: "1502260113",
+          status: "expired_unclosed",
+          validUntil: expiredUntil,
+          items: [
+            item({
+              unsoldQuantityScaled: 0,
+              expiredUnboughtQuantityScaled: 20000,
+              unsoldAmountMinor: 0,
+              unsoldMarginMinor: 0,
+              expiredUnboughtAmountMinor: 40000,
+              expiredUnboughtMarginMinor: 20000,
+              closedLossAmountMinor: 0,
+              closedLossMarginMinor: 0,
+            }),
+          ],
+        },
+        {
+          ...base,
+          quotationId: 4,
+          quoteNumber: "1502260114",
+          status: "closed",
+          validUntil: closedUntil,
+        },
+        {
+          ...base,
+          quotationId: 5,
+          quoteNumber: "1502260115",
+          status: "open",
+          validUntil: asOf,
+        },
+      ],
+    });
+    await render({ load: vi.fn(async () => fixture) });
+
+    const validity = (quote: string): HTMLElement | null =>
+      summary(quote).querySelector<HTMLElement>("[data-fulfillment-validity]");
+    expect(validity("1502260111")?.textContent).toBe(
+      `Valid until ${shortDate(openUntil)} · 27d left`
+    );
+    expect(validity("1502260112")?.textContent).toBe(
+      `Valid until ${shortDate(targetUntil)} · 14d left`
+    );
+    expect(validity("1502260113")?.textContent).toBe(
+      `Expired ${shortDate(expiredUntil)}`
+    );
+    expect(validity("1502260113")?.className).toContain("text-internal-700");
+    expect(
+      summary("1502260113").querySelector<HTMLElement>(
+        "[data-fulfillment-progress]"
+      )?.className
+    ).toContain("bg-internal-500");
+    expect(validity("1502260114")?.textContent).toBe(
+      `Closed early · valid until ${shortDate(closedUntil)}`
+    );
+    expect(validity("1502260115")?.textContent).toBe(
+      `Valid until ${shortDate(asOf)} · Last valid day`
+    );
+  });
+
+  it("shows X/Y target, the +extra repurchase pill, target-met banner and Close quotation on valid Target met", async () => {
+    const asOf = todayWIB();
+    const validUntil = addDaysIso(asOf, 14);
+    const targetMet = page({
+      asOf,
+      quotations: [
+        {
+          ...page().quotations[0],
+          status: "all_bought",
+          validUntil,
+          items: [
+            item({
+              quotationItemNo: 1,
+              label: "1",
+              quotedQuantityScaled: 40000,
+              boughtQuantityScaled: 60000,
+              unsoldQuantityScaled: 0,
+              overBoughtQuantityScaled: 20000,
+              realizedAmountMinor: 144000,
+              realizedMarginMinor: 72000,
+              unsoldAmountMinor: 0,
+              unsoldMarginMinor: 0,
+              quantityExtraIncomeAmountMinor: 48000,
+              quantityExtraIncomeMarginMinor: 24000,
+            }),
+            item({
+              quotationItemNo: 2,
+              label: "2",
+              quotedQuantityScaled: 10000,
+              boughtQuantityScaled: 10000,
+              unsoldQuantityScaled: 0,
+              realizedAmountMinor: 48000,
+              realizedMarginMinor: 24000,
+              unsoldAmountMinor: 0,
+              unsoldMarginMinor: 0,
+              purchaseOrders: [],
+            }),
+          ],
+        },
+      ],
+    });
+    await render({
+      load: vi.fn(async () => targetMet),
+      isAdmin: true,
+      onCloseQuotation: vi.fn(async () => undefined),
+      onReopenQuotation: vi.fn(async () => undefined),
+    });
+
+    const row = summary();
+    expect(row.textContent).toContain("2/2 target");
+    expect(row.textContent).toContain("100%");
+    expect(row.textContent).toContain(`Valid until ${shortDate(validUntil)} · 14d left`);
+    expect(
+      row.querySelector("[data-fulfillment-extra-pill]")?.textContent
+    ).toBe("+2 extra");
+    expect(
+      row.querySelector<HTMLElement>("[data-fulfillment-progress]")?.style.width
+    ).toBe("100%");
+    expect(buttonOrNull("Close quotation 1502260007")).not.toBeNull();
+    expect(buttonOrNull("Reopen quotation 1502260007")).toBeNull();
+
+    await expand();
+    expect(text()).toContain(
+      "Original target reached · still orderable for repurchases"
+    );
+    expect(
+      card().querySelector("[data-fulfillment-table]")?.textContent
+    ).toContain("Extra qty");
+    expect(text()).not.toContain("leaves");
+    expect(text()).not.toContain("fully bought");
+  });
+
+  it("renders collapsed totals as a three-row narrow ledger that never mixes columns", async () => {
+    await render();
+    const ledger = summary().querySelector<HTMLElement>(
+      "[data-fulfillment-summary-totals]"
+    );
+    if (ledger === null) throw new Error("no summary totals ledger");
+    expect(ledger.className).toContain("flex-col");
+    expect(ledger.className).toContain("rounded-lg");
+    expect(ledger.className).toContain("border");
+    expect(ledger.className).toContain("@min-[70rem]:contents");
+    const rows = Array.from(ledger.children) as HTMLElement[];
+    expect(rows).toHaveLength(3);
+    expect(
+      rows.map((entry) => (entry.textContent ?? "").replace(/\s+/g, " ").trim())
+    ).toEqual(["RealizedRp60.000", "UnsoldRp40.000", "Closed lossRp0"]);
+    for (const entry of rows) {
+      expect(entry.className).toContain("justify-between");
+      expect(entry.className).toContain("@min-[70rem]:flex-col");
+      expect(entry.className).toContain("@min-[70rem]:border-t-0");
+    }
+    for (const name of ["realized", "unsold", "closed-loss"]) {
+      const value = ledger.querySelector<HTMLElement>(
+        `[data-fulfillment-summary-money="${name}"]`
+      );
+      expect(value?.className).toContain("tnum");
+      expect(value?.className).toContain("tabular-nums");
+      expect(value?.className).toContain("whitespace-nowrap");
+    }
+  });
+
+  it("uses state-accurate close dialog copy for Expired and Target met rows", async () => {
+    const asOf = todayWIB();
+    const expired = page({
+      asOf,
+      quotations: [
+        {
+          ...page().quotations[0],
+          quoteNumber: "1502260121",
+          status: "expired_unclosed",
+          validUntil: addDaysIso(asOf, -3),
+          items: [
+            item({
+              unsoldQuantityScaled: 0,
+              expiredUnboughtQuantityScaled: 20000,
+              unsoldAmountMinor: 0,
+              unsoldMarginMinor: 0,
+              expiredUnboughtAmountMinor: 40000,
+              expiredUnboughtMarginMinor: 20000,
+              closedLossAmountMinor: 0,
+              closedLossMarginMinor: 0,
+            }),
+          ],
+        },
+      ],
+    });
+    await render({
+      load: vi.fn(async () => expired),
+      isAdmin: true,
+      onCloseQuotation: vi.fn(async () => undefined),
+    });
+    expect(buttonOrNull("Close quotation 1502260121")).not.toBeNull();
+    await act(async () => {
+      button("Close quotation 1502260121").click();
+    });
+    const expiredDialog = document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Close quotation 1502260121"]'
+    );
+    expect(expiredDialog?.textContent).toContain(
+      "expired unbought remainder becomes Closed loss"
+    );
+    expect(expiredDialog?.textContent).not.toContain("stops being Unsold");
+    await act(async () => {
+      button("Cancel closing the quotation").click();
+    });
+
+    const targetMet = page({
+      asOf,
+      quotations: [
+        {
+          ...page().quotations[0],
+          quoteNumber: "1502260122",
+          status: "all_bought",
+          validUntil: addDaysIso(asOf, 5),
+          items: [
+            item({
+              quotedQuantityScaled: 50000,
+              boughtQuantityScaled: 50000,
+              unsoldQuantityScaled: 0,
+              realizedAmountMinor: 100000,
+              unsoldAmountMinor: 0,
+            }),
+          ],
+        },
+      ],
+    });
+    await render({
+      load: vi.fn(async () => targetMet),
+      isAdmin: true,
+      onCloseQuotation: vi.fn(async () => undefined),
+    });
+    expect(buttonOrNull("Close quotation 1502260121")).toBeNull();
+    expect(buttonOrNull("Close quotation 1502260122")).not.toBeNull();
+    await act(async () => {
+      button("Close quotation 1502260122").click();
+    });
+    expect(
+      document.querySelector<HTMLElement>(
+        '[role="dialog"][aria-label="Close quotation 1502260122"]'
+      )?.textContent
+    ).toContain("stops further repurchase orders");
   });
 
   it("syncs the requested page and size from the server's page echo", async () => {
