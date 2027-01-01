@@ -250,6 +250,10 @@ export function SetAuthService(arg1) {
   return window['go']['backend']['Quotation']['SetAuthService'](arg1);
 }
 
+export function SetCorrectionContext(arg1, arg2, arg3, arg4) {
+  return window['go']['backend']['Quotation']['SetCorrectionContext'](arg1, arg2, arg3, arg4);
+}
+
 export function SetDraftContext(arg1) {
   return window['go']['backend']['Quotation']['SetDraftContext'](arg1);
 }

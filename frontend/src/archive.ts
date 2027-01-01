@@ -135,4 +135,7 @@ export interface ArchivedQuotation extends ArchivedQuotationSummary {
   ClosedReason: string;
   ValidUntil?: string | null;
   ExpiredUnclosed: boolean;
+  IssuedAt?: string;
+  CanCorrectSameRevision?: boolean;
+  SameRevisionCorrectionBlockedReason?: string;
 }

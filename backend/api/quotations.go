@@ -102,16 +102,27 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 	rawInput := envelope
 	var quoteNumber string
 	var revision int16
+	var revisionValue float64
+	var revisionPresent bool
 	var sourceDraftID int64
-	if nested, ok := envelope["input"].(map[string]any); ok {
-		rawInput = nested
+	correction, _ := envelope["correction"].(bool)
+	reason, _ := envelope["reason"].(string)
+	nestedInput, hasNestedInput := envelope["input"].(map[string]any)
+	if hasNestedInput {
+		rawInput = nestedInput
 		quoteNumber, _ = envelope["quoteNumber"].(string)
 		if value, ok := envelope["revision"].(float64); ok {
+			revisionValue = value
+			revisionPresent = true
 			revision = int16(value)
 		}
 		if value, ok := envelope["draftId"].(float64); ok {
 			sourceDraftID = int64(value)
 		}
+	}
+	if correction {
+		return s.exportCorrection(context, rawInput, quoteNumber, revision, revisionValue,
+			revisionPresent, hasNestedInput, reason)
 	}
 	if sourceDraftID > 0 {
 		draft, err := s.database.GetDraft(context.Request().Context(), sourceDraftID, requestUser(context).ID)
@@ -226,6 +237,209 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		GrandTotal:   uint64(record.Totals.MarginalizedGrand),
 		SequenceWarn: sequenceWarn,
 	})
+}
+
+func (s *Server) exportCorrection(
+	context echo.Context,
+	rawInput map[string]any,
+	quoteNumber string,
+	revision int16,
+	revisionValue float64,
+	revisionPresent bool,
+	hasInput bool,
+	reason string,
+) error {
+	trimmedNumber := strings.TrimSpace(quoteNumber)
+	if !hasInput || trimmedNumber == "" || !revisionPresent ||
+		revisionValue < 0 || revisionValue > 32767 ||
+		revisionValue != float64(int16(revisionValue)) {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": "quoteNumber, revision and input are required for a correction",
+		})
+	}
+	trimmedReason := strings.TrimSpace(reason)
+	if s.signer == nil {
+		return context.JSON(http.StatusServiceUnavailable, map[string]string{
+			"error": store.ErrQuotationCorrectionSigningUnavailable.Error(),
+			"code":  "signing_unavailable",
+		})
+	}
+	requestContext := context.Request().Context()
+	input, err := decodeInput(rawInput)
+	if err != nil {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	}
+	meta, err := s.database.GetQuotationRevisionMetaByNumber(requestContext, trimmedNumber, revision)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrPOSourceNotFound):
+			return context.JSON(http.StatusNotFound, map[string]string{
+				"error": err.Error(),
+				"code":  "quotation_not_found",
+			})
+		case errors.Is(err, store.ErrQuotationRevisionNotFound):
+			return context.JSON(http.StatusNotFound, map[string]string{
+				"error": err.Error(),
+				"code":  "revision_not_found",
+			})
+		default:
+			return context.JSON(http.StatusInternalServerError, map[string]string{
+				"error": "load quotation revision",
+			})
+		}
+	}
+	if int16(input.CustomerID) != meta.CustomerCode {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": store.ErrQuotationCorrectionCustomerLocked.Error(),
+			"code":  "quotation_customer_locked",
+		})
+	}
+	quotation, err := s.prepareQuotation(requestContext, requestUser(context), input)
+	if err != nil {
+		if errors.Is(err, store.ErrQuotationHeaderDiscountRetired) {
+			return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+				"error": err.Error(),
+				"code":  "quotation_header_discount_retired",
+			})
+		}
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+	}
+	if currency.Normalize(quotation.Data.Currency) != currency.Normalize(meta.Currency) {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": store.ErrQuotationCorrectionCurrencyLocked.Error(),
+			"code":  "quotation_currency_locked",
+		})
+	}
+	issuedDay := store.CompanyDateOnly(meta.CreatedAt)
+	quotation.SetQuoteNumber(meta.QuoteNumber, uint16(revision))
+	quotation.Data.Date = issuedDay.Format("January 02, 2006")
+	quotation.Data.ValidUntil = issuedDay.AddDate(0, 0, int(input.Validity)).Format("January 02, 2006")
+	actorID := requestUser(context).ID
+	for attempt := 0; attempt < 8; attempt++ {
+		candidate, err := s.database.GenerateCorrectedShortID(
+			requestContext, meta.QuotationUUID, revision)
+		if err != nil {
+			if errors.Is(err, store.ErrQuotationCorrectionShortIDCollision) {
+				continue
+			}
+			return context.JSON(http.StatusInternalServerError, map[string]string{
+				"error": "allocate verification code",
+			})
+		}
+		if err := quotation.SetVerifyURL(s.publicBaseURL() + "/v/" + candidate); err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{
+				"error": "build verification code",
+			})
+		}
+		snapshot, err := quotation.GetQuotationPreviewHTML()
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{
+				"error": "render quotation snapshot",
+			})
+		}
+		draft, err := quotation.DraftRevision(snapshot, nil, "")
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{
+				"error": "build revision draft",
+			})
+		}
+		signature, digest := s.signer.SignRevision(backend.SignableFromData(quotation.Data))
+		draft.Signature = signature
+		draft.SigKeyID = s.signer.KeyID()
+		draft.CanonicalSHA256 = digest
+		draft.IssuerName = quotation.Data.CompanyName
+		signOld := func(evidence store.RevisionEvidence) (string, string, string) {
+			oldSignature, oldDigest := s.signer.SignRevision(backend.SignableFromEvidence(evidence))
+			return oldSignature, oldDigest, s.signer.KeyID()
+		}
+		result, err := s.database.CorrectRevision(requestContext, store.RevisionCorrectionInput{
+			QuotationID:    meta.QuotationID,
+			QuoteNumber:    meta.QuoteNumber,
+			RevisionNumber: revision,
+			ActorID:        actorID,
+			Reason:         trimmedReason,
+			NewShortID:     candidate,
+			Draft:          draft,
+			SignOld:        signOld,
+		})
+		if err != nil {
+			if errors.Is(err, store.ErrQuotationCorrectionShortIDCollision) {
+				continue
+			}
+			return writeCorrectionFailure(context, err)
+		}
+		return context.JSON(http.StatusCreated, apicontract.ExportResponse{
+			ID:           result.QuotationID,
+			QuoteNumber:  result.QuoteNumber,
+			UUID:         result.QuotationUUID,
+			ShortID:      result.ShortID,
+			Revision:     result.RevisionNumber,
+			GrandTotal:   uint64(result.GrandTotal),
+			SequenceWarn: false,
+		})
+	}
+	return context.JSON(http.StatusInternalServerError, map[string]string{
+		"error": store.ErrQuotationCorrectionShortIDCollision.Error(),
+	})
+}
+
+func writeCorrectionFailure(context echo.Context, err error) error {
+	switch {
+	case errors.Is(err, store.ErrQuotationClosed):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_closed",
+		})
+	case errors.Is(err, store.ErrQuotationRevisionNotLatest):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "revision_not_latest",
+		})
+	case errors.Is(err, store.ErrQuotationRevisionHasPurchaseOrders):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "revision_has_purchase_orders",
+		})
+	case errors.Is(err, store.ErrQuotationRevisionNotFound):
+		return context.JSON(http.StatusNotFound, map[string]string{
+			"error": err.Error(),
+			"code":  "revision_not_found",
+		})
+	case errors.Is(err, store.ErrPOSourceNotFound):
+		return context.JSON(http.StatusNotFound, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_not_found",
+		})
+	case errors.Is(err, store.ErrQuotationCorrectionCustomerLocked):
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_customer_locked",
+		})
+	case errors.Is(err, store.ErrQuotationCorrectionCurrencyLocked):
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_currency_locked",
+		})
+	case errors.Is(err, store.ErrQuotationCorrectionReasonTooLong):
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_correction_reason_too_long",
+		})
+	case errors.Is(err, store.ErrQuotationCorrectionSigningUnavailable):
+		return context.JSON(http.StatusServiceUnavailable, map[string]string{
+			"error": err.Error(),
+			"code":  "signing_unavailable",
+		})
+	case errors.Is(err, store.ErrQuotationHeaderDiscountRetired):
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": err.Error(),
+			"code":  "quotation_header_discount_retired",
+		})
+	default:
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{
+			"error": err.Error(),
+		})
+	}
 }
 
 const defaultPublicBaseURL = "https://verify.arconpentapersada.co.id"
@@ -486,41 +700,44 @@ func mapDetail(record store.QuotationRecord, hasPDF bool) apicontract.QuotationD
 		DisplayLeadTime: backend.FormatLeadTime(
 			uint8(record.LeadTimeYears), uint8(record.LeadTimeMonths),
 			uint8(record.LeadTimeWeeks), uint8(record.LeadTimeDays)),
-		TaxZone:                     record.TaxZone,
-		TaxCategory:                 record.TaxCategory,
-		TaxType:                     record.TaxType,
-		ServiceCategory:             record.ServiceCategory,
-		OriginalSubtotal:            record.Totals.OriginalSubtotal,
-		OriginalDiscount:            record.Totals.OriginalDiscount,
-		OriginalGrand:               record.Totals.OriginalGrand,
-		MarginalizedSubtotal:        record.Totals.MarginalizedSubtotal,
-		MarginalizedDiscount:        record.Totals.MarginalizedDiscount,
-		MarginalizedGrand:           record.Totals.MarginalizedGrand,
-		GrandTotal:                  record.Totals.CustomerGrandTotal,
-		PpnAmount:                   record.Totals.PpnAmount,
-		TaxAmount:                   record.Totals.TaxAmount,
-		MarginalizedGrandAfterTax:   record.Totals.MarginalizedGrandAfterTax,
-		ProfitAmount:                record.Totals.ProfitAmount,
-		NettProfit:                  record.Totals.NettProfit,
-		DisplayOriginalSubtotal:     formatMoney(record.Currency, record.Totals.OriginalSubtotal),
-		DisplayOriginalDiscount:     formatMoney(record.Currency, record.Totals.OriginalDiscount),
-		DisplayOriginalGrand:        formatMoney(record.Currency, record.Totals.OriginalGrand),
-		DisplayMarginalizedSubtotal: formatMoney(record.Currency, record.Totals.MarginalizedSubtotal),
-		DisplayMarginalizedDiscount: formatMoney(record.Currency, record.Totals.MarginalizedDiscount),
-		DisplayMarginalizedGrand:    formatMoney(record.Currency, record.Totals.MarginalizedGrand),
-		DisplayPpn:                  formatMoney(record.Currency, record.Totals.PpnAmount),
-		DisplayTax:                  formatMoney(record.Currency, record.Totals.TaxAmount),
-		DisplayMarginalizedAfterTax: formatMoney(record.Currency, record.Totals.MarginalizedGrandAfterTax),
-		DisplayProfit:               formatSignedMoney(record.Currency, record.Totals.ProfitAmount),
-		DisplayNett:                 formatSignedMoney(record.Currency, record.Totals.NettProfit),
-		Items:                       items,
-		HTMLSnapshot:                record.HTMLSnapshot,
-		HasPDF:                      hasPDF,
-		Closed:                      record.ClosedAt != nil,
-		ClosedAt:                    optionalRFC3339(record.ClosedAt),
-		ClosedReason:                record.ClosedReason,
-		ClosedByName:                record.ClosedByName,
-		ValidUntil:                  optionalDate(record.ValidUntil),
-		ExpiredUnclosed:             record.ExpiredUnclosed,
+		TaxZone:                             record.TaxZone,
+		TaxCategory:                         record.TaxCategory,
+		TaxType:                             record.TaxType,
+		ServiceCategory:                     record.ServiceCategory,
+		OriginalSubtotal:                    record.Totals.OriginalSubtotal,
+		OriginalDiscount:                    record.Totals.OriginalDiscount,
+		OriginalGrand:                       record.Totals.OriginalGrand,
+		MarginalizedSubtotal:                record.Totals.MarginalizedSubtotal,
+		MarginalizedDiscount:                record.Totals.MarginalizedDiscount,
+		MarginalizedGrand:                   record.Totals.MarginalizedGrand,
+		GrandTotal:                          record.Totals.CustomerGrandTotal,
+		PpnAmount:                           record.Totals.PpnAmount,
+		TaxAmount:                           record.Totals.TaxAmount,
+		MarginalizedGrandAfterTax:           record.Totals.MarginalizedGrandAfterTax,
+		ProfitAmount:                        record.Totals.ProfitAmount,
+		NettProfit:                          record.Totals.NettProfit,
+		DisplayOriginalSubtotal:             formatMoney(record.Currency, record.Totals.OriginalSubtotal),
+		DisplayOriginalDiscount:             formatMoney(record.Currency, record.Totals.OriginalDiscount),
+		DisplayOriginalGrand:                formatMoney(record.Currency, record.Totals.OriginalGrand),
+		DisplayMarginalizedSubtotal:         formatMoney(record.Currency, record.Totals.MarginalizedSubtotal),
+		DisplayMarginalizedDiscount:         formatMoney(record.Currency, record.Totals.MarginalizedDiscount),
+		DisplayMarginalizedGrand:            formatMoney(record.Currency, record.Totals.MarginalizedGrand),
+		DisplayPpn:                          formatMoney(record.Currency, record.Totals.PpnAmount),
+		DisplayTax:                          formatMoney(record.Currency, record.Totals.TaxAmount),
+		DisplayMarginalizedAfterTax:         formatMoney(record.Currency, record.Totals.MarginalizedGrandAfterTax),
+		DisplayProfit:                       formatSignedMoney(record.Currency, record.Totals.ProfitAmount),
+		DisplayNett:                         formatSignedMoney(record.Currency, record.Totals.NettProfit),
+		Items:                               items,
+		HTMLSnapshot:                        record.HTMLSnapshot,
+		HasPDF:                              hasPDF,
+		Closed:                              record.ClosedAt != nil,
+		ClosedAt:                            optionalRFC3339(record.ClosedAt),
+		ClosedReason:                        record.ClosedReason,
+		ClosedByName:                        record.ClosedByName,
+		ValidUntil:                          optionalDate(record.ValidUntil),
+		ExpiredUnclosed:                     record.ExpiredUnclosed,
+		IssuedAt:                            record.IssuedAt,
+		CanCorrectSameRevision:              record.CanCorrectSameRevision,
+		SameRevisionCorrectionBlockedReason: record.SameRevisionCorrectionBlockedReason,
 	}
 }

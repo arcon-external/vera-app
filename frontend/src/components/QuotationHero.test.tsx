@@ -223,4 +223,21 @@ describe("QuotationHero", () => {
   it("stamps the QT watermark", () => {
     expect(markup()).toContain("QT");
   });
+
+  it("shows correction mode with the correcting badge and status", () => {
+    const html = markup({
+      quoteNumber: "1502260012",
+      correctingRevision: 3,
+      correctionReason: "Fix price",
+    });
+
+    expect(html).toContain("1502260012");
+    expect(html).toContain("CORRECTING REV 03");
+    expect(html).not.toContain("NEXT REV");
+    expect(html).not.toContain("DRAFT");
+    expect(html).toContain(
+      "Correction mode: exporting replaces revision 03 in place. The old QR becomes superseded."
+    );
+    expect(html).toContain("Reason: Fix price");
+  });
 });

@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const ShortIDLength = 16
@@ -106,6 +109,7 @@ type EvidenceItem struct {
 	Total           int64
 	DiscountPercent int16
 	Subs            []EvidenceSub
+	ItemNo          int
 }
 
 type EvidenceSub struct {
@@ -116,6 +120,117 @@ type EvidenceSub struct {
 	Total           int64
 	DiscountPercent int16
 	Details         []string
+	SubNo           int
+}
+
+type SupersededVerification struct {
+	RevisionEvidence
+	SupersededAt      time.Time
+	SupersededBy      *int64
+	SupersededByName  string
+	ReplacedByShortID string
+	Reason            string
+}
+
+type supersededEvidenceItem struct {
+	ItemNo          int                     `json:"itemNo"`
+	Description     string                  `json:"description"`
+	Qty             int64                   `json:"qty"`
+	UoM             string                  `json:"uom"`
+	UnitPrice       int64                   `json:"unitPrice"`
+	Total           int64                   `json:"total"`
+	DiscountPercent int16                   `json:"discountPercent"`
+	Subs            []supersededEvidenceSub `json:"subs"`
+}
+
+type supersededEvidenceSub struct {
+	SubNo           int      `json:"subNo"`
+	Description     string   `json:"description"`
+	Qty             int64    `json:"qty"`
+	UoM             string   `json:"uom"`
+	UnitPrice       int64    `json:"unitPrice"`
+	Total           int64    `json:"total"`
+	DiscountPercent int16    `json:"discountPercent"`
+	Details         []string `json:"details"`
+}
+
+func encodeEvidenceItems(items []EvidenceItem) ([]byte, error) {
+	wire := make([]supersededEvidenceItem, 0, len(items))
+	for _, item := range items {
+		subs := make([]supersededEvidenceSub, 0, len(item.Subs))
+		for _, sub := range item.Subs {
+			details := make([]string, 0, len(sub.Details))
+			details = append(details, sub.Details...)
+			subs = append(subs, supersededEvidenceSub{
+				SubNo:           sub.SubNo,
+				Description:     sub.Description,
+				Qty:             sub.Qty,
+				UoM:             sub.UoM,
+				UnitPrice:       sub.UnitPrice,
+				Total:           sub.Total,
+				DiscountPercent: sub.DiscountPercent,
+				Details:         details,
+			})
+		}
+		wire = append(wire, supersededEvidenceItem{
+			ItemNo:          item.ItemNo,
+			Description:     item.Description,
+			Qty:             item.Qty,
+			UoM:             item.UoM,
+			UnitPrice:       item.UnitPrice,
+			Total:           item.Total,
+			DiscountPercent: item.DiscountPercent,
+			Subs:            subs,
+		})
+	}
+	return json.Marshal(wire)
+}
+
+func decodeEvidenceItems(raw []byte) ([]EvidenceItem, error) {
+	var wire []supersededEvidenceItem
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, err
+	}
+	items := make([]EvidenceItem, 0, len(wire))
+	for _, item := range wire {
+		var subs []EvidenceSub
+		if len(item.Subs) > 0 {
+			subs = make([]EvidenceSub, 0, len(item.Subs))
+		}
+		for _, sub := range item.Subs {
+			var details []string
+			if len(sub.Details) > 0 {
+				details = make([]string, 0, len(sub.Details))
+				details = append(details, sub.Details...)
+			}
+			subs = append(subs, EvidenceSub{
+				SubNo:           sub.SubNo,
+				Description:     sub.Description,
+				Qty:             sub.Qty,
+				UoM:             sub.UoM,
+				UnitPrice:       sub.UnitPrice,
+				Total:           sub.Total,
+				DiscountPercent: sub.DiscountPercent,
+				Details:         details,
+			})
+		}
+		items = append(items, EvidenceItem{
+			ItemNo:          item.ItemNo,
+			Description:     item.Description,
+			Qty:             item.Qty,
+			UoM:             item.UoM,
+			UnitPrice:       item.UnitPrice,
+			Total:           item.Total,
+			DiscountPercent: item.DiscountPercent,
+			Subs:            subs,
+		})
+	}
+	return items, nil
+}
+
+type revisionEvidenceQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string) (RevisionEvidence, error) {
@@ -127,9 +242,62 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 	if len(normalized) != ShortIDLength {
 		return RevisionEvidence{}, fmt.Errorf("revision not found")
 	}
+	return loadRevisionEvidence(ctx, pool, s.configSchema(), "r.short_id = $1", normalized)
+}
+
+func (s *Store) GetSupersededRevisionEvidenceByShortID(ctx context.Context, shortID string) (SupersededVerification, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return SupersededVerification{}, err
+	}
+	normalized := strings.ToLower(strings.TrimSpace(shortID))
+	if len(normalized) != ShortIDLength {
+		return SupersededVerification{}, fmt.Errorf("revision not found")
+	}
 	schema := s.configSchema()
-	var evidence RevisionEvidence
+	var result SupersededVerification
+	var itemsRaw []byte
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
+		SELECT short_id, quotation_id, revision_number, quote_number,
+		       recipient_name, recipient_company, recipient_address, subject, incoterm,
+		       validity_days, payment_term_days, lead_time_days, lead_time_years,
+		       lead_time_months, lead_time_weeks, discount_percent, currency, note,
+		       issuer_name, subtotal, discount_amount, ppn_amount, grand_total,
+		       items, signature, sig_key_id, canonical_sha256, issued_at,
+		       superseded_at, superseded_by, superseded_by_name, replaced_by_short_id, reason
+		FROM %s.quotation_superseded_verifications
+		WHERE short_id = $1`, schema), normalized).Scan(
+		&result.ShortID, &result.QuotationID, &result.RevisionNumber, &result.QuoteNumber,
+		&result.RecipientName, &result.RecipientCompany, &result.RecipientAddress, &result.Subject, &result.Incoterm,
+		&result.ValidityDays, &result.PaymentTermDays, &result.LeadTimeDays, &result.LeadTimeYears,
+		&result.LeadTimeMonths, &result.LeadTimeWeeks, &result.DiscountPercent, &result.Currency, &result.Note,
+		&result.IssuerName, &result.Subtotal, &result.DiscountAmount, &result.PpnAmount, &result.GrandTotal,
+		&itemsRaw, &result.Signature, &result.SigKeyID, &result.CanonicalSHA256, &result.CreatedAt,
+		&result.SupersededAt, &result.SupersededBy, &result.SupersededByName, &result.ReplacedByShortID, &result.Reason,
+	)
+	if err != nil {
+		return SupersededVerification{}, fmt.Errorf("revision not found")
+	}
+	items, err := decodeEvidenceItems(itemsRaw)
+	if err != nil {
+		return SupersededVerification{}, fmt.Errorf("decode superseded revision items: %w", err)
+	}
+	result.Items = items
+	result.ItemCount = len(items)
+	return result, nil
+}
+
+func loadRevisionEvidenceByRevisionID(
+	ctx context.Context, q revisionEvidenceQuerier, schema string, revisionID int64,
+) (RevisionEvidence, error) {
+	return loadRevisionEvidence(ctx, q, schema, "r.id = $1", revisionID)
+}
+
+func loadRevisionEvidence(
+	ctx context.Context, q revisionEvidenceQuerier, schema, filter string, arg any,
+) (RevisionEvidence, error) {
+	var evidence RevisionEvidence
+	err := q.QueryRow(ctx, fmt.Sprintf(`
 		SELECT r.short_id, q.id, q.quote_number, r.revision_number,
 		       r.recipient_name, r.recipient_address,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name),
@@ -144,8 +312,7 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		JOIN %s.quotations q ON q.id = r.quotation_id
 		JOIN %s.customers c ON c.id = q.customer_id
 		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		WHERE r.short_id = $1`, schema, schema, schema, schema),
-		normalized).Scan(
+		WHERE %s`, schema, schema, schema, schema, filter), arg).Scan(
 		&evidence.ShortID, &evidence.QuotationID, &evidence.QuoteNumber, &evidence.RevisionNumber,
 		&evidence.RecipientName, &evidence.RecipientAddress, &evidence.RecipientCompany,
 		&evidence.Subject, &evidence.Incoterm, &evidence.Currency, &evidence.Note,
@@ -159,15 +326,14 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		return RevisionEvidence{}, fmt.Errorf("revision not found")
 	}
 
-	rows, err := pool.Query(ctx, fmt.Sprintf(`
+	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT i.item_no, i.description, i.qty, i.uom,
 		       i.marginalized_unit_price, i.marginalized_total, i.discount_percent
 		FROM %s.quotation_revision_items i
 		WHERE i.revision_id = (
-			SELECT id FROM %s.quotation_revisions
-			WHERE short_id = $1)
-		ORDER BY i.item_no`, schema, schema),
-		normalized)
+			SELECT id FROM %s.quotation_revisions r
+			WHERE %s)
+		ORDER BY i.item_no`, schema, schema, filter), arg)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision items: %w", err)
 	}
@@ -182,6 +348,7 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 			&item.UnitPrice, &item.Total, &item.DiscountPercent); err != nil {
 			return RevisionEvidence{}, fmt.Errorf("scan revision item: %w", err)
 		}
+		item.ItemNo = itemNo
 		itemNos = append(itemNos, itemNo)
 		evidence.Items = append(evidence.Items, item)
 	}
@@ -189,16 +356,15 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		return RevisionEvidence{}, fmt.Errorf("iterate revision items: %w", err)
 	}
 
-	subRows, err := pool.Query(ctx, fmt.Sprintf(`
-		SELECT s.id, ri.item_no, s.description, s.qty, s.uom, s.unit_price, s.total,
+	subRows, err := q.Query(ctx, fmt.Sprintf(`
+		SELECT s.id, ri.item_no, s.sub_no, s.description, s.qty, s.uom, s.unit_price, s.total,
 		       s.discount_percent
 		FROM %s.quotation_revision_sub_items s
 		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
 		WHERE ri.revision_id = (
-			SELECT id FROM %s.quotation_revisions
-			WHERE short_id = $1)
-		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema),
-		normalized)
+			SELECT id FROM %s.quotation_revisions r
+			WHERE %s)
+		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema, filter), arg)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision sub-items: %w", err)
 	}
@@ -210,7 +376,7 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 			itemNo int
 			sub    EvidenceSub
 		)
-		if err := subRows.Scan(&subID, &itemNo, &sub.Description, &sub.Qty, &sub.UoM,
+		if err := subRows.Scan(&subID, &itemNo, &sub.SubNo, &sub.Description, &sub.Qty, &sub.UoM,
 			&sub.UnitPrice, &sub.Total, &sub.DiscountPercent); err != nil {
 			return RevisionEvidence{}, fmt.Errorf("scan revision sub-item: %w", err)
 		}
@@ -231,16 +397,15 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 		return RevisionEvidence{}, fmt.Errorf("iterate revision sub-items: %w", err)
 	}
 
-	detailRows, err := pool.Query(ctx, fmt.Sprintf(`
+	detailRows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT ss.revision_sub_item_id, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
 		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id
 		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
 		WHERE ri.revision_id = (
-			SELECT id FROM %s.quotation_revisions
-			WHERE short_id = $1)
-		ORDER BY ss.revision_sub_item_id, ss.sub_sub_no`, schema, schema, schema, schema),
-		normalized)
+			SELECT id FROM %s.quotation_revisions r
+			WHERE %s)
+		ORDER BY ss.revision_sub_item_id, ss.sub_sub_no`, schema, schema, schema, schema, filter), arg)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision sub-item details: %w", err)
 	}

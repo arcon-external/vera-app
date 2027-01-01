@@ -159,6 +159,44 @@ describe("QuotationDetailHeader from-this-Quotation action (issue #499)", () => 
     expect(html).toContain("PT. Infineon Technologies Batam");
     expect(html).toContain("Electrical installation");
   });
+
+  it("enables Correct Rev for the latest open revision without purchase orders", () => {
+    const html = renderHeader({
+      quotation: {
+        ...QUOTATION,
+        CanCorrectSameRevision: true,
+        SameRevisionCorrectionBlockedReason: "",
+      },
+      onCorrectQuotation: noop,
+    });
+    const action = buttonTagFor(html, "Correct Rev 01");
+    expect(action).not.toContain(" disabled=");
+    expect(html).toContain("Correct Rev 01");
+    expect(html).toContain("Edit revision 01");
+  });
+
+  it("disables Correct Rev with the reason for closed, older, and referenced revisions", () => {
+    const cases = [
+      ["quotation_closed", "Reopen the quotation before correcting"],
+      ["revision_not_latest", "Only the latest revision can be corrected"],
+      [
+        "revision_has_purchase_orders",
+        "This revision is referenced by purchase orders; issue a new revision instead",
+      ],
+    ] as const;
+    for (const [reason, copy] of cases) {
+      const html = renderHeader({
+        quotation: {
+          ...QUOTATION,
+          CanCorrectSameRevision: false,
+          SameRevisionCorrectionBlockedReason: reason,
+        },
+      });
+      const action = buttonTagFor(html, "Correct Rev 01");
+      expect(action).toContain(" disabled=");
+      expect(action).toContain(`title="${copy}"`);
+    }
+  });
 });
 
 const IDR_ENTRY = {
@@ -948,6 +986,114 @@ describe("Quotation detail internal line economics and unified summary (#770)", 
     expect(container.querySelector(".text-danger-700")).not.toBeNull();
     expect(container.innerHTML).not.toContain("text-success-700");
 
+    act(() => root.unmount());
+  });
+});
+
+describe("Quotation detail same-revision correction", () => {
+  function click(label: string, scope: ParentNode = document) {
+    const element = Array.from(scope.querySelectorAll("button")).find(
+      (candidate) =>
+        candidate.getAttribute("aria-label") === label ||
+        candidate.textContent?.trim() === label
+    );
+    if (element === undefined) throw new Error(`no button labelled "${label}"`);
+    act(() => element.click());
+  }
+
+  function typeCorrectionReason(value: string) {
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Correction reason"]'
+    );
+    if (field === null) throw new Error("the correction reason textarea is not rendered");
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value"
+    )?.set;
+    setter?.call(field, value);
+    act(() => {
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  async function renderCorrectionPage(
+    onCorrect: (quotation: ArchivedQuotation, reason: string) => Promise<void> | void
+  ) {
+    mocks.getCatalogue.mockResolvedValue([IDR_ENTRY]);
+    mocks.getOccupancy.mockResolvedValue({ ActivePO: null, AllBought: false, Closed: false });
+    mocks.getRevision.mockResolvedValue(
+      makeQuotation({
+        RevisionNumber: 0,
+        AvailableRevisions: [0],
+        IssuedAt: "2026-03-01",
+        CanCorrectSameRevision: true,
+        SameRevisionCorrectionBlockedReason: "",
+      })
+    );
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(
+        <ToastProvider>
+          <QuotationDetailPage
+            quotationID={1}
+            revision={0}
+            onBack={noop}
+            onEdit={noop}
+            onCreatePurchaseOrder={async () => {}}
+            onOpenPurchaseOrder={noop}
+            currency={IDR_ENTRY}
+            onCorrectQuotation={onCorrect}
+          />
+        </ToastProvider>
+      );
+    });
+    await flush();
+    await flush();
+    return { container, root };
+  }
+
+  it("opens the confirmation dialog and calls back with the trimmed reason", async () => {
+    const onCorrect = vi.fn(async () => {});
+    const { root } = await renderCorrectionPage(onCorrect);
+
+    click("Correct Rev 00");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Correct Revision 00 in place?");
+    typeCorrectionReason("  Fix transposed unit price  ");
+    click("Correct Rev 00", document.querySelector('[role="dialog"]')!);
+    await flush();
+    await flush();
+
+    expect(onCorrect).toHaveBeenCalledTimes(1);
+    expect(onCorrect).toHaveBeenCalledWith(
+      expect.objectContaining({ ID: 1, RevisionNumber: 0 }),
+      "Fix transposed unit price"
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("keeps the dialog and reason when correction startup fails", async () => {
+    const onCorrect = vi.fn(async () => {
+      throw new Error("Only the latest revision can be corrected");
+    });
+    const { root } = await renderCorrectionPage(onCorrect);
+
+    click("Correct Rev 00");
+    typeCorrectionReason("fix it");
+    click("Correct Rev 00", document.querySelector('[role="dialog"]')!);
+    await flush();
+    await flush();
+
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Only the latest revision can be corrected");
+    expect(
+      document.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Correction reason"]'
+      )?.value
+    ).toBe("fix it");
     act(() => root.unmount());
   });
 });

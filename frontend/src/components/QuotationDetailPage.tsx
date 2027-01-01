@@ -182,6 +182,7 @@ import { useToast } from "../toast";
 import { copyQuotationToClipboard } from "../quotationClipboard";
 import { NoteCard } from "./NoteCard";
 import { QuotationCloseDialog } from "./QuotationCloseDialog";
+import { QuotationCorrectionDialog } from "./QuotationCorrectionDialog";
 import { Select } from "./Select";
 import { Badge, Button, Card, SectionHeading } from "./ui";
 
@@ -239,6 +240,7 @@ interface QuotationDetailPageProps {
   isAdmin?: boolean;
   onCloseQuotation?: (quotationID: number, reason: string) => Promise<ArchivedQuotation>;
   onReopenQuotation?: (quotationID: number) => Promise<ArchivedQuotation>;
+  onCorrectQuotation?: (quotation: ArchivedQuotation, reason: string) => Promise<void> | void;
 }
 
 export interface QuotationDetailHeaderProps {
@@ -260,6 +262,22 @@ export interface QuotationDetailHeaderProps {
   closurePending?: boolean;
   onCloseQuotation?: () => void;
   onReopenQuotation?: () => void;
+  onCorrectQuotation?: () => void;
+  correctBlockedReason?: string;
+  correctionPending?: boolean;
+}
+
+function correctionBlockedMessage(reason: string | undefined): string {
+  switch (reason) {
+    case "quotation_closed":
+      return "Reopen the quotation before correcting";
+    case "revision_not_latest":
+      return "Only the latest revision can be corrected";
+    case "revision_has_purchase_orders":
+      return "This revision is referenced by purchase orders; issue a new revision instead";
+    default:
+      return "This revision cannot be corrected right now";
+  }
 }
 
 export function QuotationDetailHeader({
@@ -281,7 +299,15 @@ export function QuotationDetailHeader({
   closurePending = false,
   onCloseQuotation,
   onReopenQuotation,
+  onCorrectQuotation,
+  correctBlockedReason,
+  correctionPending = false,
 }: QuotationDetailHeaderProps) {
+  const revisionLabel = padRevision(quotation.RevisionNumber);
+  const canCorrect = quotation.CanCorrectSameRevision === true;
+  const correctionTitle = canCorrect
+    ? `Replace revision ${revisionLabel} in place; the old QR becomes superseded`
+    : correctionBlockedMessage(correctBlockedReason ?? quotation.SameRevisionCorrectionBlockedReason);
   return (
     <header>
       <button
@@ -383,6 +409,15 @@ export function QuotationDetailHeader({
               onCopy={onCopy}
             />
           ) : null}
+          <Button
+            variant="secondary"
+            aria-label={`Correct Rev ${revisionLabel}`}
+            title={correctionTitle}
+            disabled={!canCorrect || correctionPending}
+            onClick={onCorrectQuotation}
+          >
+            Correct Rev {revisionLabel}
+          </Button>
           <Button variant="primary" onClick={onEdit}>
             Edit revision {padRevision(quotation.RevisionNumber)}
           </Button>
@@ -423,6 +458,7 @@ export function QuotationDetailPage({
   isAdmin = false,
   onCloseQuotation,
   onReopenQuotation,
+  onCorrectQuotation,
 }: QuotationDetailPageProps) {
   const [quotation, setQuotation] = useState<ArchivedQuotation | null>(null);
   const [loading, setLoading] = useState(true);
@@ -437,6 +473,9 @@ export function QuotationDetailPage({
   const [closeDialogOpen, setCloseDialogOpen] = useState(false);
   const [closurePending, setClosurePending] = useState(false);
   const [closureError, setClosureError] = useState<string | null>(null);
+  const [correctionDialogOpen, setCorrectionDialogOpen] = useState(false);
+  const [correctionPending, setCorrectionPending] = useState(false);
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
   const { pushToast } = useToast();
   const [catalogue, setCatalogue] = useState<CurrencyInfo[] | null>(null);
   useEffect(() => {
@@ -604,6 +643,25 @@ export function QuotationDetailPage({
     readPurchaseOrder,
     pushToast,
   ]);
+
+  const handleConfirmCorrection = useCallback(
+    async (reason: string) => {
+      if (quotation === null || onCorrectQuotation === undefined) return;
+      setCorrectionPending(true);
+      setCorrectionError(null);
+      try {
+        await onCorrectQuotation(quotation, reason);
+        setCorrectionDialogOpen(false);
+      } catch (error) {
+        setCorrectionError(
+          errorMessage(error, "The quotation could not be corrected.")
+        );
+      } finally {
+        setCorrectionPending(false);
+      }
+    },
+    [quotation, onCorrectQuotation]
+  );
 
   const applyClosure = useCallback((updated: ArchivedQuotation) => {
     setQuotation((current) =>
@@ -792,6 +850,16 @@ export function QuotationDetailPage({
             ? undefined
             : () => void handleReopenQuotation()
         }
+        onCorrectQuotation={
+          onCorrectQuotation === undefined
+            ? undefined
+            : () => {
+                setCorrectionError(null);
+                setCorrectionDialogOpen(true);
+              }
+        }
+        correctBlockedReason={quotation.SameRevisionCorrectionBlockedReason}
+        correctionPending={correctionPending}
       />
 
       <NoteCard source={quotation.Note} />
@@ -1481,6 +1549,19 @@ export function QuotationDetailPage({
           setClosureError(null);
         }}
         onConfirm={(reason) => void handleCloseQuotation(reason)}
+      />
+      <QuotationCorrectionDialog
+        open={correctionDialogOpen}
+        quotationNumber={quotation.QuoteNumber}
+        revision={quotation.RevisionNumber}
+        pending={correctionPending}
+        error={correctionError}
+        onCancel={() => {
+          if (correctionPending) return;
+          setCorrectionDialogOpen(false);
+          setCorrectionError(null);
+        }}
+        onConfirm={(reason) => void handleConfirmCorrection(reason)}
       />
     </section>
   );
