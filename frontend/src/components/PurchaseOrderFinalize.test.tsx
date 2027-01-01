@@ -301,6 +301,101 @@ describe("PurchaseOrderFinalConfirmationView (issue #471)", () => {
     );
   }
 
+  it("shows the amber late validity banner with exact days, optional note and accept-and-finalize action", () => {
+    const evaluation = evaluateReview(reviewState(), SOURCE, USD, {}, [], []);
+    const payload = buildPurchaseOrderUpdate(evaluation.applied, USD).input!;
+    const html = markup(
+      <PurchaseOrderFinalConfirmationView
+        review={{ Order: order(), Source: SOURCE, DocumentState: "attached" }}
+        evaluation={evaluation}
+        payload={payload}
+        currency={USD}
+        documentConfirmed
+        onToggleDocumentConfirmed={() => undefined}
+        assignConfirmation={false}
+        onToggleAssignConfirmation={() => undefined}
+        onBack={() => undefined}
+        onFinalSave={() => undefined}
+        saving={false}
+        error={null}
+        lateValidity={{ validUntil: "2026-03-31", daysPastValidity: 4 }}
+        lateValidityAccepted={false}
+        lateValidityNote="Customer sent PO late"
+        onLateValidityNoteChange={() => undefined}
+        onAcceptPastValidity={() => undefined}
+      />
+    );
+    expect(html).toContain(
+      "Validity date (2026-03-31) is earlier than received date (2026-10-02) by 4 days."
+    );
+    expect(html).toContain('aria-label="Late validity note"');
+    expect(html).toContain("Customer sent PO late");
+    expect(html).toContain('aria-label="Accept past validity &amp; finalize"');
+    expect(html).not.toContain('aria-label="Final save"');
+  });
+
+  it("shows the accepted status without an accept button when already accepted", () => {
+    const evaluation = evaluateReview(reviewState(), SOURCE, USD, {}, [], []);
+    const payload = buildPurchaseOrderUpdate(evaluation.applied, USD).input!;
+    const html = markup(
+      <PurchaseOrderFinalConfirmationView
+        review={{ Order: order(), Source: SOURCE, DocumentState: "attached" }}
+        evaluation={evaluation}
+        payload={payload}
+        currency={USD}
+        documentConfirmed
+        onToggleDocumentConfirmed={() => undefined}
+        assignConfirmation={false}
+        onToggleAssignConfirmation={() => undefined}
+        onBack={() => undefined}
+        onFinalSave={() => undefined}
+        saving={false}
+        error={null}
+        lateValidity={{ validUntil: "2026-03-31", daysPastValidity: 4 }}
+        lateValidityAccepted
+        lateValidityNote="Customer sent PO late"
+        onLateValidityNoteChange={() => undefined}
+        onAcceptPastValidity={() => undefined}
+      />
+    );
+    expect(html).toContain("Accepted past validity (+4d)");
+    expect(html).toContain("Customer sent PO late");
+    expect(html).toContain('aria-label="Final save"');
+    expect(html).not.toContain("Accept past validity &amp; finalize");
+  });
+
+  it("blocks accept past validity & finalize when the note exceeds 500 runes", () => {
+    const evaluation = evaluateReview(reviewState(), SOURCE, USD, {}, [], []);
+    const payload = buildPurchaseOrderUpdate(evaluation.applied, USD).input!;
+    const html = markup(
+      <PurchaseOrderFinalConfirmationView
+        review={{ Order: order(), Source: SOURCE, DocumentState: "attached" }}
+        evaluation={evaluation}
+        payload={payload}
+        currency={USD}
+        documentConfirmed
+        onToggleDocumentConfirmed={() => undefined}
+        assignConfirmation={false}
+        onToggleAssignConfirmation={() => undefined}
+        onBack={() => undefined}
+        onFinalSave={() => undefined}
+        saving={false}
+        error={null}
+        lateValidity={{ validUntil: "2026-03-31", daysPastValidity: 4 }}
+        lateValidityAccepted={false}
+        lateValidityNote={"😀".repeat(501)}
+        onLateValidityNoteChange={() => undefined}
+        onAcceptPastValidity={() => undefined}
+      />
+    );
+    expect(html).toContain(
+      "Late validity note must be 500 characters or fewer."
+    );
+    expect(html).toMatch(
+      /aria-label="Accept past validity &amp; finalize"[^>]*disabled/
+    );
+  });
+
   it("requires the no-PDF confirmation before Final save is enabled", () => {
     const html = markup(confirmationElement(false));
     expect(html).toContain("Confirm saving without the customer PDF");
@@ -457,6 +552,33 @@ describe("PurchaseOrderSavedView (issue #471)", () => {
     expect(html).not.toContain('aria-label="Assign confirmation number"');
     expect(html).not.toContain("Not assigned");
     expect(html).toContain("cannot be edited, cleared or regenerated");
+  });
+
+  it("shows the Accepted past validity pill, note and recorded detail on the saved record", () => {
+    const html = markup(
+      <PurchaseOrderSavedView
+        order={order({
+          State: "saved",
+          LateValidityAcceptedAt: "2026-04-02T03:00:00Z",
+          LateValidityAcceptedBy: 3,
+          LateValidityDaysPast: 4,
+          LateValidityNote: "Customer sent PO late",
+          LateValidityReceivedDate: "2026-04-01",
+          LateValidityValidUntil: "2026-03-31",
+        })}
+        currency={USD}
+        onBack={() => undefined}
+        documentInitialState={{ Document: null, Versions: [] }}
+      />
+    );
+    expect(html).toContain("Accepted past validity (+4d)");
+    expect(html).toContain(
+      'title="Accepted past validity (+4d) — Customer sent PO late"'
+    );
+    expect(html).toContain(
+      'aria-label="Accepted past validity (+4d) — Customer sent PO late"'
+    );
+    expect(html).toContain("+4d · validity 2026-03-31 · received 2026-04-01 · Customer sent PO late");
   });
 
   it("mounts the customer view of the saved record", () => {

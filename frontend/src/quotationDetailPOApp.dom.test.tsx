@@ -429,6 +429,21 @@ async function flush(): Promise<void> {
   });
 }
 
+async function waitForEditor(): Promise<void> {
+  const started = Date.now();
+  while (Date.now() - started < 2000) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    if (
+      document.querySelector('input[aria-label="Customer PO number"]') !== null
+    ) {
+      return;
+    }
+  }
+  throw new Error("purchase order editor did not open");
+}
+
 function button(label: string): HTMLButtonElement {
   const found = document.querySelector<HTMLButtonElement>(
     `button[aria-label="${label}"]`
@@ -495,11 +510,8 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(document.body.textContent).not.toContain("View PO");
 
     act(() => button("Create PO from this Quotation").click());
-    await flush();
-    await flush();
-    await flush();
-    await flush();
-
+    await waitForEditor();
+    for (let index = 0; index < 10; index += 1) await flush();
     expect(mocks.createBlank).toHaveBeenCalledTimes(1);
     expect(mocks.createDraft).not.toHaveBeenCalled();
     expect(mocks.updateDraft).toHaveBeenCalledTimes(1);
@@ -533,6 +545,13 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
 
     expect(mocks.getRevision).toHaveBeenCalledWith(QUOTATION_ID, 0);
     act(() => button("Create PO from this Quotation").click());
+    await waitForEditor();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
     await flush();
     await flush();
     await flush();
@@ -608,6 +627,13 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     await openArchivedQuotation();
 
     act(() => button("Create PO from this Quotation").click());
+    await waitForEditor();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
     await flush();
     await flush();
     await flush();
@@ -631,6 +657,13 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     await openArchivedQuotation();
 
     act(() => button("Create PO from this Quotation").click());
+    await waitForEditor();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
     await flush();
     await flush();
     await flush();
@@ -644,6 +677,155 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(
       document.querySelector('input[aria-label="Customer PO number"]')
     ).not.toBeNull();
+  });
+
+  it("lets an expired-unclosed quotation create a PO through the warning and one-click accept", async () => {
+    mocks.getRevision.mockImplementation(async (_id: number, revision: number) => ({
+      ...archived(revision),
+      Closed: false,
+      ClosedAt: null,
+      ClosedByName: "",
+      ClosedReason: "",
+      ValidUntil: "2026-03-31",
+      ExpiredUnclosed: true,
+    }));
+    mocks.getAvailability.mockResolvedValue({
+      QuotationID: QUOTATION_ID,
+      RevisionNumber: 2,
+      LatestRevision: 2,
+      AllBought: false,
+      LegacyHeaderDiscount: false,
+      SavedPOCount: 0,
+      DraftPOCount: 0,
+      Closed: false,
+      ClosedAt: null,
+      ClosedReason: "",
+      ValidUntil: "2026-03-31",
+      ExpiredUnclosed: true,
+      Items: [],
+    });
+    mocks.createBlank.mockImplementation(async () => ({
+      ...blankRow(),
+      ReceivedDate: "2026-04-01",
+    }));
+    mocks.updateDraft.mockImplementation(
+      async (input: { ExpectedVersion: number; PONumber?: string }) => ({
+        Order: {
+          ...blankRow(),
+          ReceivedDate: "2026-04-01",
+          Version: input.ExpectedVersion + 1,
+          PONumber: input.PONumber ?? "",
+        },
+      })
+    );
+    mocks.previewLink.mockImplementation(
+      async (_id: number, _quotationID: number, revision: number) => ({
+        Order: { ...blankRow(), ReceivedDate: "2026-04-01", Version: 2 },
+        Source: sourceFor(revision),
+        DocumentState: "none",
+        DraftTax: {
+          TaxZone: "FTZ",
+          TaxType: "Goods",
+          ServiceCategory: "",
+          TaxCategory: "",
+          PpnBps: 0,
+        },
+        SourceTax: {
+          TaxZone: "FTZ",
+          TaxType: "Goods",
+          ServiceCategory: "",
+          TaxCategory: "",
+          PpnBps: 0,
+        },
+        TaxChoiceRequired: false,
+        PastValidity: true,
+        ValidUntil: "2026-03-31",
+        DaysPastValidity: 1,
+      })
+    );
+    mocks.linkSource.mockImplementation(
+      async (input: {
+        ExpectedVersion: number;
+        TargetRevisionNumber: number;
+        AcceptPastValidity?: boolean;
+        LateValidityNote?: string;
+      }) => ({
+        Order: {
+          ...draftFor(input.TargetRevisionNumber),
+          ReceivedDate: "2026-04-01",
+          Version: input.ExpectedVersion + 1,
+          LateValidityAcceptedAt: input.AcceptPastValidity
+            ? "2026-04-02T03:00:00Z"
+            : undefined,
+          LateValidityAcceptedBy: input.AcceptPastValidity ? 1 : undefined,
+          LateValidityDaysPast: input.AcceptPastValidity ? 1 : undefined,
+          LateValidityNote: input.AcceptPastValidity ? input.LateValidityNote : "",
+          LateValidityReceivedDate: input.AcceptPastValidity
+            ? "2026-04-01"
+            : undefined,
+          LateValidityValidUntil: input.AcceptPastValidity
+            ? "2026-03-31"
+            : undefined,
+        },
+      })
+    );
+    await openArchivedQuotation();
+    expect(document.body.textContent).toContain("Expired 2026-03-31");
+    expect(document.body.textContent).toContain(
+      "Creating a PO will ask you to accept the late order."
+    );
+    const action = button("Create PO from this Quotation");
+    expect(action.disabled).toBe(false);
+    act(() => action.click());
+    await waitForEditor();
+    for (let index = 0; index < 8; index += 1) await flush();
+    expect(mocks.linkSource).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(
+      "Validity date (2026-03-31) is earlier than received date (2026-04-01) by 1 day."
+    );
+    const note = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Late validity note"]'
+    );
+    expect(note).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )?.set;
+      setter?.call(note, "Customer sent PO late");
+      note?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => button("Accept past validity & link").click());
+    for (let index = 0; index < 8; index += 1) await flush();
+    expect(mocks.linkSource).toHaveBeenCalledTimes(1);
+    expect(mocks.linkSource.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        AcceptPastValidity: true,
+        LateValidityNote: "Customer sent PO late",
+        TargetQuotationID: QUOTATION_ID,
+        TargetRevisionNumber: 2,
+      })
+    );
+    expect(document.body.textContent).toContain("Accepted past validity (+1d)");
+  });
+
+  it("keeps a closed quotation from creating a PO", async () => {
+    mocks.getRevision.mockImplementation(async (_id: number, revision: number) => ({
+      ...archived(revision),
+      Closed: true,
+      ClosedAt: "2026-11-20T03:04:05Z",
+      ClosedByName: "Closure Admin",
+      ClosedReason: "customer cancelled the remainder",
+      ValidUntil: "2026-12-01",
+      ExpiredUnclosed: false,
+    }));
+    await openArchivedQuotation();
+    expect(document.body.textContent).toContain("Closed");
+    const reopen = button("Closed — reopen to order");
+    expect(reopen.disabled).toBe(true);
+    expect(
+      document.querySelector('button[aria-label="Create PO from this Quotation"]')
+    ).toBeNull();
   });
 
   it("returns to the loaded revision after a failed older-revision switch, and creates only what is shown", async () => {
@@ -685,6 +867,13 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(button("Create PO from this Quotation").disabled).toBe(false);
 
     act(() => button("Create PO from this Quotation").click());
+    await waitForEditor();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
+    await flush();
     await flush();
     await flush();
     await flush();

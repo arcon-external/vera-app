@@ -108,21 +108,31 @@ export function revisionBlockReason(
   if (availability?.closed === true || quotationClosed) {
     return "This quotation is closed";
   }
-  if (
-    mode === "link" &&
-    options.receivedDate !== undefined &&
-    options.receivedDate !== ""
-  ) {
-    if (
-      availability?.validUntil != null &&
-      options.receivedDate > availability.validUntil
-    ) {
-      return `Validity date (${availability.validUntil}) is earlier than this draft's received date (${options.receivedDate}).`;
-    }
+  return null;
+}
+
+export function revisionExpiredWarning(
+  availability: POSourceAvailability | null | undefined,
+  quotationClosed = false,
+  options: QuotationBlockOptions = {}
+): string | null {
+  const mode = options.mode ?? "entry";
+  if (mode === "repair") {
     return null;
   }
+  if (availability?.closed === true || quotationClosed) {
+    return null;
+  }
+  if (
+    options.receivedDate !== undefined &&
+    options.receivedDate !== "" &&
+    availability?.validUntil != null &&
+    options.receivedDate > availability.validUntil
+  ) {
+    return `Validity date (${availability.validUntil}) is earlier than this draft's received date (${options.receivedDate}).`;
+  }
   if (availability?.expiredUnclosed === true) {
-    return `This quotation passed its validity date${
+    return `Passed validity date${
       availability.validUntil ? ` (${availability.validUntil})` : ""
     }.`;
   }
@@ -232,44 +242,50 @@ function StepOne({
         <ul className="flex flex-col gap-2">
           {rows.map((row) => {
             const closed = row.closed;
-            const expiredForEntry = mode === "entry" && row.expiredUnclosed;
+            const expiredUnclosed = !closed && row.expiredUnclosed;
             const expiredForLink =
               mode === "link" &&
               row.validUntil !== null &&
               draftReceivedDate !== undefined &&
               draftReceivedDate !== "" &&
               draftReceivedDate > row.validUntil;
-            const expiredBlocked = !closed && (expiredForEntry || expiredForLink);
             const blocked = quotationBlocked(row, {
               mode,
               receivedDate: draftReceivedDate,
             });
+            const expiredWarning =
+              closed || mode === "repair"
+                ? null
+                : expiredForLink || (expiredUnclosed && mode === "entry")
+                  ? "Passed validity date" +
+                    (row.validUntil ? ` (${row.validUntil})` : "") +
+                    ". You can still create a PO; you will accept past validity before linking."
+                  : null;
             const draft = draftOf(row);
             const reasonId = `po-source-blocked-${row.id}`;
             const badge = closed
               ? "Closed"
-              : expiredBlocked
-                ? "Expired"
+              : expiredUnclosed
+                ? `Expired${row.validUntil ? ` ${row.validUntil}` : ""}`
                 : row.allBought
                   ? "Target met"
                   : row.savedPoCount > 0
                     ? "Partial"
                     : "Open";
-            const badgeClass =
-              closed || expiredBlocked
-                ? "text-danger-600"
+            const badgeClass = closed
+              ? "text-danger-600"
+              : expiredUnclosed
+                ? "text-internal-700"
                 : row.allBought
                   ? "text-success-700"
                   : "text-accent-700";
             const showFooter =
-              blocked || (draft !== null && onOpenDraft !== undefined);
+              blocked ||
+              expiredWarning !== null ||
+              (draft !== null && onOpenDraft !== undefined);
             const blockedCopy = closed
               ? "This quotation is closed. Reopen it before ordering."
-              : expiredForLink
-                ? `Validity date (${row.validUntil}) is earlier than this draft's received date (${draftReceivedDate}).`
-                : `Passed validity date${
-                    row.validUntil ? ` (${row.validUntil})` : ""
-                  }. Revise it, or start a standalone PO draft with an earlier received date to log an on-time order.`;
+              : "";
             return (
               <li
                 key={row.id}
@@ -283,7 +299,9 @@ function StepOne({
                   data-tutorial={tutorial ? "tutorial-quotation-row" : undefined}
                   aria-disabled={blocked ? "true" : undefined}
                   aria-label={`Quotation ${row.quoteNumber}, ${row.customerName}`}
-                  aria-describedby={blocked ? reasonId : undefined}
+                  aria-describedby={
+                    blocked || expiredWarning !== null ? reasonId : undefined
+                  }
                   onClick={() =>
                     dispatch({
                       type: "quotationSelected",
@@ -331,11 +349,6 @@ function StepOne({
                         Legacy header discount
                       </span>
                     ) : null}
-                    {!closed && !expiredBlocked && row.expiredUnclosed ? (
-                      <span className="text-ink-500">
-                        Expired{row.validUntil ? ` (${row.validUntil})` : ""}
-                      </span>
-                    ) : null}
                   </span>
                 </button>
                 {showFooter ? (
@@ -346,6 +359,13 @@ function StepOne({
                         className="min-w-0 text-caption font-medium text-danger-600"
                       >
                         {blockedCopy}
+                      </p>
+                    ) : expiredWarning !== null ? (
+                      <p
+                        id={reasonId}
+                        className="min-w-0 text-caption font-medium text-internal-700"
+                      >
+                        {expiredWarning}
                       </p>
                     ) : null}
                     {draft !== null && onOpenDraft !== undefined ? (
@@ -410,6 +430,11 @@ function StepTwo({
     state.selected?.closed === true,
     blockOptions
   );
+  const selectedWarning = revisionExpiredWarning(
+    selectedAvailability,
+    state.selected?.closed === true,
+    blockOptions
+  );
   const showRepurchaseNote =
     selectedBlocked === null && selectedAvailability?.allBought === true;
   return (
@@ -437,8 +462,14 @@ function StepTwo({
           <ul className="flex flex-col gap-2">
             {state.revisions.map((revision) => {
               const selected = state.selectedRevision === revision.revision;
+              const revisionAvailability = availabilityFor(revision);
               const blocked = revisionBlockReason(
-                availabilityFor(revision),
+                revisionAvailability,
+                state.selected?.closed === true,
+                blockOptions
+              );
+              const warning = revisionExpiredWarning(
+                revisionAvailability,
                 state.selected?.closed === true,
                 blockOptions
               );
@@ -449,7 +480,9 @@ function StepTwo({
                     type="button"
                     aria-pressed={selected}
                     aria-label={`Revision ${revision.revision}`}
-                    aria-describedby={blocked !== null ? reasonId : undefined}
+                    aria-describedby={
+                      blocked !== null || warning !== null ? reasonId : undefined
+                    }
                     disabled={blocked !== null}
                     onClick={() =>
                       dispatch({ type: "revisionSelected", revision: revision.revision })
@@ -476,6 +509,13 @@ function StepTwo({
                     >
                       {blocked}
                     </p>
+                  ) : warning !== null ? (
+                    <p
+                      id={reasonId}
+                      className="px-1 text-caption font-medium text-internal-700"
+                    >
+                      {warning}
+                    </p>
                   ) : null}
                 </li>
               );
@@ -491,6 +531,10 @@ function StepTwo({
       {selectedBlocked !== null ? (
         <p role="alert" className="text-small font-medium text-danger-600">
           {selectedBlocked}
+        </p>
+      ) : selectedWarning !== null ? (
+        <p role="status" className="text-small font-medium text-internal-700">
+          {selectedWarning}
         </p>
       ) : null}
       {showRepurchaseNote ? (

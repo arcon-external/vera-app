@@ -200,11 +200,37 @@ export function selectionOf(
   };
 }
 
+export function isExpiredUnclosed(row: POSourceQuotation): boolean {
+  return !row.closed && row.expiredUnclosed;
+}
+
+export function poSourceRowPriority(row: POSourceQuotation): number {
+  if (row.closed) return 2;
+  if (isExpiredUnclosed(row)) return 1;
+  return 0;
+}
+
+export function sortPOSourceRows(
+  rows: POSourceQuotation[]
+): POSourceQuotation[] {
+  return rows
+    .map((row, index) => ({ row, index }))
+    .sort(
+      (left, right) =>
+        poSourceRowPriority(left.row) - poSourceRowPriority(right.row) ||
+        left.index - right.index
+    )
+    .map((entry) => entry.row);
+}
+
 export function visibleRows(
   rows: POSourceQuotation[],
   hideUsed: boolean
 ): POSourceQuotation[] {
-  return hideUsed ? rows.filter((row) => !row.expiredUnclosed) : rows;
+  const filtered = hideUsed
+    ? rows.filter((row) => !row.expiredUnclosed)
+    : rows;
+  return sortPOSourceRows(filtered);
 }
 
 export function quotationBlocked(
@@ -213,16 +239,7 @@ export function quotationBlocked(
 ): boolean {
   const mode = options.mode ?? "entry";
   if (mode === "repair") return false;
-  if (mode === "link") {
-    return (
-      row.closed ||
-      (row.validUntil !== null &&
-        options.receivedDate !== undefined &&
-        options.receivedDate !== "" &&
-        options.receivedDate > row.validUntil)
-    );
-  }
-  return row.closed || row.expiredUnclosed;
+  return row.closed;
 }
 
 export function draftOf(row: POSourceQuotation): POSourceActivePO | null {

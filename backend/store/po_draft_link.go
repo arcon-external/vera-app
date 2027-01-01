@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
@@ -27,6 +28,8 @@ type PurchaseOrderDraftLinkInput struct {
 	AcknowledgedExtra   []int
 	UpdatedBy           int64
 	TaxChoice           string
+	AcceptPastValidity  bool
+	LateValidityNote    string
 }
 
 type PurchaseOrderDraftTaxBasis struct {
@@ -120,9 +123,8 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	if availability.Closed {
 		return PurchaseOrderDraftLinkReview{}, ErrQuotationClosed
 	}
-	if availability.ValidUntil != nil && normalizeDate(&order.ReceivedDate).After(*availability.ValidUntil) {
-		return PurchaseOrderDraftLinkReview{}, ErrQuotationExpired
-	}
+	pastValidity, validUntil, daysPastValidity :=
+		lateValidityWarning(order.ReceivedDate, availability)
 	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
 	if err != nil {
 		return PurchaseOrderDraftLinkReview{}, err
@@ -134,9 +136,12 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	}
 	return PurchaseOrderDraftLinkReview{
 		PurchaseOrderReview: PurchaseOrderReview{
-			Order:         order,
-			Source:        source,
-			DocumentState: documentState,
+			Order:            order,
+			Source:           source,
+			DocumentState:    documentState,
+			PastValidity:     pastValidity,
+			ValidUntil:       validUntil,
+			DaysPastValidity: daysPastValidity,
 		},
 		DraftTax:          draftTax,
 		SourceTax:         sourceTax,
@@ -210,9 +215,14 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
-	if availability.ValidUntil != nil && normalizeDate(&stored.ReceivedDate).After(*availability.ValidUntil) {
-		return PurchaseOrder{}, ErrQuotationExpired
+	lateState, err := resolveLateValidity(
+		lateValidityStateFromLock(lock), normalizeDate(&stored.ReceivedDate), availability,
+		input.UpdatedBy, input.AcceptPastValidity, input.LateValidityNote, time.Now())
+	if err != nil {
+		return PurchaseOrder{}, err
 	}
+	lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote, lateReceived, lateValidUntil :=
+		lateValiditySQLArgs(lateState)
 	if lock.Currency != source.Currency {
 		return PurchaseOrder{}, fmt.Errorf("%w: record is %q, revision is %q",
 			ErrPurchaseOrderSourceCurrencyMismatch, lock.Currency, source.Currency)
@@ -293,6 +303,12 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 			printed_ppn_minor = $21,
 			printed_grand_total_minor = $22,
 			updated_by = $23,
+			late_validity_accepted_at = $24,
+			late_validity_accepted_by = $25,
+			late_validity_days_past = $26,
+			late_validity_note = $27,
+			late_validity_received_date = $28,
+			late_validity_valid_until = $29,
 			updated_at = NOW()
 		WHERE id = $1 AND org_id = $2 AND state = 'draft' AND quotation_id IS NULL`, schema),
 		stored.ID, org.ID, source.QuotationID, source.RevisionNumber,
@@ -303,6 +319,8 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 		calculation.AdjustmentReason, calculation.GrandTotalMinor,
 		source.PrintedSubtotalMinor, source.PrintedDiscountMinor,
 		source.PrintedPpnMinor, source.PrintedGrandTotalMinor, input.UpdatedBy,
+		lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote,
+		lateReceived, lateValidUntil,
 	)
 	if err != nil {
 		if mapped := purchaseOrderRepairConflict(err); mapped != nil {

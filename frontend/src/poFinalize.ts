@@ -62,6 +62,9 @@ export interface PurchaseOrderReviewDTO {
   Order: PurchaseOrderDTO;
   Source: PurchaseOrderSourceDTO;
   DocumentState: string;
+  PastValidity?: boolean;
+  ValidUntil?: string | null;
+  DaysPastValidity?: number;
 }
 
 export type POReviewChoice = "po" | "quotation";
@@ -498,6 +501,8 @@ export interface PurchaseOrderFinalizeInput {
   AssignConfirmationNumber: boolean;
   ExpectedVersion: number;
   Overwrite: boolean;
+  AcceptPastValidity?: boolean;
+  LateValidityNote?: string;
 }
 
 export function buildFinalizeInput(

@@ -119,16 +119,37 @@ func TestPOSourceAvailabilityShapeAndRepurchaseAndExpiry(t *testing.T) {
 	setPOSourceRevisionIssue(t, identity, quotationID,
 		time.Date(2026, 3, 1, 5, 0, 0, 0, time.UTC), 30)
 	code, body = createPODraft(t, server, token, quotationID, 0, nil)
-	if code != http.StatusConflict || body["code"] != "quotation_expired" {
-		t.Fatalf("create on expired quotation with today's date = %d (%v); want 409/quotation_expired",
+	if code != http.StatusConflict || body["code"] != "quotation_expired" ||
+		body["validUntil"] != "2026-03-31" {
+		t.Fatalf("create on expired quotation with today's date = %d (%v); want 409/quotation_expired with validUntil",
 			code, body)
+	}
+	if days, ok := body["daysPastValidity"].(float64); !ok || days < 1 {
+		t.Fatalf("create expired daysPastValidity = %v; want an integer >= 1", body["daysPastValidity"])
 	}
 	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
 		"receivedDate": "2026-04-01",
 	})
-	if code != http.StatusConflict || body["code"] != "quotation_expired" {
-		t.Fatalf("create with receivedDate > validUntil = %d (%v); want 409/quotation_expired",
+	if code != http.StatusConflict || body["code"] != "quotation_expired" ||
+		body["validUntil"] != "2026-03-31" || body["daysPastValidity"] != float64(1) {
+		t.Fatalf("create with receivedDate > validUntil = %d (%v); want 409/quotation_expired 2026-03-31 +1",
 			code, body)
+	}
+	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
+		"receivedDate":       "2026-04-01",
+		"acceptPastValidity": true,
+		"lateValidityNote":   "Customer sent PO late",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create with acceptPastValidity = %d (%v); want 201", code, body)
+	}
+	acceptedDraft := decodePurchaseOrder(t, body)
+	if acceptedDraft.LateValidityDaysPast == nil || *acceptedDraft.LateValidityDaysPast != 1 ||
+		acceptedDraft.LateValidityAcceptedAt == nil || acceptedDraft.LateValidityAcceptedBy == nil ||
+		acceptedDraft.LateValidityNote != "Customer sent PO late" ||
+		acceptedDraft.LateValidityReceivedDate == nil || *acceptedDraft.LateValidityReceivedDate != "2026-04-01" ||
+		acceptedDraft.LateValidityValidUntil == nil || *acceptedDraft.LateValidityValidUntil != "2026-03-31" {
+		t.Fatalf("accepted draft late fields = %+v; want full evidence", acceptedDraft)
 	}
 
 	code, body = createPODraft(t, server, token, quotationID, 0, map[string]any{
@@ -138,19 +159,51 @@ func TestPOSourceAvailabilityShapeAndRepurchaseAndExpiry(t *testing.T) {
 		t.Fatalf("create on exact validUntil boundary = %d (%v); want 201", code, body)
 	}
 	boundaryDraft := decodePurchaseOrder(t, body)
+	if boundaryDraft.LateValidityDaysPast != nil || boundaryDraft.LateValidityAcceptedAt != nil ||
+		boundaryDraft.LateValidityNote != "" {
+		t.Fatalf("boundary create carried late fields: %+v", boundaryDraft)
+	}
 	boundaryPath := "/v1/purchase-orders/" + strconv.FormatInt(boundaryDraft.ID, 10)
 	lateFinalize := finalizeBody(boundaryDraft, "PO-API-764-LATE")
 	lateFinalize["receivedDate"] = "2026-04-01"
 	code, body = doJSON(t, server, http.MethodPost, boundaryPath+"/finalize", token, lateFinalize)
-	if code != http.StatusConflict || body["code"] != "quotation_expired" {
-		t.Fatalf("finalize with receivedDate > validUntil = %d (%v); want 409/quotation_expired",
+	if code != http.StatusConflict || body["code"] != "quotation_expired" ||
+		body["validUntil"] != "2026-03-31" || body["daysPastValidity"] != float64(1) {
+		t.Fatalf("finalize with receivedDate > validUntil = %d (%v); want 409/quotation_expired 2026-03-31 +1",
 			code, body)
 	}
-	validFinalize := finalizeBody(boundaryDraft, "PO-API-764-BOUNDARY")
+	acceptedFinalize := finalizeBody(boundaryDraft, "PO-API-764-ACCEPTED")
+	acceptedFinalize["receivedDate"] = "2026-04-01"
+	acceptedFinalize["acceptPastValidity"] = true
+	acceptedFinalize["lateValidityNote"] = "Late customer PO"
+	code, body = doJSON(t, server, http.MethodPost, boundaryPath+"/finalize", token, acceptedFinalize)
+	if code != http.StatusOK {
+		t.Fatalf("finalize with acceptPastValidity = %d (%v); want 200", code, body)
+	}
+	acceptedSaved := decodePurchaseOrder(t, body)
+	if acceptedSaved.LateValidityDaysPast == nil || *acceptedSaved.LateValidityDaysPast != 1 ||
+		acceptedSaved.LateValidityNote != "Late customer PO" {
+		t.Fatalf("finalize accepted late fields = %+v; want persisted evidence", acceptedSaved)
+	}
+
+	boundarySuccessDraftCode, boundarySuccessBody := createPODraft(t, server, token, quotationID, 0, map[string]any{
+		"receivedDate": "2026-03-31",
+	})
+	if boundarySuccessDraftCode != http.StatusCreated {
+		t.Fatalf("create second boundary draft = %d (%v); want 201", boundarySuccessDraftCode, boundarySuccessBody)
+	}
+	boundarySuccessDraft := decodePurchaseOrder(t, boundarySuccessBody)
+	boundarySuccessPath := "/v1/purchase-orders/" + strconv.FormatInt(boundarySuccessDraft.ID, 10)
+	validFinalize := finalizeBody(boundarySuccessDraft, "PO-API-764-BOUNDARY")
 	validFinalize["receivedDate"] = "2026-03-31"
-	code, body = doJSON(t, server, http.MethodPost, boundaryPath+"/finalize", token, validFinalize)
+	code, body = doJSON(t, server, http.MethodPost, boundarySuccessPath+"/finalize", token, validFinalize)
 	if code != http.StatusOK {
 		t.Fatalf("finalize on exact validUntil boundary = %d (%v); want 200", code, body)
+	}
+	boundarySaved := decodePurchaseOrder(t, body)
+	if boundarySaved.LateValidityDaysPast != nil || boundarySaved.LateValidityAcceptedAt != nil ||
+		boundarySaved.LateValidityNote != "" {
+		t.Fatalf("boundary finalize carried late fields: %+v", boundarySaved)
 	}
 }
 

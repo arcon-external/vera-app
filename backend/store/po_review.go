@@ -366,11 +366,17 @@ func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseO
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
-	return PurchaseOrderReview{
+	review := PurchaseOrderReview{
 		Order:         order,
 		Source:        source,
 		DocumentState: documentState,
-	}, nil
+	}
+	if availability, err := getQuotationAvailability(
+		ctx, pool, schema, org.ID, order.QuotationID, order.SourceRevision); err == nil {
+		review.PastValidity, review.ValidUntil, review.DaysPastValidity =
+			lateValidityWarning(order.ReceivedDate, availability)
+	}
+	return review, nil
 }
 
 func purchaseOrderDocumentState(ctx context.Context, q purchaseOrderQuerier, schema string, purchaseOrderID int64) (string, error) {
@@ -500,8 +506,11 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if received.IsZero() {
 		return PurchaseOrder{}, fmt.Errorf("%w: a received date is required", ErrPurchaseOrderIncomplete)
 	}
-	if availability.ValidUntil != nil && received.After(*availability.ValidUntil) {
-		return PurchaseOrder{}, ErrQuotationExpired
+	lateState, err := resolveLateValidity(
+		lateValidityStateFromLock(lock), received, availability,
+		input.UpdatedBy, input.AcceptPastValidity, input.LateValidityNote, time.Now())
+	if err != nil {
+		return PurchaseOrder{}, err
 	}
 	if customerID < 1 || strings.TrimSpace(customerName) == "" {
 		return PurchaseOrder{}, fmt.Errorf("%w: the customer is missing", ErrPurchaseOrderIncomplete)
@@ -580,6 +589,8 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 
 	confirmationRequested := input.AssignConfirmationNumber
 	numberKey := PurchaseOrderNumberKey(input.PONumber)
+	lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote, lateReceived, lateValidUntil :=
+		lateValiditySQLArgs(lateState)
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
 			state = $3,
@@ -609,6 +620,12 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 			pdf_absent_confirmed_by = CASE WHEN $25::boolean THEN $26::bigint ELSE NULL::bigint END,
 			confirmation_requested = $27,
 			business_category = $28,
+			late_validity_accepted_at = $29,
+			late_validity_accepted_by = $30,
+			late_validity_days_past = $31,
+			late_validity_note = $32,
+			late_validity_received_date = $33,
+			late_validity_valid_until = $34,
 			updated_by = $24,
 			updated_at = NOW()
 		WHERE id = $1 AND org_id = $2 AND state = 'draft'`, schema),
@@ -621,6 +638,8 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		calculation.AdjustmentReason, calculation.GrandTotalMinor, input.UpdatedBy,
 		recordAbsence, input.UpdatedBy, confirmationRequested,
 		input.BusinessCategory,
+		lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote,
+		lateReceived, lateValidUntil,
 	)
 	if err != nil {
 		if isSavedPurchaseOrderNumberConflict(err) {

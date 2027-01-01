@@ -63,34 +63,40 @@ type purchaseOrderRow struct {
 		TotalMinor             int64  `json:"totalMinor"`
 		DisplayUnitPriceMinor  *int64 `json:"displayUnitPriceMinor"`
 	} `json:"aggregateGroups"`
-	DiscountPercent        int16   `json:"discountPercent"`
-	PpnBps                 int16   `json:"ppnBps"`
-	AdjustmentReason       string  `json:"adjustmentReason"`
-	ID                     int64   `json:"id"`
-	QuotationID            int64   `json:"quotationId"`
-	SourceRevision         int16   `json:"sourceRevision"`
-	CustomerID             int64   `json:"customerId"`
-	PaymentTerms           string  `json:"paymentTerms"`
-	SubtotalMinor          int64   `json:"subtotalMinor"`
-	DiscountMinor          int64   `json:"discountMinor"`
-	PpnMinor               int64   `json:"ppnMinor"`
-	AdjustmentMinor        int64   `json:"adjustmentMinor"`
-	GrandTotalMinor        int64   `json:"grandTotalMinor"`
-	PrintedSubtotalMinor   int64   `json:"printedSubtotalMinor"`
-	PrintedDiscountMinor   int64   `json:"printedDiscountMinor"`
-	PrintedPpnMinor        int64   `json:"printedPpnMinor"`
-	PrintedGrandTotalMinor int64   `json:"printedGrandTotalMinor"`
-	SavedAt                *string `json:"savedAt"`
-	SavedBy                *int64  `json:"savedBy"`
-	PdfAbsentConfirmed     bool    `json:"pdfAbsentConfirmed"`
-	ConfirmationNumber     *string `json:"confirmationNumber"`
-	ConfirmationAssignedAt *string `json:"confirmationAssignedAt"`
-	ConfirmationWarn       bool    `json:"confirmationWarn"`
-	ConfirmationRequested  bool    `json:"confirmationRequested"`
-	Version                int64   `json:"version"`
-	SourceMissing          bool    `json:"sourceMissing"`
-	SourceState            string  `json:"sourceState"`
-	PrintedTotalsKnown     bool    `json:"printedTotalsKnown"`
+	DiscountPercent          int16   `json:"discountPercent"`
+	PpnBps                   int16   `json:"ppnBps"`
+	AdjustmentReason         string  `json:"adjustmentReason"`
+	ID                       int64   `json:"id"`
+	QuotationID              int64   `json:"quotationId"`
+	SourceRevision           int16   `json:"sourceRevision"`
+	CustomerID               int64   `json:"customerId"`
+	PaymentTerms             string  `json:"paymentTerms"`
+	SubtotalMinor            int64   `json:"subtotalMinor"`
+	DiscountMinor            int64   `json:"discountMinor"`
+	PpnMinor                 int64   `json:"ppnMinor"`
+	AdjustmentMinor          int64   `json:"adjustmentMinor"`
+	GrandTotalMinor          int64   `json:"grandTotalMinor"`
+	PrintedSubtotalMinor     int64   `json:"printedSubtotalMinor"`
+	PrintedDiscountMinor     int64   `json:"printedDiscountMinor"`
+	PrintedPpnMinor          int64   `json:"printedPpnMinor"`
+	PrintedGrandTotalMinor   int64   `json:"printedGrandTotalMinor"`
+	SavedAt                  *string `json:"savedAt"`
+	SavedBy                  *int64  `json:"savedBy"`
+	PdfAbsentConfirmed       bool    `json:"pdfAbsentConfirmed"`
+	ConfirmationNumber       *string `json:"confirmationNumber"`
+	ConfirmationAssignedAt   *string `json:"confirmationAssignedAt"`
+	ConfirmationWarn         bool    `json:"confirmationWarn"`
+	ConfirmationRequested    bool    `json:"confirmationRequested"`
+	Version                  int64   `json:"version"`
+	SourceMissing            bool    `json:"sourceMissing"`
+	SourceState              string  `json:"sourceState"`
+	PrintedTotalsKnown       bool    `json:"printedTotalsKnown"`
+	LateValidityAcceptedAt   *string `json:"lateValidityAcceptedAt"`
+	LateValidityAcceptedBy   *int64  `json:"lateValidityAcceptedBy"`
+	LateValidityDaysPast     *int    `json:"lateValidityDaysPast"`
+	LateValidityNote         string  `json:"lateValidityNote"`
+	LateValidityReceivedDate *string `json:"lateValidityReceivedDate"`
+	LateValidityValidUntil   *string `json:"lateValidityValidUntil"`
 }
 
 func decodePurchaseOrder(t *testing.T, body map[string]any) purchaseOrderRow {

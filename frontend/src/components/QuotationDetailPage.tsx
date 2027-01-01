@@ -195,6 +195,7 @@ export interface QuotationClosureStatus {
   closedByName: string;
   closedReason: string;
   expiredUnclosed: boolean;
+  validUntil?: string | null;
 }
 
 const OPEN_CLOSURE: QuotationClosureStatus = {
@@ -203,6 +204,7 @@ const OPEN_CLOSURE: QuotationClosureStatus = {
   closedByName: "",
   closedReason: "",
   expiredUnclosed: false,
+  validUntil: null,
 };
 
 export function QuotationCopyButton({
@@ -319,7 +321,9 @@ export function QuotationDetailHeader({
           {closure.closed ? (
             <Badge tone="danger">Closed</Badge>
           ) : closure.expiredUnclosed ? (
-            <Badge tone="danger">Expired</Badge>
+            <Badge tone="warning">
+              {`Expired${closure.validUntil ? ` ${closure.validUntil}` : ""}`}
+            </Badge>
           ) : purchaseOrderAllBought ? (
             <Badge tone="success">Target met</Badge>
           ) : null}
@@ -332,14 +336,6 @@ export function QuotationDetailHeader({
               disabled
             >
               Closed — reopen to order
-            </Button>
-          ) : closure.expiredUnclosed ? (
-            <Button
-              variant="secondary"
-              aria-label="Expired — revise to order"
-              disabled
-            >
-              Expired — revise to order
             </Button>
           ) : (
             <Button
@@ -395,6 +391,13 @@ export function QuotationDetailHeader({
       <p className="mt-2 max-w-3xl text-body text-ink-500">
         {quotation.CustomerName}: {quotation.Subject}
       </p>
+      {!closure.closed && closure.expiredUnclosed ? (
+        <p className="mt-2 max-w-3xl text-small text-internal-700">
+          {`Passed validity date${
+            closure.validUntil ? ` (${closure.validUntil})` : ""
+          }. Creating a PO will ask you to accept the late order.`}
+        </p>
+      ) : null}
       {closure.closed ? (
         <p className="mt-2 max-w-3xl text-small text-ink-500">
           Closed
@@ -560,7 +563,7 @@ export function QuotationDetailPage({
   const handleCreatePurchaseOrder = useCallback(async () => {
     if (quotation === null || quotation.RevisionNumber !== activeRevision) return;
     if (creatingPurchaseOrder) return;
-    if (quotation.Closed || quotation.ExpiredUnclosed) return;
+    if (quotation.Closed) return;
     setCreatingPurchaseOrder(true);
     try {
       await onCreatePurchaseOrder(quotation.ID, quotation.RevisionNumber);
@@ -686,6 +689,7 @@ export function QuotationDetailPage({
     closedByName: quotation.ClosedByName,
     closedReason: quotation.ClosedReason,
     expiredUnclosed: quotation.ExpiredUnclosed,
+    validUntil: quotation.ValidUntil ?? null,
   };
 
   const customerTotal =

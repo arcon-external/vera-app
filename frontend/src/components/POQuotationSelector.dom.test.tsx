@@ -412,7 +412,7 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it("disables an expired revision at step 2 when draftReceivedDate is later than validUntil", async () => {
+  it("keeps an expired revision selectable at step 2 with a warning when draftReceivedDate is later than validUntil", async () => {
     await renderHarness({
       mode: "link",
       draftReceivedDate: "2026-01-15",
@@ -429,8 +429,8 @@ describe("POQuotationSelector interaction (issue #467 wave 3)", () => {
     );
     await flush();
     await flush();
-    expect(button("Revision 0").disabled).toBe(true);
-    expect(button("Link revision 0").disabled).toBe(true);
+    expect(button("Revision 0").disabled).toBe(false);
+    expect(button("Link revision 0").disabled).toBe(false);
     expect(document.body.textContent).toContain(
       "Validity date (2026-01-10) is earlier than this draft's received date (2026-01-15)."
     );
@@ -670,18 +670,18 @@ describe("POQuotationSelector closure interaction (issue #656)", () => {
     );
   });
 
-  it("blocks an expired-unclosed quotation in entry mode with revision and standalone draft guidance", async () => {
+  it("allows an expired-unclosed quotation in entry mode with its date badge and non-blocking warning", async () => {
     await renderHarness({ loadPage: async () => page([EXPIRED_ROW]) });
     const row = button(
       `Quotation ${EXPIRED_ROW.quoteNumber}, ${EXPIRED_ROW.customerName}`
     );
-    expect(row.disabled).toBe(true);
-    expect(row.textContent).toContain("Expired");
+    expect(row.disabled).toBe(false);
+    expect(row.textContent).toContain("Expired 2026-01-01");
     expect(document.body.textContent).toContain(
-      "Passed validity date (2026-01-01). Revise it, or start a standalone PO draft with an earlier received date to log an on-time order."
+      "Passed validity date (2026-01-01). You can still create a PO; you will accept past validity before linking."
     );
     await click(row);
-    expect(document.body.textContent).toContain("Step 1 of 2");
+    expect(document.body.textContent).toContain("Step 2 of 2");
   });
 
   it("allows linking an expired quotation when draftReceivedDate <= validUntil", async () => {
@@ -715,18 +715,18 @@ describe("POQuotationSelector closure interaction (issue #656)", () => {
     });
   });
 
-  it("blocks linking an expired quotation when draftReceivedDate > validUntil", async () => {
+  it("warns instead of blocking when linking an expired quotation with a later draft received date", async () => {
     await renderHarness({
       mode: "link",
       draftReceivedDate: "2026-01-02",
       loadPage: async () => page([EXPIRED_ROW]),
     });
-    const blockedRow = button(
+    const warnedRow = button(
       `Quotation ${EXPIRED_ROW.quoteNumber}, ${EXPIRED_ROW.customerName}`
     );
-    expect(blockedRow.disabled).toBe(true);
+    expect(warnedRow.disabled).toBe(false);
     expect(document.body.textContent).toContain(
-      "Validity date (2026-01-01) is earlier than this draft's received date (2026-01-02)."
+      "Passed validity date (2026-01-01). You can still create a PO; you will accept past validity before linking."
     );
   });
 });

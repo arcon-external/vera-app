@@ -191,6 +191,12 @@ export interface PurchaseOrderDTO {
   ConfirmationWarn?: boolean;
   ConfirmationRequested?: boolean;
   Version: number;
+  LateValidityAcceptedAt?: string | null;
+  LateValidityAcceptedBy?: number | null;
+  LateValidityDaysPast?: number | null;
+  LateValidityNote?: string | null;
+  LateValidityReceivedDate?: string | null;
+  LateValidityValidUntil?: string | null;
   AggregateGroups?: PurchaseOrderDTOAggregateGroup[];
 }
 
@@ -309,6 +315,7 @@ export type PurchaseOrderEditorAction =
   | { type: "created"; orderId: number; version: number }
   | { type: "saveStarted" }
   | { type: "saveConflict" }
+  | { type: "saveStopped" }
   | { type: "versionAdopted"; version: number }
   | { type: "valuesReplaced"; header: PurchaseOrderHeader; lines: PurchaseOrderLine[] }
   | { type: "saveFailed"; error: string }
@@ -365,6 +372,8 @@ export interface PurchaseOrderUpdateInput {
   ServiceCategory: string;
   ExpectedVersion: number;
   Overwrite: boolean;
+  AcceptPastValidity?: boolean;
+  LateValidityNote?: string;
 }
 
 export interface PurchaseOrderVarianceBadge {
@@ -1356,6 +1365,8 @@ export function purchaseOrderEditorReducer(
     case "saveStarted":
       return { ...state, saving: true, error: null };
     case "saveConflict":
+      return { ...state, saving: false, error: null };
+    case "saveStopped":
       return { ...state, saving: false, error: null };
     case "versionAdopted":
       return { ...state, version: action.version };

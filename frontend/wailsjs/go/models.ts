@@ -2450,6 +2450,8 @@ export namespace backend {
 	    AdjustmentMinor: number;
 	    ExpectedVersion: number;
 	    Overwrite: boolean;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderCorrectionInput(source);
@@ -2478,6 +2480,8 @@ export namespace backend {
 	        this.AdjustmentMinor = source["AdjustmentMinor"];
 	        this.ExpectedVersion = source["ExpectedVersion"];
 	        this.Overwrite = source["Overwrite"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2519,6 +2523,8 @@ export namespace backend {
 	    QuotationID: number;
 	    RevisionNumber: number;
 	    BusinessCategory: string;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderCreateInput(source);
@@ -2531,6 +2537,8 @@ export namespace backend {
 	        this.QuotationID = source["QuotationID"];
 	        this.RevisionNumber = source["RevisionNumber"];
 	        this.BusinessCategory = source["BusinessCategory"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2656,6 +2664,12 @@ export namespace backend {
 	    ConfirmationWarn: boolean;
 	    ConfirmationRequested: boolean;
 	    Version: number;
+	    LateValidityAcceptedAt?: string;
+	    LateValidityAcceptedBy?: number;
+	    LateValidityDaysPast?: number;
+	    LateValidityNote?: string;
+	    LateValidityReceivedDate?: string;
+	    LateValidityValidUntil?: string;
 	    BusinessCategory: string;
 
 	    static createFrom(source: any = {}) {
@@ -2715,6 +2729,12 @@ export namespace backend {
 	        this.ConfirmationWarn = source["ConfirmationWarn"];
 	        this.ConfirmationRequested = source["ConfirmationRequested"];
 	        this.Version = source["Version"];
+	        this.LateValidityAcceptedAt = source["LateValidityAcceptedAt"];
+	        this.LateValidityAcceptedBy = source["LateValidityAcceptedBy"];
+	        this.LateValidityDaysPast = source["LateValidityDaysPast"];
+	        this.LateValidityNote = source["LateValidityNote"];
+	        this.LateValidityReceivedDate = source["LateValidityReceivedDate"];
+	        this.LateValidityValidUntil = source["LateValidityValidUntil"];
 	        this.BusinessCategory = source["BusinessCategory"];
 	    }
 
@@ -2865,6 +2885,8 @@ export namespace backend {
 	    AcknowledgedMissing: string[];
 	    AcknowledgedExtra: number[];
 	    TaxChoice: string;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderDraftLinkInput(source);
@@ -2880,6 +2902,8 @@ export namespace backend {
 	        this.AcknowledgedMissing = source["AcknowledgedMissing"];
 	        this.AcknowledgedExtra = source["AcknowledgedExtra"];
 	        this.TaxChoice = source["TaxChoice"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3023,6 +3047,9 @@ export namespace backend {
 	    DraftTax: PurchaseOrderDraftTaxBasisDTO;
 	    SourceTax: PurchaseOrderDraftTaxBasisDTO;
 	    TaxChoiceRequired: boolean;
+	    PastValidity: boolean;
+	    ValidUntil?: string;
+	    DaysPastValidity: number;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderDraftLinkReviewDTO(source);
@@ -3036,6 +3063,9 @@ export namespace backend {
 	        this.DraftTax = this.convertValues(source["DraftTax"], PurchaseOrderDraftTaxBasisDTO);
 	        this.SourceTax = this.convertValues(source["SourceTax"], PurchaseOrderDraftTaxBasisDTO);
 	        this.TaxChoiceRequired = source["TaxChoiceRequired"];
+	        this.PastValidity = source["PastValidity"];
+	        this.ValidUntil = source["ValidUntil"];
+	        this.DaysPastValidity = source["DaysPastValidity"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3057,6 +3087,20 @@ export namespace backend {
 		}
 	}
 
+	export class PurchaseOrderExpiredDTO {
+	    ValidUntil: string;
+	    DaysPastValidity: number;
+
+	    static createFrom(source: any = {}) {
+	        return new PurchaseOrderExpiredDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ValidUntil = source["ValidUntil"];
+	        this.DaysPastValidity = source["DaysPastValidity"];
+	    }
+	}
 	export class PurchaseOrderFinalizeInput {
 	    ID: number;
 	    BillingAddress: string;
@@ -3083,6 +3127,8 @@ export namespace backend {
 	    Overwrite: boolean;
 	    DocumentConfirmed: boolean;
 	    AssignConfirmationNumber: boolean;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderFinalizeInput(source);
@@ -3115,6 +3161,8 @@ export namespace backend {
 	        this.Overwrite = source["Overwrite"];
 	        this.DocumentConfirmed = source["DocumentConfirmed"];
 	        this.AssignConfirmationNumber = source["AssignConfirmationNumber"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3260,6 +3308,9 @@ export namespace backend {
 	    Order: PurchaseOrderDTO;
 	    Source: PurchaseOrderSourceDTO;
 	    DocumentState: string;
+	    PastValidity: boolean;
+	    ValidUntil?: string;
+	    DaysPastValidity: number;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderReviewDTO(source);
@@ -3270,6 +3321,9 @@ export namespace backend {
 	        this.Order = this.convertValues(source["Order"], PurchaseOrderDTO);
 	        this.Source = this.convertValues(source["Source"], PurchaseOrderSourceDTO);
 	        this.DocumentState = source["DocumentState"];
+	        this.PastValidity = source["PastValidity"];
+	        this.ValidUntil = source["ValidUntil"];
+	        this.DaysPastValidity = source["DaysPastValidity"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3320,6 +3374,8 @@ export namespace backend {
 	    DiscountPercent: number;
 	    AdjustmentMinor: number;
 	    ExpectedVersion: number;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderSourceRepairInput(source);
@@ -3352,6 +3408,8 @@ export namespace backend {
 	        this.DiscountPercent = source["DiscountPercent"];
 	        this.AdjustmentMinor = source["AdjustmentMinor"];
 	        this.ExpectedVersion = source["ExpectedVersion"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3414,6 +3472,8 @@ export namespace backend {
 	    BusinessCategory: string;
 	    ExpectedVersion: number;
 	    Overwrite: boolean;
+	    AcceptPastValidity: boolean;
+	    LateValidityNote: string;
 
 	    static createFrom(source: any = {}) {
 	        return new PurchaseOrderUpdateInput(source);
@@ -3446,6 +3506,8 @@ export namespace backend {
 	        this.BusinessCategory = source["BusinessCategory"];
 	        this.ExpectedVersion = source["ExpectedVersion"];
 	        this.Overwrite = source["Overwrite"];
+	        this.AcceptPastValidity = source["AcceptPastValidity"];
+	        this.LateValidityNote = source["LateValidityNote"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3469,6 +3531,7 @@ export namespace backend {
 	export class PurchaseOrderWriteResult {
 	    Order?: PurchaseOrderDTO;
 	    Conflict?: PurchaseOrderConflictDTO;
+	    Expired?: PurchaseOrderExpiredDTO;
 	    SavedRecord: boolean;
 
 	    static createFrom(source: any = {}) {
@@ -3479,6 +3542,7 @@ export namespace backend {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.Order = this.convertValues(source["Order"], PurchaseOrderDTO);
 	        this.Conflict = this.convertValues(source["Conflict"], PurchaseOrderConflictDTO);
+	        this.Expired = this.convertValues(source["Expired"], PurchaseOrderExpiredDTO);
 	        this.SavedRecord = source["SavedRecord"];
 	    }
 

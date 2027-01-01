@@ -8,7 +8,11 @@ import {
   type POSourceSelectorAction,
   type POSourceSelectorState,
 } from "../poSelector";
-import { POQuotationSelectorView, revisionBlockReason } from "./POQuotationSelector";
+import {
+  POQuotationSelectorView,
+  revisionBlockReason,
+  revisionExpiredWarning,
+} from "./POQuotationSelector";
 
 const QUOTATION: POSourceQuotation = {
   id: 12,
@@ -475,7 +479,7 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
     expect(html).toContain('role="alert"');
   });
 
-  it("disables closed or expired revisions and keeps valid Target met revisions linkable with a repurchase note", () => {
+  it("disables closed revisions, keeps expired revisions selectable with a warning, and keeps valid Target met revisions linkable with a repurchase note", () => {
     const state = reducerState([{ type: "revisionSelected", revision: 0 }], atStepTwo(SOLE_REVISION));
     const closed = render(state, "link", {
       revisionAvailability: {
@@ -497,7 +501,7 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
       "Original target met — additional PO lines pre-fill with original quoted quantities and count as extra quantity."
     );
 
-    const expiredLinkBlocked = render(state, "link", {
+    const expiredLinkWarning = render(state, "link", {
       draftReceivedDate: "2026-01-15",
       revisionAvailability: {
         0: {
@@ -508,11 +512,11 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
         },
       },
     });
-    expect(buttonTagFor(expiredLinkBlocked, "Revision 0")).toContain(" disabled=");
-    expect(expiredLinkBlocked).toContain(
+    expect(buttonTagFor(expiredLinkWarning, "Revision 0")).not.toContain(" disabled=");
+    expect(expiredLinkWarning).toContain(
       "Validity date (2026-01-10) is earlier than this draft&#x27;s received date (2026-01-15)."
     );
-    expect(buttonTagFor(expiredLinkBlocked, "Link revision 0")).toContain(" disabled=");
+    expect(buttonTagFor(expiredLinkWarning, "Link revision 0")).not.toContain(" disabled=");
 
     const expiredLinkAllowed = render(state, "link", {
       draftReceivedDate: "2026-01-10",
@@ -527,6 +531,7 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
     });
     expect(buttonTagFor(expiredLinkAllowed, "Revision 0")).not.toContain(" disabled=");
     expect(buttonTagFor(expiredLinkAllowed, "Link revision 0")).not.toContain(" disabled=");
+    expect(expiredLinkAllowed).toContain("Passed validity date (2026-01-10).");
 
     expect(
       revisionBlockReason(
@@ -541,7 +546,14 @@ describe("POQuotationSelectorView step 2 (issue #467, rc3 C2)", () => {
         false,
         { mode: "entry" }
       )
-    ).toBe("This quotation passed its validity date (2026-01-10).");
+    ).toBeNull();
+    expect(
+      revisionExpiredWarning(
+        { ...AVAILABILITY, validUntil: "2026-01-10", expiredUnclosed: true },
+        false,
+        { mode: "entry" }
+      )
+    ).toBe("Passed validity date (2026-01-10).");
   });
 });
 
@@ -583,18 +595,18 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
     expect(html).not.toContain("Revise the quotation to order more.");
   });
 
-  it("disables an expired-unclosed Quotation in entry mode with revision and standalone draft guidance", () => {
+  it("allows an expired-unclosed Quotation in entry mode with an Expired date badge and non-blocking warning", () => {
     const html = render(oneRowState(EXPIRED_ROW));
     const rowTag = buttonTagFor(html, "Quotation 1502260022, PT. Expired Customer");
-    expect(rowTag).toContain(" disabled=");
-    expect(rowTag).toContain('aria-disabled="true"');
-    expect(html).toContain("Expired");
+    expect(rowTag).not.toContain(" disabled=");
+    expect(rowTag).not.toContain('aria-disabled="true"');
+    expect(html).toContain("Expired 2026-01-01");
     expect(html).toContain(
-      "Passed validity date (2026-01-01). Revise it, or start a standalone PO draft with an earlier received date to log an on-time order."
+      "Passed validity date (2026-01-01). You can still create a PO; you will accept past validity before linking."
     );
   });
 
-  it("allows an expired Quotation in link mode when draftReceivedDate <= validUntil and blocks when later", () => {
+  it("allows an expired Quotation in link mode and warns instead of blocking when the draft received date is later", () => {
     const allowed = render(oneRowState(EXPIRED_ROW), "link", {
       draftReceivedDate: "2026-01-01",
     });
@@ -602,14 +614,14 @@ describe("POQuotationSelectorView closure and expiry (issue #656)", () => {
       buttonTagFor(allowed, "Quotation 1502260022, PT. Expired Customer")
     ).not.toContain(" disabled=");
 
-    const blocked = render(oneRowState(EXPIRED_ROW), "link", {
+    const late = render(oneRowState(EXPIRED_ROW), "link", {
       draftReceivedDate: "2026-01-02",
     });
     expect(
-      buttonTagFor(blocked, "Quotation 1502260022, PT. Expired Customer")
-    ).toContain(" disabled=");
-    expect(blocked).toContain(
-      "Validity date (2026-01-01) is earlier than this draft&#x27;s received date (2026-01-02)."
+      buttonTagFor(late, "Quotation 1502260022, PT. Expired Customer")
+    ).not.toContain(" disabled=");
+    expect(late).toContain(
+      "Passed validity date (2026-01-01). You can still create a PO; you will accept past validity before linking."
     );
   });
 

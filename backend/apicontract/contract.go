@@ -282,6 +282,13 @@ type PurchaseOrderRow struct {
 	ConfirmationRequested  bool                             `json:"confirmationRequested"`
 	Version                int64                            `json:"version"`
 
+	LateValidityAcceptedAt   *string `json:"lateValidityAcceptedAt,omitempty"`
+	LateValidityAcceptedBy   *int64  `json:"lateValidityAcceptedBy,omitempty"`
+	LateValidityDaysPast     *int    `json:"lateValidityDaysPast,omitempty"`
+	LateValidityNote         string  `json:"lateValidityNote,omitempty"`
+	LateValidityReceivedDate *string `json:"lateValidityReceivedDate,omitempty"`
+	LateValidityValidUntil   *string `json:"lateValidityValidUntil,omitempty"`
+
 	BusinessCategory string `json:"businessCategory"`
 }
 
@@ -321,9 +328,12 @@ type PurchaseOrderSourceRow struct {
 }
 
 type PurchaseOrderReviewRow struct {
-	Order         PurchaseOrderRow       `json:"order"`
-	Source        PurchaseOrderSourceRow `json:"source"`
-	DocumentState string                 `json:"documentState"`
+	Order            PurchaseOrderRow       `json:"order"`
+	Source           PurchaseOrderSourceRow `json:"source"`
+	DocumentState    string                 `json:"documentState"`
+	PastValidity     bool                   `json:"pastValidity"`
+	ValidUntil       *string                `json:"validUntil,omitempty"`
+	DaysPastValidity int                    `json:"daysPastValidity,omitempty"`
 }
 
 type PurchaseOrderDocumentRow struct {
@@ -367,15 +377,17 @@ type PurchaseOrderFinalizeRequest struct {
 }
 
 type PurchaseOrderCreateRequest struct {
-	QuotationID      int64                        `json:"quotationId"`
-	RevisionNumber   *int16                       `json:"revisionNumber"`
-	ReceivedDate     string                       `json:"receivedDate,omitempty"`
-	TaxZone          string                       `json:"taxZone,omitempty"`
-	TaxType          string                       `json:"taxType,omitempty"`
-	ServiceCategory  string                       `json:"serviceCategory,omitempty"`
-	TaxCategory      string                       `json:"taxCategory,omitempty"`
-	BusinessCategory string                       `json:"businessCategory,omitempty"`
-	Items            []PurchaseOrderCreateItemRow `json:"items,omitempty"`
+	QuotationID        int64                        `json:"quotationId"`
+	RevisionNumber     *int16                       `json:"revisionNumber"`
+	ReceivedDate       string                       `json:"receivedDate,omitempty"`
+	TaxZone            string                       `json:"taxZone,omitempty"`
+	TaxType            string                       `json:"taxType,omitempty"`
+	ServiceCategory    string                       `json:"serviceCategory,omitempty"`
+	TaxCategory        string                       `json:"taxCategory,omitempty"`
+	BusinessCategory   string                       `json:"businessCategory,omitempty"`
+	Items              []PurchaseOrderCreateItemRow `json:"items,omitempty"`
+	AcceptPastValidity bool                         `json:"acceptPastValidity,omitempty"`
+	LateValidityNote   string                       `json:"lateValidityNote,omitempty"`
 }
 
 type PurchaseOrderCreateItemRow struct {
@@ -421,6 +433,8 @@ type PurchaseOrderEditableRequest struct {
 	AdjustmentMinor       int64                              `json:"adjustmentMinor"`
 	ExpectedVersion       int64                              `json:"expectedVersion"`
 	Overwrite             bool                               `json:"overwrite"`
+	AcceptPastValidity    bool                               `json:"acceptPastValidity,omitempty"`
+	LateValidityNote      string                             `json:"lateValidityNote,omitempty"`
 
 	BusinessCategory string `json:"businessCategory"`
 }
@@ -529,6 +543,8 @@ type PurchaseOrderDraftLinkRequest struct {
 	TargetRevisionNumber *int16                         `json:"targetRevisionNumber"`
 	ExpectedVersion      int64                          `json:"expectedVersion"`
 	TaxChoice            string                         `json:"taxChoice"`
+	AcceptPastValidity   bool                           `json:"acceptPastValidity,omitempty"`
+	LateValidityNote     string                         `json:"lateValidityNote,omitempty"`
 }
 
 type PurchaseOrderDraftTaxBasisRow struct {
@@ -546,6 +562,9 @@ type PurchaseOrderDraftLinkReviewRow struct {
 	DraftTax          PurchaseOrderDraftTaxBasisRow `json:"draftTax"`
 	SourceTax         PurchaseOrderDraftTaxBasisRow `json:"sourceTax"`
 	TaxChoiceRequired bool                          `json:"taxChoiceRequired"`
+	PastValidity      bool                          `json:"pastValidity"`
+	ValidUntil        *string                       `json:"validUntil,omitempty"`
+	DaysPastValidity  int                           `json:"daysPastValidity,omitempty"`
 }
 
 type PurchaseOrderSourceRepairRequest struct {
