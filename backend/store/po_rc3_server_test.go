@@ -136,12 +136,25 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargets(t *testing.
 	if err != nil {
 		t.Fatalf("set late received date on draft: %v", err)
 	}
-	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, expiredDraft.ID, expired.ID, expired.RevisionNumber); !errors.Is(err, ErrQuotationExpired) {
-		t.Fatalf("preview an expired target = %v; want ErrQuotationExpired", err)
+	preview, err := database.PreviewPurchaseOrderDraftLink(
+		ctx, expiredDraft.ID, expired.ID, expired.RevisionNumber)
+	if err != nil {
+		t.Fatalf("preview an expired target = %v; want a 200 warning", err)
 	}
-	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
-		expiredDraft, expired, staff, nil, nil, nil, "")); !errors.Is(err, ErrQuotationExpired) {
-		t.Fatalf("link an expired target = %v; want ErrQuotationExpired", err)
+	if !preview.PastValidity || preview.ValidUntil == nil ||
+		preview.ValidUntil.Format("2006-01-02") != "2026-03-31" ||
+		preview.DaysPastValidity != 1 {
+		t.Fatalf("expired preview warning = %+v; want 2026-03-31 one day past", preview)
+	}
+	_, err = database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
+		expiredDraft, expired, staff, nil, nil, nil, ""))
+	var expiredErr *QuotationExpiredError
+	if !errors.Is(err, ErrQuotationExpired) || !errors.As(err, &expiredErr) {
+		t.Fatalf("link an expired target = %v; want *QuotationExpiredError", err)
+	}
+	if expiredErr.ValidUntil.Format("2006-01-02") != "2026-03-31" ||
+		expiredErr.DaysPastValidity != 1 {
+		t.Errorf("expired link error = %+v; want 2026-03-31 one day past", expiredErr)
 	}
 	unchanged, err := database.GetPurchaseOrder(ctx, expiredDraft.ID)
 	if err != nil {
@@ -151,8 +164,30 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargets(t *testing.
 		t.Errorf("a refused expired link moved the draft to %q", unchanged.SourceState)
 	}
 
+	acceptedInput := draftLinkInput(unchanged, expired, staff, nil, nil, nil, "")
+	acceptedInput.AcceptPastValidity = true
+	acceptedInput.LateValidityNote = "Customer sent PO late"
+	accepted, err := database.LinkPurchaseOrderDraftSource(ctx, acceptedInput)
+	if err != nil {
+		t.Fatalf("link an expired target with acceptance = %v; want success", err)
+	}
+	if accepted.SourceState != PurchaseOrderSourceStateLive ||
+		accepted.LateValidityAcceptedAt == nil ||
+		accepted.LateValidityAcceptedBy == nil ||
+		*accepted.LateValidityAcceptedBy != staff.ID ||
+		accepted.LateValidityDaysPast == nil ||
+		*accepted.LateValidityDaysPast != 1 ||
+		accepted.LateValidityNote != "Customer sent PO late" ||
+		accepted.LateValidityReceivedDate == nil ||
+		accepted.LateValidityReceivedDate.Format("2006-01-02") != "2026-04-01" ||
+		accepted.LateValidityValidUntil == nil ||
+		accepted.LateValidityValidUntil.Format("2006-01-02") != "2026-03-31" {
+		t.Errorf("accepted expired link = %+v; want persisted late validity evidence", accepted)
+	}
+
+	boundaryBase := seedNeverLinkableDraft(t, database, staff, ctx, false)
 	boundary := time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)
-	boundaryUpdate := blankDraftUpdate(unchanged, unchanged.Version, staff)
+	boundaryUpdate := blankDraftUpdate(boundaryBase, boundaryBase.Version, staff)
 	boundaryUpdate.ReceivedDate = &boundary
 	boundaryDraft, err := database.UpdatePurchaseOrderDraft(ctx, boundaryUpdate)
 	if err != nil {
@@ -161,9 +196,15 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargets(t *testing.
 	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, boundaryDraft.ID, expired.ID, expired.RevisionNumber); err != nil {
 		t.Fatalf("preview on exact validUntil boundary = %v; want success", err)
 	}
-	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
-		boundaryDraft, expired, staff, nil, nil, nil, "")); err != nil {
+	boundaryLinked, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
+		boundaryDraft, expired, staff, nil, nil, nil, ""))
+	if err != nil {
 		t.Fatalf("link on exact validUntil boundary = %v; want success", err)
+	}
+	if boundaryLinked.LateValidityDaysPast != nil || boundaryLinked.LateValidityAcceptedAt != nil ||
+		boundaryLinked.LateValidityAcceptedBy != nil || boundaryLinked.LateValidityNote != "" ||
+		boundaryLinked.LateValidityReceivedDate != nil || boundaryLinked.LateValidityValidUntil != nil {
+		t.Errorf("boundary link carried late flags: %+v", boundaryLinked)
 	}
 
 	admin := quotationClosureAdmin(t, database)
@@ -179,9 +220,10 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargets(t *testing.
 	if _, err := database.PreviewPurchaseOrderDraftLink(ctx, closedDraft.ID, closed.ID, closed.RevisionNumber); !errors.Is(err, ErrQuotationClosed) {
 		t.Fatalf("preview a closed target = %v; want ErrQuotationClosed", err)
 	}
-	if _, err := database.LinkPurchaseOrderDraftSource(ctx, draftLinkInput(
-		closedDraft, closed, staff, nil, nil, nil, "")); !errors.Is(err, ErrQuotationClosed) {
-		t.Fatalf("link a closed target = %v; want ErrQuotationClosed", err)
+	closedInput := draftLinkInput(closedDraft, closed, staff, nil, nil, nil, "")
+	closedInput.AcceptPastValidity = true
+	if _, err := database.LinkPurchaseOrderDraftSource(ctx, closedInput); !errors.Is(err, ErrQuotationClosed) {
+		t.Fatalf("link a closed target with acceptance = %v; want ErrQuotationClosed", err)
 	}
 
 	open := seedLinkQuotation(t, database, repairQuotationOptions{

@@ -337,7 +337,7 @@ export function SaveRow({
   );
 }
 
-type BannerTone = "info" | "danger";
+type BannerTone = "info" | "danger" | "warning";
 
 export function StatusBanner({
   tone,
@@ -349,6 +349,7 @@ export function StatusBanner({
   const tones: Record<BannerTone, string> = {
     info: "border-rule bg-paper-subtle text-ink-700",
     danger: "border-danger-200 bg-danger-50 text-danger-700",
+    warning: "border-internal-200 bg-internal-50 text-internal-700",
   };
   return (
     <div
@@ -364,12 +365,13 @@ export function Badge({
   tone = "neutral",
   children,
 }: {
-  tone?: "neutral" | "internal" | "success" | "accent" | "danger";
+  tone?: "neutral" | "internal" | "warning" | "success" | "accent" | "danger";
   children: ReactNode;
 }) {
   const tones = {
     neutral: "border-rule bg-paper-subtle text-ink-500",
     internal: "border-internal-200 bg-internal-50 text-internal-700",
+    warning: "border-internal-200 bg-internal-50 text-internal-700",
     success: "border-success-200 bg-success-50 text-success-700",
     accent: "border-accent-200 bg-accent-50 text-accent-700",
     danger: "border-danger-200 bg-danger-50 text-danger-700",

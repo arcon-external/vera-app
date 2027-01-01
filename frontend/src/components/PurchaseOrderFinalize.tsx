@@ -36,6 +36,13 @@ import type {
   PurchaseOrderDocumentStateDTO,
 } from "../purchaseOrderDocument";
 import { sourceReferenceLabel, sourceRepairActionLabel } from "../poRepair";
+import {
+  acceptedLateValidityLabel,
+  lateValidityBannerCopy,
+  lateValidityNoteError,
+  MAX_LATE_VALIDITY_NOTE_LENGTH,
+  type LateValidityWarning,
+} from "../poLateValidity";
 import type { ReconciliationHistoryInput } from "../poReconciliationHistory";
 import { customerPOHeaderOf } from "../poCustomerView";
 import {
@@ -60,7 +67,7 @@ import {
 } from "./PurchaseOrderReconciliationHistory";
 import { PurchaseOrderTotals } from "./PurchaseOrderTotals";
 import { Select } from "./Select";
-import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
+import { Badge, Button, Card, SectionHeading, StatusBanner, fieldClass } from "./ui";
 
 const isMoneyDifference = (key: string): boolean => key.endsWith(":unitPrice");
 
@@ -671,6 +678,11 @@ export interface PurchaseOrderFinalConfirmationViewProps {
   onFinalSave: () => void;
   saving: boolean;
   error: string | null;
+  lateValidity?: LateValidityWarning | null;
+  lateValidityAccepted?: boolean;
+  lateValidityNote?: string;
+  onLateValidityNoteChange?: (value: string) => void;
+  onAcceptPastValidity?: () => void;
 }
 
 export function PurchaseOrderFinalConfirmationView({
@@ -686,10 +698,19 @@ export function PurchaseOrderFinalConfirmationView({
   onFinalSave,
   saving,
   error,
+  lateValidity = null,
+  lateValidityAccepted = false,
+  lateValidityNote = "",
+  onLateValidityNoteChange,
+  onAcceptPastValidity,
 }: PurchaseOrderFinalConfirmationViewProps) {
   const { Order: order, DocumentState: documentState } = review;
   const noDocument = documentState !== "attached";
   const ready = !saving && (!noDocument || documentConfirmed);
+  const needsLateAcceptance = lateValidity !== null && !lateValidityAccepted;
+  const lateNoteError = needsLateAcceptance
+    ? lateValidityNoteError(lateValidityNote)
+    : null;
   const errorRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (error !== null) errorRef.current?.focus();
@@ -831,6 +852,42 @@ export function PurchaseOrderFinalConfirmationView({
         </p>
       </Card>
 
+      {lateValidity !== null ? (
+        <StatusBanner tone="warning">
+          {lateValidityAccepted ? (
+            <p>
+              <span className="font-medium">
+                {acceptedLateValidityLabel(lateValidity.daysPastValidity)}
+              </span>
+              {lateValidityNote.trim() !== "" ? ` — ${lateValidityNote.trim()}` : ""}
+            </p>
+          ) : (
+            <div className="grid gap-2">
+              <p className="font-medium">
+                {lateValidityBannerCopy(lateValidity, payload.ReceivedDate)}
+              </p>
+              <label className="grid gap-1">
+                <span className="text-small font-medium">Late validity note</span>
+                <textarea
+                  aria-label="Late validity note"
+                  className={`${fieldClass} min-h-16 resize-y`}
+                  maxLength={MAX_LATE_VALIDITY_NOTE_LENGTH}
+                  value={lateValidityNote}
+                  onChange={(event) =>
+                    onLateValidityNoteChange?.(event.target.value)
+                  }
+                />
+              </label>
+              {lateNoteError !== null ? (
+                <p role="alert" className="text-caption text-danger-600">
+                  {lateNoteError}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </StatusBanner>
+      ) : null}
+
       {error !== null ? (
         <div
           ref={errorRef}
@@ -864,15 +921,27 @@ export function PurchaseOrderFinalConfirmationView({
         <Button aria-label="Back to editor" onClick={onBack} disabled={saving}>
           Back
         </Button>
-        <Button
-          variant="primary"
-          aria-label="Final save"
-          disabled={!ready}
-          onClick={onFinalSave}
-          busy={saving}
-        >
-          {saving ? "Saving…" : "Final save"}
-        </Button>
+        {needsLateAcceptance ? (
+          <Button
+            variant="primary"
+            aria-label="Accept past validity & finalize"
+            disabled={!ready || lateNoteError !== null}
+            onClick={onAcceptPastValidity}
+            busy={saving}
+          >
+            {saving ? "Saving…" : "Accept past validity & finalize"}
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            aria-label="Final save"
+            disabled={!ready}
+            onClick={onFinalSave}
+            busy={saving}
+          >
+            {saving ? "Saving…" : "Final save"}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -956,6 +1025,14 @@ export function PurchaseOrderSavedView({
       : order;
   const confirmationNumber = confirmationNumberOf(current);
   const canAssign = canAssignConfirmationNumber(current);
+  const lateValidityDays = current.LateValidityDaysPast;
+  const lateValidityNoteText = (current.LateValidityNote ?? "").trim();
+  const lateValidityLabel =
+    lateValidityDays == null
+      ? ""
+      : `Accepted past validity (+${lateValidityDays}d)${
+          lateValidityNoteText !== "" ? ` — ${lateValidityNoteText}` : ""
+        }`;
   const [documentKnown, setDocumentKnown] = useState(documentInitialState != null);
   const [documentAttached, setDocumentAttached] = useState(
     documentInitialState?.Document != null
@@ -1148,6 +1225,13 @@ export function PurchaseOrderSavedView({
                     {pdfStatus === "attached" ? "PDF attached" : "PDF pending"}
                   </Badge>
                 ) : null}
+                {lateValidityDays != null ? (
+                  <span title={lateValidityLabel} aria-label={lateValidityLabel}>
+                    <Badge tone="warning">
+                      {`Accepted past validity (+${lateValidityDays}d)`}
+                    </Badge>
+                  </span>
+                ) : null}
                 {current.SourceMissing ? (
                   <Badge tone="danger">Source missing</Badge>
                 ) : null}
@@ -1334,6 +1418,23 @@ export function PurchaseOrderSavedView({
                 <dt className="text-caption text-ink-500">Ship-to code</dt>
                 <dd className="text-ink-900">{order.ShipToCode || "-"}</dd>
               </div>
+              {lateValidityDays != null ? (
+                <div>
+                  <dt className="text-caption text-ink-500">Accepted past validity</dt>
+                  <dd className="text-ink-900">
+                    {`+${lateValidityDays}d`}
+                    {current.LateValidityValidUntil
+                      ? ` · validity ${current.LateValidityValidUntil}`
+                      : ""}
+                    {current.LateValidityReceivedDate
+                      ? ` · received ${current.LateValidityReceivedDate}`
+                      : ""}
+                    {lateValidityNoteText !== ""
+                      ? ` · ${lateValidityNoteText}`
+                      : ""}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </Card>
 

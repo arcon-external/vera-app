@@ -745,7 +745,7 @@ func po518RetainedJSON(t *testing.T, ctx context.Context, database *Store, poID 
 func TestMigration044Genuine043Upgrade(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_518_upgrade")
 	po518ApplyThrough(t, database, 43)
-	for _, version := range []int{45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56} {
+	for _, version := range []int{45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 57} {
 		po518ApplyOnly(t, database, version)
 	}
 	ctx := poContext(t, database)

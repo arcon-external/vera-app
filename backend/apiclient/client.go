@@ -55,9 +55,15 @@ func IsTransport(err error) bool {
 	return errors.As(err, &transport)
 }
 
+type ExpiredInfo struct {
+	ValidUntil       string `json:"validUntil"`
+	DaysPastValidity int    `json:"daysPastValidity"`
+}
+
 type StatusError struct {
 	Conflict   *ConflictInfo
 	Deletion   *DeletionConflictInfo
+	Expired    *ExpiredInfo
 	StatusCode int
 	Code       string
 	Message    string
@@ -99,6 +105,14 @@ func DeletionOf(err error) *DeletionConflictInfo {
 	var status *StatusError
 	if errors.As(err, &status) {
 		return status.Deletion
+	}
+	return nil
+}
+
+func ExpiredOf(err error) *ExpiredInfo {
+	var status *StatusError
+	if errors.As(err, &status) {
+		return status.Expired
 	}
 	return nil
 }
@@ -204,14 +218,16 @@ func decodeStatusError(response *http.Response, fallback string) error {
 		Message:    apiErrorBody(body, fallback),
 	}
 	var envelope struct {
-		Code           string               `json:"code"`
-		CurrentState   string               `json:"currentState"`
-		UpdatedByName  string               `json:"updatedByName"`
-		UpdatedAt      string               `json:"updatedAt"`
-		CurrentVersion int64                `json:"currentVersion"`
-		UpdatedBy      int64                `json:"updatedBy"`
-		Changes        []DeletionChangeInfo `json:"changes"`
-		Preview        json.RawMessage      `json:"preview"`
+		Code             string               `json:"code"`
+		CurrentState     string               `json:"currentState"`
+		UpdatedByName    string               `json:"updatedByName"`
+		UpdatedAt        string               `json:"updatedAt"`
+		CurrentVersion   int64                `json:"currentVersion"`
+		UpdatedBy        int64                `json:"updatedBy"`
+		Changes          []DeletionChangeInfo `json:"changes"`
+		Preview          json.RawMessage      `json:"preview"`
+		ValidUntil       string               `json:"validUntil"`
+		DaysPastValidity int                  `json:"daysPastValidity"`
 	}
 	if json.Unmarshal(body, &envelope) == nil {
 		failure.Code = envelope.Code
@@ -229,6 +245,12 @@ func decodeStatusError(response *http.Response, fallback string) error {
 			failure.Deletion = &DeletionConflictInfo{
 				Changes: envelope.Changes,
 				Preview: envelope.Preview,
+			}
+		}
+		if envelope.Code == "quotation_expired" {
+			failure.Expired = &ExpiredInfo{
+				ValidUntil:       envelope.ValidUntil,
+				DaysPastValidity: envelope.DaysPastValidity,
 			}
 		}
 	}

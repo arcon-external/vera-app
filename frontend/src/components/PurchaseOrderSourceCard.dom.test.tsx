@@ -164,6 +164,32 @@ describe("PurchaseOrderSourceCard identity (#723)", () => {
   });
 });
 
+describe("PurchaseOrderSourceCard late validity (#057)", () => {
+  it("shows the Accepted past validity pill with a note tooltip and accessible label", async () => {
+    await render({
+      lateValidity: {
+        daysPast: 4,
+        note: "Customer sent PO late",
+        acceptedAt: "2026-04-02T03:00:00Z",
+      },
+    });
+    const source = card();
+    expect(source.textContent).toContain("Accepted past validity (+4d)");
+    const pill = source.querySelector<HTMLElement>(
+      '[aria-label="Accepted past validity (+4d) — Customer sent PO late"]'
+    );
+    expect(pill).not.toBeNull();
+    expect(pill?.getAttribute("title")).toBe(
+      "Accepted past validity (+4d) — Customer sent PO late"
+    );
+  });
+
+  it("hides the pill when no acceptance is present", async () => {
+    await render({ lateValidity: null });
+    expect(card().textContent).not.toContain("Accepted past validity");
+  });
+});
+
 describe("PurchaseOrderSourceCard differences (#723)", () => {
   it("groups differences into aligned count rows that expand their own list", async () => {
     const comparison = emptyComparison({

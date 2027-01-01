@@ -136,24 +136,30 @@ type PurchaseOrderCorrection struct {
 }
 
 type purchaseOrderWriteLock struct {
-	UpdatedAt       time.Time
-	ReceivedDate    time.Time
-	State           string
-	CustomerName    string
-	Currency        string
-	TaxZone         string
-	TaxType         string
-	ServiceCategory string
-	TaxCategory     string
-	Version         int64
-	QuotationID     int64
-	LiveQuotationID int64
-	CustomerID      int64
-	SourceRevision  int16
-	PpnBps          int16
-	UpdatedBy       int64
-	SourceState     string
-	SourceMissing   bool
+	UpdatedAt                time.Time
+	ReceivedDate             time.Time
+	State                    string
+	CustomerName             string
+	Currency                 string
+	TaxZone                  string
+	TaxType                  string
+	ServiceCategory          string
+	TaxCategory              string
+	Version                  int64
+	QuotationID              int64
+	LiveQuotationID          int64
+	CustomerID               int64
+	SourceRevision           int16
+	PpnBps                   int16
+	UpdatedBy                int64
+	SourceState              string
+	SourceMissing            bool
+	LateValidityAcceptedAt   *time.Time
+	LateValidityAcceptedBy   *int64
+	LateValidityDaysPast     *int
+	LateValidityNote         string
+	LateValidityReceivedDate *time.Time
+	LateValidityValidUntil   *time.Time
 }
 
 func lockPurchaseOrderWrite(
@@ -169,6 +175,11 @@ func lockPurchaseOrderWrite(
 	var lock purchaseOrderWriteLock
 	var customerID pgtype.Int8
 	var sourceRevision pgtype.Int2
+	var lateAcceptedAt pgtype.Timestamptz
+	var lateAcceptedBy pgtype.Int8
+	var lateDaysPast pgtype.Int4
+	var lateNote string
+	var lateReceivedDate, lateValidUntil pgtype.Date
 	err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT state, version, COALESCE(quotation_id, former_quotation_id, 0),
 		       COALESCE(quotation_id, 0),
@@ -178,7 +189,10 @@ func lockPurchaseOrderWrite(
 		       received_date, updated_by, updated_at,
 		       CASE WHEN quotation_id IS NOT NULL THEN 'live'
 		            WHEN former_quotation_id IS NOT NULL THEN 'former'
-		            ELSE 'never' END
+		            ELSE 'never' END,
+		       late_validity_accepted_at, late_validity_accepted_by,
+		       late_validity_days_past, late_validity_note,
+		       late_validity_received_date, late_validity_valid_until
 		FROM %s.purchase_orders
 		WHERE id = $1 AND org_id = $2
 		FOR UPDATE`, schema), id, orgID).Scan(
@@ -186,7 +200,9 @@ func lockPurchaseOrderWrite(
 		&sourceRevision,
 		&customerID, &lock.CustomerName, &lock.Currency, &lock.TaxZone,
 		&lock.TaxType, &lock.ServiceCategory, &lock.TaxCategory, &lock.PpnBps,
-		&lock.ReceivedDate, &lock.UpdatedBy, &lock.UpdatedAt, &lock.SourceState)
+		&lock.ReceivedDate, &lock.UpdatedBy, &lock.UpdatedAt, &lock.SourceState,
+		&lateAcceptedAt, &lateAcceptedBy, &lateDaysPast, &lateNote,
+		&lateReceivedDate, &lateValidUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return purchaseOrderWriteLock{}, ErrPurchaseOrderNotFound
 	}
@@ -198,6 +214,27 @@ func lockPurchaseOrderWrite(
 	}
 	if customerID.Valid {
 		lock.CustomerID = customerID.Int64
+	}
+	if lateAcceptedAt.Valid {
+		value := lateAcceptedAt.Time
+		lock.LateValidityAcceptedAt = &value
+	}
+	if lateAcceptedBy.Valid {
+		value := lateAcceptedBy.Int64
+		lock.LateValidityAcceptedBy = &value
+	}
+	if lateDaysPast.Valid {
+		value := int(lateDaysPast.Int32)
+		lock.LateValidityDaysPast = &value
+	}
+	lock.LateValidityNote = lateNote
+	if lateReceivedDate.Valid {
+		value := lateReceivedDate.Time
+		lock.LateValidityReceivedDate = &value
+	}
+	if lateValidUntil.Valid {
+		value := lateValidUntil.Time
+		lock.LateValidityValidUntil = &value
 	}
 	lock.SourceMissing = lock.SourceState != PurchaseOrderSourceStateLive
 	if lock.Version != expectedVersion {
@@ -310,6 +347,21 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
+	availability, err := getQuotationAvailability(
+		ctx, tx, schema, org.ID, lock.QuotationID, lock.SourceRevision)
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
+	effectiveReceived := normalizeDate(&lock.ReceivedDate)
+	if input.ReceivedDate != nil {
+		effectiveReceived = normalizeDate(input.ReceivedDate)
+	}
+	lateState, err := resolveLateValidity(
+		lateValidityStateFromLock(lock), effectiveReceived, availability,
+		input.UpdatedBy, input.AcceptPastValidity, input.LateValidityNote, time.Now())
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
 	correctionID, err := insertPurchaseOrderCorrection(ctx, tx, schema, stored, org.ID,
 		PurchaseOrderCorrectionKindCorrection, input.Reason, input.UpdatedBy)
 	if err != nil {
@@ -331,7 +383,7 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	}
 	numberKey := PurchaseOrderNumberKey(input.PONumber)
 	if err := updatePurchaseOrderEditable(ctx, tx, schema, org.ID,
-		input.PurchaseOrderUpdate, calculation, basisFromLock(lock), nil, numberKey); err != nil {
+		input.PurchaseOrderUpdate, calculation, basisFromLock(lock), nil, numberKey, lateState); err != nil {
 		return PurchaseOrder{}, err
 	}
 	kept, _, err := replacePurchaseOrderItems(ctx, tx, schema, org.ID, input.ID, lines)
@@ -455,7 +507,10 @@ func updatePurchaseOrderEditable(
 	basis purchaseOrderBasis,
 	confirmationRequested *bool,
 	numberKey any,
+	late lateValidityState,
 ) error {
+	lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote, lateReceived, lateValidUntil :=
+		lateValiditySQLArgs(late)
 	_, err := q.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
 			billing_address = $3,
@@ -486,6 +541,12 @@ func updatePurchaseOrderEditable(
 			tax_category = $28,
 			confirmation_requested = COALESCE($29::boolean, confirmation_requested),
 			business_category = $30,
+			late_validity_accepted_at = $31,
+			late_validity_accepted_by = $32,
+			late_validity_days_past = $33,
+			late_validity_note = $34,
+			late_validity_received_date = $35,
+			late_validity_valid_until = $36,
 			updated_at = NOW()
 		WHERE id = $1 AND org_id = $2`, schema),
 		input.ID, orgID, input.BillingAddress, input.DeliveryAddress,
@@ -499,6 +560,8 @@ func updatePurchaseOrderEditable(
 		calculation.GrandTotalMinor, basis.Currency, basis.TaxZone,
 		basis.TaxType, basis.ServiceCategory, basis.TaxCategory,
 		confirmationRequested, input.BusinessCategory,
+		lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote,
+		lateReceived, lateValidUntil,
 	)
 	if err != nil {
 		if isSavedPurchaseOrderNumberConflict(err) {

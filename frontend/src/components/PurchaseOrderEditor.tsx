@@ -72,6 +72,15 @@ import {
   type PurchaseOrderDraftTaxChoice,
   type PurchaseOrderLinkTaxPrompt,
 } from "../poDraftLink";
+import {
+  acceptedLateValidityLabel,
+  hasAcceptedLateValidity,
+  lateValidityBannerCopy,
+  lateValidityNoteError,
+  lateValidityWarningFor,
+  MAX_LATE_VALIDITY_NOTE_LENGTH,
+  type LateValidityWarning,
+} from "../poLateValidity";
 import { focusFirstInvalidField, quantityError, unitPriceError } from "../invalidField";
 import type { POSourceAvailability } from "../poSelector";
 import {
@@ -303,6 +312,7 @@ export interface PurchaseOrderEditorViewProps {
   quoteSource?: ReconciliationSourceValues | null;
   quoteLines?: PurchaseOrderSourceLineDTO[] | null;
   availability?: POSourceAvailability | null;
+  lateValidity?: { daysPast: number; note?: string; acceptedAt?: string } | null;
   onLinkQuotation?: () => void;
   onSave: () => void;
   onCancel: () => void;
@@ -407,6 +417,35 @@ export interface FinalSaveBlockerItem {
   target: "link" | "field" | "line-add" | "match";
 }
 
+interface LateValiditySnapshot {
+  receivedDate: string;
+  daysPast: number;
+  note: string;
+  acceptedAt: string | null;
+  validUntil: string | null;
+}
+
+interface LateAcceptanceInput {
+  acceptPastValidity: boolean;
+  lateValidityNote: string;
+}
+
+function lateValiditySnapshotOf(order: PurchaseOrderDTO): LateValiditySnapshot | null {
+  if (
+    order.LateValidityDaysPast == null ||
+    order.LateValidityReceivedDate == null
+  ) {
+    return null;
+  }
+  return {
+    receivedDate: order.LateValidityReceivedDate,
+    daysPast: order.LateValidityDaysPast,
+    note: order.LateValidityNote ?? "",
+    acceptedAt: order.LateValidityAcceptedAt ?? null,
+    validUntil: order.LateValidityValidUntil ?? null,
+  };
+}
+
 export function finalSaveBlockersFor(
   state: PurchaseOrderEditorState,
   validationBlockers: ReturnType<typeof listValidationBlockers>,
@@ -429,19 +468,6 @@ export function finalSaveBlockersFor(
       message: "This quotation is closed",
       fieldLabel: "Link quotation",
       target: "link",
-    });
-  } else if (
-    availability?.validUntil != null &&
-    state.header.receivedDate !== "" &&
-    validDateField(state.header.receivedDate) &&
-    state.header.receivedDate > availability.validUntil
-  ) {
-    blockers.push({
-      key: "quotationExpired",
-      label: "Received date",
-      message: `Received date (${state.header.receivedDate}) is past the quotation validity date (${availability.validUntil}).`,
-      fieldLabel: "Received date",
-      target: "field",
     });
   }
   if (!isPurchaseOrderBusinessCategory(state.header.businessCategory)) {
@@ -591,6 +617,7 @@ export function PurchaseOrderEditorView({
   quoteSource = null,
   quoteLines = null,
   availability = null,
+  lateValidity = null,
   onLinkQuotation,
   onSave,
   onCancel,
@@ -2709,6 +2736,7 @@ export function PurchaseOrderEditorView({
           customerName={state.customerName}
           lines={state.lines}
           quoteComparison={quoteComparison}
+          lateValidity={lateValidity}
           correcting={correcting}
           onLinkQuotation={onLinkQuotation}
         />
@@ -2721,6 +2749,7 @@ export function PurchaseOrderEditorView({
       state.sourceRevision,
       state.sourceState,
       quoteComparison,
+      lateValidity,
       correcting,
       onLinkQuotation,
     ]
@@ -3044,6 +3073,33 @@ export function PurchaseOrderEditorPage({
   const [reason, setReason] = useState("");
   const [conflict, setConflict] = useState<PurchaseOrderConflictDTO | null>(null);
   const [pendingWrite, setPendingWrite] = useState<"save" | "finalize">("save");
+  const [lateSnapshot, setLateSnapshot] = useState<LateValiditySnapshot | null>(
+    () => lateValiditySnapshotOf(order)
+  );
+  const [lateValidityNote, setLateValidityNote] = useState(
+    order.LateValidityNote ?? ""
+  );
+  const [serverExpired, setServerExpired] = useState<{
+    warning: LateValidityWarning;
+    receivedDate: string;
+  } | null>(null);
+  const [pendingLinkLate, setPendingLinkLate] = useState<{
+    target: { quotationId: number; revisionNumber: number };
+    chosenTax?: "keep" | "source";
+    warning: LateValidityWarning;
+  } | null>(null);
+  const [armedLateAcceptance, setArmedLateAcceptance] = useState<{
+    receivedDate: string;
+    note: string;
+  } | null>(null);
+  const lateSnapshotRef = useRef(lateSnapshot);
+  lateSnapshotRef.current = lateSnapshot;
+  useEffect(() => {
+    setLateSnapshot(lateValiditySnapshotOf(order));
+    setLateValidityNote(order.LateValidityNote ?? "");
+    setServerExpired(null);
+    setArmedLateAcceptance(null);
+  }, [order.ID, order.Version]);
 
   const [availability, setAvailability] = useState<POSourceAvailability | null>(
     null
@@ -3082,6 +3138,7 @@ export function PurchaseOrderEditorPage({
     target: { quotationId: number; revisionNumber: number };
     draftLabel: string;
     sourceLabel: string;
+    acceptance?: LateAcceptanceInput;
   } | null>(null);
   const initialTaxBasisRef = useRef<{
     taxZone: string;
@@ -3111,6 +3168,70 @@ export function PurchaseOrderEditorPage({
 
   const editorStateRef = useRef(state);
   editorStateRef.current = state;
+  const adoptLateValidity = useCallback((saved: PurchaseOrderDTO) => {
+    setLateSnapshot(lateValiditySnapshotOf(saved));
+    setLateValidityNote(saved.LateValidityNote ?? "");
+    setServerExpired(null);
+    setArmedLateAcceptance(null);
+  }, []);
+  const reportExpiredWarning = useCallback(
+    (warning: LateValidityWarning) => {
+      setServerExpired({
+        warning,
+        receivedDate: editorStateRef.current.header.receivedDate,
+      });
+    },
+    []
+  );
+  const liveLateWarning =
+    state.sourceState === "live"
+      ? lateValidityWarningFor(
+          availability?.validUntil ?? null,
+          state.header.receivedDate
+        )
+      : null;
+  const matchedServerExpired =
+    serverExpired !== null &&
+    serverExpired.receivedDate === state.header.receivedDate
+      ? serverExpired.warning
+      : null;
+  const lateWarning = liveLateWarning ?? matchedServerExpired;
+  const acceptedForCurrentDate =
+    lateSnapshot !== null &&
+    lateSnapshot.receivedDate === state.header.receivedDate;
+  const armedForCurrentDate =
+    armedLateAcceptance !== null &&
+    armedLateAcceptance.receivedDate === state.header.receivedDate;
+  const lateAcceptedForCurrent = acceptedForCurrentDate || armedForCurrentDate;
+  const lateDaysForCurrent =
+    acceptedForCurrentDate && lateSnapshot !== null
+      ? lateSnapshot.daysPast
+      : lateWarning?.daysPastValidity ?? null;
+  const lateNoteForCurrent =
+    acceptedForCurrentDate && lateSnapshot !== null
+      ? lateSnapshot.note
+      : armedForCurrentDate && armedLateAcceptance !== null
+        ? armedLateAcceptance.note
+        : lateValidityNote;
+  const lateNoteError = lateValidityNoteError(lateValidityNote);
+  const pendingLinkLateWarning =
+    pendingLinkLate !== null
+      ? lateValidityWarningFor(
+          pendingLinkLate.warning.validUntil,
+          state.header.receivedDate
+        )
+      : null;
+  const sourceLateValidity =
+    lateAcceptedForCurrent && lateDaysForCurrent !== null
+      ? {
+          daysPast: lateDaysForCurrent,
+          note: lateNoteForCurrent,
+          acceptedAt:
+            acceptedForCurrentDate && lateSnapshot !== null
+              ? lateSnapshot.acceptedAt ?? undefined
+              : undefined,
+        }
+      : null;
   const handleLinkQuotation = useMemo(
     () =>
       onLinkQuotation === undefined
@@ -3286,9 +3407,7 @@ export function PurchaseOrderEditorPage({
         poDate: finalSaveBlockers.find((entry) => entry.key === "header:poDate")
           ?.message,
         receivedDate: finalSaveBlockers.find(
-          (entry) =>
-            entry.key === "header:receivedDate" ||
-            entry.key === "quotationExpired"
+          (entry) => entry.key === "header:receivedDate"
         )?.message,
         requestedDeliveryDate: finalSaveBlockers.find(
           (entry) => entry.key === "header:requestedDeliveryDate"
@@ -3564,6 +3683,7 @@ export function PurchaseOrderEditorPage({
   type WorkingCopyOutcome =
     | { kind: "saved"; order: PurchaseOrderDTO }
     | { kind: "conflict"; conflict: PurchaseOrderConflictDTO }
+    | { kind: "expired"; warning: LateValidityWarning; persisted: PersistedDraft }
     | { kind: "savedRecord" }
     | { kind: "error"; message: string };
   const workingCopyPersisting = useRef<{
@@ -3571,7 +3691,16 @@ export function PurchaseOrderEditorPage({
     notified: boolean;
   } | null>(null);
 
-  const persistWorkingCopy = async (notifySaved: boolean): Promise<WorkingCopyOutcome> => {
+  const persistWorkingCopy = async (
+    notifySaved: boolean,
+    lateAcceptance?: LateAcceptanceInput
+  ): Promise<WorkingCopyOutcome> => {
+    if (lateAcceptance?.acceptPastValidity === true) {
+      const noteError = lateValidityNoteError(lateAcceptance.lateValidityNote);
+      if (noteError !== null) {
+        return { kind: "error", message: noteError };
+      }
+    }
     const preflight = buildPurchaseOrderUpdate(editorStateRef.current, activeCurrency);
     if (preflight.input === null) {
       return { kind: "error", message: preflight.error ?? "The draft is incomplete." };
@@ -3589,9 +3718,16 @@ export function PurchaseOrderEditorPage({
         if (result.input === null) {
           return { kind: "error", message: result.error ?? "The draft is incomplete." };
         }
+        const accept = lateAcceptance?.acceptPastValidity === true;
         const answer = await UpdatePurchaseOrderDraft(
           new backend.PurchaseOrderUpdateInput({
             ...result.input,
+            ...(accept
+              ? {
+                  AcceptPastValidity: true,
+                  LateValidityNote: lateAcceptance?.lateValidityNote ?? "",
+                }
+              : {}),
             ID: persisted.id,
             ExpectedVersion: persisted.version,
             Overwrite: false,
@@ -3600,12 +3736,21 @@ export function PurchaseOrderEditorPage({
         );
         const outcome = writeOutcome(answer);
         if (outcome.kind === "saved") {
+          adoptLateValidity(outcome.order);
           retainPersistedVersion(outcome.order);
           dispatch({ type: "saveSucceeded", order: outcome.order, currency: activeCurrency });
           return { kind: "saved", order: outcome.order };
         }
         if (outcome.kind === "conflict") {
           return { kind: "conflict", conflict: outcome.conflict };
+        }
+        if (outcome.kind === "expired") {
+          const warning: LateValidityWarning = {
+            validUntil: outcome.expired.ValidUntil,
+            daysPastValidity: outcome.expired.DaysPastValidity,
+          };
+          reportExpiredWarning(warning);
+          return { kind: "expired", warning, persisted };
         }
         if (outcome.kind === "savedRecord") {
           return { kind: "savedRecord" };
@@ -3630,15 +3775,19 @@ export function PurchaseOrderEditorPage({
 
   async function startDraftLink(
     target: { quotationId: number; revisionNumber: number },
-    chosenTax?: "keep" | "source"
+    chosenTax?: "keep" | "source",
+    acceptance?: LateAcceptanceInput
   ) {
     setLinkLoading(true);
     setLinkError(null);
     let sourceCurrency: string | null = null;
     try {
-      const persistence = await persistWorkingCopy(false);
+      const persistence = await persistWorkingCopy(false, acceptance);
       if (persistence.kind === "conflict") {
         throw new Error(draftLinkConflictWarning(persistence.conflict));
+      }
+      if (persistence.kind === "expired") {
+        throw new Error("This quotation has passed its validity date");
       }
       if (persistence.kind === "savedRecord") {
         throw new Error("This purchase order was saved by someone else; reopen it before linking.");
@@ -3652,13 +3801,45 @@ export function PurchaseOrderEditorPage({
         target.revisionNumber
       );
       sourceCurrency = loaded.Source.Currency;
+      const previewWarning: LateValidityWarning | null =
+        loaded.PastValidity === true
+          ? loaded.ValidUntil != null && (loaded.DaysPastValidity ?? 0) >= 1
+            ? {
+                validUntil: loaded.ValidUntil,
+                daysPastValidity: loaded.DaysPastValidity ?? 1,
+              }
+            : lateValidityWarningFor(
+                loaded.ValidUntil ?? availability?.validUntil ?? null,
+                editorStateRef.current.header.receivedDate
+              )
+          : null;
+      const alreadyAccepted =
+        lateSnapshotRef.current !== null &&
+        hasAcceptedLateValidity(
+          {
+            LateValidityDaysPast: lateSnapshotRef.current.daysPast,
+            LateValidityReceivedDate: lateSnapshotRef.current.receivedDate,
+          },
+          editorStateRef.current.header.receivedDate
+        );
+      if (
+        previewWarning !== null &&
+        acceptance?.acceptPastValidity !== true &&
+        !alreadyAccepted
+      ) {
+        setPendingLinkLate({ target, chosenTax, warning: previewWarning });
+        onLinkTaxChoice?.(null);
+        setPendingTaxLink(null);
+        onLinkResult?.({ ok: true, order: persistence.order });
+        return;
+      }
       const askTaxChoice = () => {
         const draftLabel = draftTaxBasisLabel(loaded.DraftTax);
         const sourceLabel = draftTaxBasisLabel(loaded.SourceTax);
         const choose = (choice: "keep" | "source") => {
           onLinkTaxChoice?.(null);
           setPendingTaxLink(null);
-          void startDraftLink(target, choice);
+          void startDraftLink(target, choice, acceptance);
         };
         const cancel = () => {
           onLinkTaxChoice?.(null);
@@ -3676,7 +3857,7 @@ export function PurchaseOrderEditorPage({
         if (onLinkTaxChoice) {
           onLinkTaxChoice(prompt);
         } else {
-          setPendingTaxLink({ target, draftLabel, sourceLabel });
+          setPendingTaxLink({ target, draftLabel, sourceLabel, acceptance });
         }
       };
       const taxDecision = draftLinkTaxChoiceFor(
@@ -3726,9 +3907,28 @@ export function PurchaseOrderEditorPage({
           AcknowledgedMissing: plan.input.AcknowledgedMissing,
           AcknowledgedExtra: plan.input.AcknowledgedExtra,
           TaxChoice: plan.input.TaxChoice,
+          AcceptPastValidity: acceptance?.acceptPastValidity === true,
+          LateValidityNote:
+            acceptance?.acceptPastValidity === true
+              ? acceptance.lateValidityNote
+              : lateValidityNote,
         })
       );
       const linked = writeOutcome(linkedAnswer);
+      if (linked.kind === "expired") {
+        onLinkTaxChoice?.(null);
+        setPendingTaxLink(null);
+        setPendingLinkLate({
+          target,
+          chosenTax,
+          warning: {
+            validUntil: linked.expired.ValidUntil,
+            daysPastValidity: linked.expired.DaysPastValidity,
+          },
+        });
+        onLinkResult?.({ ok: true, order: persistence.order });
+        return;
+      }
       if (linked.kind === "conflict") {
         throw new Error(draftLinkConflictWarning(linked.conflict));
       }
@@ -3740,6 +3940,8 @@ export function PurchaseOrderEditorPage({
       }
       onLinkTaxChoice?.(null);
       setPendingTaxLink(null);
+      setPendingLinkLate(null);
+      adoptLateValidity(linked.order);
       dispatch({ type: "saveSucceeded", order: linked.order, currency: activeCurrency });
       retainPersistedVersion(linked.order);
       setCompareSource({
@@ -3791,7 +3993,11 @@ export function PurchaseOrderEditorPage({
     void startDraftLink(pendingLinkTarget);
   }, [pendingLinkTarget]);
 
-  const save = async (expectedVersion: number, overwrite: boolean) => {
+  const save = async (
+    expectedVersion: number,
+    overwrite: boolean,
+    lateAcceptance?: LateAcceptanceInput
+  ) => {
     if (tutorial) {
       onTutorialAction?.();
       return;
@@ -3808,12 +4014,32 @@ export function PurchaseOrderEditorPage({
       dispatch({ type: "saveFailed", error: preview.error ?? "The draft is incomplete." });
       return;
     }
+    const effectiveAcceptance: LateAcceptanceInput | undefined =
+      lateAcceptance?.acceptPastValidity === true
+        ? lateAcceptance
+        : armedForCurrentDate && armedLateAcceptance !== null
+          ? {
+              acceptPastValidity: true,
+              lateValidityNote: armedLateAcceptance.note,
+            }
+          : undefined;
+    if (effectiveAcceptance !== undefined) {
+      const noteError = lateValidityNoteError(effectiveAcceptance.lateValidityNote);
+      if (noteError !== null) {
+        dispatch({ type: "saveFailed", error: noteError });
+        return;
+      }
+    }
     dispatch({ type: "saveStarted" });
     if (!correcting && !overwrite && expectedVersion < 1) {
       try {
-        const outcome = await persistWorkingCopy(true);
+        const outcome = await persistWorkingCopy(true, effectiveAcceptance);
         if (outcome.kind === "saved") {
           setConflict(null);
+          return;
+        }
+        if (outcome.kind === "expired") {
+          dispatch({ type: "saveStopped" });
           return;
         }
         if (outcome.kind === "conflict") {
@@ -3847,6 +4073,12 @@ export function PurchaseOrderEditorPage({
       }
       const payload = {
         ...result.input,
+        ...(effectiveAcceptance !== undefined
+          ? {
+              AcceptPastValidity: true,
+              LateValidityNote: effectiveAcceptance.lateValidityNote,
+            }
+          : {}),
         ID: working.orderId,
         ExpectedVersion: expectedVersion < 1 ? working.version : expectedVersion,
         Overwrite: overwrite,
@@ -3867,10 +4099,20 @@ export function PurchaseOrderEditorPage({
           );
       const outcome = writeOutcome(answer);
       if (outcome.kind === "saved") {
+        adoptLateValidity(outcome.order);
         dispatch({ type: "saveSucceeded", order: outcome.order, currency: activeCurrency });
         retainPersistedVersion(outcome.order);
         setConflict(null);
         void handleSaved(outcome.order, correcting);
+        return;
+      }
+      if (outcome.kind === "expired") {
+        reportExpiredWarning({
+          validUntil: outcome.expired.ValidUntil,
+          daysPastValidity: outcome.expired.DaysPastValidity,
+        });
+        setConflict(null);
+        dispatch({ type: "saveStopped" });
         return;
       }
       if (outcome.kind === "conflict") {
@@ -3954,25 +4196,42 @@ export function PurchaseOrderEditorPage({
           dispatch({ type: "saveFailed", error: saved.message });
           return;
         }
-        const synced = await reconciliation.persistAfterDraftSave(saved.order.Version);
-        if (!synced.ok) {
-          setSessionBannerError(
-            "The reconciliation could not be saved. Your draft is stored; saving again retries the sync."
-          );
-          dispatch({
-            type: "saveFailed",
-            error: synced.message ?? "The reconciliation decisions could not be saved yet.",
-          });
-          return;
+        if (saved.kind === "expired") {
+          persisted = saved.persisted;
+        } else {
+          const synced = await reconciliation.persistAfterDraftSave(saved.order.Version);
+          if (!synced.ok) {
+            setSessionBannerError(
+              "The reconciliation could not be saved. Your draft is stored; saving again retries the sync."
+            );
+            dispatch({
+              type: "saveFailed",
+              error: synced.message ?? "The reconciliation decisions could not be saved yet.",
+            });
+            return;
+          }
+          setSessionBannerError(null);
+          const finalVersion = synced.version ?? saved.order.Version;
+          adoptSessionVersion(saved.order.ID, saved.order.Version, synced.version);
+          persisted = { id: saved.order.ID, version: finalVersion };
         }
-        setSessionBannerError(null);
-        const finalVersion = synced.version ?? saved.order.Version;
-        adoptSessionVersion(saved.order.ID, saved.order.Version, synced.version);
-        persisted = { id: saved.order.ID, version: finalVersion };
       } else {
         persisted = await ensurePersisted();
       }
       const loaded = await GetPurchaseOrderReview(persisted.id);
+      const loadedWarning =
+        loaded.ValidUntil != null
+          ? lateValidityWarningFor(
+              loaded.ValidUntil,
+              editorStateRef.current.header.receivedDate
+            )
+          : null;
+      if (loadedWarning !== null) {
+        setServerExpired({
+          warning: loadedWarning,
+          receivedDate: editorStateRef.current.header.receivedDate,
+        });
+      }
       setCompareSource({
         paymentTerms: loaded.Source.PaymentTerms,
         incoterms: loaded.Source.Incoterms,
@@ -4030,7 +4289,11 @@ export function PurchaseOrderEditorPage({
 
   shellActionsRef.current = { save, startReview, blockedActivate };
 
-  const finalSave = async (expectedVersion: number, overwrite: boolean) => {
+  const finalSave = async (
+    expectedVersion: number,
+    overwrite: boolean,
+    acceptPastValidity = false
+  ) => {
     if (tutorial) {
       onTutorialAction?.();
       return;
@@ -4054,6 +4317,22 @@ export function PurchaseOrderEditorPage({
       setView("confirm");
       return;
     }
+    const acceptanceRequired =
+      acceptPastValidity || armedForCurrentDate;
+    const acceptanceNote =
+      acceptPastValidity
+        ? lateValidityNote
+        : armedForCurrentDate && armedLateAcceptance !== null
+          ? armedLateAcceptance.note
+          : lateValidityNote;
+    if (acceptanceRequired) {
+      const noteError = lateValidityNoteError(acceptanceNote);
+      if (noteError !== null) {
+        dispatch({ type: "saveFailed", error: noteError });
+        setView("confirm");
+        return;
+      }
+    }
     const progressStarted = Date.now();
     const waitForProgress = async () => {
       const remaining = 300 - (Date.now() - progressStarted);
@@ -4066,6 +4345,9 @@ export function PurchaseOrderEditorPage({
       const saved = await FinalizePurchaseOrder(
         new backend.PurchaseOrderFinalizeInput({
           ...result.input,
+          ...(acceptanceRequired
+            ? { AcceptPastValidity: true, LateValidityNote: acceptanceNote }
+            : {}),
           ExpectedVersion: expectedVersion,
           Overwrite: overwrite,
         })
@@ -4073,6 +4355,7 @@ export function PurchaseOrderEditorPage({
       const outcome = writeOutcome(saved);
       if (outcome.kind === "saved") {
         await waitForProgress();
+        adoptLateValidity(outcome.order);
         dispatch({ type: "saveSucceeded", order: outcome.order, currency: activeCurrency });
         retainPersistedVersion(outcome.order);
         setConflict(null);
@@ -4080,6 +4363,15 @@ export function PurchaseOrderEditorPage({
         onSaved(outcome.order, correcting);
         setReview(null);
         setView("entry");
+        return;
+      }
+      if (outcome.kind === "expired") {
+        reportExpiredWarning({
+          validUntil: outcome.expired.ValidUntil,
+          daysPastValidity: outcome.expired.DaysPastValidity,
+        });
+        setConflict(null);
+        dispatch({ type: "saveStopped" });
         return;
       }
       if (outcome.kind === "conflict") {
@@ -4167,6 +4459,17 @@ export function PurchaseOrderEditorPage({
   if (view === "confirm" && review !== null && evaluation !== null) {
     const confirmation = buildPurchaseOrderUpdate(state, activeCurrency);
     if (confirmation.input !== null) {
+      const confirmationLateWarning =
+        lateWarning ??
+        (acceptedForCurrentDate &&
+        lateSnapshot !== null &&
+        lateSnapshot.validUntil !== null &&
+        lateSnapshot.validUntil !== ""
+          ? {
+              validUntil: lateSnapshot.validUntil,
+              daysPastValidity: lateSnapshot.daysPast,
+            }
+          : null);
       return (
         <>
           <PurchaseOrderFinalConfirmationView
@@ -4186,6 +4489,11 @@ export function PurchaseOrderEditorPage({
             onFinalSave={() => void finalSave(state.version, false)}
             saving={finalSaving}
             error={state.error}
+            lateValidity={confirmationLateWarning}
+            lateValidityAccepted={lateAcceptedForCurrent}
+            lateValidityNote={lateValidityNote}
+            onLateValidityNoteChange={setLateValidityNote}
+            onAcceptPastValidity={() => void finalSave(state.version, false, true)}
           />
           {conflictPrompt}
         </>
@@ -4221,7 +4529,7 @@ export function PurchaseOrderEditorPage({
                 onLinkTaxChoice?.(null);
                 const pending = pendingTaxLink;
                 setPendingTaxLink(null);
-                void startDraftLink(pending.target, "keep");
+                void startDraftLink(pending.target, "keep", pending.acceptance);
               }}
             >
               Keep PO's
@@ -4232,7 +4540,7 @@ export function PurchaseOrderEditorPage({
                 onLinkTaxChoice?.(null);
                 const pending = pendingTaxLink;
                 setPendingTaxLink(null);
-                void startDraftLink(pending.target, "source");
+                void startDraftLink(pending.target, "source", pending.acceptance);
               }}
             >
               Use quotation's
@@ -4269,6 +4577,106 @@ export function PurchaseOrderEditorPage({
       {sessionBannerError !== null ? (
         <StatusBanner tone="danger">{sessionBannerError}</StatusBanner>
       ) : null}
+      {pendingLinkLate !== null && pendingLinkLateWarning !== null ? (
+        <StatusBanner tone="warning">
+          <div className="grid gap-2">
+            <p className="font-medium">
+              {lateValidityBannerCopy(
+                pendingLinkLateWarning,
+                state.header.receivedDate
+              )}
+            </p>
+            <label className="grid gap-1">
+              <span className="text-small font-medium">Late validity note</span>
+              <textarea
+                aria-label="Late validity note"
+                className={`${fieldClass} min-h-16 resize-y`}
+                maxLength={MAX_LATE_VALIDITY_NOTE_LENGTH}
+                value={lateValidityNote}
+                onChange={(event) => setLateValidityNote(event.target.value)}
+              />
+            </label>
+            {lateNoteError !== null ? (
+              <p role="alert" className="text-caption text-danger-600">
+                {lateNoteError}
+              </p>
+            ) : null}
+            <div>
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label="Accept past validity & link"
+                disabled={linkLoading || lateNoteError !== null}
+                onClick={() => {
+                  const pending = pendingLinkLate;
+                  setPendingLinkLate(null);
+                  void startDraftLink(pending.target, pending.chosenTax, {
+                    acceptPastValidity: true,
+                    lateValidityNote,
+                  });
+                }}
+              >
+                Accept past validity & link
+              </Button>
+            </div>
+          </div>
+        </StatusBanner>
+      ) : lateWarning !== null && !lateAcceptedForCurrent ? (
+        <StatusBanner tone="warning">
+          <div className="grid gap-2">
+            <p className="font-medium">
+              {lateValidityBannerCopy(lateWarning, state.header.receivedDate)}
+            </p>
+            <label className="grid gap-1">
+              <span className="text-small font-medium">Late validity note</span>
+              <textarea
+                aria-label="Late validity note"
+                className={`${fieldClass} min-h-16 resize-y`}
+                maxLength={MAX_LATE_VALIDITY_NOTE_LENGTH}
+                value={lateValidityNote}
+                onChange={(event) => setLateValidityNote(event.target.value)}
+              />
+            </label>
+            {lateNoteError !== null ? (
+              <p role="alert" className="text-caption text-danger-600">
+                {lateNoteError}
+              </p>
+            ) : null}
+            <div>
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label="Accept past validity"
+                disabled={state.saving || lateNoteError !== null}
+                onClick={() => {
+                  if (correcting) {
+                    setArmedLateAcceptance({
+                      receivedDate: state.header.receivedDate,
+                      note: lateValidityNote,
+                    });
+                    return;
+                  }
+                  void save(state.version, false, {
+                    acceptPastValidity: true,
+                    lateValidityNote,
+                  });
+                }}
+              >
+                Accept past validity
+              </Button>
+            </div>
+          </div>
+        </StatusBanner>
+      ) : lateAcceptedForCurrent && lateDaysForCurrent !== null ? (
+        <StatusBanner tone="warning">
+          <span className="font-medium">
+            {acceptedLateValidityLabel(lateDaysForCurrent)}
+          </span>
+          {lateNoteForCurrent.trim() !== "" ? (
+            <span>{` — ${lateNoteForCurrent.trim()}`}</span>
+          ) : null}
+        </StatusBanner>
+      ) : null}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="@container min-w-0">
         <PurchaseOrderEditorView
@@ -4281,6 +4689,7 @@ export function PurchaseOrderEditorPage({
           quoteSource={compareSource}
           quoteLines={compareLines}
           availability={availability}
+          lateValidity={sourceLateValidity}
           onLinkQuotation={handleLinkQuotation}
           onSave={() => void save(state.version, false)}
           onCancel={onCancel}
@@ -4339,6 +4748,7 @@ export function PurchaseOrderEditorPage({
             customerName={state.customerName}
             lines={state.lines}
             quoteComparison={railQuoteComparison}
+            lateValidity={sourceLateValidity}
             correcting={correcting}
             onLinkQuotation={handleLinkQuotation}
           />
@@ -4366,6 +4776,9 @@ export function PurchaseOrderEditorPage({
               resolvePurchaseOrderId={async () => {
                 const outcome = await persistWorkingCopy(false);
                 if (outcome.kind === "saved") return outcome.order.ID;
+                if (outcome.kind === "expired") {
+                  throw new Error("This quotation has passed its validity date");
+                }
                 if (outcome.kind === "conflict") {
                   throw new Error(draftLinkConflictWarning(outcome.conflict));
                 }

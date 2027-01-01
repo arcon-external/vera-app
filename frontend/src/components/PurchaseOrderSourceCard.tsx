@@ -4,7 +4,7 @@ import {
   PURCHASE_ORDER_LINK_REQUIRED_COPY,
   type PurchaseOrderSourceState,
 } from "../purchaseOrder";
-import { Button } from "./ui";
+import { Badge, Button } from "./ui";
 
 export interface PurchaseOrderSourceCardProps {
   sourceState: PurchaseOrderSourceState;
@@ -13,6 +13,7 @@ export interface PurchaseOrderSourceCardProps {
   customerName: string;
   lines: ReadonlyArray<{ description: string }>;
   quoteComparison: POComparison | null;
+  lateValidity?: { daysPast: number; note?: string; acceptedAt?: string } | null;
   correcting?: boolean;
   onLinkQuotation?: () => void;
   className?: string;
@@ -215,6 +216,7 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
   customerName,
   lines,
   quoteComparison,
+  lateValidity = null,
   correcting = false,
   onLinkQuotation,
   className = "",
@@ -222,6 +224,13 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
 }: PurchaseOrderSourceCardProps) {
   const linked = sourceState === "live";
   const title = `Revision ${sourceRevision} · ${customerName}`;
+  const lateNote = (lateValidity?.note ?? "").trim();
+  const lateLabel =
+    lateValidity == null
+      ? ""
+      : `Accepted past validity (+${lateValidity.daysPast}d)${
+          lateNote !== "" ? ` — ${lateNote}` : ""
+        }`;
 
   return (
     <section
@@ -271,6 +280,17 @@ export const PurchaseOrderSourceCard = memo(function PurchaseOrderSourceCard({
             </span>
             {customerName}
           </p>
+          {lateValidity != null ? (
+            <span
+              className="mt-1 inline-flex"
+              title={lateLabel}
+              aria-label={lateLabel}
+            >
+              <Badge tone="warning">
+                {`Accepted past validity (+${lateValidity.daysPast}d)`}
+              </Badge>
+            </span>
+          ) : null}
         </>
       ) : (
         <>

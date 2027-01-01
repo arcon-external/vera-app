@@ -108,6 +108,25 @@ describe("write outcome", () => {
       writeOutcome({ Order: null, Conflict: null, SavedRecord: true })
     ).toEqual({ kind: "savedRecord" });
   });
+
+  it("returns structured expiry details before treating the answer as empty", () => {
+    const expired = { ValidUntil: "2026-03-31", DaysPastValidity: 4 };
+    expect(
+      writeOutcome({
+        Order: null,
+        Conflict: null,
+        Expired: expired,
+        SavedRecord: false,
+      })
+    ).toEqual({ kind: "expired", expired });
+    expect(
+      writeOutcome({
+        Order: order(),
+        Conflict: CONFLICT,
+        Expired: expired,
+      }).kind
+    ).toBe("saved");
+  });
 });
 
 describe("conflict wording", () => {

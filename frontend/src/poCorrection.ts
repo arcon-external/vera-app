@@ -8,9 +8,15 @@ export interface PurchaseOrderConflictDTO {
   UpdatedBy: number;
 }
 
+export interface PurchaseOrderExpiredDTO {
+  ValidUntil: string;
+  DaysPastValidity: number;
+}
+
 export interface PurchaseOrderWriteResultDTO {
   Order?: PurchaseOrderDTO | null;
   Conflict?: PurchaseOrderConflictDTO | null;
+  Expired?: PurchaseOrderExpiredDTO | null;
   SavedRecord?: boolean | null;
 }
 
@@ -115,12 +121,14 @@ export function historyLineRows(
 export type PurchaseOrderWriteOutcome =
   | { kind: "saved"; order: PurchaseOrderDTO }
   | { kind: "conflict"; conflict: PurchaseOrderConflictDTO }
+  | { kind: "expired"; expired: PurchaseOrderExpiredDTO }
   | { kind: "savedRecord" }
   | { kind: "empty" };
 
 export function writeOutcome(result: PurchaseOrderWriteResultDTO): PurchaseOrderWriteOutcome {
   if (result.Order) return { kind: "saved", order: result.Order };
   if (result.Conflict) return { kind: "conflict", conflict: result.Conflict };
+  if (result.Expired) return { kind: "expired", expired: result.Expired };
   if (result.SavedRecord === true) return { kind: "savedRecord" };
   return { kind: "empty" };
 }

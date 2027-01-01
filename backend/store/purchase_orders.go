@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -65,6 +66,25 @@ var (
 type PurchaseOrderDecision struct {
 	Key    string
 	Choice string
+}
+
+type QuotationExpiredError struct {
+	ValidUntil       time.Time
+	DaysPastValidity int
+	QuotationID      int64
+	RevisionNumber   int16
+}
+
+func (e *QuotationExpiredError) Error() string { return ErrQuotationExpired.Error() }
+func (e *QuotationExpiredError) Unwrap() error { return ErrQuotationExpired }
+
+type lateValidityState struct {
+	AcceptedAt   *time.Time
+	AcceptedBy   *int64
+	DaysPast     *int
+	Note         string
+	ReceivedDate *time.Time
+	ValidUntil   *time.Time
 }
 
 type PurchaseOrderItem struct {
@@ -153,15 +173,25 @@ type PurchaseOrder struct {
 	ConfirmationWarn         bool
 	ConfirmationRequested    bool
 
+	LateValidityAcceptedAt   *time.Time
+	LateValidityAcceptedBy   *int64
+	LateValidityDaysPast     *int
+	LateValidityNote         string
+	LateValidityReceivedDate *time.Time
+	LateValidityValidUntil   *time.Time
+
 	BusinessCategory string
 
 	AggregateGroups []PurchaseOrderAggregateGroup
 }
 
 type PurchaseOrderReview struct {
-	Order         PurchaseOrder
-	Source        PurchaseOrderSource
-	DocumentState string
+	Order            PurchaseOrder
+	Source           PurchaseOrderSource
+	DocumentState    string
+	PastValidity     bool
+	ValidUntil       *time.Time
+	DaysPastValidity int
 }
 
 const (
@@ -179,12 +209,14 @@ type PurchaseOrderFinalize struct {
 }
 
 type PurchaseOrderCreate struct {
-	ReceivedDate     *time.Time
-	Items            []PurchaseOrderCreateItem
-	QuotationID      int64
-	RevisionNumber   int16
-	BusinessCategory string
-	CreatedBy        int64
+	ReceivedDate       *time.Time
+	Items              []PurchaseOrderCreateItem
+	QuotationID        int64
+	RevisionNumber     int16
+	BusinessCategory   string
+	CreatedBy          int64
+	AcceptPastValidity bool
+	LateValidityNote   string
 }
 
 type PurchaseOrderCreateItem struct {
@@ -230,6 +262,8 @@ type PurchaseOrderUpdate struct {
 	ExpectedVersion       int64
 	Overwrite             bool
 	AggregateGroups       []PurchaseOrderAggregateGroupInput
+	AcceptPastValidity    bool
+	LateValidityNote      string
 }
 
 type purchaseOrderQuerier interface {
@@ -290,8 +324,11 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if availability.Closed {
 		return PurchaseOrder{}, ErrQuotationClosed
 	}
-	if availability.ValidUntil != nil && received.After(*availability.ValidUntil) {
-		return PurchaseOrder{}, ErrQuotationExpired
+	lateState, err := resolveLateValidity(
+		lateValidityState{}, received, availability, input.CreatedBy,
+		input.AcceptPastValidity, input.LateValidityNote, time.Now())
+	if err != nil {
+		return PurchaseOrder{}, err
 	}
 
 	byLeaf := make(map[string]PurchaseOrderSourceLine, len(source.Lines))
@@ -360,6 +397,8 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 		return PurchaseOrder{}, err
 	}
 
+	lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote, lateReceived, lateValidUntil :=
+		lateValiditySQLArgs(lateState)
 	var id int64
 	var uuid string
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
@@ -372,12 +411,15 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 			discount_minor, ppn_bps, ppn_minor, adjustment_minor,
 			adjustment_reason, grand_total_minor, printed_subtotal_minor,
 			printed_discount_minor, printed_ppn_minor, printed_grand_total_minor,
-			created_by, updated_by, tax_type, service_category, business_category
+			created_by, updated_by, tax_type, service_category, business_category,
+			late_validity_accepted_at, late_validity_accepted_by,
+			late_validity_days_past, late_validity_note,
+			late_validity_received_date, late_validity_valid_until
 		) VALUES (
 			$1,$2,$3,$4,$5,$6,$7,$8,'','','',NULL,NULL,$9,NULL,
 			$10,$11,$12,$13,$14,
 			$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,
-			$27,$27,$28,$29,$30)
+			$27,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36)
 		RETURNING id, uuid::text`, schema),
 		org.ID, input.QuotationID, input.RevisionNumber, PurchaseOrderStateDraft,
 		source.CustomerID, source.CustomerName, source.BillingAddress,
@@ -390,6 +432,8 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 		source.PrintedDiscountMinor, source.PrintedPpnMinor,
 		source.PrintedGrandTotalMinor, input.CreatedBy,
 		source.TaxType, source.ServiceCategory, input.BusinessCategory,
+		lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote,
+		lateReceived, lateValidUntil,
 	).Scan(&id, &uuid)
 	if err != nil {
 		if isMissingQuotationConflict(err) {
@@ -796,6 +840,28 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if err := s.enforceStrictPurchaseOrderSave(ctx, tx, org.ID, input.ID, input); err != nil {
 		return PurchaseOrder{}, err
 	}
+	lateState := lateValidityStateFromLock(lock)
+	if lock.SourceState == PurchaseOrderSourceStateLive {
+		availability, err := getQuotationAvailability(
+			ctx, tx, schema, org.ID, lock.QuotationID, lock.SourceRevision)
+		if err != nil {
+			return PurchaseOrder{}, err
+		}
+		effectiveReceived := normalizeDate(&lock.ReceivedDate)
+		if input.ReceivedDate != nil {
+			effectiveReceived = normalizeDate(input.ReceivedDate)
+		}
+		lateState, err = resolveLateValidity(
+			lateValidityStateFromLock(lock), effectiveReceived, availability,
+			input.UpdatedBy, input.AcceptPastValidity, input.LateValidityNote, time.Now())
+		if err != nil {
+			return PurchaseOrder{}, err
+		}
+	} else {
+		if _, err := normalizeLateValidityNote(input.LateValidityNote); err != nil {
+			return PurchaseOrder{}, err
+		}
+	}
 	basis, err := resolvePurchaseOrderUpdateBasis(lock, input)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -832,7 +898,7 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	}
 
 	if err := updatePurchaseOrderEditable(ctx, tx, schema, org.ID, input, calculation, basis,
-		&input.ConfirmationRequested, nil); err != nil {
+		&input.ConfirmationRequested, nil, lateState); err != nil {
 		return PurchaseOrder{}, err
 	}
 	kept, removed, err := replacePurchaseOrderItems(ctx, tx, schema, org.ID, input.ID, lines)
@@ -1725,6 +1791,10 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 	var confirmationAssignedBy pgtype.Int8
 	var customerID pgtype.Int8
 	var sourceRevision pgtype.Int2
+	var lateAcceptedAt pgtype.Timestamptz
+	var lateAcceptedBy pgtype.Int8
+	var lateDaysPast pgtype.Int4
+	var lateReceivedDate, lateValidUntil pgtype.Date
 	err := q.QueryRow(ctx, fmt.Sprintf(`
 		SELECT po.id, po.version, po.uuid::text, po.org_id::text,
 		       COALESCE(po.quotation_id, po.former_quotation_id, 0),
@@ -1748,6 +1818,9 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		       po.confirmation_year, po.confirmation_customer_code,
 		       po.confirmation_assigned_at, po.confirmation_assigned_by,
 		       po.confirmation_requested,
+		       po.late_validity_accepted_at, po.late_validity_accepted_by,
+		       po.late_validity_days_past, po.late_validity_note,
+		       po.late_validity_received_date, po.late_validity_valid_until,
 		       CASE WHEN po.quotation_id IS NOT NULL THEN 'live'
 		            WHEN po.former_quotation_id IS NOT NULL THEN 'former'
 		            ELSE 'never' END
@@ -1807,6 +1880,12 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		&confirmationAssignedAt,
 		&confirmationAssignedBy,
 		&order.ConfirmationRequested,
+		&lateAcceptedAt,
+		&lateAcceptedBy,
+		&lateDaysPast,
+		&order.LateValidityNote,
+		&lateReceivedDate,
+		&lateValidUntil,
 		&order.SourceState,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1863,6 +1942,26 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 	if requestedDelivery.Valid {
 		value := requestedDelivery.Time
 		order.RequestedDeliveryDate = &value
+	}
+	if lateAcceptedAt.Valid {
+		value := lateAcceptedAt.Time
+		order.LateValidityAcceptedAt = &value
+	}
+	if lateAcceptedBy.Valid {
+		value := lateAcceptedBy.Int64
+		order.LateValidityAcceptedBy = &value
+	}
+	if lateDaysPast.Valid {
+		value := int(lateDaysPast.Int32)
+		order.LateValidityDaysPast = &value
+	}
+	if lateReceivedDate.Valid {
+		value := lateReceivedDate.Time
+		order.LateValidityReceivedDate = &value
+	}
+	if lateValidUntil.Valid {
+		value := lateValidUntil.Time
+		order.LateValidityValidUntil = &value
 	}
 
 	rows, err := q.Query(ctx, fmt.Sprintf(`
@@ -2023,6 +2122,113 @@ func normalizeDate(value *time.Time) time.Time {
 		return time.Time{}
 	}
 	return time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func normalizeLateValidityNote(note string) (string, error) {
+	trimmed := strings.TrimSpace(note)
+	if utf8.RuneCountInString(trimmed) > 500 {
+		return "", fmt.Errorf("%w: late validity note must be at most 500 characters", ErrPurchaseOrderInvalid)
+	}
+	return trimmed, nil
+}
+
+func resolveLateValidity(
+	existing lateValidityState,
+	received time.Time,
+	availability QuotationAvailability,
+	actorID int64,
+	accept bool,
+	note string,
+	now time.Time,
+) (lateValidityState, error) {
+	trimmed, err := normalizeLateValidityNote(note)
+	if err != nil {
+		return lateValidityState{}, err
+	}
+	effective := normalizeDate(&received)
+	if availability.ValidUntil == nil {
+		return existing, nil
+	}
+	validUntil := normalizeDate(availability.ValidUntil)
+	if !effective.After(validUntil) {
+		return lateValidityState{}, nil
+	}
+	daysPast := int(effective.Sub(validUntil).Hours() / 24)
+	if existing.AcceptedAt != nil &&
+		existing.ReceivedDate != nil &&
+		normalizeDate(existing.ReceivedDate).Equal(effective) &&
+		existing.DaysPast != nil &&
+		*existing.DaysPast == daysPast {
+		return existing, nil
+	}
+	if !accept {
+		return lateValidityState{}, &QuotationExpiredError{
+			ValidUntil:       validUntil,
+			DaysPastValidity: daysPast,
+			QuotationID:      availability.QuotationID,
+			RevisionNumber:   availability.RevisionNumber,
+		}
+	}
+	acceptedAt := now
+	acceptedBy := actorID
+	days := daysPast
+	receivedDate := effective
+	validDate := validUntil
+	return lateValidityState{
+		AcceptedAt:   &acceptedAt,
+		AcceptedBy:   &acceptedBy,
+		DaysPast:     &days,
+		Note:         trimmed,
+		ReceivedDate: &receivedDate,
+		ValidUntil:   &validDate,
+	}, nil
+}
+
+func lateValidityStateFromLock(lock purchaseOrderWriteLock) lateValidityState {
+	return lateValidityState{
+		AcceptedAt:   lock.LateValidityAcceptedAt,
+		AcceptedBy:   lock.LateValidityAcceptedBy,
+		DaysPast:     lock.LateValidityDaysPast,
+		Note:         lock.LateValidityNote,
+		ReceivedDate: lock.LateValidityReceivedDate,
+		ValidUntil:   lock.LateValidityValidUntil,
+	}
+}
+
+func lateValiditySQLArgs(state lateValidityState) (any, any, any, string, any, any) {
+	var acceptedAt any
+	if state.AcceptedAt != nil {
+		acceptedAt = *state.AcceptedAt
+	}
+	var acceptedBy any
+	if state.AcceptedBy != nil {
+		acceptedBy = *state.AcceptedBy
+	}
+	var daysPast any
+	if state.DaysPast != nil {
+		daysPast = int32(*state.DaysPast)
+	}
+	var receivedDate any
+	if state.ReceivedDate != nil {
+		receivedDate = normalizeDate(state.ReceivedDate)
+	}
+	var validUntil any
+	if state.ValidUntil != nil {
+		validUntil = normalizeDate(state.ValidUntil)
+	}
+	return acceptedAt, acceptedBy, daysPast, state.Note, receivedDate, validUntil
+}
+
+func lateValidityWarning(received time.Time, availability QuotationAvailability) (bool, *time.Time, int) {
+	if availability.ValidUntil == nil {
+		return false, nil, 0
+	}
+	validUntil := normalizeDate(availability.ValidUntil)
+	effective := normalizeDate(&received)
+	if !effective.After(validUntil) {
+		return false, &validUntil, 0
+	}
+	return true, &validUntil, int(effective.Sub(validUntil).Hours() / 24)
 }
 
 func encodeDescriptionLines(lines []string) []byte {

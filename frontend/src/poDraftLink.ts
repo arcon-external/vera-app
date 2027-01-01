@@ -39,6 +39,9 @@ export interface PurchaseOrderDraftLinkPreviewDTO {
   DraftTax: PurchaseOrderDraftTaxBasisDTO;
   SourceTax: PurchaseOrderDraftTaxBasisDTO;
   TaxChoiceRequired: boolean;
+  PastValidity?: boolean;
+  ValidUntil?: string | null;
+  DaysPastValidity?: number;
 }
 
 export interface PurchaseOrderDraftLinkInput {
@@ -50,6 +53,20 @@ export interface PurchaseOrderDraftLinkInput {
   AcknowledgedMissing: string[];
   AcknowledgedExtra: number[];
   TaxChoice: string;
+  AcceptPastValidity?: boolean;
+  LateValidityNote?: string;
+}
+
+export interface PurchaseOrderDraftLinkReviewDTO {
+  Order: PurchaseOrderDTO;
+  Source: PurchaseOrderSourceDTO;
+  DocumentState: string;
+  DraftTax: PurchaseOrderDraftTaxBasisDTO;
+  SourceTax: PurchaseOrderDraftTaxBasisDTO;
+  TaxChoiceRequired: boolean;
+  PastValidity?: boolean;
+  ValidUntil?: string | null;
+  DaysPastValidity?: number;
 }
 
 export function formatPpnBps(bps: number): string {

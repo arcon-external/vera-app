@@ -58,12 +58,14 @@ func (s *Server) createPurchaseOrderDraft(context echo.Context) error {
 		})
 	}
 	order, err := s.database.CreatePurchaseOrderDraft(requestContext, store.PurchaseOrderCreate{
-		QuotationID:      request.QuotationID,
-		RevisionNumber:   *request.RevisionNumber,
-		Items:            items,
-		ReceivedDate:     received,
-		BusinessCategory: request.BusinessCategory,
-		CreatedBy:        user.ID,
+		QuotationID:        request.QuotationID,
+		RevisionNumber:     *request.RevisionNumber,
+		Items:              items,
+		ReceivedDate:       received,
+		BusinessCategory:   request.BusinessCategory,
+		CreatedBy:          user.ID,
+		AcceptPastValidity: request.AcceptPastValidity,
+		LateValidityNote:   request.LateValidityNote,
 	})
 	if err != nil {
 		return purchaseOrderError(context, err)
@@ -277,6 +279,8 @@ func (s *Server) linkPurchaseOrderDraftSource(context echo.Context) error {
 		AcknowledgedExtra:   request.AcknowledgedExtra,
 		TaxChoice:           request.TaxChoice,
 		UpdatedBy:           requestUser(context).ID,
+		AcceptPastValidity:  request.AcceptPastValidity,
+		LateValidityNote:    request.LateValidityNote,
 	})
 	if err != nil {
 		return purchaseOrderError(context, err)
@@ -393,6 +397,15 @@ func purchaseOrderError(context echo.Context, err error) error {
 			UpdatedAt:      versionConflict.UpdatedAt.Format(time.RFC3339),
 		})
 	}
+	var expired *store.QuotationExpiredError
+	if errors.As(err, &expired) {
+		return context.JSON(http.StatusConflict, map[string]any{
+			"error":            store.ErrQuotationExpired.Error(),
+			"code":             "quotation_expired",
+			"validUntil":       expired.ValidUntil.Format("2006-01-02"),
+			"daysPastValidity": expired.DaysPastValidity,
+		})
+	}
 	switch {
 	case errors.Is(err, store.ErrPurchaseOrderNotFound):
 		return context.JSON(http.StatusNotFound, map[string]string{"error": "purchase order not found"})
@@ -440,11 +453,6 @@ func purchaseOrderError(context echo.Context, err error) error {
 		return context.JSON(http.StatusConflict, map[string]string{
 			"error": err.Error(),
 			"code":  "quotation_closed",
-		})
-	case errors.Is(err, store.ErrQuotationExpired):
-		return context.JSON(http.StatusConflict, map[string]string{
-			"error": err.Error(),
-			"code":  "quotation_expired",
 		})
 	case errors.Is(err, store.ErrPurchaseOrderLegacyHeaderDiscount):
 		return context.JSON(http.StatusConflict, map[string]string{
@@ -627,6 +635,13 @@ func mapPurchaseOrder(order store.PurchaseOrder) apicontract.PurchaseOrderRow {
 		ConfirmationRequested:  order.ConfirmationRequested,
 		CreatedAt:              order.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:              order.UpdatedAt.Format(time.RFC3339),
+
+		LateValidityAcceptedAt:   optionalRFC3339(order.LateValidityAcceptedAt),
+		LateValidityAcceptedBy:   order.LateValidityAcceptedBy,
+		LateValidityDaysPast:     order.LateValidityDaysPast,
+		LateValidityNote:         order.LateValidityNote,
+		LateValidityReceivedDate: optionalDate(order.LateValidityReceivedDate),
+		LateValidityValidUntil:   optionalDate(order.LateValidityValidUntil),
 	}
 	if order.SavedAt != nil {
 		formatted := order.SavedAt.Format(time.RFC3339)
@@ -780,6 +795,8 @@ func purchaseOrderUpdateFromRequest(request apicontract.PurchaseOrderEditableReq
 		ExpectedVersion:       request.ExpectedVersion,
 		Overwrite:             request.Overwrite,
 		AggregateGroups:       groups,
+		AcceptPastValidity:    request.AcceptPastValidity,
+		LateValidityNote:      request.LateValidityNote,
 	}, nil
 }
 
@@ -930,6 +947,9 @@ func mapPurchaseOrderDraftLinkReview(review store.PurchaseOrderDraftLinkReview) 
 		DraftTax:          mapPurchaseOrderDraftTaxBasis(review.DraftTax),
 		SourceTax:         mapPurchaseOrderDraftTaxBasis(review.SourceTax),
 		TaxChoiceRequired: review.TaxChoiceRequired,
+		PastValidity:      review.PastValidity,
+		ValidUntil:        base.ValidUntil,
+		DaysPastValidity:  review.DaysPastValidity,
 	}
 }
 
@@ -947,8 +967,11 @@ func mapPurchaseOrderReview(review store.PurchaseOrderReview) apicontract.Purcha
 	source := review.Source
 	zone, taxType, serviceCategory := source.SemanticTaxTriple()
 	row := apicontract.PurchaseOrderReviewRow{
-		Order:         mapPurchaseOrder(review.Order),
-		DocumentState: review.DocumentState,
+		Order:            mapPurchaseOrder(review.Order),
+		DocumentState:    review.DocumentState,
+		PastValidity:     review.PastValidity,
+		ValidUntil:       optionalDate(review.ValidUntil),
+		DaysPastValidity: review.DaysPastValidity,
 		Source: apicontract.PurchaseOrderSourceRow{
 			QuotationID:            source.QuotationID,
 			RevisionNumber:         source.RevisionNumber,

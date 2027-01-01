@@ -496,7 +496,7 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
     expect(html).not.toContain("All bought — revise the quotation");
   });
 
-  it("marks an expired-unclosed quotation and disables Create PO with revision guidance", () => {
+  it("marks an expired-unclosed quotation with its date, keeps Create PO enabled, and explains late acceptance", () => {
     const html = renderHeader({
       closure: {
         ...closed,
@@ -505,13 +505,16 @@ describe("QuotationDetailHeader closure and expiry (issue #656)", () => {
         closedByName: "",
         closedReason: "",
         expiredUnclosed: true,
+        validUntil: "2026-01-01",
       },
     });
-    expect(html).toContain("Expired");
-    expect(html).not.toContain("Create PO from this Quotation");
-    expect(buttonTagFor(html, "Expired — revise to order")).toContain(
-      " disabled="
+    expect(html).toContain("Expired 2026-01-01");
+    expect(html).toContain(
+      "Passed validity date (2026-01-01). Creating a PO will ask you to accept the late order."
     );
+    const action = buttonTagFor(html, "Create PO from this Quotation");
+    expect(action).not.toContain(" disabled=");
+    expect(html).not.toContain("Expired — revise to order");
   });
 
   it("offers Close quotation to an admin on an open quotation", () => {

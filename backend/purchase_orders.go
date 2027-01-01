@@ -101,6 +101,13 @@ type PurchaseOrderDTO struct {
 	ConfirmationRequested  bool
 	Version                int64
 
+	LateValidityAcceptedAt   *string
+	LateValidityAcceptedBy   *int64
+	LateValidityDaysPast     *int
+	LateValidityNote         *string
+	LateValidityReceivedDate *string
+	LateValidityValidUntil   *string
+
 	BusinessCategory string
 }
 
@@ -140,9 +147,12 @@ type PurchaseOrderSourceDTO struct {
 }
 
 type PurchaseOrderReviewDTO struct {
-	Order         PurchaseOrderDTO
-	Source        PurchaseOrderSourceDTO
-	DocumentState string
+	Order            PurchaseOrderDTO
+	Source           PurchaseOrderSourceDTO
+	DocumentState    string
+	PastValidity     bool
+	ValidUntil       *string
+	DaysPastValidity int
 }
 
 type PurchaseOrderDraftTaxBasisDTO struct {
@@ -160,6 +170,9 @@ type PurchaseOrderDraftLinkReviewDTO struct {
 	DraftTax          PurchaseOrderDraftTaxBasisDTO
 	SourceTax         PurchaseOrderDraftTaxBasisDTO
 	TaxChoiceRequired bool
+	PastValidity      bool
+	ValidUntil        *string
+	DaysPastValidity  int
 }
 
 type PurchaseOrderDraftLinkInput struct {
@@ -171,6 +184,8 @@ type PurchaseOrderDraftLinkInput struct {
 	AcknowledgedMissing  []string
 	AcknowledgedExtra    []int
 	TaxChoice            string
+	AcceptPastValidity   bool
+	LateValidityNote     string
 }
 
 type PurchaseOrderDocumentDTO struct {
@@ -240,14 +255,18 @@ type PurchaseOrderFinalizeInput struct {
 	Overwrite                bool
 	DocumentConfirmed        bool
 	AssignConfirmationNumber bool
+	AcceptPastValidity       bool
+	LateValidityNote         string
 }
 
 type PurchaseOrderCreateInput struct {
-	ReceivedDate     string
-	Items            []PurchaseOrderCreateItemDTO
-	QuotationID      int64
-	RevisionNumber   int16
-	BusinessCategory string
+	ReceivedDate       string
+	Items              []PurchaseOrderCreateItemDTO
+	QuotationID        int64
+	RevisionNumber     int16
+	BusinessCategory   string
+	AcceptPastValidity bool
+	LateValidityNote   string
 }
 
 type PurchaseOrderCreateItemDTO struct {
@@ -314,6 +333,8 @@ type PurchaseOrderUpdateInput struct {
 	BusinessCategory      string
 	ExpectedVersion       int64
 	Overwrite             bool
+	AcceptPastValidity    bool
+	LateValidityNote      string
 }
 
 type PurchaseOrderCorrectionInput struct {
@@ -338,6 +359,8 @@ type PurchaseOrderCorrectionInput struct {
 	AdjustmentMinor       int64
 	ExpectedVersion       int64
 	Overwrite             bool
+	AcceptPastValidity    bool
+	LateValidityNote      string
 }
 
 type PurchaseOrderSourceReviewInput struct {
@@ -372,6 +395,8 @@ type PurchaseOrderSourceRepairInput struct {
 	DiscountPercent       int16
 	AdjustmentMinor       int64
 	ExpectedVersion       int64
+	AcceptPastValidity    bool
+	LateValidityNote      string
 }
 
 type PurchaseOrderSourceRepairDecisionDTO struct {
@@ -401,9 +426,15 @@ type PurchaseOrderConflictDTO struct {
 	UpdatedBy      int64
 }
 
+type PurchaseOrderExpiredDTO struct {
+	ValidUntil       string
+	DaysPastValidity int
+}
+
 type PurchaseOrderWriteResult struct {
 	Order       *PurchaseOrderDTO
 	Conflict    *PurchaseOrderConflictDTO
+	Expired     *PurchaseOrderExpiredDTO
 	SavedRecord bool
 }
 
@@ -506,11 +537,13 @@ func (q *Quotation) CreatePurchaseOrderDraft(input PurchaseOrderCreateInput) (Pu
 	}
 	var response apicontract.PurchaseOrderRow
 	if err := client.Post("/v1/purchase-orders", apicontract.PurchaseOrderCreateRequest{
-		QuotationID:      input.QuotationID,
-		RevisionNumber:   &revision,
-		Items:            items,
-		ReceivedDate:     input.ReceivedDate,
-		BusinessCategory: input.BusinessCategory,
+		QuotationID:        input.QuotationID,
+		RevisionNumber:     &revision,
+		Items:              items,
+		ReceivedDate:       input.ReceivedDate,
+		BusinessCategory:   input.BusinessCategory,
+		AcceptPastValidity: input.AcceptPastValidity,
+		LateValidityNote:   input.LateValidityNote,
 	}, &response); err != nil {
 		return PurchaseOrderDTO{}, err
 	}
@@ -611,6 +644,8 @@ func (q *Quotation) UpdatePurchaseOrderDraft(input PurchaseOrderUpdateInput) (Pu
 				AdjustmentReason:      input.AdjustmentReason,
 				ExpectedVersion:       input.ExpectedVersion,
 				Overwrite:             input.Overwrite,
+				AcceptPastValidity:    input.AcceptPastValidity,
+				LateValidityNote:      input.LateValidityNote,
 			},
 			ConfirmationRequested: input.ConfirmationRequested,
 		}, &response); err != nil {
@@ -697,6 +732,8 @@ func (q *Quotation) CorrectPurchaseOrder(input PurchaseOrderCorrectionInput) (Pu
 					AdjustmentReason:      input.AdjustmentReason,
 					ExpectedVersion:       input.ExpectedVersion,
 					Overwrite:             input.Overwrite,
+					AcceptPastValidity:    input.AcceptPastValidity,
+					LateValidityNote:      input.LateValidityNote,
 				},
 			},
 			Reason: input.Reason,
@@ -786,6 +823,8 @@ func (q *Quotation) RepairPurchaseOrderSource(input PurchaseOrderSourceRepairInp
 					AdjustmentMinor:       input.AdjustmentMinor,
 					AdjustmentReason:      input.AdjustmentReason,
 					ExpectedVersion:       input.ExpectedVersion,
+					AcceptPastValidity:    input.AcceptPastValidity,
+					LateValidityNote:      input.LateValidityNote,
 				},
 			},
 			TargetQuotationID:    input.TargetQuotationID,
@@ -846,6 +885,8 @@ func (q *Quotation) LinkPurchaseOrderDraftSource(input PurchaseOrderDraftLinkInp
 			Decisions:            decisions,
 			AcknowledgedMissing:  input.AcknowledgedMissing,
 			AcknowledgedExtra:    input.AcknowledgedExtra,
+			AcceptPastValidity:   input.AcceptPastValidity,
+			LateValidityNote:     input.LateValidityNote,
 		}, &response); err != nil {
 		return purchaseOrderWriteFailure(err)
 	}
@@ -858,6 +899,12 @@ func purchaseOrderSaved(row apicontract.PurchaseOrderRow) PurchaseOrderWriteResu
 }
 
 func purchaseOrderWriteFailure(err error) (PurchaseOrderWriteResult, error) {
+	if expired := apiclient.ExpiredOf(err); expired != nil {
+		return PurchaseOrderWriteResult{Expired: &PurchaseOrderExpiredDTO{
+			ValidUntil:       expired.ValidUntil,
+			DaysPastValidity: expired.DaysPastValidity,
+		}}, nil
+	}
 	conflict := apiclient.ConflictOf(err)
 	if conflict != nil {
 		return PurchaseOrderWriteResult{Conflict: &PurchaseOrderConflictDTO{
@@ -1018,6 +1065,11 @@ func purchaseOrderSourceStateOf(row apicontract.PurchaseOrderRow) string {
 
 func mapPurchaseOrderDTO(row apicontract.PurchaseOrderRow) PurchaseOrderDTO {
 	sourceState := purchaseOrderSourceStateOf(row)
+	var lateValidityNote *string
+	if row.LateValidityNote != "" {
+		value := row.LateValidityNote
+		lateValidityNote = &value
+	}
 	dto := PurchaseOrderDTO{
 		ID:                     row.ID,
 		UUID:                   row.UUID,
@@ -1069,6 +1121,13 @@ func mapPurchaseOrderDTO(row apicontract.PurchaseOrderRow) PurchaseOrderDTO {
 		ConfirmationRequested:  row.ConfirmationRequested,
 		CreatedAt:              row.CreatedAt,
 		UpdatedAt:              row.UpdatedAt,
+
+		LateValidityAcceptedAt:   row.LateValidityAcceptedAt,
+		LateValidityAcceptedBy:   row.LateValidityAcceptedBy,
+		LateValidityDaysPast:     row.LateValidityDaysPast,
+		LateValidityNote:         lateValidityNote,
+		LateValidityReceivedDate: row.LateValidityReceivedDate,
+		LateValidityValidUntil:   row.LateValidityValidUntil,
 	}
 	dto.AggregateGroups = make([]PurchaseOrderAggregateGroupDTO, 0, len(row.AggregateGroups))
 	for _, group := range row.AggregateGroups {
@@ -1192,6 +1251,8 @@ func (q *Quotation) FinalizePurchaseOrder(input PurchaseOrderFinalizeInput) (Pur
 				AdjustmentReason:      input.AdjustmentReason,
 				ExpectedVersion:       input.ExpectedVersion,
 				Overwrite:             input.Overwrite,
+				AcceptPastValidity:    input.AcceptPastValidity,
+				LateValidityNote:      input.LateValidityNote,
 			},
 			Decisions:                decisions,
 			AcknowledgedMissing:      input.AcknowledgedMissing,
@@ -1378,8 +1439,11 @@ func mapPurchaseOrderDocumentDTO(row apicontract.PurchaseOrderDocumentRow) Purch
 
 func mapPurchaseOrderReviewDTO(row apicontract.PurchaseOrderReviewRow) PurchaseOrderReviewDTO {
 	review := PurchaseOrderReviewDTO{
-		Order:         mapPurchaseOrderDTO(row.Order),
-		DocumentState: row.DocumentState,
+		Order:            mapPurchaseOrderDTO(row.Order),
+		DocumentState:    row.DocumentState,
+		PastValidity:     row.PastValidity,
+		ValidUntil:       row.ValidUntil,
+		DaysPastValidity: row.DaysPastValidity,
 		Source: PurchaseOrderSourceDTO{
 			QuotationID:            row.Source.QuotationID,
 			RevisionNumber:         row.Source.RevisionNumber,
@@ -1422,9 +1486,12 @@ func mapPurchaseOrderReviewDTO(row apicontract.PurchaseOrderReviewRow) PurchaseO
 
 func mapPurchaseOrderDraftLinkReviewDTO(row apicontract.PurchaseOrderDraftLinkReviewRow) PurchaseOrderDraftLinkReviewDTO {
 	base := mapPurchaseOrderReviewDTO(apicontract.PurchaseOrderReviewRow{
-		Order:         row.Order,
-		Source:        row.Source,
-		DocumentState: row.DocumentState,
+		Order:            row.Order,
+		Source:           row.Source,
+		DocumentState:    row.DocumentState,
+		PastValidity:     row.PastValidity,
+		ValidUntil:       row.ValidUntil,
+		DaysPastValidity: row.DaysPastValidity,
 	})
 	return PurchaseOrderDraftLinkReviewDTO{
 		Order:             base.Order,
@@ -1433,6 +1500,9 @@ func mapPurchaseOrderDraftLinkReviewDTO(row apicontract.PurchaseOrderDraftLinkRe
 		DraftTax:          mapPurchaseOrderDraftTaxBasisDTO(row.DraftTax),
 		SourceTax:         mapPurchaseOrderDraftTaxBasisDTO(row.SourceTax),
 		TaxChoiceRequired: row.TaxChoiceRequired,
+		PastValidity:      base.PastValidity,
+		ValidUntil:        base.ValidUntil,
+		DaysPastValidity:  base.DaysPastValidity,
 	}
 }
 

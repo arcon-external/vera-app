@@ -153,6 +153,21 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if err := checkPurchaseOrderRepairTarget(ctx, tx, schema, org.ID, stored, source); err != nil {
 		return PurchaseOrder{}, err
 	}
+	availability, err := getQuotationAvailability(
+		ctx, tx, schema, org.ID, source.QuotationID, source.RevisionNumber)
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
+	effectiveReceived := normalizeDate(&lock.ReceivedDate)
+	if input.ReceivedDate != nil {
+		effectiveReceived = normalizeDate(input.ReceivedDate)
+	}
+	lateState, err := resolveLateValidity(
+		lateValidityStateFromLock(lock), effectiveReceived, availability,
+		input.UpdatedBy, input.AcceptPastValidity, input.LateValidityNote, time.Now())
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
 
 	for index := range input.Items {
 		input.Items[index].LineNumber = index + 1
@@ -210,13 +225,13 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		billingAddress = source.BillingAddress
 	}
 	numberKey := PurchaseOrderNumberKey(input.PONumber)
+	lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote, lateReceived, lateValidUntil :=
+		lateValiditySQLArgs(lateState)
 	var resultingVersion int64
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_orders SET
 			quotation_id = $3,
 			source_revision = $4,
-			-- A repaired record has a live link again; the former-source
-			-- reference belongs to the missing-source state only.
 			former_quotation_id = NULL,
 			former_quotation_uuid = NULL,
 			former_quote_number = NULL,
@@ -252,6 +267,12 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 			tax_type = $34,
 			service_category = $35,
 			business_category = $36,
+			late_validity_accepted_at = $37,
+			late_validity_accepted_by = $38,
+			late_validity_days_past = $39,
+			late_validity_note = $40,
+			late_validity_received_date = $41,
+			late_validity_valid_until = $42,
 			updated_by = $33,
 			updated_at = NOW()
 		WHERE id = $1 AND org_id = $2 AND state = 'saved'
@@ -269,6 +290,8 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		source.PrintedSubtotalMinor, source.PrintedDiscountMinor,
 		source.PrintedPpnMinor, source.PrintedGrandTotalMinor, input.UpdatedBy,
 		source.TaxType, source.ServiceCategory, input.BusinessCategory,
+		lateAcceptedAt, lateAcceptedBy, lateDaysPast, lateNote,
+		lateReceived, lateValidUntil,
 	).Scan(&resultingVersion)
 	if err != nil {
 		if mapped := purchaseOrderRepairConflict(err); mapped != nil {
@@ -465,9 +488,15 @@ func (s *Store) ReviewPurchaseOrderSource(ctx context.Context, id, quotationID i
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
-	return PurchaseOrderReview{
+	review := PurchaseOrderReview{
 		Order:         order,
 		Source:        source,
 		DocumentState: documentState,
-	}, nil
+	}
+	if availability, err := getQuotationAvailability(
+		ctx, pool, schema, org.ID, source.QuotationID, source.RevisionNumber); err == nil {
+		review.PastValidity, review.ValidUntil, review.DaysPastValidity =
+			lateValidityWarning(order.ReceivedDate, availability)
+	}
+	return review, nil
 }

@@ -51,13 +51,28 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargetsOverHTTP(t *
 	expiredPath := "/v1/purchase-orders/" + strconv.FormatInt(expiredDraft.ID, 10)
 	code, body = doJSON(t, server, http.MethodPost, expiredPath+"/source-link/review", staffToken,
 		draftLinkReviewRequest(expiredID, 0))
-	if code != http.StatusConflict || body["code"] != "quotation_expired" {
-		t.Errorf("review an expired target = %d %v; want 409 quotation_expired", code, body)
+	if code != http.StatusOK || body["pastValidity"] != true ||
+		body["validUntil"] != "2026-03-31" || body["daysPastValidity"] != float64(1) {
+		t.Errorf("review an expired target = %d %v; want 200 warning 2026-03-31 +1", code, body)
 	}
 	code, body = doJSON(t, server, http.MethodPost, expiredPath+"/source-link", staffToken,
 		draftLinkRequestBody(expiredDraft, expiredID, 0, nil, nil, nil, ""))
-	if code != http.StatusConflict || body["code"] != "quotation_expired" {
-		t.Errorf("link an expired target = %d %v; want 409 quotation_expired", code, body)
+	if code != http.StatusConflict || body["code"] != "quotation_expired" ||
+		body["validUntil"] != "2026-03-31" || body["daysPastValidity"] != float64(1) {
+		t.Errorf("link an expired target = %d %v; want 409 quotation_expired 2026-03-31 +1", code, body)
+	}
+	acceptedLinkBody := draftLinkRequestBody(expiredDraft, expiredID, 0, nil, nil, nil, "")
+	acceptedLinkBody["acceptPastValidity"] = true
+	acceptedLinkBody["lateValidityNote"] = "Late supplier confirmation"
+	code, body = doJSON(t, server, http.MethodPost, expiredPath+"/source-link", staffToken, acceptedLinkBody)
+	if code != http.StatusOK {
+		t.Fatalf("link an expired target with acceptPastValidity = %d (%v); want 200", code, body)
+	}
+	linkedExpired := decodePurchaseOrder(t, body)
+	if linkedExpired.LateValidityDaysPast == nil || *linkedExpired.LateValidityDaysPast != 1 ||
+		linkedExpired.LateValidityNote != "Late supplier confirmation" ||
+		linkedExpired.LateValidityAcceptedBy == nil {
+		t.Errorf("linked expired PO = %+v; want persisted late validity evidence", linkedExpired)
 	}
 
 	closedID, _ := exportForSelector(t, server, adminToken, quotationInput())
@@ -90,9 +105,10 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargetsOverHTTP(t *
 	if code != http.StatusConflict || body["code"] != "quotation_closed" {
 		t.Errorf("review a closed target = %d %v; want 409 quotation_closed", code, body)
 	}
-	code, body = doJSON(t, server, http.MethodPost, closedPath+"/source-link", staffToken,
-		draftLinkRequestBody(closedDraft, closedID, 0, nil, nil, nil, ""))
+	closedLinkBody := draftLinkRequestBody(closedDraft, closedID, 0, nil, nil, nil, "")
+	closedLinkBody["acceptPastValidity"] = true
+	code, body = doJSON(t, server, http.MethodPost, closedPath+"/source-link", staffToken, closedLinkBody)
 	if code != http.StatusConflict || body["code"] != "quotation_closed" {
-		t.Errorf("link a closed target = %d %v; want 409 quotation_closed", code, body)
+		t.Errorf("link a closed target with acceptPastValidity = %d %v; want 409 quotation_closed", code, body)
 	}
 }

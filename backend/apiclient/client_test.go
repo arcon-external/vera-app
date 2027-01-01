@@ -278,3 +278,45 @@ func TestCodeOfIsEmptyWithoutARefusalCode(t *testing.T) {
 		t.Errorf("CodeOf = %q; want empty for a non-response error", code)
 	}
 }
+
+func TestDecodeStatusErrorReadsQuotationExpiredDetails(t *testing.T) {
+	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = writer.Write([]byte(`{"error":"this quotation has passed its validity date","code":"quotation_expired","validUntil":"2026-03-31","daysPastValidity":4}`))
+	})
+	err := client.Put("/v1/purchase-orders/7", map[string]any{"expectedVersion": 5}, nil)
+	if err == nil {
+		t.Fatal("expected a conflict error")
+	}
+	if StatusOf(err) != http.StatusConflict || CodeOf(err) != "quotation_expired" {
+		t.Fatalf("status/code = %d/%q; want 409/quotation_expired", StatusOf(err), CodeOf(err))
+	}
+	expired := ExpiredOf(err)
+	if expired == nil {
+		t.Fatal("ExpiredOf = nil; want decoded expiry details")
+	}
+	if expired.ValidUntil != "2026-03-31" || expired.DaysPastValidity != 4 {
+		t.Errorf("expired = %+v; want 2026-03-31 four days past", expired)
+	}
+	if CodeOf(fmt.Errorf("wrapped: %w", err)) != "quotation_expired" {
+		t.Error("wrapped CodeOf lost quotation_expired")
+	}
+	if wrapped := ExpiredOf(fmt.Errorf("wrapped: %w", err)); wrapped == nil ||
+		wrapped.DaysPastValidity != 4 {
+		t.Errorf("wrapped ExpiredOf = %+v; want four days past", wrapped)
+	}
+}
+
+func TestExpiredOfIgnoresClosedAndOtherRefusals(t *testing.T) {
+	client, _ := stubServer(t, func(writer http.ResponseWriter, request *http.Request) {
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = writer.Write([]byte(`{"error":"this quotation is closed","code":"quotation_closed"}`))
+	})
+	err := client.Put("/v1/purchase-orders/7", map[string]any{}, nil)
+	if ExpiredOf(err) != nil {
+		t.Errorf("ExpiredOf on quotation_closed = %+v; want nil", ExpiredOf(err))
+	}
+	if CodeOf(err) != "quotation_closed" {
+		t.Errorf("CodeOf = %q; want quotation_closed", CodeOf(err))
+	}
+}

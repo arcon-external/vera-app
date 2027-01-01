@@ -321,16 +321,26 @@ describe("finalSaveBlockersFor validity and repurchase (issue #764)", () => {
     items: [],
   };
 
-  it("blocks Final Save with quotationExpired when receivedDate > validUntil", () => {
+  it("no longer blocks Final Save with quotationExpired when receivedDate > validUntil", () => {
     const blockers = finalSaveBlockersFor(readyState, [], [], baseAvailability);
+    expect(blockers).toEqual([]);
+    expect(blockers.find((entry) => entry.key === "quotationExpired")).toBeUndefined();
+  });
+
+  it("still blocks Final Save when the quotation is closed", () => {
+    const blockers = finalSaveBlockersFor(readyState, [], [], {
+      ...baseAvailability,
+      closed: true,
+      closedAt: "2026-11-20T03:04:05Z",
+      closedReason: "customer cancelled the remainder",
+    });
     expect(blockers).toEqual([
       {
-        key: "quotationExpired",
-        label: "Received date",
-        message:
-          "Received date (2026-10-15) is past the quotation validity date (2026-10-10).",
-        fieldLabel: "Received date",
-        target: "field",
+        key: "quotationClosed",
+        label: "Quotation link",
+        message: "This quotation is closed",
+        fieldLabel: "Link quotation",
+        target: "link",
       },
     ]);
   });

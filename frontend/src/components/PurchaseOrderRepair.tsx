@@ -1,4 +1,4 @@
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { RepairPurchaseOrderSource } from "@backend/backend/Quotation";
 import { backend } from "@backend/models";
 import { errorMessage } from "../errors";
@@ -11,6 +11,14 @@ import {
   type PurchaseOrderReviewDTO,
   type PurchaseOrderSourceLineDTO,
 } from "../poFinalize";
+import {
+  acceptedLateValidityLabel,
+  lateValidityBannerCopy,
+  lateValidityNoteError,
+  lateValidityWarningFor,
+  MAX_LATE_VALIDITY_NOTE_LENGTH,
+  type LateValidityWarning,
+} from "../poLateValidity";
 import {
   buildSourceRepairInput,
   repairConflictWarning,
@@ -115,6 +123,61 @@ export function PurchaseOrderSourceChange({
   );
 }
 
+function RepairLateValidityBanner({
+  warning,
+  receivedDate,
+  accepted,
+  note,
+  noteError,
+  onNoteChange,
+  children,
+}: {
+  warning: LateValidityWarning;
+  receivedDate: string;
+  accepted: boolean;
+  note: string;
+  noteError: string | null;
+  onNoteChange: (value: string) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <StatusBanner tone="warning">
+      <div className="grid gap-2">
+        <p className="font-medium">
+          {lateValidityBannerCopy(warning, receivedDate)}
+        </p>
+        {accepted ? (
+          <p>
+            <span className="font-medium">
+              {acceptedLateValidityLabel(warning.daysPastValidity)}
+            </span>
+            {note.trim() !== "" ? ` — ${note.trim()}` : ""}
+          </p>
+        ) : (
+          <>
+            <label className="grid gap-1">
+              <span className="text-small font-medium">Late validity note</span>
+              <textarea
+                aria-label="Late validity note"
+                className={`${fieldClass} min-h-16 resize-y`}
+                maxLength={MAX_LATE_VALIDITY_NOTE_LENGTH}
+                value={note}
+                onChange={(event) => onNoteChange(event.target.value)}
+              />
+            </label>
+            {noteError !== null ? (
+              <p role="alert" className="text-caption text-danger-600">
+                {noteError}
+              </p>
+            ) : null}
+            {children}
+          </>
+        )}
+      </div>
+    </StatusBanner>
+  );
+}
+
 export interface PurchaseOrderRepairConfirmationViewProps {
   review: PurchaseOrderReviewDTO;
   evaluation: ReturnType<typeof evaluateReview>;
@@ -128,6 +191,11 @@ export interface PurchaseOrderRepairConfirmationViewProps {
   error: string | null;
   acknowledgedMissing?: string[];
   acknowledgedExtra?: number[];
+  lateValidity?: LateValidityWarning | null;
+  lateValidityAccepted?: boolean;
+  lateValidityNote?: string;
+  onLateValidityNoteChange?: (value: string) => void;
+  onAcceptPastValidity?: () => void;
 }
 
 export function PurchaseOrderRepairConfirmationView({
@@ -143,6 +211,11 @@ export function PurchaseOrderRepairConfirmationView({
   error,
   acknowledgedMissing = [],
   acknowledgedExtra = [],
+  lateValidity = null,
+  lateValidityAccepted = false,
+  lateValidityNote = "",
+  onLateValidityNoteChange,
+  onAcceptPastValidity,
 }: PurchaseOrderRepairConfirmationViewProps) {
   const reasonError = repairReasonError(reason);
   const confirmationNumber = review.Order.ConfirmationNumber ?? null;
@@ -152,6 +225,13 @@ export function PurchaseOrderRepairConfirmationView({
   const sourceMissing = review.Order.SourceMissing === true;
   const actionLabel = sourceRepairActionLabel(review.Order);
   const total = evaluation.totals === null ? null : evaluation.totals.grandTotalMinor;
+  const lateWarning = lateValidity ?? null;
+  const needsLateAcceptance = lateWarning !== null && !lateValidityAccepted;
+  const lateNoteError =
+    needsLateAcceptance ? lateValidityNoteError(lateValidityNote) : null;
+  const acceptLabel = sourceMissing
+    ? "Accept past validity & link"
+    : "Accept past validity & repair";
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -174,6 +254,17 @@ export function PurchaseOrderRepairConfirmationView({
       ) : null}
 
       <PurchaseOrderSourceChange review={review} confirmationNumber={confirmationNumber} />
+
+      {lateWarning !== null ? (
+        <RepairLateValidityBanner
+          warning={lateWarning}
+          receivedDate={review.Order.ReceivedDate}
+          accepted={lateValidityAccepted}
+          note={lateValidityNote}
+          noteError={lateNoteError}
+          onNoteChange={(value) => onLateValidityNoteChange?.(value)}
+        />
+      ) : null}
 
       <Card className="p-4">
         <SectionHeading
@@ -253,16 +344,25 @@ export function PurchaseOrderRepairConfirmationView({
         </Button>
         <Button
           variant="primary"
-          aria-label={actionLabel}
+          aria-label={needsLateAcceptance ? acceptLabel : actionLabel}
           busy={saving}
-          disabled={stale || reasonError !== null || customerLocked}
-          onClick={onSave}
+          disabled={
+            stale ||
+            reasonError !== null ||
+            customerLocked ||
+            lateNoteError !== null
+          }
+          onClick={
+            needsLateAcceptance ? onAcceptPastValidity ?? onSave : onSave
+          }
         >
           {saving
             ? sourceMissing
               ? "Linking…"
               : "Repairing…"
-            : actionLabel}
+            : needsLateAcceptance
+              ? acceptLabel
+              : actionLabel}
         </Button>
       </div>
     </div>
@@ -297,6 +397,35 @@ export function PurchaseOrderRepairPage({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const [lateAccepted, setLateAccepted] = useState(false);
+  const [lateValidityNote, setLateValidityNote] = useState("");
+  const [serverExpired, setServerExpired] = useState<{
+    warning: LateValidityWarning;
+    receivedDate: string;
+  } | null>(null);
+  const receivedDate = review.Order.ReceivedDate;
+  const lateContextKey = `${review.Source.QuotationID}:${review.Source.RevisionNumber}:${receivedDate}`;
+  useEffect(() => {
+    dispatch({ type: "headerChanged", patch: { receivedDate } });
+  }, [receivedDate]);
+  useEffect(() => {
+    setLateAccepted(false);
+    setLateValidityNote("");
+    setServerExpired(null);
+  }, [lateContextKey]);
+  const reviewLateWarning =
+    review.PastValidity === true
+      ? lateValidityWarningFor(review.ValidUntil ?? null, receivedDate)
+      : null;
+  const serverLateWarning =
+    serverExpired !== null && serverExpired.receivedDate === receivedDate
+      ? serverExpired.warning
+      : null;
+  const lateWarning = serverLateWarning ?? reviewLateWarning;
+  const lateNoteError =
+    lateWarning !== null && !lateAccepted
+      ? lateValidityNoteError(lateValidityNote)
+      : null;
 
   const evaluation = evaluateReview(
     state,
@@ -353,7 +482,7 @@ export function PurchaseOrderRepairPage({
     onDirtyChange?.(true);
   };
 
-  const save = async () => {
+  const save = async (acceptPastValidity = lateAccepted) => {
     const built = buildSourceRepairInput(
       state,
       review,
@@ -361,7 +490,11 @@ export function PurchaseOrderRepairPage({
       decisions,
       acknowledgedMissing,
       acknowledgedExtra,
-      reason
+      reason,
+      {
+        acceptPastValidity: acceptPastValidity || lateAccepted,
+        lateValidityNote,
+      }
     );
     if (built.input === null) {
       setError(built.error ?? "The repair could not be prepared.");
@@ -382,6 +515,18 @@ export function PurchaseOrderRepairPage({
       if (outcome.kind === "conflict") {
         setStale(true);
         setError(repairConflictWarning(outcome.conflict));
+        return;
+      }
+      if (outcome.kind === "expired") {
+        setServerExpired({
+          warning: {
+            validUntil: outcome.expired.ValidUntil,
+            daysPastValidity: outcome.expired.DaysPastValidity,
+          },
+          receivedDate,
+        });
+        setLateAccepted(false);
+        setError(null);
         return;
       }
       setError("The repair was not applied. Reload the purchase order and try again.");
@@ -407,6 +552,14 @@ export function PurchaseOrderRepairPage({
         error={error}
         acknowledgedMissing={acknowledgedMissing}
         acknowledgedExtra={acknowledgedExtra}
+        lateValidity={lateWarning}
+        lateValidityAccepted={lateAccepted}
+        lateValidityNote={lateValidityNote}
+        onLateValidityNoteChange={(value) => {
+          setLateValidityNote(value);
+          onDirtyChange?.(true);
+        }}
+        onAcceptPastValidity={() => void save(true)}
       />
     );
   }
@@ -420,6 +573,34 @@ export function PurchaseOrderRepairPage({
           difference review; the confirmation number is kept for a
           same-customer link.
         </StatusBanner>
+      ) : null}
+      {lateWarning !== null ? (
+        <RepairLateValidityBanner
+          warning={lateWarning}
+          receivedDate={receivedDate}
+          accepted={lateAccepted}
+          note={lateValidityNote}
+          noteError={lateNoteError}
+          onNoteChange={(value) => {
+            setLateValidityNote(value);
+            onDirtyChange?.(true);
+          }}
+        >
+          <div>
+            <Button
+              size="sm"
+              variant="primary"
+              aria-label="Accept past validity"
+              disabled={saving || lateNoteError !== null}
+              onClick={() => {
+                setLateAccepted(true);
+                onDirtyChange?.(true);
+              }}
+            >
+              Accept past validity
+            </Button>
+          </div>
+        </RepairLateValidityBanner>
       ) : null}
       <PurchaseOrderSourceChange
         review={review}

@@ -5,11 +5,13 @@ import {
   canContinue,
   draftOf,
   initialPOSourceSelectorState,
+  isExpiredUnclosed,
   PO_SOURCE_SEARCH_PAUSE_MS,
   poSourceQueryDelay,
   poSourceSelectorReducer,
   quotationBlocked,
   selectionOf,
+  sortPOSourceRows,
   tabStopIndex,
   visibleRows,
 } from "./poSelector";
@@ -218,15 +220,16 @@ describe("PO source selector state machine (issue #467)", () => {
     expect(repurchased.selected).toEqual(allBought);
   });
 
-  it("blocks expired quotations in entry mode, allows in link when receivedDate <= validUntil, and never blocks repair", () => {
+  it("allows expired quotations in entry and link modes, still blocks closed, and never blocks repair", () => {
     const expired = quotation({
       id: 19,
       quoteNumber: "1502260019",
       validUntil: "2026-01-10",
       expiredUnclosed: true,
     });
-    expect(quotationBlocked(expired)).toBe(true);
-    expect(quotationBlocked(expired, { mode: "entry" })).toBe(true);
+    expect(isExpiredUnclosed(expired)).toBe(true);
+    expect(quotationBlocked(expired)).toBe(false);
+    expect(quotationBlocked(expired, { mode: "entry" })).toBe(false);
     expect(quotationBlocked(expired, { mode: "repair" })).toBe(false);
     expect(
       quotationBlocked(expired, { mode: "link", receivedDate: "2026-01-10" })
@@ -236,14 +239,28 @@ describe("PO source selector state machine (issue #467)", () => {
     ).toBe(false);
     expect(
       quotationBlocked(expired, { mode: "link", receivedDate: "2026-01-11" })
+    ).toBe(false);
+
+    const closed = quotation({
+      id: 20,
+      quoteNumber: "1502260020",
+      closed: true,
+      validUntil: "2026-01-10",
+      expiredUnclosed: false,
+    });
+    expect(quotationBlocked(closed)).toBe(true);
+    expect(quotationBlocked(closed, { mode: "entry" })).toBe(true);
+    expect(
+      quotationBlocked(closed, { mode: "link", receivedDate: "2026-01-05" })
     ).toBe(true);
+    expect(quotationBlocked(closed, { mode: "repair" })).toBe(false);
 
     const entry = run([
       { type: "rowsLoaded", page: pageOf(expired) },
       { type: "quotationSelected", quotation: expired },
     ]);
-    expect(entry.step).toBe(1);
-    expect(entry.selected).toBeNull();
+    expect(entry.step).toBe(2);
+    expect(entry.selected).toEqual(expired);
 
     const linkOnTime = run([
       { type: "rowsLoaded", page: pageOf(expired) },
@@ -266,8 +283,15 @@ describe("PO source selector state machine (issue #467)", () => {
         receivedDate: "2026-01-15",
       },
     ]);
-    expect(linkLate.step).toBe(1);
-    expect(linkLate.selected).toBeNull();
+    expect(linkLate.step).toBe(2);
+    expect(linkLate.selected).toEqual(expired);
+
+    const closedEntry = run([
+      { type: "rowsLoaded", page: pageOf(closed) },
+      { type: "quotationSelected", quotation: closed },
+    ]);
+    expect(closedEntry.step).toBe(1);
+    expect(closedEntry.selected).toBeNull();
 
     const repair = run([
       { type: "rowsLoaded", page: pageOf(expired) },
@@ -474,7 +498,7 @@ describe("PO source selector closure and expiry (issue #656)", () => {
     expect(repair.selected).toEqual(CLOSED);
   });
 
-  it("keeps closed and valid allBought rows under hideUsed, and hides expired-unclosed rows", () => {
+  it("sorts usable rows before expired-unclosed rows and closed rows last, keeping backend order within groups", () => {
     const closedAndBought = quotation({ ...CLOSED, allBought: true, remainingLeafCount: 0 });
     const plainBought = quotation({
       id: 22,
@@ -488,13 +512,24 @@ describe("PO source selector closure and expiry (issue #656)", () => {
       validUntil: "2026-01-01",
       expiredUnclosed: true,
     });
-    expect(visibleRows([closedAndBought, plainBought, expired], true)).toEqual([
-      closedAndBought,
-      plainBought,
-    ]);
+    const secondExpired = quotation({
+      id: 25,
+      quoteNumber: "1502260025",
+      validUntil: "2026-01-02",
+      expiredUnclosed: true,
+    });
+    expect(
+      visibleRows([closedAndBought, expired, plainBought, secondExpired], true)
+    ).toEqual([plainBought, closedAndBought]);
+    expect(
+      sortPOSourceRows([closedAndBought, expired, plainBought, secondExpired])
+    ).toEqual([plainBought, expired, secondExpired, closedAndBought]);
+    expect(
+      visibleRows([closedAndBought, expired, plainBought, secondExpired], false)
+    ).toEqual([plainBought, expired, secondExpired, closedAndBought]);
   });
 
-  it("blocks an expired-unclosed quotation in entry mode and allows it when linking an earlier draft", () => {
+  it("allows an expired-unclosed quotation in entry mode and when linking a later draft", () => {
     const expired = quotation({
       id: 23,
       quoteNumber: "1502260023",
@@ -504,9 +539,11 @@ describe("PO source selector closure and expiry (issue #656)", () => {
     const entry = run([
       { type: "rowsLoaded", page: pageOf(expired) },
       { type: "quotationSelected", quotation: expired },
+      { type: "revisionsLoaded", quotationId: 23, revisions: revisions(1) },
     ]);
-    expect(entry.step).toBe(1);
-    expect(entry.selected).toBeNull();
+    expect(entry.step).toBe(2);
+    expect(entry.selected).toEqual(expired);
+    expect(canConfirm(entry)).toBe(true);
 
     const linked = run([
       { type: "rowsLoaded", page: pageOf(expired) },
@@ -514,7 +551,7 @@ describe("PO source selector closure and expiry (issue #656)", () => {
         type: "quotationSelected",
         quotation: expired,
         mode: "link",
-        receivedDate: "2026-01-10",
+        receivedDate: "2026-01-15",
       },
       { type: "revisionsLoaded", quotationId: 23, revisions: revisions(1) },
     ]);

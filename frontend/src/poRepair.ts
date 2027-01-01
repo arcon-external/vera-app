@@ -15,6 +15,7 @@ import {
 } from "./purchaseOrder";
 import type { CurrencyInfo } from "./format";
 import { conflictActorName, formatHistoryTime, type PurchaseOrderConflictDTO } from "./poCorrection";
+import { lateValidityNoteError } from "./poLateValidity";
 
 export const MAX_REPAIR_REASON_LENGTH = 500;
 
@@ -74,6 +75,8 @@ export interface PurchaseOrderSourceRepairInput {
   DiscountPercent: number;
   AdjustmentMinor: number;
   ExpectedVersion: number;
+  AcceptPastValidity?: boolean;
+  LateValidityNote?: string;
 }
 
 function sourceLabelOf(line: { LineLabel: string; QuotationItemNo: number; QuotationSubNo?: number | null }): string {
@@ -83,6 +86,11 @@ function sourceLabelOf(line: { LineLabel: string; QuotationItemNo: number; Quota
     : `${line.QuotationItemNo}.${line.QuotationSubNo}`;
 }
 
+export interface RepairLateValidityAcceptance {
+  acceptPastValidity?: boolean;
+  lateValidityNote?: string;
+}
+
 export function buildSourceRepairInput(
   state: PurchaseOrderEditorState,
   review: PurchaseOrderReviewDTO,
@@ -90,11 +98,20 @@ export function buildSourceRepairInput(
   decisions: POReviewDecisions,
   acknowledgedMissing: string[],
   acknowledgedExtra: number[],
-  reason: string
+  reason: string,
+  lateValidity?: RepairLateValidityAcceptance
 ): { input: PurchaseOrderSourceRepairInput | null; error: string | null } {
   const reasonError = repairReasonError(reason);
   if (reasonError !== null) {
     return { input: null, error: reasonError };
+  }
+  const acceptingLateValidity = lateValidity?.acceptPastValidity === true;
+  const lateValidityNote = lateValidity?.lateValidityNote ?? "";
+  if (acceptingLateValidity) {
+    const noteError = lateValidityNoteError(lateValidityNote);
+    if (noteError !== null) {
+      return { input: null, error: noteError };
+    }
   }
   const evaluation = evaluateReview(
     state,
@@ -128,6 +145,12 @@ export function buildSourceRepairInput(
       AcknowledgedMissing: evaluation.comparison.missing.map(sourceLabelOf),
       AcknowledgedExtra: [...evaluation.comparison.extraLineNumbers],
       ExpectedVersion: state.version,
+      ...(acceptingLateValidity
+        ? {
+            AcceptPastValidity: true,
+            LateValidityNote: lateValidityNote.trim(),
+          }
+        : {}),
     },
     error: null,
   };
