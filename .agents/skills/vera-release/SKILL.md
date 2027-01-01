@@ -14,7 +14,7 @@ Execute the steps below in order. **Stop and ask the user an explicit Yes/No que
    scripts/dependabot-status.sh
    ```
    Exit `0` means the API read succeeded, not zero open. Confirm **0 critical/high** alerts and **0 open** Dependabot PRs before continuing.
-2. **Full gates on `main`:** run every check in `vera-gates` and confirm all exit `0`.
+2. **Full gates on `main`:** run every check in `vera-gates` and confirm all exit `0`. Confirm `scripts/agent-env.sh cleanup --check` exits `0` (no obsolete merged worktrees or stale ephemeral artifacts remain).
 3. **Update changelog and sync embedded copy:**
    Write the `CHANGELOG.md` entry in staff language (end user-visible bullets with `(#NNN)`), then sync and test:
    ```bash
