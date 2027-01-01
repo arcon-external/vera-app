@@ -173,12 +173,8 @@ function expectFiniteFrame(frame: PillBloomFrame): void {
     frame.originX,
     frame.originY,
     frame.bloomY,
-    frame.dot.dx,
-    frame.dot.dy,
-    frame.dot.scaleX,
-    frame.dot.scaleY,
-    frame.dot.scale,
-    frame.dot.opacity,
+    frame.lip.active,
+    frame.lip.shiftY,
   ];
   frame.items.forEach((item) => {
     numbers.push(item.idx, item.opacity, item.shift);
@@ -194,6 +190,16 @@ function expectFiniteFrame(frame: PillBloomFrame): void {
 
 function shellOf(row: HTMLElement, tone: string): HTMLElement | null {
   return row.querySelector<HTMLElement>(`[data-line-detail-shell="${tone}"]`);
+}
+
+function lipShiftY(el: HTMLElement): number {
+  const match = /translate3d\(0(?:px)?,\s*([-\d.]+)px,\s*0(?:px)?\)/.exec(
+    el.style.transform
+  );
+  if (match === null) {
+    throw new Error(`unexpected lip transform ${el.style.transform}`);
+  }
+  return Number(match[1]);
 }
 
 function contentOf(card: HTMLElement): HTMLElement | null {
@@ -272,9 +278,10 @@ describe("LineDetailPopover (#781)", () => {
     expect(host.querySelectorAll("[data-line-detail-bridge]")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-ring]")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-popover]")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
   });
 
-  it("shows flat minimal dots only when active and never uses gradients or gloss spans", () => {
+  it("renders full-width stacked card lips on enabled anchors only and zero corner dots", () => {
     mount([
       line({
         key: 0,
@@ -305,37 +312,165 @@ describe("LineDetailPopover (#781)", () => {
       }),
     ]);
 
-    const activeRow = rowOf(0);
-    const unitDot = activeRow.querySelector<HTMLElement>('[data-line-detail-dot="unitCost"]');
-    const discountDot = activeRow.querySelector<HTMLElement>('[data-line-detail-dot="discount"]');
-    const sellsDot = activeRow.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]');
-    expect(unitDot).not.toBeNull();
-    expect(discountDot).not.toBeNull();
-    expect(sellsDot).not.toBeNull();
-    expect(unitDot?.className).toContain("bg-accent-600/80");
-    expect(discountDot?.className).toContain("bg-ink-400/80");
-    expect(sellsDot?.className).toContain("bg-ink-400/70");
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
 
-    for (const dot of [unitDot, discountDot, sellsDot]) {
-      expect(dot?.className).toContain("rounded-full");
-      expect(dot?.className).toContain("pointer-events-none");
-      expect(dot?.className).not.toContain("gradient");
-      expect(dot?.getAttribute("style")).toBeNull();
-      expect(dot?.children).toHaveLength(0);
-    }
+    const activeRow = rowOf(0);
+    const lips = [
+      activeRow.querySelector<HTMLElement>('[data-line-detail-lip="unitCost"]'),
+      activeRow.querySelector<HTMLElement>('[data-line-detail-lip="discount"]'),
+      activeRow.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]'),
+    ];
+    lips.forEach((lip) => {
+      expect(lip).not.toBeNull();
+      expect(lip?.getAttribute("aria-hidden")).toBe("true");
+      expect(lip?.getAttribute("style")).toBeNull();
+      expect(lip?.children).toHaveLength(0);
+      expect(lip?.className).toContain("pointer-events-none");
+      expect(lip?.className).toContain("absolute");
+      expect(lip?.className).toContain("inset-x-[4px]");
+      expect(lip?.className).toContain("-bottom-[3px]");
+      expect(lip?.className).toContain("z-0");
+      expect(lip?.className).toContain("h-[9px]");
+      expect(lip?.className).toContain("rounded-b-[6px]");
+      expect(lip?.className).toContain("border-x");
+      expect(lip?.className).toContain("border-b");
+      expect(lip?.className).toContain("border-[#dcdad1]");
+      expect(lip?.className).toContain("bg-[#f8f7f3]");
+      expect(lip?.className).toContain(
+        "shadow-[0_1px_2px_rgba(24,24,20,0.05)]"
+      );
+      expect(lip?.className).not.toContain("gradient");
+    });
+    expect(activeRow.querySelectorAll("[data-line-detail-lip]")).toHaveLength(3);
+    const unitAnchor = activeRow.querySelector<HTMLElement>(
+      '[data-line-detail-anchor="unitCost"]'
+    )!;
+    const unitCellWrapper = unitAnchor.querySelector<HTMLElement>(
+      ".relative.z-10.w-full"
+    );
+    expect(unitCellWrapper).not.toBeNull();
+    expect(lips[0]?.parentElement).toBe(unitAnchor);
+    expect(unitCellWrapper?.contains(lips[0] ?? null)).toBe(false);
 
     const disabledRow = rowOf(1);
-    expect(disabledRow.querySelector('[data-line-detail-dot="unitCost"]')).toBeNull();
-    expect(disabledRow.querySelector('[data-line-detail-dot="discount"]')).toBeNull();
-    expect(disabledRow.querySelector('[data-line-detail-dot="sellsFor"]')).not.toBeNull();
+    expect(
+      disabledRow.querySelector('[data-line-detail-lip="unitCost"]')
+    ).toBeNull();
+    expect(
+      disabledRow.querySelector('[data-line-detail-lip="discount"]')
+    ).toBeNull();
+    expect(
+      disabledRow.querySelector('[data-line-detail-lip="sellsFor"]')
+    ).not.toBeNull();
+    expect(disabledRow.querySelectorAll("[data-line-detail-lip]")).toHaveLength(1);
 
     const zeroRow = rowOf(2);
-    expect(zeroRow.querySelector('[data-line-detail-dot="unitCost"]')).toBeNull();
-    expect(zeroRow.querySelector('[data-line-detail-dot="discount"]')).toBeNull();
-    expect(zeroRow.querySelector('[data-line-detail-dot="sellsFor"]')).not.toBeNull();
+    expect(zeroRow.querySelector('[data-line-detail-lip="unitCost"]')).toBeNull();
+    expect(zeroRow.querySelector('[data-line-detail-lip="discount"]')).toBeNull();
+    expect(
+      zeroRow.querySelector('[data-line-detail-lip="sellsFor"]')
+    ).not.toBeNull();
+    expect(zeroRow.querySelectorAll("[data-line-detail-lip]")).toHaveLength(1);
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
   });
 
-  it("keeps the sells-for box and dot strictly neutral across surplus, loss and break-even rows", () => {
+  it("drives the stacked card lip directly through rAF on open, close and reversal", () => {
+    vi.useFakeTimers();
+    const card = {
+      rows: [{ label: "Unit cost", value: "Rp100.000" }],
+    };
+    act(() =>
+      root.render(
+        <LineDetailAnchor tone="unitCost" enabled touchToggle card={card}>
+          <span data-testid="lip-trigger">trigger</span>
+        </LineDetailAnchor>
+      )
+    );
+    const trigger = host.querySelector<HTMLElement>('[data-testid="lip-trigger"]')!;
+    const lip = host.querySelector<HTMLElement>('[data-line-detail-lip="unitCost"]')!;
+    expect(lip.getAttribute("style")).toBeNull();
+    const toggle = () => {
+      act(() => {
+        trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    };
+
+    toggle();
+    expect(lipShiftY(lip)).toBe(0);
+    expect(lip.style.backgroundColor).toBe("rgb(248, 247, 243)");
+    expect(lip.style.borderColor).toBe("rgb(220, 218, 209)");
+    expect(lip.style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(lipShiftY(lip)).toBeCloseTo(0.65, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(253, 252, 251)");
+    expect(lip.style.borderColor).toContain("rgba(108, 144, 140");
+
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(lipShiftY(lip)).toBe(1);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
+
+    act(() => {
+      vi.advanceTimersByTime(240);
+    });
+    expect(host.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
+    expect(lip.style.willChange).toBe("");
+    expect(lipShiftY(lip)).toBe(1);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
+
+    toggle();
+    expect(host.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
+    expect(lip.style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
+    expect(lipShiftY(lip)).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    expect(lipShiftY(lip)).toBeCloseTo(0.83, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(254, 254, 253)");
+    expect(lip.style.borderColor).toContain("rgba(75, 123, 120");
+    const lipBeforeReversal = lip.style.transform;
+    const lipBackgroundBeforeReversal = lip.style.backgroundColor;
+    const lipBorderBeforeReversal = lip.style.borderColor;
+    const shiftBeforeReversal = lipShiftY(lip);
+
+    toggle();
+    expect(host.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
+    expect(lip.style.transform).toBe(lipBeforeReversal);
+    expect(lip.style.backgroundColor).toBe(lipBackgroundBeforeReversal);
+    expect(lip.style.borderColor).toBe(lipBorderBeforeReversal);
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(lipShiftY(lip)).toBeCloseTo(0.89, 2);
+    expect(lipShiftY(lip)).toBeGreaterThan(shiftBeforeReversal);
+    expect(lip.style.backgroundColor).toBe("rgb(254, 254, 254)");
+    expect(lip.style.borderColor).toContain("rgba(66, 117, 114");
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(host.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
+    expect(lipShiftY(lip)).toBe(1);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
+    expect(lip.style.willChange).toBe("");
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
+  });
+
+  it("keeps the sells-for box and lip strictly neutral across surplus, loss and break-even rows", () => {
     mount([
       line({ key: 0, no: 1, qty: "2", unitPrice: "100000", marginEnabled: true, marginPercent: "20" }),
       line({
@@ -353,14 +488,17 @@ describe("LineDetailPopover (#781)", () => {
     for (const key of [0, 1, 2]) {
       const row = rowOf(key);
       const box = row.querySelector<HTMLElement>("[data-quote-sells-for]");
-      const dot = row.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]');
+      const lip = row.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]');
       expect(box).not.toBeNull();
       expect(box?.className).toContain("border-dashed");
       expect(box?.className).toContain("border-ink-300/80");
-      expect(box?.className).toContain("bg-paper/45");
+      expect(box?.className).toContain("bg-[#fdfcfa]");
+      expect(box?.className).not.toContain("bg-paper/45");
       expect(box?.className).not.toMatch(/danger|success/);
-      expect(dot?.className).toContain("bg-ink-400/70");
-      expect(dot?.className).not.toMatch(/danger|success/);
+      expect(lip).not.toBeNull();
+      expect(lip?.className).toContain("bg-[#f8f7f3]");
+      expect(lip?.className).not.toMatch(/danger|success/);
+      expect(row.querySelector('[data-line-detail-dot="sellsFor"]')).toBeNull();
     }
   });
 
@@ -413,17 +551,24 @@ describe("LineDetailPopover (#781)", () => {
     expect(unitCard?.getAttribute("role")).toBe("tooltip");
     const unitPopover = () =>
       row.querySelector<HTMLElement>('[data-line-detail-popover="unitCost"]')!;
-    const unitDot = () =>
-      row.querySelector<HTMLElement>('[data-line-detail-dot="unitCost"]')!;
+    const unitLip = () =>
+      row.querySelector<HTMLElement>('[data-line-detail-lip="unitCost"]')!;
     const shell = () => shellOf(row, "unitCost");
     const content = () => contentOf(unitCard!);
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
+    expect(unitLip()).not.toBeNull();
     expect(row.querySelector('[data-line-detail-bridge="unitCost"]')).toBeNull();
     expect(row.querySelector('[data-line-detail-ring="unitCost"]')).toBeNull();
     expect(unitCard?.querySelector("filter")).toBeNull();
     expect(unitPopover().style.pointerEvents).toBe("none");
     expect(Number(unitCard?.style.opacity)).toBe(0);
     expect(unitCard?.style.willChange).toBe("transform, opacity");
-    expect(unitDot().style.willChange).toBe("transform, opacity");
+    expect(unitLip().style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
+    expect(lipShiftY(unitLip())).toBe(0);
+    expect(unitLip().style.backgroundColor).toBe("rgb(248, 247, 243)");
+    expect(unitLip().style.borderColor).toBe("rgb(220, 218, 209)");
     expect(shell()?.className).toContain("pointer-events-none");
     expect(shell()?.className).toContain("absolute inset-0");
     expect(shell()?.className).toContain("rounded-lg");
@@ -438,16 +583,17 @@ describe("LineDetailPopover (#781)", () => {
     act(() => {
       vi.advanceTimersByTime(40);
     });
-    expect(unitDot().style.transform).toContain("translate3d(");
-    expect(unitDot().style.transform).toContain("scale(");
-    expect(Number(unitDot().style.opacity)).toBeGreaterThan(0.5);
+    expect(lipShiftY(unitLip())).toBeCloseTo(0.91, 2);
+    expect(unitLip().style.backgroundColor).not.toBe("rgb(248, 247, 243)");
+    expect(unitLip().style.borderColor).toContain("rgba(");
     expect(unitPopover().style.pointerEvents).toBe("none");
-    expect(Number(unitCard?.style.opacity)).toBe(0);
+    expect(Number(unitCard?.style.opacity)).toBeCloseTo(1, 5);
 
     act(() => {
       vi.advanceTimersByTime(20);
     });
-    expect(Number(unitCard?.style.opacity)).toBeGreaterThan(0);
+    expect(Number(unitCard?.style.opacity)).toBe(1);
+    expect(lipShiftY(unitLip())).toBe(1);
     const cascadeRows = unitCard!.querySelectorAll<HTMLElement>("[data-cascade-item]");
     expect(cascadeRows).toHaveLength(3);
     cascadeRows.forEach((item) => {
@@ -455,10 +601,14 @@ describe("LineDetailPopover (#781)", () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(47);
+      vi.advanceTimersByTime(64);
     });
     expect(unitPopover().style.pointerEvents).toBe("");
-    expect(Number(unitDot().style.opacity)).toBe(0);
+    expect(Number(cascadeRows[0].style.opacity)).toBeGreaterThan(0);
+    expect(Number(cascadeRows[2].style.opacity)).toBe(0);
+    expect(lipShiftY(unitLip())).toBe(1);
+    expect(unitLip().style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(unitLip().style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
     const activeShell = shell()!;
     expect(activeShell.style.boxShadow).toMatch(/rgba\(50,\s*44,\s*30/);
     expect(content()?.className).toContain("relative p-2.5");
@@ -466,26 +616,29 @@ describe("LineDetailPopover (#781)", () => {
     syncCheck(shell()!, content()!);
 
     act(() => {
-      vi.advanceTimersByTime(64);
+      vi.advanceTimersByTime(48);
     });
     expect(unitPopover().style.pointerEvents).toBe("");
-    expect(Number(cascadeRows[0].style.opacity)).toBeGreaterThan(0);
+    expect(Number(cascadeRows[0].style.opacity)).toBeGreaterThan(0.9);
     expect(Number(cascadeRows[2].style.opacity)).toBeLessThan(
       Number(cascadeRows[0].style.opacity)
     );
     syncCheck(shell()!, content()!);
 
     act(() => {
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(160);
     });
     expect(unitCard?.style.willChange).toBe("");
-    expect(unitDot().style.willChange).toBe("");
+    expect(unitLip().style.willChange).toBe("");
     expect(unitPopover().style.pointerEvents).toBe("");
     expect(unitCard?.style.transform).toContain("scale(1");
     expect(Number(unitCard?.style.opacity)).toBe(1);
     expect(shell()?.style.boxShadow).toBe("");
     expect(shell()?.firstElementChild?.getAttribute("style")).toContain("opacity: 0");
     syncCheck(shell()!, content()!);
+    expect(lipShiftY(unitLip())).toBe(1);
+    expect(unitLip().style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(unitLip().style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
     cascadeRows.forEach((item) => {
       expect(Number(item.style.opacity)).toBe(1);
       expect(item.style.transform).toBe("");
@@ -502,7 +655,10 @@ describe("LineDetailPopover (#781)", () => {
     expect(row.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
     expect(unitPopover().style.pointerEvents).toBe("none");
     expect(unitCard?.style.willChange).toBe("transform, opacity");
-    expect(unitDot().style.willChange).toBe("transform, opacity");
+    expect(unitLip().style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
+    expect(lipShiftY(unitLip())).toBe(1);
 
     act(() => {
       vi.advanceTimersByTime(60);
@@ -511,6 +667,8 @@ describe("LineDetailPopover (#781)", () => {
     expect(Number(cascadeRows[0].style.opacity)).toBe(1);
     expect(Number(cascadeRows[2].style.opacity)).toBe(1);
     expect(unitPopover().style.pointerEvents).toBe("none");
+    expect(lipShiftY(unitLip())).toBeGreaterThan(0);
+    expect(lipShiftY(unitLip())).toBeLessThan(1);
 
     const closingShell = shell()!;
     expect(closingShell.style.boxShadow).toMatch(/rgba\(50,\s*44,\s*30/);
@@ -519,9 +677,10 @@ describe("LineDetailPopover (#781)", () => {
       vi.advanceTimersByTime(130);
     });
     expect(row.querySelector('[data-line-detail-card="unitCost"]')).toBeNull();
-    expect(unitDot().style.transform).toBe("");
-    expect(unitDot().style.opacity).toBe("");
-    expect(unitDot().style.willChange).toBe("");
+    expect(unitLip().style.transform).toBe("");
+    expect(unitLip().style.backgroundColor).toBe("");
+    expect(unitLip().style.borderColor).toBe("");
+    expect(unitLip().style.willChange).toBe("");
     expect(row.querySelector('[data-line-detail-bridge="unitCost"]')).toBeNull();
     expect(row.querySelector('[data-line-detail-ring="unitCost"]')).toBeNull();
 
@@ -697,8 +856,13 @@ describe("LineDetailPopover (#781)", () => {
       y: 640,
       toJSON: () => ({}),
     } as DOMRect);
+    const lip = row.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]')!;
+    expect(lip.getAttribute("style")).toBeNull();
+    expect(lip.className).toContain("-bottom-[3px]");
 
     act(() => sells.focus());
+    expect(lipShiftY(lip)).toBe(0);
+    expect(lip.style.backgroundColor).toBe("rgb(248, 247, 243)");
     act(() => {
       vi.advanceTimersByTime(100);
     });
@@ -712,20 +876,22 @@ describe("LineDetailPopover (#781)", () => {
     expect(card.style.transformOrigin).toMatch(/170(\.0)?px 112(\.0)?px/);
     expect(parseFloat(shell.style.top)).toBeGreaterThan(0);
     expect(parseFloat(shell.style.bottom)).toBe(0);
+    expect(lipShiftY(lip)).toBe(1);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
+    expect(lip.parentElement).toBe(anchor);
+    expect(popover.contains(lip)).toBe(false);
     expect(row.querySelector('[data-line-detail-bridge="sellsFor"]')).toBeNull();
     expect(row.querySelector('[data-line-detail-ring="sellsFor"]')).toBeNull();
     expect(card.querySelector("filter")).toBeNull();
+    expect(row.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
     syncCheck(shell, contentOf(card)!);
   });
 
-  it("choreographs pillBloomFrame opening dot whip, fast launch, deceleration tail, horizontal clearance and zero sliced text", () => {
+  it("choreographs pillBloomFrame immediate bloom, lip rise, deceleration tail, horizontal clearance and zero sliced text", () => {
     const metrics = bloomMetrics();
     const zero = pillBloomFrame("opening", 0, metrics);
-    expect(zero.dot.dx).toBe(0);
-    expect(zero.dot.dy).toBe(0);
-    expect(zero.dot.scaleX).toBe(1);
-    expect(zero.dot.scaleY).toBe(1);
-    expect(zero.dot.opacity).toBe(1);
+    expect(zero.lip).toEqual({ active: 0, shiftY: 0 });
     expect(zero.wrapOpacity).toBe(0);
     expect(zero.items.every((item) => item.opacity === 0)).toBe(true);
     expect(zero.originX).toBe(178);
@@ -735,47 +901,45 @@ describe("LineDetailPopover (#781)", () => {
     expect(zero.curBottom).toBe(96);
     expect(zero.curRadius).toBe(22);
     expect(zero.contentOpacity).toBe(1);
+    expect(zero.scale).toBeCloseTo(0.982, 5);
+    expect(zero.yShift).toBeCloseTo(-4.5, 5);
 
-    const midWhip = pillBloomFrame("opening", 21, metrics);
-    expect(midWhip.dot.dx).toBeCloseTo(-54.5 * 0.25, 5);
-    expect(midWhip.dot.dy).toBeCloseTo(46.5 * 0.25, 5);
-    expect(midWhip.dot.scaleX).toBeCloseTo(0.84, 5);
-    expect(midWhip.dot.scaleY).toBeCloseTo(1.58, 5);
-    expect(midWhip.dot.opacity).toBe(1);
+    const lipMid = pillBloomFrame("opening", 35, metrics);
+    expect(lipMid.lip.active).toBeCloseTo(1 - Math.pow(0.5, 4), 5);
+    expect(lipMid.lip.shiftY).toBeCloseTo(lipMid.lip.active, 9);
+    expect(pillBloomFrame("opening", 70, metrics).lip).toEqual({
+      active: 1,
+      shiftY: 1,
+    });
 
-    const lateWhip = pillBloomFrame("opening", 35, metrics);
-    expect(lateWhip.dot.scaleX).toBeCloseTo(0.92, 5);
-    expect(lateWhip.dot.scaleY).toBeCloseTo(1.29, 5);
-    expect(lateWhip.dot.opacity).toBeCloseTo(1 - (35 / 42 - 0.74) / 0.26, 5);
+    expect(pillBloomFrame("opening", 9, metrics).wrapOpacity).toBeCloseTo(0.5, 5);
+    expect(pillBloomFrame("opening", 17, metrics).wrapOpacity).toBeCloseTo(
+      17 / 18,
+      5
+    );
+    expect(pillBloomFrame("opening", 18, metrics).wrapOpacity).toBe(1);
 
-    const whipEnd = pillBloomFrame("opening", 42, metrics);
-    expect(whipEnd.dot.opacity).toBe(0);
-    expect(Math.abs(whipEnd.dot.dx - -54.5)).toBeLessThan(0.01);
-    expect(Math.abs(whipEnd.dot.dy - 46.5)).toBeLessThan(0.01);
-    expect(pillBloomFrame("opening", 44, metrics).dot.opacity).toBe(0);
-    expect(pillBloomFrame("opening", 60, metrics).dot.opacity).toBe(0);
-
-    const early = pillBloomFrame("opening", 150, metrics);
+    const early = pillBloomFrame("opening", 112, metrics);
     expect(early.bloomY).toBeGreaterThan(0.72);
     expect(early.bloomY).toBeLessThan(0.85);
-    expect(early.bloomY).toBeGreaterThan(0.75);
     expect(early.curLeft).toBeLessThan(8);
     expect(early.curRight).toBeLessThan(8);
     const expandX = 1 - early.curLeft / 148;
     expect(expandX).toBeGreaterThan(early.bloomY);
     expect(early.items[0].opacity).toBeGreaterThan(0.5);
-    expect(early.items[3].opacity).toBe(0);
+    expect(early.items[2].opacity).toBe(0);
     const tailStart = early.bloomY;
-    const full = pillBloomFrame("opening", 325, metrics);
+    const full = pillBloomFrame("opening", 295, metrics);
     expect(1 - tailStart).toBeLessThan(tailStart / 3);
 
-    const mid = pillBloomFrame("opening", 240, metrics);
+    const mid = pillBloomFrame("opening", 209, metrics);
     expect(mid.bloomY).toBeGreaterThan(0.92);
     expect(mid.bloomY).toBeLessThan(1);
+    expect(mid.lip).toEqual({ active: 1, shiftY: 1 });
 
     let firstHoriz = -1;
     let firstRow = -1;
-    for (let t = 0; t <= 325; t += 1) {
+    for (let t = 0; t <= 295; t += 1) {
       const frame = pillBloomFrame("opening", t, metrics);
       const horiz =
         frame.curLeft <= 8 + 1e-9 && frame.curRight <= 8 + 1e-9;
@@ -785,8 +949,8 @@ describe("LineDetailPopover (#781)", () => {
       if (frame.curLeft > 10 || frame.curRight > 10) {
         expect(frame.items.every((item) => item.opacity === 0)).toBe(true);
       }
-      if (t < 34) {
-        expect(frame.wrapOpacity).toBe(0);
+      if (t < 18) {
+        expect(frame.wrapOpacity).toBeCloseTo(t / 18, 6);
         expect(frame.items.every((item) => item.opacity === 0)).toBe(true);
       }
       frame.items.forEach((item, index) => {
@@ -805,10 +969,6 @@ describe("LineDetailPopover (#781)", () => {
     expect(firstHoriz).toBeGreaterThan(0);
     expect(firstRow).toBeGreaterThanOrEqual(firstHoriz);
     expect(firstRow).toBeGreaterThan(0);
-    expect(pillBloomFrame("opening", 33, metrics).wrapOpacity).toBe(0);
-    expect(pillBloomFrame("opening", 34, metrics).wrapOpacity).toBe(0);
-    expect(pillBloomFrame("opening", 42, metrics).wrapOpacity).toBe(0.5);
-    expect(pillBloomFrame("opening", 50, metrics).wrapOpacity).toBe(1);
 
     expect(full.wrapOpacity).toBe(1);
     expect(full.yShift).toBe(0);
@@ -821,6 +981,7 @@ describe("LineDetailPopover (#781)", () => {
     expect(full.tintOpacity).toBe(0);
     expect(full.contentOpacity).toBe(1);
     expect(full.bloomY).toBe(1);
+    expect(full.lip).toEqual({ active: 1, shiftY: 1 });
     expect(full.clipPath).toBe("inset(0.00px 0.00px 0.00px 0.00px round 8.00px)");
     expect(full.shadow).toContain("rgba(50,44,30,0.120)");
     expect(full.shadow).toContain("0 2px 8px rgba(50,44,30,0.060)");
@@ -833,14 +994,14 @@ describe("LineDetailPopover (#781)", () => {
   it("adds one whisper-soft settle bounce on opening and lands without secondary oscillation", () => {
     const metrics = bloomMetrics();
     const frames: PillBloomFrame[] = [];
-    for (let t = 0; t <= 325; t += 1) {
+    for (let t = 0; t <= 295; t += 1) {
       frames.push(pillBloomFrame("opening", t, metrics));
     }
     let maxScale = 0;
     let maxScaleT = 0;
     let maxShift = -Infinity;
     let maxShiftT = 0;
-    for (let t = 42; t <= 325; t += 1) {
+    for (let t = 0; t <= 295; t += 1) {
       const frame = frames[t];
       if (frame.scale > maxScale) {
         maxScale = frame.scale;
@@ -855,16 +1016,16 @@ describe("LineDetailPopover (#781)", () => {
     expect(maxScale).toBeLessThanOrEqual(1.015);
     expect(maxShift).toBeGreaterThan(0);
     expect(maxShift).toBeLessThanOrEqual(2);
-    expect(maxScaleT).toBeGreaterThanOrEqual(200);
-    expect(maxScaleT).toBeLessThanOrEqual(225);
-    expect(maxShiftT).toBeGreaterThanOrEqual(195);
-    expect(maxShiftT).toBeLessThanOrEqual(225);
+    expect(maxScaleT).toBeGreaterThanOrEqual(160);
+    expect(maxScaleT).toBeLessThanOrEqual(190);
+    expect(maxShiftT).toBeGreaterThanOrEqual(160);
+    expect(maxShiftT).toBeLessThanOrEqual(195);
     expect(frames[0].scale).toBeCloseTo(0.982, 5);
-    expect(frames[325].scale).toBe(1);
-    expect(frames[325].yShift).toBe(0);
-    expect(frames[172].scale).toBeLessThanOrEqual(1);
+    expect(frames[295].scale).toBe(1);
+    expect(frames[295].yShift).toBe(0);
+    expect(frames[110].scale).toBeLessThanOrEqual(1);
     let scalePeaks = 0;
-    for (let t = 43; t < 325; t += 1) {
+    for (let t = 1; t < 295; t += 1) {
       const prev = frames[t - 1].scale;
       const curr = frames[t].scale;
       const next = frames[t + 1].scale;
@@ -873,19 +1034,19 @@ describe("LineDetailPopover (#781)", () => {
       }
     }
     expect(scalePeaks).toBeLessThanOrEqual(1);
-    for (let t = maxScaleT + 1; t <= 325; t += 1) {
+    for (let t = maxScaleT + 1; t <= 295; t += 1) {
       expect(frames[t].scale).toBeLessThanOrEqual(frames[t - 1].scale + 1e-9);
     }
     const positiveShifts = frames.filter((frame) => frame.yShift > 0);
     expect(positiveShifts.length).toBeGreaterThan(10);
-    for (let t = maxShiftT + 1; t <= 324; t += 1) {
+    for (let t = maxShiftT + 1; t <= 294; t += 1) {
       expect(frames[t].yShift).toBeLessThanOrEqual(frames[t - 1].yShift + 1e-9);
       expect(frames[t].yShift).toBeGreaterThan(0);
     }
-    expect(frames[325].yShift).toBe(0);
+    expect(frames[295].yShift).toBe(0);
   });
 
-  it("closes with accelerating contraction, fast content dissolve in 40ms and dot return at 106..165ms", () => {
+  it("closes with accelerating contraction, fast content dissolve in 40ms and lip retraction over 145ms", () => {
     const metrics = bloomMetrics();
     const start = pillBloomFrame("closing", 0, metrics);
     expect(start.contentOpacity).toBe(1);
@@ -899,9 +1060,7 @@ describe("LineDetailPopover (#781)", () => {
     expect(start.scale).toBe(1);
     expect(start.tintOpacity).toBe(0);
     expect(start.bloomY).toBe(1);
-    expect(start.dot.opacity).toBe(0);
-    expect(start.dot.dx).toBe(-54.5);
-    expect(start.dot.dy).toBe(46.5);
+    expect(start.lip).toEqual({ active: 1, shiftY: 1 });
     expect(start.items.every((item) => item.opacity === 1 && item.shift === 0)).toBe(true);
 
     const midFade = pillBloomFrame("closing", 20, metrics);
@@ -910,7 +1069,7 @@ describe("LineDetailPopover (#781)", () => {
 
     for (let t = 0; t <= 40; t += 1) {
       const frame = pillBloomFrame("closing", t, metrics);
-      const shrink = Math.pow(t / 118, 3);
+      const shrink = Math.pow(t / 145, 3);
       expect(frame.curLeft).toBeCloseTo(148 * shrink, 5);
       expect(frame.curRight).toBeCloseTo(32 * shrink, 5);
       expect(frame.curBottom).toBeCloseTo(96 * shrink, 5);
@@ -924,7 +1083,7 @@ describe("LineDetailPopover (#781)", () => {
     expect(pillBloomFrame("closing", 41, metrics).contentOpacity).toBe(0);
     expect(pillBloomFrame("closing", 90, metrics).contentOpacity).toBe(0);
 
-    const seed = pillBloomFrame("closing", 118, metrics);
+    const seed = pillBloomFrame("closing", 145, metrics);
     expect(seed.curLeft).toBe(148);
     expect(seed.curRight).toBe(32);
     expect(seed.curBottom).toBe(96);
@@ -932,60 +1091,39 @@ describe("LineDetailPopover (#781)", () => {
     expect(seed.curRadius).toBe(22);
     expect(seed.yShift).toBe(-4.5);
     expect(seed.scale).toBe(0.975);
-    expect(seed.wrapOpacity).toBeCloseTo(1 - 20 / 26, 5);
-    expect(seed.tintOpacity).toBeCloseTo(0.2 * (1 - 20 / 26), 5);
+    expect(seed.wrapOpacity).toBe(0);
+    expect(seed.tintOpacity).toBe(0);
     expect(seed.bloomY).toBe(0);
+    expect(seed.lip).toEqual({ active: 0, shiftY: 0 });
     expect(seed.shadow).toContain("rgba(50,44,30,0.050)");
     expect(seed.shadow).toContain("rgba(50,44,30,0.030)");
-    expect(pillBloomFrame("closing", 97, metrics).wrapOpacity).toBe(1);
-    expect(pillBloomFrame("closing", 98, metrics).wrapOpacity).toBe(1);
-    expect(pillBloomFrame("closing", 124, metrics).wrapOpacity).toBe(0);
-    expect(pillBloomFrame("closing", 165, metrics).wrapOpacity).toBe(0);
+    expect(pillBloomFrame("closing", 114, metrics).wrapOpacity).toBe(1);
+    expect(pillBloomFrame("closing", 115, metrics).wrapOpacity).toBe(1);
+    expect(pillBloomFrame("closing", 130, metrics).wrapOpacity).toBeCloseTo(0.5, 5);
+    expect(pillBloomFrame("closing", 144, metrics).wrapOpacity).toBeCloseTo(
+      1 / 30,
+      5
+    );
+    expect(pillBloomFrame("closing", 145, metrics).wrapOpacity).toBe(0);
 
-    const beforeDot = pillBloomFrame("closing", 105, metrics);
-    expect(beforeDot.dot.opacity).toBe(0);
-    expect(beforeDot.dot.dx).toBe(-54.5);
-    expect(beforeDot.dot.dy).toBe(46.5);
-    expect(beforeDot.dot.scale).toBe(0.75);
-    const dotBorn = pillBloomFrame("closing", 106, metrics);
-    expect(dotBorn.dot.opacity).toBe(0);
-    expect(dotBorn.dot.dx).toBe(-54.5);
-    expect(dotBorn.dot.scale).toBe(0.75);
-    const dotMid = pillBloomFrame("closing", 120, metrics);
-    const bt = (120 - 106) / 59;
-    const be = easeOutQuadTest(bt);
-    expect(dotMid.dot.dx).toBeCloseTo(-54.5 * (1 - be), 5);
-    expect(dotMid.dot.dy).toBeCloseTo(46.5 * (1 - be), 5);
-    expect(dotMid.dot.opacity).toBeCloseTo(Math.min(1, bt * 2.4), 5);
-    expect(dotMid.dot.scale).toBeCloseTo(0.75 + 0.25 * be, 5);
-    expect(dotMid.dot.scaleX).toBe(dotMid.dot.scale);
-    expect(dotMid.dot.scaleY).toBe(dotMid.dot.scale);
-    const dotLate = pillBloomFrame("closing", 150, metrics);
-    expect(dotLate.dot.dx).toBeGreaterThan(dotMid.dot.dx);
-    expect(dotLate.dot.dy).toBeLessThan(dotMid.dot.dy);
-    expect(dotLate.dot.opacity).toBe(1);
-    const end = pillBloomFrame("closing", 165, metrics);
-    expect(end.dot.dx).toBe(0);
-    expect(end.dot.dy).toBe(0);
-    expect(end.dot.opacity).toBe(1);
-    expect(end.dot.scale).toBe(1);
-    expect(end.dot.scaleX).toBe(1);
-    expect(end.dot.scaleY).toBe(1);
+    const lipMid = pillBloomFrame("closing", 72.5, metrics);
+    expect(lipMid.lip.active).toBeCloseTo(1 - Math.pow(0.5, 3), 5);
+    expect(lipMid.lip.shiftY).toBeCloseTo(lipMid.lip.active, 9);
+    const sampled = [0, 16, 48, 80, 112, 130, 144, 145];
+    for (let i = 1; i < sampled.length; i += 1) {
+      expect(pillBloomFrame("closing", sampled[i], metrics).lip.active).toBeLessThan(
+        pillBloomFrame("closing", sampled[i - 1], metrics).lip.active
+      );
+    }
   });
 
   it("mirrors down and up placements symmetrically on open, close and bottom-up row staggering", () => {
     const down = bloomMetrics({ placement: "down" });
     const up = bloomMetrics({ placement: "up" });
-    expect(pillBloomFrame("opening", 21, down).dot.dx).toBeCloseTo(
-      pillBloomFrame("opening", 21, up).dot.dx,
-      5
-    );
-    expect(pillBloomFrame("opening", 21, down).dot.dy).toBeCloseTo(11.625, 5);
-    expect(pillBloomFrame("opening", 21, up).dot.dy).toBeCloseTo(-6.375, 5);
     expect(pillBloomFrame("opening", 0, down).originY).toBe(0);
     expect(pillBloomFrame("opening", 0, up).originY).toBe(112);
 
-    for (const t of [48, 145, 209, 240, 280]) {
+    for (const t of [0, 48, 145, 209, 240, 280, 295]) {
       const d = pillBloomFrame("opening", t, down);
       const u = pillBloomFrame("opening", t, up);
       expect(u.curLeft).toBeCloseTo(d.curLeft, 6);
@@ -994,16 +1132,14 @@ describe("LineDetailPopover (#781)", () => {
       expect(u.scale).toBeCloseTo(d.scale, 6);
       expect(u.wrapOpacity).toBeCloseTo(d.wrapOpacity, 6);
       expect(u.tintOpacity).toBeCloseTo(d.tintOpacity, 6);
+      expect(u.lip).toEqual(d.lip);
       expect(d.curTop).toBe(0);
       expect(u.curBottom).toBe(0);
       expect(u.curTop).toBeCloseTo(d.curBottom, 6);
       expect(u.yShift).toBeCloseTo(-d.yShift, 6);
-      expect(u.dot.dy).toBeLessThanOrEqual(0);
-      expect(d.dot.dy).toBeGreaterThanOrEqual(0);
-      expect(u.dot.dx).toBeCloseTo(d.dot.dx, 6);
     }
 
-    for (const t of [21, 80, 118, 120, 150, 165]) {
+    for (const t of [0, 20, 60, 100, 120, 144, 145]) {
       const d = pillBloomFrame("closing", t, down);
       const u = pillBloomFrame("closing", t, up);
       expect(u.curLeft).toBeCloseTo(d.curLeft, 6);
@@ -1012,24 +1148,20 @@ describe("LineDetailPopover (#781)", () => {
       expect(u.scale).toBeCloseTo(d.scale, 6);
       expect(u.wrapOpacity).toBeCloseTo(d.wrapOpacity, 6);
       expect(u.tintOpacity).toBeCloseTo(d.tintOpacity, 6);
+      expect(u.lip).toEqual(d.lip);
       expect(d.curTop).toBe(0);
       expect(u.curBottom).toBe(0);
       expect(u.curTop).toBeCloseTo(d.curBottom, 6);
       expect(u.yShift).toBeCloseTo(-d.yShift, 6);
-      expect(u.dot.dy).toBeLessThanOrEqual(0);
-      expect(d.dot.dy).toBeGreaterThanOrEqual(0);
-      expect(u.dot.dx).toBeCloseTo(d.dot.dx, 6);
     }
-    expect(pillBloomFrame("closing", 0, down).dot.dy).toBe(46.5);
-    expect(pillBloomFrame("closing", 0, up).dot.dy).toBe(-25.5);
 
-    const downMid = pillBloomFrame("opening", 200, down);
-    const upMid = pillBloomFrame("opening", 200, up);
+    const downMid = pillBloomFrame("opening", 130, down);
+    const upMid = pillBloomFrame("opening", 130, up);
     expect(downMid.items[0].opacity).toBeGreaterThan(0.9);
     expect(downMid.items[3].opacity).toBe(0);
     expect(upMid.items[0].opacity).toBe(0);
     expect(upMid.items[3].opacity).toBeGreaterThan(0.9);
-    for (let t = 42; t <= 325; t += 5) {
+    for (let t = 18; t <= 295; t += 5) {
       const frame = pillBloomFrame("opening", t, up);
       const horiz =
         frame.curLeft <= 8 + 1e-9 && frame.curRight <= 8 + 1e-9;
@@ -1069,8 +1201,8 @@ describe("LineDetailPopover (#781)", () => {
     const negativeOpen = pillBloomFrame("opening", -50, negative);
     expectFiniteFrame(negativeOpen);
     expect(negativeOpen.elapsedMs).toBe(0);
-    expect(negativeOpen.dot).toEqual(
-      pillBloomFrame("opening", 0, bloomMetrics()).dot
+    expect(negativeOpen.lip).toEqual(
+      pillBloomFrame("opening", 0, bloomMetrics()).lip
     );
     expect(negativeOpen.curLeft).toBe(148);
 
@@ -1080,9 +1212,9 @@ describe("LineDetailPopover (#781)", () => {
       bloomMetrics()
     );
     expectFiniteFrame(overflowOpen);
-    expect(overflowOpen.elapsedMs).toBe(325);
+    expect(overflowOpen.elapsedMs).toBe(295);
     expect(overflowOpen).toEqual(
-      pillBloomFrame("opening", 325, bloomMetrics())
+      pillBloomFrame("opening", 295, bloomMetrics())
     );
     const overflowClose = pillBloomFrame(
       "closing",
@@ -1090,9 +1222,9 @@ describe("LineDetailPopover (#781)", () => {
       bloomMetrics()
     );
     expectFiniteFrame(overflowClose);
-    expect(overflowClose.elapsedMs).toBe(165);
+    expect(overflowClose.elapsedMs).toBe(145);
     expect(overflowClose).toEqual(
-      pillBloomFrame("closing", 165, bloomMetrics())
+      pillBloomFrame("closing", 145, bloomMetrics())
     );
     const nanElapsed = pillBloomFrame("opening", Number.NaN, bloomMetrics());
     expectFiniteFrame(nanElapsed);
@@ -1100,7 +1232,7 @@ describe("LineDetailPopover (#781)", () => {
 
     const tiny = bloomMetrics({ cardWidth: 20, cardHeight: 10, anchorWidth: 10, anchorHeight: 8 });
     const tinyOpen = pillBloomFrame("opening", 40, tiny);
-    const tinyEnd = pillBloomFrame("opening", 325, tiny);
+    const tinyEnd = pillBloomFrame("opening", 295, tiny);
     expectFiniteFrame(tinyOpen);
     expectFiniteFrame(tinyEnd);
     expect(tinyEnd.curLeft).toBe(0);
@@ -1122,20 +1254,20 @@ describe("LineDetailPopover (#781)", () => {
     expectFiniteFrame(pillBloomFrame("opening", 209, huge));
     expectFiniteFrame(pillBloomFrame("closing", 60, huge));
 
-    const sampleTimes = [0, 17, 42, 96, 145, 209, 260, 325];
+    const sampleTimes = [0, 17, 42, 96, 145, 209, 260, 295];
     for (const t of sampleTimes) {
       expect(pillBloomFrame("opening", t, bloomMetrics())).toEqual(
         pillBloomFrame("opening", t, bloomMetrics())
       );
     }
-    for (const t of [0, 42, 98, 118, 140, 165]) {
+    for (const t of [0, 40, 100, 115, 130, 145]) {
       expect(pillBloomFrame("closing", t, bloomMetrics())).toEqual(
         pillBloomFrame("closing", t, bloomMetrics())
       );
     }
   });
 
-  it("skips the pill bloom and dot flight and fades cleanly in 70ms under prefers-reduced-motion: reduce", () => {
+  it("skips the pill bloom and fades cleanly in 70ms with a snapped lip under prefers-reduced-motion: reduce", () => {
     const previousMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
@@ -1157,7 +1289,9 @@ describe("LineDetailPopover (#781)", () => {
       mount([line({ key: 0, no: 1 })]);
       const row = rowOf(0);
       const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]")!;
-      const dot = row.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]')!;
+      const lip = row.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]')!;
+      expect(row.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
+      expect(lip.getAttribute("style")).toBeNull();
 
       act(() => sells.focus());
       const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
@@ -1167,8 +1301,10 @@ describe("LineDetailPopover (#781)", () => {
       expect(row.querySelectorAll("filter")).toHaveLength(0);
       expect(card?.style.transition).toContain("70ms");
       expect(card?.style.opacity).toBe("0");
-      expect(dot.style.transform).toBe("");
-      expect(dot.style.opacity).toBe("");
+      expect(lip.style.transform).toBe("translate3d(0px, 1px, 0px)");
+      expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+      expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
+      expect(lip.style.willChange).toBe("");
       const shell = shellOf(row, "sellsFor")!;
       expect(shell.style.top).toBe("");
       expect(shell.style.boxShadow).toBe("");
@@ -1179,11 +1315,18 @@ describe("LineDetailPopover (#781)", () => {
       });
       expect(card?.style.opacity).toBe("1");
       expect(row.querySelector('[data-line-detail-bridge]')).toBeNull();
+      expect(lip.style.transform).toBe("translate3d(0px, 1px, 0px)");
+      expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+      expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
 
       act(() => {
         sells.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       });
       expect(row.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
+      expect(lip.style.transform).toBe("");
+      expect(lip.style.backgroundColor).toBe("");
+      expect(lip.style.borderColor).toBe("");
+      expect(lip.style.willChange).toBe("");
 
       act(() => {
         sells.blur();
@@ -1193,6 +1336,9 @@ describe("LineDetailPopover (#781)", () => {
       expect(reopened).not.toBeNull();
       expect(reopened?.style.opacity).toBe("0");
       expect(reopened?.style.transition).toContain("70ms");
+      expect(lip.style.transform).toBe("translate3d(0px, 1px, 0px)");
+      expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+      expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
       act(() => {
         vi.advanceTimersByTime(20);
       });
@@ -1208,6 +1354,10 @@ describe("LineDetailPopover (#781)", () => {
         row.querySelector<HTMLElement>('[data-line-detail-popover="sellsFor"]')?.style
           .pointerEvents
       ).toBe("none");
+      expect(lip.style.transform).toBe("");
+      expect(lip.style.backgroundColor).toBe("");
+      expect(lip.style.borderColor).toBe("");
+      expect(lip.style.willChange).toBe("");
       act(() => {
         vi.advanceTimersByTime(69);
       });
@@ -1455,7 +1605,8 @@ describe("LineDetailPopover (#781)", () => {
     );
     expect(childRenders).toBe(1);
     const input = host.querySelector<HTMLInputElement>('input[aria-label="Raf child"]')!;
-    const dot = host.querySelector<HTMLElement>('[data-line-detail-dot="unitCost"]')!;
+    const lip = host.querySelector<HTMLElement>('[data-line-detail-lip="unitCost"]')!;
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
     act(() => input.focus());
     expect(childRenders).toBe(1);
     const cardEl = host.querySelector<HTMLElement>('[data-line-detail-card="unitCost"]')!;
@@ -1465,19 +1616,24 @@ describe("LineDetailPopover (#781)", () => {
     const initialClip = contentEl.style.clipPath;
     expect(Number(initialOpacity)).toBe(0);
     expect(cardEl.style.willChange).toBe("transform, opacity");
-    expect(dot.style.willChange).toBe("transform, opacity");
+    expect(lip.style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
+    expect(lipShiftY(lip)).toBe(0);
 
     act(() => {
-      vi.advanceTimersByTime(48);
+      vi.advanceTimersByTime(16);
     });
     expect(childRenders).toBe(1);
     const midTransform = cardEl.style.transform;
     const midOpacity = cardEl.style.opacity;
     expect(midOpacity).not.toBe(initialOpacity);
-    expect(Number(midOpacity)).toBeCloseTo(0.875, 3);
+    expect(Number(midOpacity)).toBeCloseTo(16 / 18, 3);
     expect(midTransform).toContain("translate3d(");
     expect(midTransform).toContain("scale(");
-    expect(dot.style.transform).toContain("translate3d(");
+    expect(lipShiftY(lip)).toBeCloseTo(0.65, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(253, 252, 251)");
+    expect(lip.style.borderColor).toContain("rgba(108, 144, 140");
     expect(contentEl.style.clipPath).toContain("inset(");
     expect(contentEl.style.clipPath).not.toBe(initialClip);
     expect(cardEl.style.willChange).toBe("transform, opacity");
@@ -1491,6 +1647,9 @@ describe("LineDetailPopover (#781)", () => {
     expect(cardEl.style.opacity).not.toBe(midOpacity);
     expect(cardEl.style.transform).not.toBe(midTransform);
     expect(cardEl.style.willChange).toBe("transform, opacity");
+    expect(lipShiftY(lip)).toBe(1);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(lip.style.borderColor).toBe("rgba(46, 104, 102, 0.55)");
     syncCheck(shellEl, contentEl);
 
     act(() => {
@@ -1498,40 +1657,47 @@ describe("LineDetailPopover (#781)", () => {
     });
     expect(childRenders).toBe(1);
     expect(cardEl.style.willChange).toBe("");
-    expect(dot.style.willChange).toBe("");
+    expect(lip.style.willChange).toBe("");
     expect(Number(cardEl.style.opacity)).toBe(1);
     expect(cardEl.style.transform).toContain("scale(1");
     expect(shellEl.style.boxShadow).toBe("");
     expect(contentEl.style.clipPath).toMatch(/^inset\(0px( 0px)* round 8px\)$/);
+    expect(lipShiftY(lip)).toBe(1);
     syncCheck(shellEl, contentEl);
 
     act(() => input.blur());
     expect(childRenders).toBe(1);
     const closeStartTransform = cardEl.style.transform;
     expect(cardEl.style.willChange).toBe("transform, opacity");
+    expect(lip.style.willChange).toBe(
+      "transform, background-color, border-color"
+    );
     act(() => {
       vi.advanceTimersByTime(80);
     });
     expect(childRenders).toBe(1);
     expect(cardEl.style.transform).not.toBe(closeStartTransform);
     expect(cardEl.style.willChange).toBe("transform, opacity");
+    expect(lipShiftY(lip)).toBeCloseTo(0.83, 2);
 
     act(() => {
       vi.advanceTimersByTime(200);
     });
     expect(childRenders).toBe(1);
     expect(host.querySelector('[data-line-detail-card="unitCost"]')).toBeNull();
-    expect(dot.style.transform).toBe("");
-    expect(dot.style.opacity).toBe("");
-    expect(dot.style.willChange).toBe("");
+    expect(lip.style.transform).toBe("");
+    expect(lip.style.backgroundColor).toBe("");
+    expect(lip.style.borderColor).toBe("");
+    expect(lip.style.willChange).toBe("");
   });
 
-  it("dissolves content in 40ms on close while rows stay unclipped and the dot returns on 106..165ms", () => {
+  it("dissolves content in 40ms on close while rows stay unclipped and the lip retracts across 145ms", () => {
     vi.useFakeTimers();
     mount([line({ key: 0, no: 1 })]);
     const row = rowOf(0);
     const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]")!;
-    const dot = row.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]')!;
+    const lip = row.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]')!;
+    expect(row.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
 
     act(() => sells.focus());
     act(() => {
@@ -1542,6 +1708,7 @@ describe("LineDetailPopover (#781)", () => {
     const contentEl = contentOf(cardEl)!;
     const rows = cardEl.querySelectorAll<HTMLElement>("[data-cascade-item]");
     expect(rows).toHaveLength(4);
+    expect(lipShiftY(lip)).toBe(1);
 
     act(() => sells.blur());
     act(() => {
@@ -1562,24 +1729,28 @@ describe("LineDetailPopover (#781)", () => {
       vi.advanceTimersByTime(16);
     });
     expect(Number(contentEl.style.opacity)).toBe(0);
-    expect(Number(dot.style.opacity)).toBe(0);
+    expect(lipShiftY(lip)).toBeCloseTo(0.96, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(255, 255, 255)");
     rows.forEach((item) => expect(Number(item.style.opacity)).toBe(1));
-
-    act(() => {
-      vi.advanceTimersByTime(64);
-    });
-    expect(row.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
-    expect(Number(dot.style.opacity)).toBeGreaterThan(0);
-    expect(dot.style.transform).toContain("translate3d(");
-    expect(parseFloat(shellEl.style.bottom)).toBeGreaterThan(80);
 
     act(() => {
       vi.advanceTimersByTime(80);
     });
+    expect(row.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(lipShiftY(lip)).toBeGreaterThan(0);
+    expect(lipShiftY(lip)).toBeLessThan(1);
+    expect(lipShiftY(lip)).toBeCloseTo(0.31, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(250, 249, 247)");
+    expect(parseFloat(shellEl.style.bottom)).toBeGreaterThan(60);
+
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
     expect(row.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
-    expect(dot.style.transform).toBe("");
-    expect(dot.style.opacity).toBe("");
-    expect(dot.style.willChange).toBe("");
+    expect(lip.style.transform).toBe("");
+    expect(lip.style.backgroundColor).toBe("");
+    expect(lip.style.borderColor).toBe("");
+    expect(lip.style.willChange).toBe("");
   });
 
   it("does not trigger quotation row selection when clicking or modifier-pressing inside an open detail card", () => {
@@ -1684,6 +1855,8 @@ describe("LineDetailPopover (#781)", () => {
       expect(closeStart.contentOpacity).toBeCloseTo(opening.contentOpacity, 5);
       expect(closeStart.yShift).toBeCloseTo(opening.yShift, 5);
       expect(closeStart.scale).toBeCloseTo(opening.scale, 5);
+      expect(closeStart.lip.active).toBeCloseTo(opening.lip.active, 5);
+      expect(closeStart.lip.shiftY).toBeCloseTo(opening.lip.shiftY, 5);
       const closeNext = pillBloomReversalFrame(
         "closing",
         1,
@@ -1701,6 +1874,12 @@ describe("LineDetailPopover (#781)", () => {
       expect(
         Math.abs(closeNext.contentOpacity - closeStart.contentOpacity)
       ).toBeLessThan(0.05);
+      expect(Math.abs(closeNext.lip.active - closeStart.lip.active)).toBeLessThan(
+        0.05
+      );
+      expect(Math.abs(closeNext.lip.shiftY - closeStart.lip.shiftY)).toBeLessThan(
+        0.05
+      );
       const closeEnd = pillBloomReversalFrame(
         "closing",
         100,
@@ -1712,8 +1891,8 @@ describe("LineDetailPopover (#781)", () => {
       expect(closeEnd.curRight).toBeCloseTo(32, 5);
       expect(closeEnd.wrapOpacity).toBe(0);
       expect(closeEnd.contentOpacity).toBe(0);
-      expect(closeEnd.dot.dx).toBe(0);
-      expect(closeEnd.dot.dy).toBe(0);
+      expect(closeEnd.lip.active).toBe(0);
+      expect(closeEnd.lip.shiftY).toBe(0);
       if (placement === "up") {
         expect(closeEnd.curTop).toBeCloseTo(96, 5);
         expect(closeEnd.curBottom).toBe(0);
@@ -1740,6 +1919,8 @@ describe("LineDetailPopover (#781)", () => {
       expect(reopenStart.contentOpacity).toBeCloseTo(closing.contentOpacity, 5);
       expect(reopenStart.yShift).toBeCloseTo(closing.yShift, 5);
       expect(reopenStart.scale).toBeCloseTo(closing.scale, 5);
+      expect(reopenStart.lip.active).toBeCloseTo(closing.lip.active, 5);
+      expect(reopenStart.lip.shiftY).toBeCloseTo(closing.lip.shiftY, 5);
       const reopenNext = pillBloomReversalFrame(
         "opening",
         1,
@@ -1757,6 +1938,12 @@ describe("LineDetailPopover (#781)", () => {
       expect(
         Math.abs(reopenNext.contentOpacity - reopenStart.contentOpacity)
       ).toBeLessThan(0.05);
+      expect(Math.abs(reopenNext.lip.active - reopenStart.lip.active)).toBeLessThan(
+        0.05
+      );
+      expect(Math.abs(reopenNext.lip.shiftY - reopenStart.lip.shiftY)).toBeLessThan(
+        0.05
+      );
       const reopenEnd = pillBloomReversalFrame(
         "opening",
         200,
@@ -1773,6 +1960,8 @@ describe("LineDetailPopover (#781)", () => {
       expect(reopenEnd.contentOpacity).toBe(1);
       expect(reopenEnd.yShift).toBe(0);
       expect(reopenEnd.scale).toBe(1);
+      expect(reopenEnd.lip.active).toBe(1);
+      expect(reopenEnd.lip.shiftY).toBe(1);
       expect(reopenEnd.shadow).toContain("0 2px 8px rgba(50,44,30,0.060)");
     }
   });
@@ -1817,7 +2006,7 @@ describe("LineDetailPopover (#781)", () => {
     expect(sawVisible).toBe(true);
   });
 
-  it("reverses the dot cleanly to rest with zero shell flash when closing before the opening shell is visible", () => {
+  it("reverses the lip cleanly to rest with zero shell flash when closing during early bloom", () => {
     vi.useFakeTimers();
     const card = {
       rows: [
@@ -1843,26 +2032,33 @@ describe("LineDetailPopover (#781)", () => {
     };
     toggle();
     act(() => {
-      vi.advanceTimersByTime(32);
+      vi.advanceTimersByTime(16);
     });
-    const dot = host.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]')!;
+    const lip = host.querySelector<HTMLElement>('[data-line-detail-lip="sellsFor"]')!;
     const cardEl = host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!;
     const shell = shellOf(host, "sellsFor")!;
-    expect(Number(cardEl.style.opacity)).toBe(0);
-    expect(Number(dot.style.opacity)).toBeGreaterThan(0);
-    expect(dot.style.transform).toContain("translate3d(");
+    expect(host.querySelectorAll("[data-line-detail-dot]")).toHaveLength(0);
+    const earlyOpacity = Number(cardEl.style.opacity);
+    expect(earlyOpacity).toBeCloseTo(16 / 18, 3);
+    expect(lipShiftY(lip)).toBeCloseTo(0.65, 2);
+    expect(lip.style.backgroundColor).toBe("rgb(253, 252, 251)");
+    expect(lip.style.borderColor).toContain("rgba(108, 144, 140");
     expect(parseFloat(shell.style.left)).toBeGreaterThan(10);
     expect(parseFloat(shell.style.top)).toBe(0);
     host
       .querySelectorAll<HTMLElement>("[data-cascade-item]")
       .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
-    const dotBefore = dot.style.transform;
+    const lipBefore = lip.style.transform;
+    const lipBackgroundBefore = lip.style.backgroundColor;
+    const lipBorderBefore = lip.style.borderColor;
     const beforeClose = readVisualEdges(host, "sellsFor");
 
     toggle();
     expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
-    expect(dot.style.transform).toBe(dotBefore);
-    expect(Number(cardEl.style.opacity)).toBe(0);
+    expect(lip.style.transform).toBe(lipBefore);
+    expect(lip.style.backgroundColor).toBe(lipBackgroundBefore);
+    expect(lip.style.borderColor).toBe(lipBorderBefore);
+    expect(Number(cardEl.style.opacity)).toBeCloseTo(earlyOpacity, 3);
     expectVisualContinuous(beforeClose, readVisualEdges(host, "sellsFor"));
     host
       .querySelectorAll<HTMLElement>("[data-cascade-item]")
@@ -1872,8 +2068,22 @@ describe("LineDetailPopover (#781)", () => {
       vi.advanceTimersByTime(16);
     });
     expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
-    expect(Number(cardEl.style.opacity)).toBe(0);
-    expect(dot.style.transform).not.toBe(dotBefore);
+    const closeStepOpacity = Number(cardEl.style.opacity);
+    expect(closeStepOpacity).toBeLessThan(earlyOpacity);
+    expect(closeStepOpacity).toBeGreaterThan(0);
+    expect(lipShiftY(lip)).toBeCloseTo(0.6, 2);
+    expect(lip.style.transform).not.toBe(lipBefore);
+    host
+      .querySelectorAll<HTMLElement>("[data-cascade-item]")
+      .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(Number(cardEl.style.opacity)).toBeGreaterThan(0);
+    expect(Number(cardEl.style.opacity)).toBeLessThan(closeStepOpacity);
+    expect(lipShiftY(lip)).toBeCloseTo(0.32, 2);
     host
       .querySelectorAll<HTMLElement>("[data-cascade-item]")
       .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
@@ -1883,21 +2093,18 @@ describe("LineDetailPopover (#781)", () => {
     });
     expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
     expect(Number(cardEl.style.opacity)).toBe(0);
-    const settledDot = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(
-      dot.style.transform
-    );
-    expect(settledDot).not.toBeNull();
-    expect(Math.abs(Number(settledDot?.[1]))).toBeLessThan(0.01);
-    expect(Math.abs(Number(settledDot?.[2]))).toBeLessThan(0.01);
-    expect(Number(dot.style.opacity)).toBe(1);
+    expect(lipShiftY(lip)).toBe(0);
+    expect(lip.style.backgroundColor).toBe("rgb(248, 247, 243)");
+    expect(lip.style.borderColor).toBe("rgb(220, 218, 209)");
 
     act(() => {
       vi.advanceTimersByTime(16);
     });
     expect(host.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
-    expect(dot.style.transform).toBe("");
-    expect(dot.style.opacity).toBe("");
-    expect(dot.style.willChange).toBe("");
+    expect(lip.style.transform).toBe("");
+    expect(lip.style.backgroundColor).toBe("");
+    expect(lip.style.borderColor).toBe("");
+    expect(lip.style.willChange).toBe("");
   });
 
   it("invalidates lazy metrics when rerendered with a changed card and row count", () => {
