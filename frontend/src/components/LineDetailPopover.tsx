@@ -30,13 +30,7 @@ export interface LineDetailCardData {
   footerPill?: DetailFooterPill;
 }
 
-const DOT_TONE_CLASS: Record<LineDetailTone, string> = {
-  unitCost: "bg-accent-600/80",
-  discount: "bg-ink-400/80",
-  sellsFor: "bg-ink-400/70",
-};
-
-const DOT_FILL: Record<LineDetailTone, string> = {
+const TONE_TINT: Record<LineDetailTone, string> = {
   unitCost: "#2e6866",
   discount: "#767469",
   sellsFor: "#767469",
@@ -50,13 +44,9 @@ const PILL_TONE_CLASS: Record<LineDetailPillTone, string> = {
 
 const HOVER_OPEN_DELAY_MS = 55;
 const HOVER_CLOSE_DELAY_MS = 65;
-const DOT_OPEN_MS = 42;
-const OPEN_DURATION_MS = 325;
-const BLOOM_DURATION_MS = OPEN_DURATION_MS - DOT_OPEN_MS;
-const CLOSE_CONTRACT_MS = 118;
-const CLOSE_DOT_START_MS = 106;
-const CLOSE_DURATION_MS = 165;
-const CLOSE_DOT_SPAN_MS = CLOSE_DURATION_MS - CLOSE_DOT_START_MS;
+const OPEN_DURATION_MS = 295;
+const CLOSE_DURATION_MS = 145;
+const CLOSE_CONTRACT_MS = 145;
 const CLOSE_DISSOLVE_MS = 40;
 const REOPEN_EASE_K = 5.5;
 const REDUCED_DURATION_MS = 70;
@@ -234,13 +224,9 @@ export interface PillBloomMetrics {
   items: PillBloomItem[];
 }
 
-export interface PillBloomDotFrame {
-  dx: number;
-  dy: number;
-  scaleX: number;
-  scaleY: number;
-  scale: number;
-  opacity: number;
+export interface PillBloomLipFrame {
+  active: number;
+  shiftY: number;
 }
 
 export interface PillBloomItemFrame {
@@ -266,7 +252,7 @@ export interface PillBloomFrame {
   originX: number;
   originY: number;
   bloomY: number;
-  dot: PillBloomDotFrame;
+  lip: PillBloomLipFrame;
   items: PillBloomItemFrame[];
 }
 
@@ -283,8 +269,6 @@ interface NormalizedSeed {
   seedVertical: number;
   originX: number;
   originY: number;
-  dotTargetDx: number;
-  dotTargetDy: number;
   dir: number;
 }
 
@@ -322,11 +306,6 @@ function clampElapsed(elapsedMs: number, duration: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-function easeInQuad(u: number): number {
-  const c = clamp01(u);
-  return c * c;
 }
 
 function easeOutQuad(u: number): number {
@@ -401,12 +380,6 @@ function normalizeSeed(metrics: PillBloomMetrics): NormalizedSeed {
   const seedCenterFromRight = seedRight + pillW / 2;
   const originX = cardWidth - seedCenterFromRight;
   const originY = placement === "up" ? cardHeight : 0;
-  const dotTargetDx = -(seedCenterFromRight - 7.5);
-  const seedCenterInset = 0.5 * (cardHeight - seedVertical);
-  const dotTargetDy =
-    placement === "up"
-      ? -(7.5 + 10 + seedCenterInset)
-      : anchorHeight - 7.5 + 10 + seedCenterInset;
   const dir = placement === "up" ? -1 : 1;
   return {
     cardWidth,
@@ -421,8 +394,6 @@ function normalizeSeed(metrics: PillBloomMetrics): NormalizedSeed {
     seedVertical,
     originX,
     originY,
-    dotTargetDx,
-    dotTargetDy,
     dir,
   };
 }
@@ -443,6 +414,31 @@ function insetClipPath(
   curRadius: number
 ): string {
   return `inset(${curTop.toFixed(2)}px ${curRight.toFixed(2)}px ${curBottom.toFixed(2)}px ${curLeft.toFixed(2)}px round ${curRadius.toFixed(2)}px)`;
+}
+
+function lipBackground(active: number): string {
+  const a = clamp01(active);
+  const r = Math.round(lerp(248, 255, a));
+  const g = Math.round(lerp(247, 255, a));
+  const b = Math.round(lerp(243, 255, a));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function lipBorderColor(active: number): string {
+  const a = clamp01(active);
+  const r = Math.round(lerp(220, 46, a));
+  const g = Math.round(lerp(218, 104, a));
+  const b = Math.round(lerp(209, 102, a));
+  const alpha = lerp(1, 0.55, a);
+  return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+}
+
+function clearLipElement(el: HTMLElement | null): void {
+  if (el === null) return;
+  if (el.style.transform !== "") el.style.transform = "";
+  if (el.style.backgroundColor !== "") el.style.backgroundColor = "";
+  if (el.style.borderColor !== "") el.style.borderColor = "";
+  if (el.style.willChange !== "") el.style.willChange = "";
 }
 
 function clampPhaseElapsed(phase: PopoverPhase, elapsedMs: number): number {
@@ -473,13 +469,9 @@ function finalizeFrame(frame: PillBloomFrame): PillBloomFrame {
     originX: cleanZero(frame.originX),
     originY: cleanZero(frame.originY),
     bloomY: cleanZero(frame.bloomY),
-    dot: {
-      dx: cleanZero(frame.dot.dx),
-      dy: cleanZero(frame.dot.dy),
-      scaleX: cleanZero(frame.dot.scaleX),
-      scaleY: cleanZero(frame.dot.scaleY),
-      scale: cleanZero(frame.dot.scale),
-      opacity: cleanZero(frame.dot.opacity),
+    lip: {
+      active: cleanZero(frame.lip.active),
+      shiftY: cleanZero(frame.lip.shiftY),
     },
     items: frame.items.map((item) => ({
       idx: cleanZero(item.idx),
@@ -505,8 +497,6 @@ export function pillBloomFrame(
     seedVertical,
     originX,
     originY,
-    dotTargetDx,
-    dotTargetDy,
     dir,
   } = seed;
 
@@ -521,35 +511,15 @@ export function pillBloomFrame(
     const curRadius = lerp(8, 22, shrink);
     const yShift = -dir * lerp(0, 4.5, shrink);
     const scale = lerp(1, 0.975, shrink);
-    const wrapOpacity = t < 98 ? 1 : clamp01(1 - (t - 98) / 26);
+    const wrapOpacity = t < 115 ? 1 : clamp01(1 - (t - 115) / 30);
     const tintOpacity = shrink * 0.2 * wrapOpacity;
     const contentOpacity = 1 - easeOutQuad(clamp01(t / CLOSE_DISSOLVE_MS));
     const shadow = bloomShadow(1 - shrink);
-    let dot: PillBloomDotFrame;
-    if (t < CLOSE_DOT_START_MS) {
-      dot = {
-        dx: dotTargetDx,
-        dy: dotTargetDy,
-        scaleX: 0.75,
-        scaleY: 0.75,
-        scale: 0.75,
-        opacity: 0,
-      };
-    } else {
-      const bt = clamp01((t - CLOSE_DOT_START_MS) / CLOSE_DOT_SPAN_MS);
-      const be = easeOutQuad(bt);
-      const dx = dotTargetDx * (1 - be);
-      const dy = dotTargetDy * (1 - be);
-      const dotScale = lerp(0.75, 1, be);
-      dot = {
-        dx,
-        dy,
-        scaleX: dotScale,
-        scaleY: dotScale,
-        scale: dotScale,
-        opacity: clamp01(bt * 2.4),
-      };
-    }
+    const lipActive = 1 - easeInCubic(clamp01(t / CLOSE_DURATION_MS));
+    const lip: PillBloomLipFrame = {
+      active: lipActive,
+      shiftY: lipActive,
+    };
     const items: PillBloomItemFrame[] = seedItems.map((item) => ({
       idx: item.idx,
       opacity: 1,
@@ -572,31 +542,13 @@ export function pillBloomFrame(
       originX,
       originY,
       bloomY: 1 - shrink,
-      dot,
+      lip,
       items,
     });
   }
 
   const t = clampElapsed(elapsedMs, OPEN_DURATION_MS);
-  const dT = clamp01(t / DOT_OPEN_MS);
-  const dq = easeInQuad(dT);
-  const stretch = Math.sin(Math.PI * dT);
-  const dotOpacity =
-    t > 44
-      ? 0
-      : dT < 0.74
-        ? 1
-        : clamp01(1 - (dT - 0.74) / 0.26);
-  const dot: PillBloomDotFrame = {
-    dx: dotTargetDx * dq,
-    dy: dotTargetDy * dq,
-    scaleX: 1 - 0.16 * stretch,
-    scaleY: 1 + 0.58 * stretch,
-    scale: 1,
-    opacity: dotOpacity,
-  };
-
-  const u = clamp01((t - DOT_OPEN_MS) / BLOOM_DURATION_MS);
+  const u = clamp01(t / OPEN_DURATION_MS);
   const expandX = easeOutExpoK(12.5, u);
   const expandY = easeOutExpoK(5.5, u);
   const liftE = easeOutExpoK(5.0, u);
@@ -606,18 +558,22 @@ export function pillBloomFrame(
   const curTop = placement === "up" ? seedVertical * (1 - expandY) : 0;
   const curBottom = placement === "down" ? seedVertical * (1 - expandY) : 0;
   const curRadius = lerp(22, 8, Math.pow(expandY, 1.3));
-  const yShift =
-    -dir * lerp(4.5, 0, liftE) + dir * 1.8 * bounce;
+  const yShift = -dir * lerp(4.5, 0, liftE) + dir * 1.8 * bounce;
   const scale = lerp(0.982, 1, liftE) + 0.012 * bounce;
-  const wrapOpacity = clamp01((t - 34) / 16);
+  const wrapOpacity = clamp01(t / 18);
   const tintOpacity = Math.max(0, 1 - expandX / 0.85) * 0.16;
   const shadow = bloomShadow(liftE);
+  const lipActive = easeOutQuart(clamp01(t / 70));
+  const lip: PillBloomLipFrame = {
+    active: lipActive,
+    shiftY: lipActive,
+  };
 
   const seedSpan = Math.max(seedLeft, seedRight);
   const reqExX = seedSpan > 0 ? clamp01(1 - PAD_CLEAR_PX / seedSpan) : 0;
   const remX = 1 - reqExX * (1 - Math.pow(2, -12.5));
   const invX = remX > 0 ? clamp01(-Math.log2(remX) / 12.5) : 1;
-  const tHorizClear = DOT_OPEN_MS + invX * BLOOM_DURATION_MS;
+  const tHorizClear = invX * OPEN_DURATION_MS;
   const verticalSeed = Math.max(1, seedVertical);
   const itemCount = seedItems.length;
   const horizClear = curLeft <= PAD_CLEAR_PX && curRight <= PAD_CLEAR_PX;
@@ -635,7 +591,7 @@ export function pillBloomFrame(
       const remY = 1 - reqExY * (1 - Math.pow(2, -5.5));
       invY = remY > 0 ? clamp01(-Math.log2(remY) / 5.5) : 1;
     }
-    const tVertClear = DOT_OPEN_MS + invY * BLOOM_DURATION_MS;
+    const tVertClear = invY * OPEN_DURATION_MS;
     const staggerIdx =
       placement === "up"
         ? Math.max(0, itemCount - 1 - item.idx)
@@ -675,7 +631,7 @@ export function pillBloomFrame(
     originX,
     originY,
     bloomY: expandY,
-    dot,
+    lip,
     items,
   });
 }
@@ -695,7 +651,7 @@ export interface ReversalOrigin {
   lift: number;
   originX: number;
   originY: number;
-  dot: PillBloomDotFrame;
+  lip: PillBloomLipFrame;
   items: PillBloomItemFrame[];
 }
 
@@ -708,7 +664,7 @@ function frameLiftForPhase(
     return 1 - easeInCubic(clamp01(t / CLOSE_CONTRACT_MS));
   }
   const t = clampElapsed(elapsedMs, OPEN_DURATION_MS);
-  const u = clamp01((t - DOT_OPEN_MS) / BLOOM_DURATION_MS);
+  const u = clamp01(t / OPEN_DURATION_MS);
   return easeOutExpoK(5.0, u);
 }
 
@@ -731,7 +687,7 @@ export function captureReversalOrigin(
     lift,
     originX: frame.originX,
     originY: frame.originY,
-    dot: { ...frame.dot },
+    lip: { ...frame.lip },
     items: frame.items.map((item) => ({ ...item })),
   };
 }
@@ -757,25 +713,21 @@ function smoothstep01(u: number): number {
 
 function openEquivalentElapsedMs(bloomY: number): number {
   const y = clamp01(bloomY);
-  if (y <= 0) return DOT_OPEN_MS;
+  if (y <= 0) return 0;
   if (y >= 1) return OPEN_DURATION_MS;
   const denom = 1 - Math.pow(2, -5.5);
   const remaining = 1 - y * denom;
   if (remaining <= 0) return OPEN_DURATION_MS;
-  if (remaining >= 1) return DOT_OPEN_MS;
+  if (remaining >= 1) return 0;
   const u = clamp01(-Math.log2(remaining) / 5.5);
-  return Math.min(OPEN_DURATION_MS, DOT_OPEN_MS + u * BLOOM_DURATION_MS);
+  return Math.min(OPEN_DURATION_MS, u * OPEN_DURATION_MS);
 }
 
 function reversalDurationMs(
   direction: "opening" | "closing",
-  elapsedMs: number,
   origin: ReversalOrigin
 ): number {
   if (direction === "closing") {
-    if (origin.wrapOpacity <= 0) {
-      return Math.max(1, clampElapsed(elapsedMs, DOT_OPEN_MS));
-    }
     const openness = smoothstep01(origin.bloomY);
     return Math.max(CLOSE_DISSOLVE_MS, CLOSE_DURATION_MS * openness);
   }
@@ -796,9 +748,6 @@ export function pillBloomReversalFrame(
     Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1;
   const t = clampElapsed(elapsedMs, duration);
   const e = reversalEasedProgress(direction, t, duration);
-  const earlyDotReverse =
-    direction === "closing" && origin.wrapOpacity <= 0;
-  const dotE = earlyDotReverse ? easeOutQuad(clamp01(t / duration)) : e;
   const target = pillBloomFrame(
     direction === "closing" ? "closing" : "opening",
     direction === "closing" ? CLOSE_DURATION_MS : OPEN_DURATION_MS,
@@ -820,13 +769,9 @@ export function pillBloomReversalFrame(
   const seed = normalizeSeed(metrics);
   const hideItems = direction === "closing" && origin.wrapOpacity <= 0;
   const horizGate = clamp01((10 - Math.max(curLeft, curRight)) / 2);
-  const dot: PillBloomDotFrame = {
-    dx: lerp(origin.dot.dx, target.dot.dx, dotE),
-    dy: lerp(origin.dot.dy, target.dot.dy, dotE),
-    scaleX: lerp(origin.dot.scaleX, target.dot.scaleX, dotE),
-    scaleY: lerp(origin.dot.scaleY, target.dot.scaleY, dotE),
-    scale: lerp(origin.dot.scale, target.dot.scale, dotE),
-    opacity: lerp(origin.dot.opacity, target.dot.opacity, dotE),
+  const lip: PillBloomLipFrame = {
+    active: lerp(origin.lip.active, target.lip.active, e),
+    shiftY: lerp(origin.lip.shiftY, target.lip.shiftY, e),
   };
   const items: PillBloomItemFrame[] = target.items.map((targetItem, index) => {
     const originItem =
@@ -876,7 +821,7 @@ export function pillBloomReversalFrame(
     originX: lerp(origin.originX, target.originX, e),
     originY: lerp(origin.originY, target.originY, e),
     bloomY: lerp(origin.bloomY, target.bloomY, e),
-    dot,
+    lip,
     items,
   });
 }
@@ -959,7 +904,7 @@ export function LineDetailAnchor({
   const cardDataRef = useRef(card);
   cardDataRef.current = card;
 
-  const dotRef = useRef<HTMLSpanElement | null>(null);
+  const lipRef = useRef<HTMLSpanElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -1080,7 +1025,7 @@ export function LineDetailAnchor({
 
   const applyCurrentFrame = useCallback(() => {
     const currentPhase = phaseRef.current;
-    const dotEl = dotRef.current;
+    const lipEl = lipRef.current;
     const popoverEl = popoverRef.current;
     const cardEl = cardRef.current;
     const shellEl = shellRef.current;
@@ -1088,11 +1033,7 @@ export function LineDetailAnchor({
     const contentEl = contentRef.current;
 
     if (currentPhase === "closed") {
-      if (dotEl !== null) {
-        if (dotEl.style.transform !== "") dotEl.style.transform = "";
-        if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
-        if (dotEl.style.willChange !== "") dotEl.style.willChange = "";
-      }
+      clearLipElement(lipEl);
       if (popoverEl !== null && popoverEl.style.pointerEvents !== "") {
         popoverEl.style.pointerEvents = "";
       }
@@ -1104,10 +1045,15 @@ export function LineDetailAnchor({
         popoverEl.style.pointerEvents =
           currentPhase === "open" ? "" : "none";
       }
-      if (dotEl !== null) {
-        if (dotEl.style.transform !== "") dotEl.style.transform = "";
-        if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
-        if (dotEl.style.willChange !== "") dotEl.style.willChange = "";
+      if (lipEl !== null) {
+        if (currentPhase === "opening" || currentPhase === "open") {
+          lipEl.style.transform = "translate3d(0, 1px, 0)";
+          lipEl.style.backgroundColor = "#ffffff";
+          lipEl.style.borderColor = "rgba(46, 104, 102, 0.55)";
+          lipEl.style.willChange = "";
+        } else {
+          clearLipElement(lipEl);
+        }
       }
       if (cardEl !== null) {
         if (cardEl.style.willChange !== "") cardEl.style.willChange = "";
@@ -1149,9 +1095,6 @@ export function LineDetailAnchor({
     if (cardEl !== null && cardEl.style.willChange !== willChange) {
       cardEl.style.willChange = willChange;
     }
-    if (dotEl !== null && dotEl.style.willChange !== willChange) {
-      dotEl.style.willChange = willChange;
-    }
 
     const cache = ensureMetrics();
     if (currentPhase === "open") {
@@ -1175,7 +1118,7 @@ export function LineDetailAnchor({
         shellEl.style.boxShadow = "";
       }
       if (tintEl !== null) {
-        tintEl.style.background = DOT_FILL[tone];
+        tintEl.style.background = TONE_TINT[tone];
         tintEl.style.opacity = "0";
       }
       if (contentEl !== null) {
@@ -1186,9 +1129,11 @@ export function LineDetailAnchor({
         el.style.opacity = "1";
         el.style.transform = "";
       });
-      if (dotEl !== null) {
-        dotEl.style.opacity = "0";
-        dotEl.style.transform = `translate3d(${restFrame.dot.dx.toFixed(2)}px, ${restFrame.dot.dy.toFixed(2)}px, 0) scale(0.6)`;
+      if (lipEl !== null) {
+        lipEl.style.transform = `translate3d(0, ${restFrame.lip.shiftY.toFixed(2)}px, 0)`;
+        lipEl.style.backgroundColor = lipBackground(restFrame.lip.active);
+        lipEl.style.borderColor = lipBorderColor(restFrame.lip.active);
+        lipEl.style.willChange = "";
       }
       reversalRef.current = null;
       lastFrameRef.current = captureReversalOrigin(restFrame, 1);
@@ -1243,7 +1188,7 @@ export function LineDetailAnchor({
       shellEl.style.boxShadow = frame.shadow;
     }
     if (tintEl !== null) {
-      tintEl.style.background = DOT_FILL[tone];
+      tintEl.style.background = TONE_TINT[tone];
       tintEl.style.opacity = frame.tintOpacity.toFixed(4);
     }
     if (contentEl !== null) {
@@ -1263,9 +1208,13 @@ export function LineDetailAnchor({
         el.style.transform = "";
       });
     }
-    if (dotEl !== null) {
-      dotEl.style.opacity = frame.dot.opacity.toFixed(4);
-      dotEl.style.transform = `translate3d(${frame.dot.dx.toFixed(2)}px, ${frame.dot.dy.toFixed(2)}px, 0) scale(${frame.dot.scaleX.toFixed(4)}, ${frame.dot.scaleY.toFixed(4)})`;
+    if (lipEl !== null) {
+      lipEl.style.transform = `translate3d(0, ${frame.lip.shiftY.toFixed(2)}px, 0)`;
+      lipEl.style.backgroundColor = lipBackground(frame.lip.active);
+      lipEl.style.borderColor = lipBorderColor(frame.lip.active);
+      lipEl.style.willChange = active
+        ? "transform, background-color, border-color"
+        : "";
     }
     lastFrameRef.current = captureReversalOrigin(frame, frameLift);
   }, [ensureMetrics, tone]);
@@ -1320,7 +1269,7 @@ export function LineDetailAnchor({
       reversal = {
         direction: "opening",
         origin,
-        durationMs: reversalDurationMs("opening", elapsedRef.current, origin),
+        durationMs: reversalDurationMs("opening", origin),
       };
     }
     reducedRef.current = isReduced;
@@ -1415,7 +1364,7 @@ export function LineDetailAnchor({
       reversal = {
         direction: "closing",
         origin,
-        durationMs: reversalDurationMs("closing", elapsedRef.current, origin),
+        durationMs: reversalDurationMs("closing", origin),
       };
     }
     reversalRef.current = reversal;
@@ -1614,15 +1563,17 @@ export function LineDetailAnchor({
       onPointerDown={enabled && touchToggle ? handlePointerDown : undefined}
       onClick={enabled && touchToggle ? handleClick : undefined}
     >
-      {typeof children === "function"
-        ? children({ cardId, isOpen })
-        : children}
+      <div className="relative z-10 w-full">
+        {typeof children === "function"
+          ? children({ cardId, isOpen })
+          : children}
+      </div>
       {enabled ? (
         <span
-          ref={dotRef}
+          ref={lipRef}
           aria-hidden="true"
-          data-line-detail-dot={tone}
-          className={`pointer-events-none absolute top-[5px] right-[5px] h-[5px] w-[5px] rounded-full ${DOT_TONE_CLASS[tone]}`}
+          data-line-detail-lip={tone}
+          className="pointer-events-none absolute inset-x-[4px] -bottom-[3px] z-0 h-[9px] rounded-b-[6px] border-x border-b border-[#dcdad1] bg-[#f8f7f3] shadow-[0_1px_2px_rgba(24,24,20,0.05)]"
         />
       ) : null}
       {mounted ? (

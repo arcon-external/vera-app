@@ -2669,7 +2669,7 @@ function SellsForBox({
           aria-describedby={cardId}
           data-line-detail-trigger=""
           data-quote-sells-for=""
-          className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-ink-300/80 bg-paper/45 px-2.5 select-text outline-hidden transition-colors duration-150 focus-visible:border-accent-400 focus-visible:ring-2 focus-visible:ring-accent-500/20"
+          className="flex h-9 w-full items-center justify-end rounded-md border border-dashed border-ink-300/80 bg-[#fdfcfa] px-2.5 select-text outline-hidden transition-colors duration-150 focus-visible:border-accent-400 focus-visible:ring-2 focus-visible:ring-accent-500/20"
         >
           <span
             className={`tnum whitespace-nowrap text-body ${
