@@ -4,6 +4,16 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.25.2] - 2027-01-01
+
+### Changed
+
+- **Dynamic Pill Bloom popover animation with soft settle bounce.** Quotation
+  line-item detail cards now bloom smoothly out of a compact pill seed with a
+  quick launch, gentle deceleration, and a subtle single-crest settle bounce,
+  keeping text sharp and never sliced while opening or closing and reversing
+  smoothly if the pointer moves away mid-animation. (#781, #782)
+
 ## [0.25.1] - 2027-01-01
 
 ### Changed
