@@ -40,7 +40,6 @@ User task → Chief of Staff aligns (incl. UI design prototype for UI tasks) →
 - **Prose gate:** before keeping any doc, rule, or skill, classify every line (*restates code/types* → delete; *mechanically enforceable* → convert to CI/lint/test then delete; *irreducible judgment call* → keep only if concise) and run a blinded ablation eval (`.agents/skills/ablation-eval/SKILL.md`).
 - **Prove it works:** "done" requires direct command output and exit codes (never piped exit codes).
 - **Zero-token watching:** watching CI or OpenCode workers must never burn tokens — run a single blocking background command (`gh pr checks <pr> --repo arcon-external/vera-app --watch --interval 20` or `scripts/oc-dispatch.sh`) and end your turn to wait for wakeup; never poll in a loop.
-- **Post-work cleanup:** after every finished task or merged PR, remove obsolete git worktrees under `/home/tristan/dev/vera-wt/` (unlinking any `frontend/node_modules` symlink first) and prune obsolete temporary artifacts, logs, prototypes, and unused build caches so disk usage stays lean.
 - **Attack the premise:** after 2 failed fixes, stop guessing, write down shared assumptions, and test them before fix #3.
 - **Fix the root cause:** fix at the first point of failure, then fix every place with the same fault.
 - **Smallest change that works wins.** Delete dead code before adding new code.

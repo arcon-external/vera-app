@@ -14,6 +14,9 @@ scripts/agent-env.sh status     # inspect health (always exits 0)
 scripts/agent-env.sh check      # exits 0 only when every component is healthy
 scripts/agent-env.sh up         # start stack; NEVER wrap in flock (veraserver inherits the fd)
 scripts/agent-env.sh down       # stop stack when finished
+scripts/agent-env.sh cleanup    # remove obsolete merged worktrees, stale gone branches, stale ephemeral artifacts, and Docker build cache
+scripts/agent-env.sh cleanup --fetch # fetch --prune origin, then remove obsolete merged worktrees, stale gone branches, stale ephemeral artifacts, and Docker build cache
+scripts/agent-env.sh cleanup --check # verify nothing is left to clean (exit 1 when candidates remain)
 ```
 
 ## 2. Load PATH and Test DSN
@@ -51,6 +54,7 @@ run_gate wails-md5      scripts/check-wails-md5.sh
 run_gate frontend-build npm --prefix frontend run build
 run_gate vitest         bash -c 'cd frontend && npx vitest run --maxWorkers=2'
 run_gate agent-env-test bash scripts/agent-env.test.sh
+run_gate cleanup-check  scripts/agent-env.sh cleanup --check
 run_gate go-race        go test -race -count=1 -p=1 ./...
 run_gate cursor-audit   node scripts/cursor-audit.mjs
 ```
@@ -83,4 +87,4 @@ gh run view <run-id> --repo arcon-external/vera-app --log-failed
 
 ## Completion Criterion
 
-Every gate above exited `0` (verified via direct `$?`), `gofmt -l .` printed nothing, `VERA_POSTGRES_TEST_DSN` was exported during `go-race`, and any layout change has inspected `360` and `1280` PNGs.
+Every gate above exited `0` (verified via direct `$?`), `gofmt -l .` printed nothing, `VERA_POSTGRES_TEST_DSN` was exported during `go-race`, any layout change has inspected `360` and `1280` PNGs, and `scripts/agent-env.sh cleanup --check` exited `0`.
