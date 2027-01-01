@@ -4,6 +4,27 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.25.4] - 2027-01-01
+
+### Added
+
+- **Correct same revision without bumping the revision number.** On the
+  latest unclosed quotation revision with no linked purchase orders, staff
+  can now choose **Correct Rev XX** to fix mistakes in place without
+  minting a new revision number. The original issue date stays intact, a
+  fresh verification code is issued for the updated PDF, and any older
+  printed copy honestly verifies as superseded. (#789, #790)
+
+### Changed
+
+- **Late purchase orders now warn instead of blocking.** Expired-but-open
+  quotations stay selectable when recording a PO (badged with their expiry
+  date and sorted below active quotes). When a PO is received after a
+  quotation's validity date, Vera shows a clear amber warning with exact
+  days past expiry, an optional note, and a one-click confirmation to
+  accept past validity — recording an `Accepted past validity` badge while
+  keeping manually closed quotations strictly blocked. (#787, #788)
+
 ## [0.25.3] - 2027-01-01
 
 ### Changed
