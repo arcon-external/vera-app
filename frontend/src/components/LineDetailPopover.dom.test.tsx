@@ -5,10 +5,11 @@ import type { EditorItem, EditorSubItem } from "./ItemEditor";
 import { ItemEditor } from "./ItemEditor";
 import {
   LineDetailAnchor,
-  dropletFrame,
-  dropletMeniscusFillPath,
-  dropletMeniscusPath,
-  dropletMeniscusTensionPath,
+  captureReversalOrigin,
+  pillBloomFrame,
+  pillBloomReversalFrame,
+  type PillBloomFrame,
+  type PillBloomMetrics,
 } from "./LineDetailPopover";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -131,8 +132,129 @@ function mouseOut(el: Element): void {
   });
 }
 
-describe("LineDetailPopover (#762)", () => {
-  it("renders zero goo filter and zero popover nodes when idle", () => {
+function bloomMetrics(
+  overrides: Partial<PillBloomMetrics> = {}
+): PillBloomMetrics {
+  return {
+    cardWidth: 240,
+    cardHeight: 112,
+    anchorWidth: 124,
+    anchorHeight: 36,
+    placement: "down",
+    items: [
+      { idx: 0, top: 10, bottom: 30 },
+      { idx: 1, top: 34, bottom: 54 },
+      { idx: 2, top: 58, bottom: 78 },
+      { idx: 3, top: 82, bottom: 102 },
+    ],
+    ...overrides,
+  };
+}
+
+function easeOutQuadTest(u: number): number {
+  const c = Math.max(0, Math.min(1, u));
+  const inv = 1 - c;
+  return 1 - inv * inv;
+}
+
+function expectFiniteFrame(frame: PillBloomFrame): void {
+  const numbers = [
+    frame.elapsedMs,
+    frame.wrapOpacity,
+    frame.yShift,
+    frame.scale,
+    frame.tintOpacity,
+    frame.contentOpacity,
+    frame.curTop,
+    frame.curRight,
+    frame.curBottom,
+    frame.curLeft,
+    frame.curRadius,
+    frame.originX,
+    frame.originY,
+    frame.bloomY,
+    frame.dot.dx,
+    frame.dot.dy,
+    frame.dot.scaleX,
+    frame.dot.scaleY,
+    frame.dot.scale,
+    frame.dot.opacity,
+  ];
+  frame.items.forEach((item) => {
+    numbers.push(item.idx, item.opacity, item.shift);
+  });
+  for (const value of numbers) {
+    expect(Number.isFinite(value)).toBe(true);
+  }
+  expect(frame.clipPath).not.toContain("NaN");
+  expect(frame.clipPath).not.toContain("Infinity");
+  expect(frame.shadow).not.toContain("NaN");
+  expect(frame.shadow).not.toContain("Infinity");
+}
+
+function shellOf(row: HTMLElement, tone: string): HTMLElement | null {
+  return row.querySelector<HTMLElement>(`[data-line-detail-shell="${tone}"]`);
+}
+
+function contentOf(card: HTMLElement): HTMLElement | null {
+  return card.querySelector<HTMLElement>("dl")?.parentElement ?? null;
+}
+
+function syncCheck(shell: HTMLElement, content: HTMLElement): void {
+  const expected = `inset(${shell.style.top} ${shell.style.right} ${shell.style.bottom} ${shell.style.left} round ${shell.style.borderRadius})`;
+  if (content.style.clipPath === expected) return;
+  const insets = [
+    shell.style.top,
+    shell.style.right,
+    shell.style.bottom,
+    shell.style.left,
+  ].map((value) => parseFloat(value));
+  expect(insets.every((value) => value === 0)).toBe(true);
+  expect(shell.style.borderRadius).toBe("8px");
+  expect(content.style.clipPath).toBe("inset(0px round 8px)");
+}
+
+interface VisualEdges {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  wrapOpacity: number;
+  contentOpacity: number;
+}
+
+function readVisualEdges(container: HTMLElement, tone: string): VisualEdges {
+  const card = container.querySelector<HTMLElement>(
+    `[data-line-detail-card="${tone}"]`
+  );
+  if (card === null) throw new Error(`no card for ${tone}`);
+  const shell = shellOf(container, tone);
+  if (shell === null) throw new Error(`no shell for ${tone}`);
+  const content = contentOf(card);
+  if (content === null) throw new Error(`no content for ${tone}`);
+  return {
+    left: parseFloat(shell.style.left),
+    right: parseFloat(shell.style.right),
+    top: parseFloat(shell.style.top),
+    bottom: parseFloat(shell.style.bottom),
+    wrapOpacity: Number(card.style.opacity),
+    contentOpacity: Number(content.style.opacity),
+  };
+}
+
+function expectVisualContinuous(before: VisualEdges, after: VisualEdges): void {
+  expect(Math.abs(after.left - before.left)).toBeLessThan(1);
+  expect(Math.abs(after.right - before.right)).toBeLessThan(1);
+  expect(Math.abs(after.top - before.top)).toBeLessThan(1);
+  expect(Math.abs(after.bottom - before.bottom)).toBeLessThan(1);
+  expect(Math.abs(after.wrapOpacity - before.wrapOpacity)).toBeLessThan(0.05);
+  expect(Math.abs(after.contentOpacity - before.contentOpacity)).toBeLessThan(
+    0.05
+  );
+}
+
+describe("LineDetailPopover (#781)", () => {
+  it("renders zero goo filter, zero bridge, zero ring and zero popover nodes when idle", () => {
     mount([
       line({ key: 0, no: 1 }),
       line({
@@ -146,6 +268,7 @@ describe("LineDetailPopover (#762)", () => {
     expect(host.querySelectorAll("filter")).toHaveLength(0);
     expect(host.querySelectorAll("feGaussianBlur")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-card]")).toHaveLength(0);
+    expect(host.querySelectorAll("[data-line-detail-shell]")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-bridge]")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-ring]")).toHaveLength(0);
     expect(host.querySelectorAll("[data-line-detail-popover]")).toHaveLength(0);
@@ -241,7 +364,7 @@ describe("LineDetailPopover (#762)", () => {
     }
   });
 
-  it("opens after the 55ms hover intent delay with snappy timings and shows exact Unit cost and Discount breakdowns", () => {
+  it("opens after the 55ms hover intent delay with Dynamic Pill Bloom and shows exact Unit cost and Discount breakdowns", () => {
     vi.useFakeTimers();
     mount([
       line({
@@ -286,127 +409,121 @@ describe("LineDetailPopover (#762)", () => {
     expect(unitCard?.textContent).toContain("+Rp41.250");
     expect(unitCard?.textContent).toContain("After margin");
     expect(unitCard?.textContent).toContain("Rp316.250");
-    const ring = () => row.querySelector<HTMLElement>('[data-line-detail-ring="unitCost"]');
-    const bridge = () => row.querySelector<SVGSVGElement>('[data-line-detail-bridge="unitCost"]');
+    expect(unitCard?.className).toBe("relative w-60");
+    expect(unitCard?.getAttribute("role")).toBe("tooltip");
     const unitPopover = () =>
       row.querySelector<HTMLElement>('[data-line-detail-popover="unitCost"]')!;
-    const unitDot = () => row.querySelector<HTMLElement>('[data-line-detail-dot="unitCost"]')!;
+    const unitDot = () =>
+      row.querySelector<HTMLElement>('[data-line-detail-dot="unitCost"]')!;
+    const shell = () => shellOf(row, "unitCost");
+    const content = () => contentOf(unitCard!);
+    expect(row.querySelector('[data-line-detail-bridge="unitCost"]')).toBeNull();
+    expect(row.querySelector('[data-line-detail-ring="unitCost"]')).toBeNull();
+    expect(unitCard?.querySelector("filter")).toBeNull();
     expect(unitPopover().style.pointerEvents).toBe("none");
-    expect(ring()?.style.display).toBe("none");
-    expect(ring()?.getAttribute("data-active")).toBe("false");
-    expect(bridge()?.style.display).toBe("none");
-    expect(bridge()?.getAttribute("data-active")).toBe("false");
-    expect(bridge()?.getAttribute("height")).toBe("16");
-    expect(bridge()?.getAttribute("class")).toContain("left-1/2");
-    expect(bridge()?.getAttribute("class")).toContain("-translate-x-1/2");
-    expect(bridge()?.querySelector("filter")).toBeNull();
-    expect(bridge()?.getAttribute("filter")).toBeNull();
     expect(Number(unitCard?.style.opacity)).toBe(0);
     expect(unitCard?.style.willChange).toBe("transform, opacity");
     expect(unitDot().style.willChange).toBe("transform, opacity");
+    expect(shell()?.className).toContain("pointer-events-none");
+    expect(shell()?.className).toContain("absolute inset-0");
+    expect(shell()?.className).toContain("rounded-lg");
+    expect(shell()?.className).toContain("border-rule");
+    expect(shell()?.className).toContain("bg-white");
+    expect(shell()?.className).toContain("shadow-pop");
+    expect(shell()?.className).toContain("overflow-hidden");
+    expect(shell()?.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    expect(shell()?.firstElementChild?.getAttribute("style")).toContain("opacity");
+    expect(unitCard?.querySelectorAll("svg")).toHaveLength(0);
 
     act(() => {
       vi.advanceTimersByTime(40);
     });
-    expect(ring()?.getAttribute("data-active")).toBe("true");
-    expect(ring()?.style.display).toBe("");
-    expect(ring()?.style.boxShadow).toMatch(/2e6866|46,\s*104,\s*102/);
-    expect(unitDot().style.transform).toContain("rotate(-45deg)");
-    expect(unitDot().style.opacity).toBe("1");
+    expect(unitDot().style.transform).toContain("translate3d(");
+    expect(unitDot().style.transform).toContain("scale(");
+    expect(Number(unitDot().style.opacity)).toBeGreaterThan(0.5);
     expect(unitPopover().style.pointerEvents).toBe("none");
+    expect(Number(unitCard?.style.opacity)).toBe(0);
 
     act(() => {
-      vi.advanceTimersByTime(70);
+      vi.advanceTimersByTime(20);
     });
-    const activeBridge = bridge()!;
-    expect(activeBridge).not.toBeNull();
-    expect(activeBridge.getAttribute("data-active")).toBe("true");
-    expect(activeBridge.style.display).toBe("");
-    const bridgePaths = activeBridge.querySelectorAll("path");
-    expect(bridgePaths).toHaveLength(5);
-    expect(activeBridge.querySelectorAll("circle")).toHaveLength(0);
-    expect(bridgePaths[0].getAttribute("fill")).toBe("#ffffff");
-    expect(bridgePaths[0].getAttribute("d")).toContain("C");
-    expect(bridgePaths[0].getAttribute("d")).toContain("Z");
-    expect(bridgePaths[1].getAttribute("stroke")).toBe("#d7d5cc");
-    expect(bridgePaths[1].getAttribute("stroke-width")).toBe("1");
-    expect(bridgePaths[1].getAttribute("d")).toContain("C");
-    expect(bridgePaths[1].getAttribute("d")).not.toContain("Z");
-    expect(bridgePaths[1].getAttribute("d")).not.toContain("L");
-    expect(bridgePaths[1].getAttribute("d")?.match(/M /g)).toHaveLength(2);
-    expect(bridgePaths[2].getAttribute("fill")).toBe("#2e6866");
-    expect(bridgePaths[2].getAttribute("stroke")).toBe("none");
-    expect(Number(bridgePaths[2].getAttribute("fill-opacity"))).toBeGreaterThanOrEqual(0.08);
-    expect(Number(bridgePaths[2].getAttribute("fill-opacity"))).toBeLessThanOrEqual(0.14);
-    expect(bridgePaths[3].style.display).toBe("none");
-    expect(bridgePaths[4].style.display).toBe("none");
-    expect(activeBridge.querySelector("[filter]")).toBeNull();
-    expect(activeBridge.querySelector("feGaussianBlur")).toBeNull();
     expect(Number(unitCard?.style.opacity)).toBeGreaterThan(0);
-    expect(unitPopover().style.pointerEvents).toBe("none");
+    const cascadeRows = unitCard!.querySelectorAll<HTMLElement>("[data-cascade-item]");
+    expect(cascadeRows).toHaveLength(3);
+    cascadeRows.forEach((item) => {
+      expect(Number(item.style.opacity)).toBe(0);
+    });
 
     act(() => {
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(47);
     });
     expect(unitPopover().style.pointerEvents).toBe("");
-    expect(Number(unitCard?.style.opacity)).toBe(1);
-    expect(ring()?.getAttribute("data-active")).toBe("false");
-    expect(bridge()?.getAttribute("data-active")).toBe("false");
+    expect(Number(unitDot().style.opacity)).toBe(0);
+    const activeShell = shell()!;
+    expect(activeShell.style.boxShadow).toMatch(/rgba\(50,\s*44,\s*30/);
+    expect(content()?.className).toContain("relative p-2.5");
+    syncCheck(activeShell, content()!);
+    syncCheck(shell()!, content()!);
 
     act(() => {
-      vi.advanceTimersByTime(100);
+      vi.advanceTimersByTime(64);
     });
-    expect(ring()).toBeNull();
-    expect(bridge()).toBeNull();
     expect(unitPopover().style.pointerEvents).toBe("");
+    expect(Number(cascadeRows[0].style.opacity)).toBeGreaterThan(0);
+    expect(Number(cascadeRows[2].style.opacity)).toBeLessThan(
+      Number(cascadeRows[0].style.opacity)
+    );
+    syncCheck(shell()!, content()!);
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(unitCard?.style.willChange).toBe("");
     expect(unitDot().style.willChange).toBe("");
-    const openCard = row.querySelector<HTMLElement>('[data-line-detail-card="unitCost"]')!;
-    expect(Number(openCard.style.opacity)).toBe(1);
-    expect(openCard.style.transform).toContain("scale(1");
+    expect(unitPopover().style.pointerEvents).toBe("");
+    expect(unitCard?.style.transform).toContain("scale(1");
+    expect(Number(unitCard?.style.opacity)).toBe(1);
+    expect(shell()?.style.boxShadow).toBe("");
+    expect(shell()?.firstElementChild?.getAttribute("style")).toContain("opacity: 0");
+    syncCheck(shell()!, content()!);
+    cascadeRows.forEach((item) => {
+      expect(Number(item.style.opacity)).toBe(1);
+      expect(item.style.transform).toBe("");
+    });
 
     mouseOut(unitAnchor);
     act(() => {
       vi.advanceTimersByTime(64);
     });
     expect(row.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
-    expect(bridge()).toBeNull();
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(bridge()).not.toBeNull();
-    expect(bridge()?.style.display).toBe("none");
-    expect(ring()?.style.display).toBe("none");
+    expect(row.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
     expect(unitPopover().style.pointerEvents).toBe("none");
     expect(unitCard?.style.willChange).toBe("transform, opacity");
-
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-    expect(bridge()?.getAttribute("data-active")).toBe("true");
-    expect(ring()?.getAttribute("data-active")).toBe("true");
-    expect(unitPopover().style.pointerEvents).toBe("none");
-    expect(Number(unitCard?.style.opacity)).toBeGreaterThan(0);
-    expect(Number(unitCard?.style.opacity)).toBeLessThan(1);
+    expect(unitDot().style.willChange).toBe("transform, opacity");
 
     act(() => {
       vi.advanceTimersByTime(60);
     });
-    expect(row.querySelector('[data-line-detail-card="unitCost"]')).not.toBeNull();
-    expect(bridge()?.getAttribute("data-active")).toBe("false");
-    expect(ring()?.getAttribute("data-active")).toBe("false");
-    expect(unitDot().style.opacity).toBe("1");
-    expect(unitDot().style.transform).toContain("translate(");
+    expect(Number(content()?.style.opacity)).toBe(0);
+    expect(Number(cascadeRows[0].style.opacity)).toBe(1);
+    expect(Number(cascadeRows[2].style.opacity)).toBe(1);
+    expect(unitPopover().style.pointerEvents).toBe("none");
+
+    const closingShell = shell()!;
+    expect(closingShell.style.boxShadow).toMatch(/rgba\(50,\s*44,\s*30/);
 
     act(() => {
-      vi.advanceTimersByTime(40);
+      vi.advanceTimersByTime(130);
     });
     expect(row.querySelector('[data-line-detail-card="unitCost"]')).toBeNull();
-    expect(bridge()).toBeNull();
-    expect(ring()).toBeNull();
     expect(unitDot().style.transform).toBe("");
     expect(unitDot().style.opacity).toBe("");
     expect(unitDot().style.willChange).toBe("");
+    expect(row.querySelector('[data-line-detail-bridge="unitCost"]')).toBeNull();
+    expect(row.querySelector('[data-line-detail-ring="unitCost"]')).toBeNull();
 
     const discountAnchor = row.querySelector<HTMLElement>('[data-line-detail-anchor="discount"]')!;
     mouseOver(discountAnchor);
@@ -422,6 +539,7 @@ describe("LineDetailPopover (#762)", () => {
     expect(discountCard?.textContent).toContain("Rp4.048.000");
     expect(discountCard?.textContent).toContain("Per unit");
     expect(discountCard?.textContent).toContain("Rp253.000 / m²");
+    expect(discountCard?.querySelectorAll("[data-cascade-item]")).toHaveLength(4);
     mouseOut(discountAnchor);
     act(() => {
       vi.advanceTimersByTime(65);
@@ -483,6 +601,8 @@ describe("LineDetailPopover (#762)", () => {
     expect(surplusPill.textContent).toContain("+Rp40.000");
     expect(surplusPill.className).toContain("bg-success-50");
     expect(surplusPill.className).toContain("text-success-700");
+    expect(surplusCard.querySelectorAll("[data-cascade-item]")).toHaveLength(4);
+    expect(surplusCard.querySelector<HTMLElement>('[data-cascade-item="3"]')?.textContent).toContain("+Rp40.000");
 
     const lossSells = rowOf(1).querySelector<HTMLElement>("[data-quote-sells-for]")!;
     act(() => lossSells.focus());
@@ -583,244 +703,439 @@ describe("LineDetailPopover (#762)", () => {
       vi.advanceTimersByTime(100);
     });
     const popover = row.querySelector<HTMLElement>('[data-line-detail-popover="sellsFor"]')!;
-    const bridge = row.querySelector<SVGSVGElement>('[data-line-detail-bridge="sellsFor"]')!;
     const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!;
+    const shell = shellOf(row, "sellsFor")!;
     expect(popover.getAttribute("data-placement")).toBe("up");
     expect(popover.className).toContain("bottom-full");
     expect(popover.className).toContain("mb-2.5");
-    expect(bridge.getAttribute("data-placement")).toBe("up");
-    expect(bridge.getAttribute("class")).toContain("bottom-full");
-    expect(bridge.getAttribute("class")).toContain("left-1/2");
-    expect(bridge.getAttribute("class")).toContain("-translate-x-1/2");
-    expect(bridge.getAttribute("width")).toBe("72");
-    expect(bridge.getAttribute("height")).toBe("16");
-    expect(bridge.getAttribute("viewBox")).toBe("0 0 72 16");
-    expect(bridge.getAttribute("data-active")).toBe("true");
-    expect(bridge.style.display).toBe("");
-    expect(card.style.transformOrigin).toBe("calc(100% - 70px) 100%");
-    const path = bridge.querySelector("path");
-    expect(path?.getAttribute("d")).toContain("C");
-    expect(bridge.querySelector("[filter]")).toBeNull();
+    expect(card.getAttribute("data-placement")).toBe("up");
+    expect(card.style.transformOrigin).toMatch(/170(\.0)?px 112(\.0)?px/);
+    expect(parseFloat(shell.style.top)).toBeGreaterThan(0);
+    expect(parseFloat(shell.style.bottom)).toBe(0);
+    expect(row.querySelector('[data-line-detail-bridge="sellsFor"]')).toBeNull();
+    expect(row.querySelector('[data-line-detail-ring="sellsFor"]')).toBeNull();
+    expect(card.querySelector("filter")).toBeNull();
+    syncCheck(shell, contentOf(card)!);
   });
 
-  it("choreographs four physical beats: dot dart, ring pulse, vector meniscus snap and non-warping card spring", () => {
-    const zero = dropletFrame(0, 140);
-    expect(zero.dot).toBeNull();
-    expect(zero.ring).toBeNull();
-    expect(zero.bridge).toBeNull();
-    expect(zero.card).toEqual({
-      opacity: 0,
-      scaleX: 0.9,
-      scaleY: 0.84,
-      radius: 15,
-      shift: 7,
+  it("choreographs pillBloomFrame opening dot whip, fast launch, deceleration tail, horizontal clearance and zero sliced text", () => {
+    const metrics = bloomMetrics();
+    const zero = pillBloomFrame("opening", 0, metrics);
+    expect(zero.dot.dx).toBe(0);
+    expect(zero.dot.dy).toBe(0);
+    expect(zero.dot.scaleX).toBe(1);
+    expect(zero.dot.scaleY).toBe(1);
+    expect(zero.dot.opacity).toBe(1);
+    expect(zero.wrapOpacity).toBe(0);
+    expect(zero.items.every((item) => item.opacity === 0)).toBe(true);
+    expect(zero.originX).toBe(178);
+    expect(zero.originY).toBe(0);
+    expect(zero.curLeft).toBe(148);
+    expect(zero.curRight).toBe(32);
+    expect(zero.curBottom).toBe(96);
+    expect(zero.curRadius).toBe(22);
+    expect(zero.contentOpacity).toBe(1);
+
+    const midWhip = pillBloomFrame("opening", 21, metrics);
+    expect(midWhip.dot.dx).toBeCloseTo(-54.5 * 0.25, 5);
+    expect(midWhip.dot.dy).toBeCloseTo(46.5 * 0.25, 5);
+    expect(midWhip.dot.scaleX).toBeCloseTo(0.84, 5);
+    expect(midWhip.dot.scaleY).toBeCloseTo(1.58, 5);
+    expect(midWhip.dot.opacity).toBe(1);
+
+    const lateWhip = pillBloomFrame("opening", 35, metrics);
+    expect(lateWhip.dot.scaleX).toBeCloseTo(0.92, 5);
+    expect(lateWhip.dot.scaleY).toBeCloseTo(1.29, 5);
+    expect(lateWhip.dot.opacity).toBeCloseTo(1 - (35 / 42 - 0.74) / 0.26, 5);
+
+    const whipEnd = pillBloomFrame("opening", 42, metrics);
+    expect(whipEnd.dot.opacity).toBe(0);
+    expect(Math.abs(whipEnd.dot.dx - -54.5)).toBeLessThan(0.01);
+    expect(Math.abs(whipEnd.dot.dy - 46.5)).toBeLessThan(0.01);
+    expect(pillBloomFrame("opening", 44, metrics).dot.opacity).toBe(0);
+    expect(pillBloomFrame("opening", 60, metrics).dot.opacity).toBe(0);
+
+    const early = pillBloomFrame("opening", 150, metrics);
+    expect(early.bloomY).toBeGreaterThan(0.72);
+    expect(early.bloomY).toBeLessThan(0.85);
+    expect(early.bloomY).toBeGreaterThan(0.75);
+    expect(early.curLeft).toBeLessThan(8);
+    expect(early.curRight).toBeLessThan(8);
+    const expandX = 1 - early.curLeft / 148;
+    expect(expandX).toBeGreaterThan(early.bloomY);
+    expect(early.items[0].opacity).toBeGreaterThan(0.5);
+    expect(early.items[3].opacity).toBe(0);
+    const tailStart = early.bloomY;
+    const full = pillBloomFrame("opening", 325, metrics);
+    expect(1 - tailStart).toBeLessThan(tailStart / 3);
+
+    const mid = pillBloomFrame("opening", 240, metrics);
+    expect(mid.bloomY).toBeGreaterThan(0.92);
+    expect(mid.bloomY).toBeLessThan(1);
+
+    let firstHoriz = -1;
+    let firstRow = -1;
+    for (let t = 0; t <= 325; t += 1) {
+      const frame = pillBloomFrame("opening", t, metrics);
+      const horiz =
+        frame.curLeft <= 8 + 1e-9 && frame.curRight <= 8 + 1e-9;
+      if (horiz && firstHoriz < 0) firstHoriz = t;
+      const anyVisible = frame.items.some((item) => item.opacity > 0);
+      if (anyVisible && firstRow < 0) firstRow = t;
+      if (frame.curLeft > 10 || frame.curRight > 10) {
+        expect(frame.items.every((item) => item.opacity === 0)).toBe(true);
+      }
+      if (t < 34) {
+        expect(frame.wrapOpacity).toBe(0);
+        expect(frame.items.every((item) => item.opacity === 0)).toBe(true);
+      }
+      frame.items.forEach((item, index) => {
+        const source = metrics.items[index];
+        const vert =
+          metrics.cardHeight - frame.curBottom >=
+          source.bottom + 2 - 1e-9;
+        if (item.opacity > 0) {
+          expect(horiz).toBe(true);
+          expect(vert).toBe(true);
+        }
+        expect(item.opacity).toBeGreaterThanOrEqual(0);
+        expect(item.opacity).toBeLessThanOrEqual(1);
+      });
+    }
+    expect(firstHoriz).toBeGreaterThan(0);
+    expect(firstRow).toBeGreaterThanOrEqual(firstHoriz);
+    expect(firstRow).toBeGreaterThan(0);
+    expect(pillBloomFrame("opening", 33, metrics).wrapOpacity).toBe(0);
+    expect(pillBloomFrame("opening", 34, metrics).wrapOpacity).toBe(0);
+    expect(pillBloomFrame("opening", 42, metrics).wrapOpacity).toBe(0.5);
+    expect(pillBloomFrame("opening", 50, metrics).wrapOpacity).toBe(1);
+
+    expect(full.wrapOpacity).toBe(1);
+    expect(full.yShift).toBe(0);
+    expect(full.scale).toBe(1);
+    expect(full.curTop).toBe(0);
+    expect(full.curRight).toBe(0);
+    expect(full.curBottom).toBe(0);
+    expect(full.curLeft).toBe(0);
+    expect(full.curRadius).toBe(8);
+    expect(full.tintOpacity).toBe(0);
+    expect(full.contentOpacity).toBe(1);
+    expect(full.bloomY).toBe(1);
+    expect(full.clipPath).toBe("inset(0.00px 0.00px 0.00px 0.00px round 8.00px)");
+    expect(full.shadow).toContain("rgba(50,44,30,0.120)");
+    expect(full.shadow).toContain("0 2px 8px rgba(50,44,30,0.060)");
+    full.items.forEach((item) => {
+      expect(item.opacity).toBe(1);
+      expect(item.shift).toBe(0);
     });
-    expect(zero.content).toEqual({ opacity: 0, shift: 3 });
+  });
 
-    const dart = dropletFrame(0.12, 140);
-    expect(dart.dot!.x).toBeGreaterThan(0);
-    expect(dart.dot!.y).toBeLessThan(0);
-    expect(dart.dot!.opacity).toBe(1);
-    expect(dart.dot!.rotation).toBe(-45);
-    expect(dart.dot!.scaleX).toBeGreaterThan(1.2);
-    expect(dart.dot!.scaleX).toBeLessThanOrEqual(1.55);
-    expect(dart.dot!.scaleY).toBeLessThan(0.9);
-    expect(dart.dot!.scaleY).toBeGreaterThanOrEqual(0.72);
-    expect(dropletFrame(0.05, 140).dot!.x).toBeLessThan(dart.dot!.x);
-    const merging = dropletFrame(0.18, 140);
-    expect(merging.dot!.opacity).toBeGreaterThan(0);
-    expect(merging.dot!.opacity).toBeLessThan(1);
-    const merged = dropletFrame(0.22, 140);
-    expect(merged.dot!.x).toBeCloseTo(4.5, 5);
-    expect(merged.dot!.y).toBeCloseTo(-4.5, 5);
-    expect(merged.dot!.opacity).toBe(0);
+  it("adds one whisper-soft settle bounce on opening and lands without secondary oscillation", () => {
+    const metrics = bloomMetrics();
+    const frames: PillBloomFrame[] = [];
+    for (let t = 0; t <= 325; t += 1) {
+      frames.push(pillBloomFrame("opening", t, metrics));
+    }
+    let maxScale = 0;
+    let maxScaleT = 0;
+    let maxShift = -Infinity;
+    let maxShiftT = 0;
+    for (let t = 42; t <= 325; t += 1) {
+      const frame = frames[t];
+      if (frame.scale > maxScale) {
+        maxScale = frame.scale;
+        maxScaleT = t;
+      }
+      if (frame.yShift > maxShift) {
+        maxShift = frame.yShift;
+        maxShiftT = t;
+      }
+    }
+    expect(maxScale).toBeGreaterThan(1);
+    expect(maxScale).toBeLessThanOrEqual(1.015);
+    expect(maxShift).toBeGreaterThan(0);
+    expect(maxShift).toBeLessThanOrEqual(2);
+    expect(maxScaleT).toBeGreaterThanOrEqual(200);
+    expect(maxScaleT).toBeLessThanOrEqual(225);
+    expect(maxShiftT).toBeGreaterThanOrEqual(195);
+    expect(maxShiftT).toBeLessThanOrEqual(225);
+    expect(frames[0].scale).toBeCloseTo(0.982, 5);
+    expect(frames[325].scale).toBe(1);
+    expect(frames[325].yShift).toBe(0);
+    expect(frames[172].scale).toBeLessThanOrEqual(1);
+    let scalePeaks = 0;
+    for (let t = 43; t < 325; t += 1) {
+      const prev = frames[t - 1].scale;
+      const curr = frames[t].scale;
+      const next = frames[t + 1].scale;
+      if (curr > prev + 1e-12 && curr >= next - 1e-12 && curr > 1) {
+        scalePeaks += 1;
+      }
+    }
+    expect(scalePeaks).toBeLessThanOrEqual(1);
+    for (let t = maxScaleT + 1; t <= 325; t += 1) {
+      expect(frames[t].scale).toBeLessThanOrEqual(frames[t - 1].scale + 1e-9);
+    }
+    const positiveShifts = frames.filter((frame) => frame.yShift > 0);
+    expect(positiveShifts.length).toBeGreaterThan(10);
+    for (let t = maxShiftT + 1; t <= 324; t += 1) {
+      expect(frames[t].yShift).toBeLessThanOrEqual(frames[t - 1].yShift + 1e-9);
+      expect(frames[t].yShift).toBeGreaterThan(0);
+    }
+    expect(frames[325].yShift).toBe(0);
+  });
 
-    expect(dropletFrame(0.12, 140).ring).toBeNull();
-    const rising = dropletFrame(0.18, 140);
-    expect(rising.ring!.width).toBeGreaterThan(1);
-    expect(rising.ring!.width).toBeLessThan(2.4);
-    const ringPeak = dropletFrame(0.24, 140);
-    expect(ringPeak.ring!.width).toBeCloseTo(2.4, 5);
-    expect(ringPeak.ring!.opacity).toBe(1);
-    expect(dropletFrame(0.26, 140).ring!.width).toBeCloseTo(2.4, 5);
-    const rebound = dropletFrame(0.36, 140);
-    expect(rebound.ring!.width).toBeGreaterThan(1);
-    expect(rebound.ring!.width).toBeLessThan(2.4);
-    expect(dropletFrame(0.44, 140).ring).toBeNull();
+  it("closes with accelerating contraction, fast content dissolve in 40ms and dot return at 106..165ms", () => {
+    const metrics = bloomMetrics();
+    const start = pillBloomFrame("closing", 0, metrics);
+    expect(start.contentOpacity).toBe(1);
+    expect(start.wrapOpacity).toBe(1);
+    expect(start.curLeft).toBe(0);
+    expect(start.curRight).toBe(0);
+    expect(start.curTop).toBe(0);
+    expect(start.curBottom).toBe(0);
+    expect(start.curRadius).toBe(8);
+    expect(start.yShift).toBe(0);
+    expect(start.scale).toBe(1);
+    expect(start.tintOpacity).toBe(0);
+    expect(start.bloomY).toBe(1);
+    expect(start.dot.opacity).toBe(0);
+    expect(start.dot.dx).toBe(-54.5);
+    expect(start.dot.dy).toBe(46.5);
+    expect(start.items.every((item) => item.opacity === 1 && item.shift === 0)).toBe(true);
 
-    expect(dropletFrame(0.24, 140).bridge).toBeNull();
-    const domeEarly = dropletFrame(0.25, 140).bridge!;
-    expect(domeEarly.mode).toBe("dome");
-    expect(domeEarly.spanY).toBeGreaterThan(0);
-    expect(domeEarly.spanY).toBeLessThan(0.05);
-    expect(domeEarly.baseHalfW).toBeGreaterThan(0);
-    expect(domeEarly.baseHalfW).toBeLessThan(0.2);
-    expect(domeEarly.lipHalfW).toBe(0);
-    expect(domeEarly.tensionOpacity).toBeGreaterThanOrEqual(0.08);
-    expect(domeEarly.tensionOpacity).toBeLessThanOrEqual(0.14);
-    const domeMid = dropletFrame(0.3, 140).bridge!;
-    expect(domeMid.mode).toBe("dome");
-    expect(domeMid.spanY).toBeGreaterThan(domeEarly.spanY);
-    expect(domeMid.spanY).toBeLessThan(10);
-    expect(domeMid.waistHalfW).toBeGreaterThan(0.8);
-    expect(domeMid.waistHalfW).toBeLessThan(11);
-    expect(domeMid.baseHalfW).toBeGreaterThan(domeMid.waistHalfW);
-    expect(domeMid.tensionOpacity).toBeGreaterThanOrEqual(0.08);
-    expect(domeMid.tensionOpacity).toBeLessThanOrEqual(0.14);
-    const neckEarly = dropletFrame(0.4, 140).bridge!;
-    expect(neckEarly.mode).toBe("neck");
-    expect(neckEarly.spanY).toBeCloseTo(10 - dropletFrame(0.4, 140).card.shift, 5);
-    expect(neckEarly.spanY).toBeGreaterThan(domeMid.spanY);
-    expect(neckEarly.waistHalfW).toBeGreaterThan(0.8);
-    expect(neckEarly.waistHalfW).toBeLessThan(11);
-    expect(neckEarly.baseHalfW).toBeGreaterThan(neckEarly.waistHalfW);
-    expect(neckEarly.lipHalfW).toBeGreaterThan(0);
-    expect(neckEarly.tensionOpacity).toBeGreaterThanOrEqual(0.08);
-    expect(neckEarly.tensionOpacity).toBeLessThanOrEqual(0.14);
-    const neckLate = dropletFrame(0.5, 140).bridge!;
-    expect(neckLate.mode).toBe("neck");
-    expect(neckLate.spanY).toBeCloseTo(10 - dropletFrame(0.5, 140).card.shift, 5);
-    expect(neckLate.spanY).toBeGreaterThan(neckEarly.spanY);
-    expect(neckLate.waistHalfW).toBeLessThan(neckEarly.waistHalfW);
-    expect(neckLate.baseHalfW).toBeGreaterThan(neckLate.waistHalfW);
-    expect(neckLate.tensionOpacity).toBeGreaterThanOrEqual(0.08);
-    expect(neckLate.tensionOpacity).toBeLessThanOrEqual(0.14);
-    const neckPinch = dropletFrame(0.559, 140).bridge!;
-    expect(neckPinch.mode).toBe("neck");
-    expect(neckPinch.tensionOpacity).toBeGreaterThanOrEqual(neckLate.tensionOpacity);
-    expect(neckPinch.tensionOpacity).toBeLessThanOrEqual(0.14);
-    const snapStart = dropletFrame(0.56, 140).bridge!;
-    expect(snapStart.mode).toBe("snap");
-    expect(snapStart.recoil).toBe(1);
-    expect(snapStart.spanY).toBeCloseTo(10, 5);
-    const snapMid = dropletFrame(0.6, 140).bridge!;
-    expect(snapMid.mode).toBe("snap");
-    expect(snapMid.recoil).toBeGreaterThan(0);
-    expect(snapMid.recoil).toBeLessThan(1);
-    expect(dropletFrame(0.64, 140).bridge).toBeNull();
+    const midFade = pillBloomFrame("closing", 20, metrics);
+    expect(midFade.contentOpacity).toBeCloseTo(1 - easeOutQuadTest(0.5), 5);
+    expect(pillBloomFrame("closing", 40, metrics).contentOpacity).toBe(0);
 
-    expect(dropletFrame(0.34, 140).card.opacity).toBe(0);
-    const emerging = dropletFrame(0.4, 140).card;
-    expect(emerging.opacity).toBeGreaterThan(0);
-    expect(emerging.scaleX).toBeGreaterThanOrEqual(0.9);
-    expect(emerging.scaleY).toBeGreaterThanOrEqual(0.84);
-    expect(emerging.radius).toBeLessThan(15);
-    expect(emerging.radius).toBeGreaterThan(8);
-    expect(emerging.shift).toBeGreaterThan(0);
-    expect(emerging.shift).toBeLessThan(7);
-    expect(dropletFrame(0.44, 140).card.opacity).toBeGreaterThan(0.7);
-    expect(dropletFrame(0.48, 140).card.opacity).toBe(1);
-    expect(dropletFrame(0.52, 140).card.opacity).toBe(1);
-    expect(dropletFrame(1, 140).card).toEqual({
-      opacity: 1,
-      scaleX: 1,
-      scaleY: 1,
-      radius: 8,
-      shift: 0,
-    });
+    for (let t = 0; t <= 40; t += 1) {
+      const frame = pillBloomFrame("closing", t, metrics);
+      const shrink = Math.pow(t / 118, 3);
+      expect(frame.curLeft).toBeCloseTo(148 * shrink, 5);
+      expect(frame.curRight).toBeCloseTo(32 * shrink, 5);
+      expect(frame.curBottom).toBeCloseTo(96 * shrink, 5);
+      expect(frame.curTop).toBe(0);
+      if (frame.contentOpacity > 0) {
+        expect(frame.curLeft).toBeLessThanOrEqual(8);
+        expect(frame.curRight).toBeLessThanOrEqual(8);
+        expect(frame.curBottom).toBeLessThanOrEqual(8);
+      }
+    }
+    expect(pillBloomFrame("closing", 41, metrics).contentOpacity).toBe(0);
+    expect(pillBloomFrame("closing", 90, metrics).contentOpacity).toBe(0);
 
-    expect(dropletFrame(0.42, 140).content.opacity).toBe(0);
-    expect(dropletFrame(0.42, 140).content.shift).toBe(3);
-    const contentMid = dropletFrame(0.56, 140).content;
-    expect(contentMid.opacity).toBeGreaterThan(0);
-    expect(contentMid.opacity).toBeLessThan(1);
-    expect(contentMid.shift).toBeGreaterThan(0);
-    expect(contentMid.shift).toBeLessThan(3);
-    expect(dropletFrame(0.7, 140).content.opacity).toBe(1);
-    expect(dropletFrame(0.5, 140).content.opacity).toBeLessThan(
-      dropletFrame(0.5, 140).card.opacity
+    const seed = pillBloomFrame("closing", 118, metrics);
+    expect(seed.curLeft).toBe(148);
+    expect(seed.curRight).toBe(32);
+    expect(seed.curBottom).toBe(96);
+    expect(seed.curTop).toBe(0);
+    expect(seed.curRadius).toBe(22);
+    expect(seed.yShift).toBe(-4.5);
+    expect(seed.scale).toBe(0.975);
+    expect(seed.wrapOpacity).toBeCloseTo(1 - 20 / 26, 5);
+    expect(seed.tintOpacity).toBeCloseTo(0.2 * (1 - 20 / 26), 5);
+    expect(seed.bloomY).toBe(0);
+    expect(seed.shadow).toContain("rgba(50,44,30,0.050)");
+    expect(seed.shadow).toContain("rgba(50,44,30,0.030)");
+    expect(pillBloomFrame("closing", 97, metrics).wrapOpacity).toBe(1);
+    expect(pillBloomFrame("closing", 98, metrics).wrapOpacity).toBe(1);
+    expect(pillBloomFrame("closing", 124, metrics).wrapOpacity).toBe(0);
+    expect(pillBloomFrame("closing", 165, metrics).wrapOpacity).toBe(0);
+
+    const beforeDot = pillBloomFrame("closing", 105, metrics);
+    expect(beforeDot.dot.opacity).toBe(0);
+    expect(beforeDot.dot.dx).toBe(-54.5);
+    expect(beforeDot.dot.dy).toBe(46.5);
+    expect(beforeDot.dot.scale).toBe(0.75);
+    const dotBorn = pillBloomFrame("closing", 106, metrics);
+    expect(dotBorn.dot.opacity).toBe(0);
+    expect(dotBorn.dot.dx).toBe(-54.5);
+    expect(dotBorn.dot.scale).toBe(0.75);
+    const dotMid = pillBloomFrame("closing", 120, metrics);
+    const bt = (120 - 106) / 59;
+    const be = easeOutQuadTest(bt);
+    expect(dotMid.dot.dx).toBeCloseTo(-54.5 * (1 - be), 5);
+    expect(dotMid.dot.dy).toBeCloseTo(46.5 * (1 - be), 5);
+    expect(dotMid.dot.opacity).toBeCloseTo(Math.min(1, bt * 2.4), 5);
+    expect(dotMid.dot.scale).toBeCloseTo(0.75 + 0.25 * be, 5);
+    expect(dotMid.dot.scaleX).toBe(dotMid.dot.scale);
+    expect(dotMid.dot.scaleY).toBe(dotMid.dot.scale);
+    const dotLate = pillBloomFrame("closing", 150, metrics);
+    expect(dotLate.dot.dx).toBeGreaterThan(dotMid.dot.dx);
+    expect(dotLate.dot.dy).toBeLessThan(dotMid.dot.dy);
+    expect(dotLate.dot.opacity).toBe(1);
+    const end = pillBloomFrame("closing", 165, metrics);
+    expect(end.dot.dx).toBe(0);
+    expect(end.dot.dy).toBe(0);
+    expect(end.dot.opacity).toBe(1);
+    expect(end.dot.scale).toBe(1);
+    expect(end.dot.scaleX).toBe(1);
+    expect(end.dot.scaleY).toBe(1);
+  });
+
+  it("mirrors down and up placements symmetrically on open, close and bottom-up row staggering", () => {
+    const down = bloomMetrics({ placement: "down" });
+    const up = bloomMetrics({ placement: "up" });
+    expect(pillBloomFrame("opening", 21, down).dot.dx).toBeCloseTo(
+      pillBloomFrame("opening", 21, up).dot.dx,
+      5
     );
-    expect(dropletFrame(1, 140).content).toEqual({ opacity: 1, shift: 0 });
+    expect(pillBloomFrame("opening", 21, down).dot.dy).toBeCloseTo(11.625, 5);
+    expect(pillBloomFrame("opening", 21, up).dot.dy).toBeCloseTo(-6.375, 5);
+    expect(pillBloomFrame("opening", 0, down).originY).toBe(0);
+    expect(pillBloomFrame("opening", 0, up).originY).toBe(112);
 
-    let maxScaleX = 0;
-    let maxScaleY = 0;
-    for (let i = 0; i <= 200; i += 1) {
-      const p = 0.34 + (0.66 * i) / 200;
-      const frame = dropletFrame(p, 140);
-      expect(frame.card.scaleX).toBeGreaterThanOrEqual(0.9);
-      expect(frame.card.scaleY).toBeGreaterThanOrEqual(0.84);
-      if (frame.card.scaleX > maxScaleX) maxScaleX = frame.card.scaleX;
-      if (frame.card.scaleY > maxScaleY) maxScaleY = frame.card.scaleY;
+    for (const t of [48, 145, 209, 240, 280]) {
+      const d = pillBloomFrame("opening", t, down);
+      const u = pillBloomFrame("opening", t, up);
+      expect(u.curLeft).toBeCloseTo(d.curLeft, 6);
+      expect(u.curRight).toBeCloseTo(d.curRight, 6);
+      expect(u.curRadius).toBeCloseTo(d.curRadius, 6);
+      expect(u.scale).toBeCloseTo(d.scale, 6);
+      expect(u.wrapOpacity).toBeCloseTo(d.wrapOpacity, 6);
+      expect(u.tintOpacity).toBeCloseTo(d.tintOpacity, 6);
+      expect(d.curTop).toBe(0);
+      expect(u.curBottom).toBe(0);
+      expect(u.curTop).toBeCloseTo(d.curBottom, 6);
+      expect(u.yShift).toBeCloseTo(-d.yShift, 6);
+      expect(u.dot.dy).toBeLessThanOrEqual(0);
+      expect(d.dot.dy).toBeGreaterThanOrEqual(0);
+      expect(u.dot.dx).toBeCloseTo(d.dot.dx, 6);
     }
-    expect(maxScaleX).toBeGreaterThan(1);
-    expect(maxScaleX).toBeLessThan(1.01);
-    expect(maxScaleY).toBeGreaterThan(1);
-    expect(maxScaleY).toBeLessThan(1.01);
-    expect(Math.abs(dropletFrame(0.95, 140).card.scaleX - 1)).toBeLessThan(0.001);
-    expect(Number.isFinite(dropletFrame(0.5, 0).card.scaleX)).toBe(true);
 
-    for (const p of [0.05, 0.2, 0.3, 0.38, 0.5, 0.58, 0.7, 0.9]) {
-      expect(dropletFrame(p, 140)).toEqual(dropletFrame(p, 140));
+    for (const t of [21, 80, 118, 120, 150, 165]) {
+      const d = pillBloomFrame("closing", t, down);
+      const u = pillBloomFrame("closing", t, up);
+      expect(u.curLeft).toBeCloseTo(d.curLeft, 6);
+      expect(u.curRight).toBeCloseTo(d.curRight, 6);
+      expect(u.curRadius).toBeCloseTo(d.curRadius, 6);
+      expect(u.scale).toBeCloseTo(d.scale, 6);
+      expect(u.wrapOpacity).toBeCloseTo(d.wrapOpacity, 6);
+      expect(u.tintOpacity).toBeCloseTo(d.tintOpacity, 6);
+      expect(d.curTop).toBe(0);
+      expect(u.curBottom).toBe(0);
+      expect(u.curTop).toBeCloseTo(d.curBottom, 6);
+      expect(u.yShift).toBeCloseTo(-d.yShift, 6);
+      expect(u.dot.dy).toBeLessThanOrEqual(0);
+      expect(d.dot.dy).toBeGreaterThanOrEqual(0);
+      expect(u.dot.dx).toBeCloseTo(d.dot.dx, 6);
+    }
+    expect(pillBloomFrame("closing", 0, down).dot.dy).toBe(46.5);
+    expect(pillBloomFrame("closing", 0, up).dot.dy).toBe(-25.5);
+
+    const downMid = pillBloomFrame("opening", 200, down);
+    const upMid = pillBloomFrame("opening", 200, up);
+    expect(downMid.items[0].opacity).toBeGreaterThan(0.9);
+    expect(downMid.items[3].opacity).toBe(0);
+    expect(upMid.items[0].opacity).toBe(0);
+    expect(upMid.items[3].opacity).toBeGreaterThan(0.9);
+    for (let t = 42; t <= 325; t += 5) {
+      const frame = pillBloomFrame("opening", t, up);
+      const horiz =
+        frame.curLeft <= 8 + 1e-9 && frame.curRight <= 8 + 1e-9;
+      frame.items.forEach((item, index) => {
+        if (item.opacity > 0) {
+          expect(horiz).toBe(true);
+          expect(frame.curTop).toBeLessThanOrEqual(up.items[index].top - 2 + 1e-9);
+        }
+      });
     }
   });
 
-  it("builds crisp open-sided vector meniscus paths for down and up placements and edge-anchored snap dimples", () => {
-    const dome = dropletFrame(0.3, 140).bridge!;
-    expect(dome.mode).toBe("dome");
-    const domeDown = dropletMeniscusPath(dome, 60, "down");
-    expect(domeDown.startsWith("M ")).toBe(true);
-    expect(domeDown).toContain(" C ");
-    expect(domeDown).not.toContain(" L ");
-    expect(domeDown).not.toContain("Z");
-    expect(domeDown.match(/M /g)).toHaveLength(2);
-    expect(domeDown.match(/ C /g)).toHaveLength(4);
+  it("sanitizes NaN, non-finite, negative, tiny and overflow inputs and stays deterministic", () => {
+    const broken = {
+      cardWidth: Number.NaN,
+      cardHeight: Number.NaN,
+      anchorWidth: Number.NaN,
+      anchorHeight: Number.NaN,
+      placement: "down",
+      items: [],
+    } as PillBloomMetrics;
+    const fallback = pillBloomFrame("opening", 0, broken);
+    expectFiniteFrame(fallback);
+    expect(fallback.curLeft).toBe(148);
+    expect(fallback.curRight).toBe(32);
+    expect(fallback.curBottom).toBe(96);
+    expect(fallback.elapsedMs).toBe(0);
 
-    const neck = dropletFrame(0.4, 140).bridge!;
-    const down = dropletMeniscusPath(neck, 60, "down");
-    const up = dropletMeniscusPath(neck, 60, "up");
-    expect(down.startsWith("M ")).toBe(true);
-    expect(down).toContain(" C ");
-    expect(down).not.toContain(" L ");
-    expect(down).not.toContain("Z");
-    expect(down.match(/M /g)).toHaveLength(2);
-    expect(down.match(/ C /g)).toHaveLength(4);
-    expect(up.startsWith("M ")).toBe(true);
-    expect(up).toContain(" C ");
-    expect(up).not.toContain(" L ");
-    expect(up).not.toContain("Z");
-    expect(up).not.toBe(down);
-    expect(down).toContain("0.00");
-    expect(up).toContain("16.00");
-    expect(dropletMeniscusPath(neck, 60, "down")).toBe(down);
+    const negative = {
+      cardWidth: -50,
+      cardHeight: -10,
+      anchorWidth: -1,
+      anchorHeight: -2,
+      placement: "down",
+      items: [{ idx: 0, top: Number.NaN, bottom: Number.POSITIVE_INFINITY }],
+    } as unknown as PillBloomMetrics;
+    const negativeOpen = pillBloomFrame("opening", -50, negative);
+    expectFiniteFrame(negativeOpen);
+    expect(negativeOpen.elapsedMs).toBe(0);
+    expect(negativeOpen.dot).toEqual(
+      pillBloomFrame("opening", 0, bloomMetrics()).dot
+    );
+    expect(negativeOpen.curLeft).toBe(148);
 
-    const fillDown = dropletMeniscusFillPath(neck, 60, "down");
-    const fillUp = dropletMeniscusFillPath(neck, 60, "up");
-    expect(fillDown).toContain("Z");
-    expect(fillDown).toContain("-1.00");
-    expect(fillDown).toContain((neck.spanY + 1).toFixed(2));
-    expect(fillUp).toContain("Z");
-    expect(fillUp).toContain("17.00");
-    expect(fillUp).toContain((16 - neck.spanY - 1).toFixed(2));
+    const overflowOpen = pillBloomFrame(
+      "opening",
+      Number.POSITIVE_INFINITY,
+      bloomMetrics()
+    );
+    expectFiniteFrame(overflowOpen);
+    expect(overflowOpen.elapsedMs).toBe(325);
+    expect(overflowOpen).toEqual(
+      pillBloomFrame("opening", 325, bloomMetrics())
+    );
+    const overflowClose = pillBloomFrame(
+      "closing",
+      1e12,
+      bloomMetrics()
+    );
+    expectFiniteFrame(overflowClose);
+    expect(overflowClose.elapsedMs).toBe(165);
+    expect(overflowClose).toEqual(
+      pillBloomFrame("closing", 165, bloomMetrics())
+    );
+    const nanElapsed = pillBloomFrame("opening", Number.NaN, bloomMetrics());
+    expectFiniteFrame(nanElapsed);
+    expect(nanElapsed.elapsedMs).toBe(0);
 
-    const tensionDown = dropletMeniscusTensionPath(neck, 60, "down");
-    expect(tensionDown).toContain("Z");
-    expect(tensionDown).not.toContain("-1.00");
-    expect(tensionDown).not.toContain((neck.spanY + 1).toFixed(2));
-    expect(dropletMeniscusTensionPath({ ...neck, mode: "snap" }, 60, "down")).toBe("");
+    const tiny = bloomMetrics({ cardWidth: 20, cardHeight: 10, anchorWidth: 10, anchorHeight: 8 });
+    const tinyOpen = pillBloomFrame("opening", 40, tiny);
+    const tinyEnd = pillBloomFrame("opening", 325, tiny);
+    expectFiniteFrame(tinyOpen);
+    expectFiniteFrame(tinyEnd);
+    expect(tinyEnd.curLeft).toBe(0);
+    expect(tinyEnd.curRight).toBe(0);
+    expect(tinyEnd.curTop).toBe(0);
+    expect(tinyEnd.curBottom).toBe(0);
+    expect(tinyEnd.curRadius).toBe(8);
+    const tinyClose = pillBloomFrame("closing", 0, tiny);
+    expectFiniteFrame(tinyClose);
+    expect(tinyClose.curLeft).toBeLessThanOrEqual(20);
+    expect(tinyClose.curRight).toBeLessThanOrEqual(20);
 
-    const domeFill = dropletMeniscusFillPath(dome, 60, "down");
-    expect(domeFill).toContain("Z");
-    expect(domeFill).toContain("-1.00");
+    const huge = bloomMetrics({
+      cardWidth: Number.MAX_VALUE,
+      cardHeight: Number.MAX_VALUE,
+      anchorWidth: Number.MAX_VALUE,
+      anchorHeight: Number.MAX_VALUE,
+    });
+    expectFiniteFrame(pillBloomFrame("opening", 209, huge));
+    expectFiniteFrame(pillBloomFrame("closing", 60, huge));
 
-    const snap = dropletFrame(0.6, 140).bridge!;
-    expect(snap.mode).toBe("snap");
-    const snapDown = dropletMeniscusPath(snap, 60, "down");
-    const snapUp = dropletMeniscusPath(snap, 60, "up");
-    expect(snapDown).toContain(" C ");
-    expect(snapDown).not.toContain(" a ");
-    expect(snapDown).not.toContain("Z");
-    expect(snapDown.match(/M /g)).toHaveLength(2);
-    expect(snapUp).toContain(" C ");
-    expect(snapUp).not.toContain("Z");
-    expect(snapDown).not.toBe(snapUp);
-    expect(snapDown).toContain("0.00");
-    expect(snapDown).toContain("10.00");
-    expect(snapUp).toContain("16.00");
-    expect(snapUp).toContain("6.00");
-    expect(dropletMeniscusPath({ ...snap, recoil: 0 }, 60, "down")).toBe("");
+    const sampleTimes = [0, 17, 42, 96, 145, 209, 260, 325];
+    for (const t of sampleTimes) {
+      expect(pillBloomFrame("opening", t, bloomMetrics())).toEqual(
+        pillBloomFrame("opening", t, bloomMetrics())
+      );
+    }
+    for (const t of [0, 42, 98, 118, 140, 165]) {
+      expect(pillBloomFrame("closing", t, bloomMetrics())).toEqual(
+        pillBloomFrame("closing", t, bloomMetrics())
+      );
+    }
   });
 
-  it("skips the vector bridge and dot flight and fades cleanly in 70ms under prefers-reduced-motion: reduce", () => {
+  it("skips the pill bloom and dot flight and fades cleanly in 70ms under prefers-reduced-motion: reduce", () => {
     const previousMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
@@ -849,10 +1164,15 @@ describe("LineDetailPopover (#762)", () => {
       expect(card).not.toBeNull();
       expect(row.querySelector('[data-line-detail-bridge]')).toBeNull();
       expect(row.querySelector('[data-line-detail-ring]')).toBeNull();
+      expect(row.querySelectorAll("filter")).toHaveLength(0);
       expect(card?.style.transition).toContain("70ms");
       expect(card?.style.opacity).toBe("0");
       expect(dot.style.transform).toBe("");
       expect(dot.style.opacity).toBe("");
+      const shell = shellOf(row, "sellsFor")!;
+      expect(shell.style.top).toBe("");
+      expect(shell.style.boxShadow).toBe("");
+      expect(contentOf(card!)?.style.clipPath).toBe("");
 
       act(() => {
         vi.advanceTimersByTime(20);
@@ -956,7 +1276,7 @@ describe("LineDetailPopover (#762)", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("plays the reverse closing transition on a second Sells for tap after rAF ticks advance", () => {
+  it("plays the reverse closing transition on a second Sells for tap and reopens cleanly on the next tap", () => {
     vi.useFakeTimers();
     mount([line({ key: 0, no: 1 })]);
     const row = rowOf(0);
@@ -971,6 +1291,10 @@ describe("LineDetailPopover (#762)", () => {
     });
     expect(row.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
     expect(row.querySelector('[data-line-detail-bridge="sellsFor"]')).toBeNull();
+    expect(row.querySelector('[data-line-detail-ring="sellsFor"]')).toBeNull();
+    const openShell = shellOf(row, "sellsFor")!;
+    expect(openShell.style.boxShadow).toBe("");
+    expect(openShell.style.left).toBe("0px");
 
     act(() => {
       sells.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
@@ -985,16 +1309,22 @@ describe("LineDetailPopover (#762)", () => {
     act(() => {
       vi.advanceTimersByTime(80);
     });
-    const reversingBridge = row.querySelector<SVGSVGElement>(
-      '[data-line-detail-bridge="sellsFor"]'
-    );
-    expect(reversingBridge).not.toBeNull();
-    expect(reversingBridge?.getAttribute("data-active")).toBe("true");
+    const closingShell = shellOf(row, "sellsFor")!;
+    expect(closingShell).not.toBeNull();
+    expect(parseFloat(closingShell.style.left)).toBeGreaterThan(0);
+    expect(parseFloat(closingShell.style.bottom)).toBeGreaterThan(0);
+    expect(
+      row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')?.style
+        .willChange
+    ).toBe("transform, opacity");
+    syncCheck(closingShell, contentOf(row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!)!);
+    const beforeReopen = readVisualEdges(row, "sellsFor");
 
     act(() => {
       sells.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       sells.click();
     });
+    expectVisualContinuous(beforeReopen, readVisualEdges(row, "sellsFor"));
     act(() => {
       vi.advanceTimersByTime(400);
     });
@@ -1003,6 +1333,8 @@ describe("LineDetailPopover (#762)", () => {
       row.querySelector<HTMLElement>('[data-line-detail-popover="sellsFor"]')?.style
         .pointerEvents
     ).toBe("");
+    expect(shellOf(row, "sellsFor")?.style.boxShadow).toBe("");
+    expect(shellOf(row, "sellsFor")?.style.top).toBe("0px");
 
     act(() => {
       sells.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
@@ -1015,7 +1347,95 @@ describe("LineDetailPopover (#762)", () => {
     expect(row.classList.contains("z-20")).toBe(false);
   });
 
-  it("updates animation styles directly through rAF ticks without re-rendering LineDetailAnchor children", () => {
+  it("interpolates every edge and opacity continuously from the captured snapshot on open-close and close-open reversals", () => {
+    vi.useFakeTimers();
+    const card = {
+      rows: [
+        { label: "Sell unit", value: "Rp120.000" },
+        { label: "Total cost", value: "Rp200.000" },
+        { label: "Line total", value: "Rp240.000" },
+      ],
+      footerPill: { label: "Profit", value: "+Rp40.000", tone: "surplus" as const },
+    };
+    act(() =>
+      root.render(
+        <LineDetailAnchor tone="sellsFor" enabled touchToggle card={card}>
+          <span data-testid="trigger">trigger</span>
+        </LineDetailAnchor>
+      )
+    );
+    const trigger = host.querySelector<HTMLElement>('[data-testid="trigger"]')!;
+    const toggle = () => {
+      act(() => {
+        trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    };
+
+    toggle();
+    act(() => {
+      vi.advanceTimersByTime(112);
+    });
+    const cardEl = host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!;
+    const shell = shellOf(host, "sellsFor")!;
+    const openBottom = parseFloat(shell.style.bottom);
+    const openLeft = parseFloat(shell.style.left);
+    expect(openBottom).toBeGreaterThan(0);
+    expect(openLeft).toBeGreaterThan(0);
+    expect(Number(cardEl.style.opacity)).toBeGreaterThan(0.9);
+    const beforeClose = readVisualEdges(host, "sellsFor");
+
+    toggle();
+    const closingCard = host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(closingCard).not.toBeNull();
+    expect(
+      host.querySelector<HTMLElement>('[data-line-detail-popover="sellsFor"]')?.style
+        .pointerEvents
+    ).toBe("none");
+    const closedShell = shellOf(host, "sellsFor")!;
+    expect(Math.abs(parseFloat(closedShell.style.bottom) - openBottom)).toBeLessThan(0.05);
+    expect(Number(closingCard?.style.opacity)).toBeGreaterThan(0);
+    expectVisualContinuous(beforeClose, readVisualEdges(host, "sellsFor"));
+
+    act(() => {
+      vi.advanceTimersByTime(32);
+    });
+    const midCloseBottom = parseFloat(shellOf(host, "sellsFor")!.style.bottom);
+    expect(midCloseBottom).toBeGreaterThan(openBottom);
+    const beforeReopen = readVisualEdges(host, "sellsFor");
+
+    toggle();
+    const reopenedCard = host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+    expect(reopenedCard).not.toBeNull();
+    const reopenedShell = shellOf(host, "sellsFor")!;
+    expect(
+      Math.abs(parseFloat(reopenedShell.style.bottom) - midCloseBottom)
+    ).toBeLessThan(0.05);
+    expectVisualContinuous(beforeReopen, readVisualEdges(host, "sellsFor"));
+    expect(
+      host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')?.style
+        .willChange
+    ).toBe("transform, opacity");
+
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(
+      host.querySelector<HTMLElement>('[data-line-detail-popover="sellsFor"]')?.style
+        .pointerEvents
+    ).toBe("");
+    expect(shellOf(host, "sellsFor")?.style.boxShadow).toBe("");
+    expect(shellOf(host, "sellsFor")?.style.left).toBe("0px");
+
+    toggle();
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
+  });
+
+  it("updates Dynamic Pill Bloom styles directly through rAF ticks without re-rendering LineDetailAnchor children", () => {
     vi.useFakeTimers();
     let childRenders = 0;
     function Child() {
@@ -1039,42 +1459,56 @@ describe("LineDetailPopover (#762)", () => {
     act(() => input.focus());
     expect(childRenders).toBe(1);
     const cardEl = host.querySelector<HTMLElement>('[data-line-detail-card="unitCost"]')!;
-    const contentEl = cardEl.firstElementChild as HTMLElement;
+    const shellEl = shellOf(host, "unitCost")!;
+    const contentEl = contentOf(cardEl)!;
     const initialOpacity = cardEl.style.opacity;
+    const initialClip = contentEl.style.clipPath;
+    expect(Number(initialOpacity)).toBe(0);
+    expect(cardEl.style.willChange).toBe("transform, opacity");
+    expect(dot.style.willChange).toBe("transform, opacity");
 
     act(() => {
-      vi.advanceTimersByTime(96);
+      vi.advanceTimersByTime(48);
     });
     expect(childRenders).toBe(1);
     const midTransform = cardEl.style.transform;
     const midOpacity = cardEl.style.opacity;
     expect(midOpacity).not.toBe(initialOpacity);
+    expect(Number(midOpacity)).toBeCloseTo(0.875, 3);
+    expect(midTransform).toContain("translate3d(");
     expect(midTransform).toContain("scale(");
-    expect(dot.style.transform).toContain("translate(");
-    expect(contentEl.style.transform).toContain("translateY(");
+    expect(dot.style.transform).toContain("translate3d(");
+    expect(contentEl.style.clipPath).toContain("inset(");
+    expect(contentEl.style.clipPath).not.toBe(initialClip);
     expect(cardEl.style.willChange).toBe("transform, opacity");
-    expect(contentEl.style.willChange).toBe("transform, opacity");
+    expect(shellEl.style.boxShadow).toMatch(/rgba\(50,\s*44,\s*30/);
+    syncCheck(shellEl, contentEl);
 
     act(() => {
-      vi.advanceTimersByTime(64);
+      vi.advanceTimersByTime(160);
     });
     expect(childRenders).toBe(1);
     expect(cardEl.style.opacity).not.toBe(midOpacity);
     expect(cardEl.style.transform).not.toBe(midTransform);
+    expect(cardEl.style.willChange).toBe("transform, opacity");
+    syncCheck(shellEl, contentEl);
 
     act(() => {
-      vi.advanceTimersByTime(150);
+      vi.advanceTimersByTime(200);
     });
     expect(childRenders).toBe(1);
     expect(cardEl.style.willChange).toBe("");
     expect(dot.style.willChange).toBe("");
-    expect(contentEl.style.willChange).toBe("");
     expect(Number(cardEl.style.opacity)).toBe(1);
     expect(cardEl.style.transform).toContain("scale(1");
+    expect(shellEl.style.boxShadow).toBe("");
+    expect(contentEl.style.clipPath).toMatch(/^inset\(0px( 0px)* round 8px\)$/);
+    syncCheck(shellEl, contentEl);
 
     act(() => input.blur());
     expect(childRenders).toBe(1);
     const closeStartTransform = cardEl.style.transform;
+    expect(cardEl.style.willChange).toBe("transform, opacity");
     act(() => {
       vi.advanceTimersByTime(80);
     });
@@ -1087,6 +1521,65 @@ describe("LineDetailPopover (#762)", () => {
     });
     expect(childRenders).toBe(1);
     expect(host.querySelector('[data-line-detail-card="unitCost"]')).toBeNull();
+    expect(dot.style.transform).toBe("");
+    expect(dot.style.opacity).toBe("");
+    expect(dot.style.willChange).toBe("");
+  });
+
+  it("dissolves content in 40ms on close while rows stay unclipped and the dot returns on 106..165ms", () => {
+    vi.useFakeTimers();
+    mount([line({ key: 0, no: 1 })]);
+    const row = rowOf(0);
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]")!;
+    const dot = row.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]')!;
+
+    act(() => sells.focus());
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    const cardEl = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!;
+    const shellEl = shellOf(row, "sellsFor")!;
+    const contentEl = contentOf(cardEl)!;
+    const rows = cardEl.querySelectorAll<HTMLElement>("[data-cascade-item]");
+    expect(rows).toHaveLength(4);
+
+    act(() => sells.blur());
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(Number(contentEl.style.opacity)).toBeGreaterThan(0);
+    expect(parseFloat(shellEl.style.left)).toBeLessThanOrEqual(8);
+    rows.forEach((item) => expect(Number(item.style.opacity)).toBe(1));
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(Number(contentEl.style.opacity)).toBeGreaterThan(0);
+    expect(parseFloat(shellEl.style.left)).toBeLessThanOrEqual(8);
+    rows.forEach((item) => expect(Number(item.style.opacity)).toBe(1));
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(Number(contentEl.style.opacity)).toBe(0);
+    expect(Number(dot.style.opacity)).toBe(0);
+    rows.forEach((item) => expect(Number(item.style.opacity)).toBe(1));
+
+    act(() => {
+      vi.advanceTimersByTime(64);
+    });
+    expect(row.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(Number(dot.style.opacity)).toBeGreaterThan(0);
+    expect(dot.style.transform).toContain("translate3d(");
+    expect(parseFloat(shellEl.style.bottom)).toBeGreaterThan(80);
+
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    expect(row.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
+    expect(dot.style.transform).toBe("");
+    expect(dot.style.opacity).toBe("");
+    expect(dot.style.willChange).toBe("");
   });
 
   it("does not trigger quotation row selection when clicking or modifier-pressing inside an open detail card", () => {
@@ -1168,5 +1661,316 @@ describe("LineDetailPopover (#762)", () => {
     expect(rowOf(1).classList.contains("z-20")).toBe(true);
     expect(rowOf(0).classList.contains("z-20")).toBe(false);
     expect(rowOf(2).classList.contains("z-20")).toBe(false);
+  });
+
+  it("interpolates reversal snapshots with zero jump across the reversal tick for down and up placements", () => {
+    for (const placement of ["down", "up"] as const) {
+      const metrics = bloomMetrics({ placement });
+      const opening = pillBloomFrame("opening", 112, metrics);
+      const closingOrigin = captureReversalOrigin(opening);
+      const closeStart = pillBloomReversalFrame(
+        "closing",
+        0,
+        100,
+        closingOrigin,
+        metrics
+      );
+      expect(closeStart.curLeft).toBeCloseTo(opening.curLeft, 5);
+      expect(closeStart.curRight).toBeCloseTo(opening.curRight, 5);
+      expect(closeStart.curTop).toBeCloseTo(opening.curTop, 5);
+      expect(closeStart.curBottom).toBeCloseTo(opening.curBottom, 5);
+      expect(closeStart.curRadius).toBeCloseTo(opening.curRadius, 5);
+      expect(closeStart.wrapOpacity).toBeCloseTo(opening.wrapOpacity, 5);
+      expect(closeStart.contentOpacity).toBeCloseTo(opening.contentOpacity, 5);
+      expect(closeStart.yShift).toBeCloseTo(opening.yShift, 5);
+      expect(closeStart.scale).toBeCloseTo(opening.scale, 5);
+      const closeNext = pillBloomReversalFrame(
+        "closing",
+        1,
+        100,
+        closingOrigin,
+        metrics
+      );
+      expect(Math.abs(closeNext.curLeft - closeStart.curLeft)).toBeLessThan(1);
+      expect(Math.abs(closeNext.curRight - closeStart.curRight)).toBeLessThan(1);
+      expect(Math.abs(closeNext.curTop - closeStart.curTop)).toBeLessThan(1);
+      expect(Math.abs(closeNext.curBottom - closeStart.curBottom)).toBeLessThan(1);
+      expect(
+        Math.abs(closeNext.wrapOpacity - closeStart.wrapOpacity)
+      ).toBeLessThan(0.05);
+      expect(
+        Math.abs(closeNext.contentOpacity - closeStart.contentOpacity)
+      ).toBeLessThan(0.05);
+      const closeEnd = pillBloomReversalFrame(
+        "closing",
+        100,
+        100,
+        closingOrigin,
+        metrics
+      );
+      expect(closeEnd.curLeft).toBeCloseTo(148, 5);
+      expect(closeEnd.curRight).toBeCloseTo(32, 5);
+      expect(closeEnd.wrapOpacity).toBe(0);
+      expect(closeEnd.contentOpacity).toBe(0);
+      expect(closeEnd.dot.dx).toBe(0);
+      expect(closeEnd.dot.dy).toBe(0);
+      if (placement === "up") {
+        expect(closeEnd.curTop).toBeCloseTo(96, 5);
+        expect(closeEnd.curBottom).toBe(0);
+      } else {
+        expect(closeEnd.curTop).toBe(0);
+        expect(closeEnd.curBottom).toBeCloseTo(96, 5);
+      }
+
+      const closing = pillBloomFrame("closing", 48, metrics);
+      const reopenOrigin = captureReversalOrigin(closing);
+      const reopenStart = pillBloomReversalFrame(
+        "opening",
+        0,
+        200,
+        reopenOrigin,
+        metrics
+      );
+      expect(reopenStart.curLeft).toBeCloseTo(closing.curLeft, 5);
+      expect(reopenStart.curRight).toBeCloseTo(closing.curRight, 5);
+      expect(reopenStart.curTop).toBeCloseTo(closing.curTop, 5);
+      expect(reopenStart.curBottom).toBeCloseTo(closing.curBottom, 5);
+      expect(reopenStart.curRadius).toBeCloseTo(closing.curRadius, 5);
+      expect(reopenStart.wrapOpacity).toBeCloseTo(closing.wrapOpacity, 5);
+      expect(reopenStart.contentOpacity).toBeCloseTo(closing.contentOpacity, 5);
+      expect(reopenStart.yShift).toBeCloseTo(closing.yShift, 5);
+      expect(reopenStart.scale).toBeCloseTo(closing.scale, 5);
+      const reopenNext = pillBloomReversalFrame(
+        "opening",
+        1,
+        200,
+        reopenOrigin,
+        metrics
+      );
+      expect(Math.abs(reopenNext.curLeft - reopenStart.curLeft)).toBeLessThan(1);
+      expect(Math.abs(reopenNext.curRight - reopenStart.curRight)).toBeLessThan(1);
+      expect(Math.abs(reopenNext.curTop - reopenStart.curTop)).toBeLessThan(1);
+      expect(Math.abs(reopenNext.curBottom - reopenStart.curBottom)).toBeLessThan(1);
+      expect(
+        Math.abs(reopenNext.wrapOpacity - reopenStart.wrapOpacity)
+      ).toBeLessThan(0.05);
+      expect(
+        Math.abs(reopenNext.contentOpacity - reopenStart.contentOpacity)
+      ).toBeLessThan(0.05);
+      const reopenEnd = pillBloomReversalFrame(
+        "opening",
+        200,
+        200,
+        reopenOrigin,
+        metrics
+      );
+      expect(reopenEnd.curLeft).toBe(0);
+      expect(reopenEnd.curRight).toBe(0);
+      expect(reopenEnd.curTop).toBe(0);
+      expect(reopenEnd.curBottom).toBe(0);
+      expect(reopenEnd.curRadius).toBe(8);
+      expect(reopenEnd.wrapOpacity).toBe(1);
+      expect(reopenEnd.contentOpacity).toBe(1);
+      expect(reopenEnd.yShift).toBe(0);
+      expect(reopenEnd.scale).toBe(1);
+      expect(reopenEnd.shadow).toContain("0 2px 8px rgba(50,44,30,0.060)");
+    }
+  });
+
+  it("keeps every cascade row at zero opacity whenever the shell edges exceed 10px during opening", () => {
+    vi.useFakeTimers();
+    mount([line({ key: 0, no: 1 })]);
+    const row = rowOf(0);
+    const sells = row.querySelector<HTMLElement>("[data-quote-sells-for]")!;
+    act(() => sells.focus());
+    let sawWide = false;
+    let sawVisible = false;
+    let sawNarrow = false;
+    for (let i = 0; i < 30; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(16);
+      });
+      const card = row.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]');
+      if (card === null) continue;
+      const shell = shellOf(row, "sellsFor")!;
+      const left = parseFloat(shell.style.left);
+      const right = parseFloat(shell.style.right);
+      const rows = card.querySelectorAll<HTMLElement>("[data-cascade-item]");
+      if (left > 10 || right > 10) {
+        sawWide = true;
+        rows.forEach((item) => {
+          expect(Number(item.style.opacity)).toBe(0);
+        });
+      }
+      const anyVisible = Array.from(rows).some(
+        (item) => Number(item.style.opacity) > 0
+      );
+      if (anyVisible) {
+        sawVisible = true;
+        expect(left).toBeLessThanOrEqual(8 + 1e-6);
+        expect(right).toBeLessThanOrEqual(8 + 1e-6);
+      }
+      if (left <= 8 && right <= 8) sawNarrow = true;
+    }
+    expect(sawWide).toBe(true);
+    expect(sawNarrow).toBe(true);
+    expect(sawVisible).toBe(true);
+  });
+
+  it("reverses the dot cleanly to rest with zero shell flash when closing before the opening shell is visible", () => {
+    vi.useFakeTimers();
+    const card = {
+      rows: [
+        { label: "Sell unit", value: "Rp120.000" },
+        { label: "Total cost", value: "Rp200.000" },
+        { label: "Line total", value: "Rp240.000" },
+      ],
+      footerPill: { label: "Profit", value: "+Rp40.000", tone: "surplus" as const },
+    };
+    act(() =>
+      root.render(
+        <LineDetailAnchor tone="sellsFor" enabled touchToggle card={card}>
+          <span data-testid="early-trigger">trigger</span>
+        </LineDetailAnchor>
+      )
+    );
+    const trigger = host.querySelector<HTMLElement>('[data-testid="early-trigger"]')!;
+    const toggle = () => {
+      act(() => {
+        trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    };
+    toggle();
+    act(() => {
+      vi.advanceTimersByTime(32);
+    });
+    const dot = host.querySelector<HTMLElement>('[data-line-detail-dot="sellsFor"]')!;
+    const cardEl = host.querySelector<HTMLElement>('[data-line-detail-card="sellsFor"]')!;
+    const shell = shellOf(host, "sellsFor")!;
+    expect(Number(cardEl.style.opacity)).toBe(0);
+    expect(Number(dot.style.opacity)).toBeGreaterThan(0);
+    expect(dot.style.transform).toContain("translate3d(");
+    expect(parseFloat(shell.style.left)).toBeGreaterThan(10);
+    expect(parseFloat(shell.style.top)).toBe(0);
+    host
+      .querySelectorAll<HTMLElement>("[data-cascade-item]")
+      .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
+    const dotBefore = dot.style.transform;
+    const beforeClose = readVisualEdges(host, "sellsFor");
+
+    toggle();
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(dot.style.transform).toBe(dotBefore);
+    expect(Number(cardEl.style.opacity)).toBe(0);
+    expectVisualContinuous(beforeClose, readVisualEdges(host, "sellsFor"));
+    host
+      .querySelectorAll<HTMLElement>("[data-cascade-item]")
+      .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(Number(cardEl.style.opacity)).toBe(0);
+    expect(dot.style.transform).not.toBe(dotBefore);
+    host
+      .querySelectorAll<HTMLElement>("[data-cascade-item]")
+      .forEach((item) => expect(Number(item.style.opacity)).toBe(0));
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).not.toBeNull();
+    expect(Number(cardEl.style.opacity)).toBe(0);
+    const settledDot = /translate3d\((-?[\d.]+)px,\s*(-?[\d.]+)px/.exec(
+      dot.style.transform
+    );
+    expect(settledDot).not.toBeNull();
+    expect(Math.abs(Number(settledDot?.[1]))).toBeLessThan(0.01);
+    expect(Math.abs(Number(settledDot?.[2]))).toBeLessThan(0.01);
+    expect(Number(dot.style.opacity)).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(16);
+    });
+    expect(host.querySelector('[data-line-detail-card="sellsFor"]')).toBeNull();
+    expect(dot.style.transform).toBe("");
+    expect(dot.style.opacity).toBe("");
+    expect(dot.style.willChange).toBe("");
+  });
+
+  it("invalidates lazy metrics when rerendered with a changed card and row count", () => {
+    vi.useFakeTimers();
+    const firstCard = {
+      rows: [
+        { label: "Unit cost", value: "Rp100.000" },
+        { label: "Margin (+20%)", value: "+Rp20.000" },
+      ],
+    };
+    const secondCard = {
+      rows: [
+        ...firstCard.rows,
+        { label: "After margin", value: "Rp120.000" },
+        { label: "Per unit", value: "Rp120.000" },
+      ],
+    };
+    const renderAnchor = (card: typeof firstCard) => {
+      act(() =>
+        root.render(
+          <LineDetailAnchor tone="unitCost" enabled card={card}>
+            <input aria-label="Metrics trigger" />
+          </LineDetailAnchor>
+        )
+      );
+    };
+    renderAnchor(firstCard);
+    const input = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Metrics trigger"]'
+    )!;
+    act(() => input.focus());
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    let rows = host.querySelectorAll<HTMLElement>("[data-cascade-item]");
+    expect(rows).toHaveLength(2);
+    rows.forEach((item) => {
+      expect(item.style.opacity).toBe("1");
+      expect(item.style.transform).toBe("");
+    });
+    const cardEl = host.querySelector<HTMLElement>(
+      '[data-line-detail-card="unitCost"]'
+    )!;
+    const contentEl = contentOf(cardEl)!;
+    let measurements = 0;
+    Object.defineProperty(contentEl, "offsetHeight", {
+      configurable: true,
+      get: () => {
+        measurements += 1;
+        return 140;
+      },
+    });
+
+    renderAnchor(secondCard);
+    expect(measurements).toBeGreaterThan(0);
+    rows = host.querySelectorAll<HTMLElement>("[data-cascade-item]");
+    expect(rows).toHaveLength(4);
+    rows.forEach((item) => {
+      expect(item.style.opacity).toBe("1");
+      expect(item.style.transform).toBe("");
+    });
+    expect(
+      host.querySelector<HTMLElement>('[data-line-detail-card="unitCost"]')?.textContent
+    ).toContain("After margin");
+
+    const blurTarget = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Metrics trigger"]'
+    )!;
+    act(() => {
+      blurTarget.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+    });
+    expect(host.querySelector('[data-line-detail-card="unitCost"]')).toBeNull();
   });
 });

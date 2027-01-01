@@ -42,12 +42,6 @@ const DOT_FILL: Record<LineDetailTone, string> = {
   sellsFor: "#767469",
 };
 
-const DOT_OPACITY: Record<LineDetailTone, number> = {
-  unitCost: 0.8,
-  discount: 0.8,
-  sellsFor: 0.7,
-};
-
 const PILL_TONE_CLASS: Record<LineDetailPillTone, string> = {
   surplus: "bg-success-50 text-success-700 border border-success-200/70",
   loss: "bg-danger-50 text-danger-700 border border-danger-200/70",
@@ -56,10 +50,23 @@ const PILL_TONE_CLASS: Record<LineDetailPillTone, string> = {
 
 const HOVER_OPEN_DELAY_MS = 55;
 const HOVER_CLOSE_DELAY_MS = 65;
-const OPEN_DURATION_MS = 260;
-const CLOSE_DURATION_MS = 175;
+const DOT_OPEN_MS = 42;
+const OPEN_DURATION_MS = 325;
+const BLOOM_DURATION_MS = OPEN_DURATION_MS - DOT_OPEN_MS;
+const CLOSE_CONTRACT_MS = 118;
+const CLOSE_DOT_START_MS = 106;
+const CLOSE_DURATION_MS = 165;
+const CLOSE_DOT_SPAN_MS = CLOSE_DURATION_MS - CLOSE_DOT_START_MS;
+const CLOSE_DISSOLVE_MS = 40;
+const REOPEN_EASE_K = 5.5;
 const REDUCED_DURATION_MS = 70;
 const FLIP_THRESHOLD_PX = 180;
+const PAD_CLEAR_PX = 8;
+const SETTLE_START_U = 0.46;
+const SETTLE_DECAY = 3.4;
+const SETTLE_PEAK_B = Math.atan(Math.PI / SETTLE_DECAY) / Math.PI;
+const SETTLE_PEAK =
+  Math.sin(Math.PI * SETTLE_PEAK_B) * Math.exp(-SETTLE_DECAY * SETTLE_PEAK_B);
 
 function profitPill(currency: CurrencyInfo, profit: number): DetailFooterPill {
   if (profit > 0) {
@@ -212,40 +219,666 @@ export function buildPackageSellsForDetail(
 type PopoverPhase = "closed" | "opening" | "open" | "closing";
 export type Placement = "down" | "up";
 
-const SPRING_DAMPING = 0.7876;
-const SPRING_FREQUENCY = 12;
+export interface PillBloomItem {
+  idx: number;
+  top: number;
+  bottom: number;
+}
+
+export interface PillBloomMetrics {
+  cardWidth: number;
+  cardHeight: number;
+  anchorWidth: number;
+  anchorHeight: number;
+  placement: Placement;
+  items: PillBloomItem[];
+}
+
+export interface PillBloomDotFrame {
+  dx: number;
+  dy: number;
+  scaleX: number;
+  scaleY: number;
+  scale: number;
+  opacity: number;
+}
+
+export interface PillBloomItemFrame {
+  idx: number;
+  opacity: number;
+  shift: number;
+}
+
+export interface PillBloomFrame {
+  elapsedMs: number;
+  wrapOpacity: number;
+  yShift: number;
+  scale: number;
+  tintOpacity: number;
+  contentOpacity: number;
+  curTop: number;
+  curRight: number;
+  curBottom: number;
+  curLeft: number;
+  curRadius: number;
+  clipPath: string;
+  shadow: string;
+  originX: number;
+  originY: number;
+  bloomY: number;
+  dot: PillBloomDotFrame;
+  items: PillBloomItemFrame[];
+}
+
+interface NormalizedSeed {
+  cardWidth: number;
+  cardHeight: number;
+  anchorWidth: number;
+  anchorHeight: number;
+  placement: Placement;
+  items: PillBloomItem[];
+  pillW: number;
+  seedLeft: number;
+  seedRight: number;
+  seedVertical: number;
+  originX: number;
+  originY: number;
+  dotTargetDx: number;
+  dotTargetDy: number;
+  dir: number;
+}
+
+function sanitizePositive(
+  value: number | undefined,
+  fallback: number
+): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : fallback;
+}
+
+function sanitizeNonNegative(
+  value: number | undefined,
+  fallback: number
+): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : fallback;
+}
 
 function clamp01(value: number): number {
-  return Math.max(0, Math.min(1, value));
+  if (Number.isNaN(value)) return 0;
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
 }
 
-function easeOutCubic(t: number): number {
-  const inv = 1 - clamp01(t);
-  return 1 - inv * inv * inv;
+function clampElapsed(elapsedMs: number, duration: number): number {
+  if (!Number.isFinite(elapsedMs)) return elapsedMs > 0 ? duration : 0;
+  if (elapsedMs <= 0) return 0;
+  if (elapsedMs >= duration) return duration;
+  return elapsedMs;
 }
 
-function easeInQuad(t: number): number {
-  const c = clamp01(t);
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function easeInQuad(u: number): number {
+  const c = clamp01(u);
   return c * c;
 }
 
-function easeInOutCubic(t: number): number {
-  const c = clamp01(t);
-  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+function easeOutQuad(u: number): number {
+  const c = clamp01(u);
+  const inv = 1 - c;
+  return 1 - inv * inv;
 }
 
-function dampedSpring(t: number): number {
-  const clamped = clamp01(t);
-  if (clamped >= 1) return 1;
-  const omegaD = SPRING_FREQUENCY * Math.sqrt(1 - SPRING_DAMPING * SPRING_DAMPING);
-  const decay = Math.exp(-SPRING_DAMPING * SPRING_FREQUENCY * clamped);
-  const phase =
-    (SPRING_DAMPING * SPRING_FREQUENCY) / omegaD;
-  return (
-    1 -
-    decay *
-      (Math.cos(omegaD * clamped) + phase * Math.sin(omegaD * clamped))
+function easeInCubic(u: number): number {
+  const c = clamp01(u);
+  return c * c * c;
+}
+
+function easeOutQuart(u: number): number {
+  const c = clamp01(u);
+  const inv = 1 - c;
+  return 1 - inv * inv * inv * inv;
+}
+
+function easeOutExpoK(k: number, u: number): number {
+  const c = clamp01(u);
+  if (c <= 0) return 0;
+  if (c >= 1) return 1;
+  return (1 - Math.pow(2, -k * c)) / (1 - Math.pow(2, -k));
+}
+
+function settleBounce(u: number): number {
+  if (!(u > SETTLE_START_U && u < 1)) return 0;
+  const b = (u - SETTLE_START_U) / (1 - SETTLE_START_U);
+  return (Math.sin(Math.PI * b) * Math.exp(-SETTLE_DECAY * b)) / SETTLE_PEAK;
+}
+
+const MAX_DIMENSION_PX = 100000;
+
+function normalizeSeed(metrics: PillBloomMetrics): NormalizedSeed {
+  const source = metrics as Partial<PillBloomMetrics> | undefined;
+  const cardWidth = Math.max(
+    24,
+    Math.min(MAX_DIMENSION_PX, sanitizePositive(source?.cardWidth, 240))
   );
+  const cardHeight = Math.min(
+    MAX_DIMENSION_PX,
+    sanitizePositive(source?.cardHeight, 112)
+  );
+  const anchorWidth = Math.min(
+    MAX_DIMENSION_PX,
+    sanitizePositive(source?.anchorWidth, 124)
+  );
+  const anchorHeight = Math.min(
+    MAX_DIMENSION_PX,
+    sanitizePositive(source?.anchorHeight, 36)
+  );
+  const placement: Placement = source?.placement === "up" ? "up" : "down";
+  const rawItems = Array.isArray(source?.items) ? source.items : [];
+  const items = rawItems.map((entry, index) => {
+    const raw = entry as Partial<PillBloomItem> | undefined;
+    const rawIdx = raw?.idx;
+    const idx =
+      typeof rawIdx === "number" && Number.isFinite(rawIdx) ? rawIdx : index;
+    const top = sanitizeNonNegative(raw?.top, 0);
+    const bottom = Math.max(top, sanitizeNonNegative(raw?.bottom, top));
+    return { idx, top, bottom };
+  });
+  const pillW = Math.max(0, Math.min(60, cardWidth - 24));
+  const symInset = Math.round((cardWidth - pillW) / 2);
+  const seedRight = Math.min(
+    symInset,
+    Math.max(12, Math.round(anchorWidth / 2 - pillW / 2))
+  );
+  const seedLeft = Math.max(12, cardWidth - pillW - seedRight);
+  const seedVertical = Math.round(cardHeight * 0.86);
+  const seedCenterFromRight = seedRight + pillW / 2;
+  const originX = cardWidth - seedCenterFromRight;
+  const originY = placement === "up" ? cardHeight : 0;
+  const dotTargetDx = -(seedCenterFromRight - 7.5);
+  const seedCenterInset = 0.5 * (cardHeight - seedVertical);
+  const dotTargetDy =
+    placement === "up"
+      ? -(7.5 + 10 + seedCenterInset)
+      : anchorHeight - 7.5 + 10 + seedCenterInset;
+  const dir = placement === "up" ? -1 : 1;
+  return {
+    cardWidth,
+    cardHeight,
+    anchorWidth,
+    anchorHeight,
+    placement,
+    items,
+    pillW,
+    seedLeft,
+    seedRight,
+    seedVertical,
+    originX,
+    originY,
+    dotTargetDx,
+    dotTargetDy,
+    dir,
+  };
+}
+
+function bloomShadow(liftE: number): string {
+  const y = lerp(4, 12, liftE);
+  const blur = lerp(10, 32, liftE);
+  const alphaA = lerp(0.05, 0.12, liftE);
+  const alphaB = lerp(0.03, 0.06, liftE);
+  return `0 ${y.toFixed(2)}px ${blur.toFixed(2)}px rgba(50,44,30,${alphaA.toFixed(3)}), 0 2px 8px rgba(50,44,30,${alphaB.toFixed(3)})`;
+}
+
+function insetClipPath(
+  curTop: number,
+  curRight: number,
+  curBottom: number,
+  curLeft: number,
+  curRadius: number
+): string {
+  return `inset(${curTop.toFixed(2)}px ${curRight.toFixed(2)}px ${curBottom.toFixed(2)}px ${curLeft.toFixed(2)}px round ${curRadius.toFixed(2)}px)`;
+}
+
+function clampPhaseElapsed(phase: PopoverPhase, elapsedMs: number): number {
+  if (phase === "opening") return clampElapsed(elapsedMs, OPEN_DURATION_MS);
+  if (phase === "closing") return clampElapsed(elapsedMs, CLOSE_DURATION_MS);
+  return elapsedMs;
+}
+
+function cleanZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
+function finalizeFrame(frame: PillBloomFrame): PillBloomFrame {
+  return {
+    elapsedMs: cleanZero(frame.elapsedMs),
+    wrapOpacity: cleanZero(frame.wrapOpacity),
+    yShift: cleanZero(frame.yShift),
+    scale: cleanZero(frame.scale),
+    tintOpacity: cleanZero(frame.tintOpacity),
+    contentOpacity: cleanZero(frame.contentOpacity),
+    curTop: cleanZero(frame.curTop),
+    curRight: cleanZero(frame.curRight),
+    curBottom: cleanZero(frame.curBottom),
+    curLeft: cleanZero(frame.curLeft),
+    curRadius: cleanZero(frame.curRadius),
+    clipPath: frame.clipPath,
+    shadow: frame.shadow,
+    originX: cleanZero(frame.originX),
+    originY: cleanZero(frame.originY),
+    bloomY: cleanZero(frame.bloomY),
+    dot: {
+      dx: cleanZero(frame.dot.dx),
+      dy: cleanZero(frame.dot.dy),
+      scaleX: cleanZero(frame.dot.scaleX),
+      scaleY: cleanZero(frame.dot.scaleY),
+      scale: cleanZero(frame.dot.scale),
+      opacity: cleanZero(frame.dot.opacity),
+    },
+    items: frame.items.map((item) => ({
+      idx: cleanZero(item.idx),
+      opacity: cleanZero(item.opacity),
+      shift: cleanZero(item.shift),
+    })),
+  };
+}
+
+export function pillBloomFrame(
+  phase: "opening" | "closing",
+  elapsedMs: number,
+  metrics: PillBloomMetrics
+): PillBloomFrame {
+  const seed = normalizeSeed(metrics);
+  const {
+    cardWidth,
+    cardHeight,
+    placement,
+    items: seedItems,
+    seedLeft,
+    seedRight,
+    seedVertical,
+    originX,
+    originY,
+    dotTargetDx,
+    dotTargetDy,
+    dir,
+  } = seed;
+
+  if (phase === "closing") {
+    const t = clampElapsed(elapsedMs, CLOSE_DURATION_MS);
+    const u = clamp01(t / CLOSE_CONTRACT_MS);
+    const shrink = easeInCubic(u);
+    const curLeft = seedLeft * shrink;
+    const curRight = seedRight * shrink;
+    const curTop = placement === "up" ? seedVertical * shrink : 0;
+    const curBottom = placement === "down" ? seedVertical * shrink : 0;
+    const curRadius = lerp(8, 22, shrink);
+    const yShift = -dir * lerp(0, 4.5, shrink);
+    const scale = lerp(1, 0.975, shrink);
+    const wrapOpacity = t < 98 ? 1 : clamp01(1 - (t - 98) / 26);
+    const tintOpacity = shrink * 0.2 * wrapOpacity;
+    const contentOpacity = 1 - easeOutQuad(clamp01(t / CLOSE_DISSOLVE_MS));
+    const shadow = bloomShadow(1 - shrink);
+    let dot: PillBloomDotFrame;
+    if (t < CLOSE_DOT_START_MS) {
+      dot = {
+        dx: dotTargetDx,
+        dy: dotTargetDy,
+        scaleX: 0.75,
+        scaleY: 0.75,
+        scale: 0.75,
+        opacity: 0,
+      };
+    } else {
+      const bt = clamp01((t - CLOSE_DOT_START_MS) / CLOSE_DOT_SPAN_MS);
+      const be = easeOutQuad(bt);
+      const dx = dotTargetDx * (1 - be);
+      const dy = dotTargetDy * (1 - be);
+      const dotScale = lerp(0.75, 1, be);
+      dot = {
+        dx,
+        dy,
+        scaleX: dotScale,
+        scaleY: dotScale,
+        scale: dotScale,
+        opacity: clamp01(bt * 2.4),
+      };
+    }
+    const items: PillBloomItemFrame[] = seedItems.map((item) => ({
+      idx: item.idx,
+      opacity: 1,
+      shift: 0,
+    }));
+    return finalizeFrame({
+      elapsedMs: t,
+      wrapOpacity,
+      yShift,
+      scale,
+      tintOpacity,
+      contentOpacity,
+      curTop,
+      curRight,
+      curBottom,
+      curLeft,
+      curRadius,
+      clipPath: insetClipPath(curTop, curRight, curBottom, curLeft, curRadius),
+      shadow,
+      originX,
+      originY,
+      bloomY: 1 - shrink,
+      dot,
+      items,
+    });
+  }
+
+  const t = clampElapsed(elapsedMs, OPEN_DURATION_MS);
+  const dT = clamp01(t / DOT_OPEN_MS);
+  const dq = easeInQuad(dT);
+  const stretch = Math.sin(Math.PI * dT);
+  const dotOpacity =
+    t > 44
+      ? 0
+      : dT < 0.74
+        ? 1
+        : clamp01(1 - (dT - 0.74) / 0.26);
+  const dot: PillBloomDotFrame = {
+    dx: dotTargetDx * dq,
+    dy: dotTargetDy * dq,
+    scaleX: 1 - 0.16 * stretch,
+    scaleY: 1 + 0.58 * stretch,
+    scale: 1,
+    opacity: dotOpacity,
+  };
+
+  const u = clamp01((t - DOT_OPEN_MS) / BLOOM_DURATION_MS);
+  const expandX = easeOutExpoK(12.5, u);
+  const expandY = easeOutExpoK(5.5, u);
+  const liftE = easeOutExpoK(5.0, u);
+  const bounce = settleBounce(u);
+  const curLeft = seedLeft * (1 - expandX);
+  const curRight = seedRight * (1 - expandX);
+  const curTop = placement === "up" ? seedVertical * (1 - expandY) : 0;
+  const curBottom = placement === "down" ? seedVertical * (1 - expandY) : 0;
+  const curRadius = lerp(22, 8, Math.pow(expandY, 1.3));
+  const yShift =
+    -dir * lerp(4.5, 0, liftE) + dir * 1.8 * bounce;
+  const scale = lerp(0.982, 1, liftE) + 0.012 * bounce;
+  const wrapOpacity = clamp01((t - 34) / 16);
+  const tintOpacity = Math.max(0, 1 - expandX / 0.85) * 0.16;
+  const shadow = bloomShadow(liftE);
+
+  const seedSpan = Math.max(seedLeft, seedRight);
+  const reqExX = seedSpan > 0 ? clamp01(1 - PAD_CLEAR_PX / seedSpan) : 0;
+  const remX = 1 - reqExX * (1 - Math.pow(2, -12.5));
+  const invX = remX > 0 ? clamp01(-Math.log2(remX) / 12.5) : 1;
+  const tHorizClear = DOT_OPEN_MS + invX * BLOOM_DURATION_MS;
+  const verticalSeed = Math.max(1, seedVertical);
+  const itemCount = seedItems.length;
+  const horizClear = curLeft <= PAD_CLEAR_PX && curRight <= PAD_CLEAR_PX;
+  const items: PillBloomItemFrame[] = seedItems.map((item) => {
+    let reqFinal: number;
+    if (placement === "down") {
+      reqFinal =
+        (item.bottom + 2 - (cardHeight - seedVertical)) / verticalSeed;
+    } else {
+      reqFinal = 1 - (item.top - 2) / verticalSeed;
+    }
+    const reqExY = clamp01(reqFinal);
+    let invY = 0;
+    if (reqExY > 0) {
+      const remY = 1 - reqExY * (1 - Math.pow(2, -5.5));
+      invY = remY > 0 ? clamp01(-Math.log2(remY) / 5.5) : 1;
+    }
+    const tVertClear = DOT_OPEN_MS + invY * BLOOM_DURATION_MS;
+    const staggerIdx =
+      placement === "up"
+        ? Math.max(0, itemCount - 1 - item.idx)
+        : Math.max(0, item.idx);
+    const startT = Math.max(tHorizClear + staggerIdx * 18, tVertClear);
+    const vertClear =
+      placement === "down"
+        ? cardHeight - curBottom >= item.bottom + 2
+        : curTop <= item.top - 2;
+    const cleared = horizClear && vertClear;
+    const opacity = cleared
+      ? easeOutQuart(clamp01((t - startT) / 55))
+      : 0;
+    const glideSpan = Math.max(90, OPEN_DURATION_MS - startT);
+    const glideE = easeOutQuart(clamp01((t - startT) / glideSpan));
+    return {
+      idx: item.idx,
+      opacity,
+      shift: dir * 4 * (1 - glideE),
+    };
+  });
+
+  return finalizeFrame({
+    elapsedMs: t,
+    wrapOpacity,
+    yShift,
+    scale,
+    tintOpacity,
+    contentOpacity: 1,
+    curTop,
+    curRight,
+    curBottom,
+    curLeft,
+    curRadius,
+    clipPath: insetClipPath(curTop, curRight, curBottom, curLeft, curRadius),
+    shadow,
+    originX,
+    originY,
+    bloomY: expandY,
+    dot,
+    items,
+  });
+}
+
+export interface ReversalOrigin {
+  curLeft: number;
+  curRight: number;
+  curTop: number;
+  curBottom: number;
+  curRadius: number;
+  yShift: number;
+  scale: number;
+  wrapOpacity: number;
+  tintOpacity: number;
+  contentOpacity: number;
+  bloomY: number;
+  lift: number;
+  originX: number;
+  originY: number;
+  dot: PillBloomDotFrame;
+  items: PillBloomItemFrame[];
+}
+
+function frameLiftForPhase(
+  phase: "opening" | "closing",
+  elapsedMs: number
+): number {
+  if (phase === "closing") {
+    const t = clampElapsed(elapsedMs, CLOSE_DURATION_MS);
+    return 1 - easeInCubic(clamp01(t / CLOSE_CONTRACT_MS));
+  }
+  const t = clampElapsed(elapsedMs, OPEN_DURATION_MS);
+  const u = clamp01((t - DOT_OPEN_MS) / BLOOM_DURATION_MS);
+  return easeOutExpoK(5.0, u);
+}
+
+export function captureReversalOrigin(
+  frame: PillBloomFrame,
+  lift: number = frame.bloomY
+): ReversalOrigin {
+  return {
+    curLeft: frame.curLeft,
+    curRight: frame.curRight,
+    curTop: frame.curTop,
+    curBottom: frame.curBottom,
+    curRadius: frame.curRadius,
+    yShift: frame.yShift,
+    scale: frame.scale,
+    wrapOpacity: frame.wrapOpacity,
+    tintOpacity: frame.tintOpacity,
+    contentOpacity: frame.contentOpacity,
+    bloomY: frame.bloomY,
+    lift,
+    originX: frame.originX,
+    originY: frame.originY,
+    dot: { ...frame.dot },
+    items: frame.items.map((item) => ({ ...item })),
+  };
+}
+
+export function reversalEasedProgress(
+  direction: "opening" | "closing",
+  elapsedMs: number,
+  durationMs: number
+): number {
+  const duration =
+    Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1;
+  const t = clampElapsed(elapsedMs, duration);
+  const u = clamp01(t / duration);
+  return direction === "closing"
+    ? easeInCubic(u)
+    : easeOutExpoK(REOPEN_EASE_K, u);
+}
+
+function smoothstep01(u: number): number {
+  const c = clamp01(u);
+  return c * c * (3 - 2 * c);
+}
+
+function openEquivalentElapsedMs(bloomY: number): number {
+  const y = clamp01(bloomY);
+  if (y <= 0) return DOT_OPEN_MS;
+  if (y >= 1) return OPEN_DURATION_MS;
+  const denom = 1 - Math.pow(2, -5.5);
+  const remaining = 1 - y * denom;
+  if (remaining <= 0) return OPEN_DURATION_MS;
+  if (remaining >= 1) return DOT_OPEN_MS;
+  const u = clamp01(-Math.log2(remaining) / 5.5);
+  return Math.min(OPEN_DURATION_MS, DOT_OPEN_MS + u * BLOOM_DURATION_MS);
+}
+
+function reversalDurationMs(
+  direction: "opening" | "closing",
+  elapsedMs: number,
+  origin: ReversalOrigin
+): number {
+  if (direction === "closing") {
+    if (origin.wrapOpacity <= 0) {
+      return Math.max(1, clampElapsed(elapsedMs, DOT_OPEN_MS));
+    }
+    const openness = smoothstep01(origin.bloomY);
+    return Math.max(CLOSE_DISSOLVE_MS, CLOSE_DURATION_MS * openness);
+  }
+  return Math.max(
+    1,
+    OPEN_DURATION_MS - openEquivalentElapsedMs(origin.bloomY)
+  );
+}
+
+export function pillBloomReversalFrame(
+  direction: "opening" | "closing",
+  elapsedMs: number,
+  durationMs: number,
+  origin: ReversalOrigin,
+  metrics: PillBloomMetrics
+): PillBloomFrame {
+  const duration =
+    Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 1;
+  const t = clampElapsed(elapsedMs, duration);
+  const e = reversalEasedProgress(direction, t, duration);
+  const earlyDotReverse =
+    direction === "closing" && origin.wrapOpacity <= 0;
+  const dotE = earlyDotReverse ? easeOutQuad(clamp01(t / duration)) : e;
+  const target = pillBloomFrame(
+    direction === "closing" ? "closing" : "opening",
+    direction === "closing" ? CLOSE_DURATION_MS : OPEN_DURATION_MS,
+    metrics
+  );
+  const targetLift = direction === "closing" ? 0 : 1;
+  const lift = lerp(origin.lift, targetLift, e);
+  const curLeft = lerp(origin.curLeft, target.curLeft, e);
+  const curRight = lerp(origin.curRight, target.curRight, e);
+  const curTop = lerp(origin.curTop, target.curTop, e);
+  const curBottom = lerp(origin.curBottom, target.curBottom, e);
+  const curRadius = lerp(origin.curRadius, target.curRadius, e);
+  const wrapOpacity = lerp(origin.wrapOpacity, target.wrapOpacity, e);
+  const contentOpacity = lerp(
+    origin.contentOpacity,
+    target.contentOpacity,
+    e
+  );
+  const seed = normalizeSeed(metrics);
+  const hideItems = direction === "closing" && origin.wrapOpacity <= 0;
+  const horizGate = clamp01((10 - Math.max(curLeft, curRight)) / 2);
+  const dot: PillBloomDotFrame = {
+    dx: lerp(origin.dot.dx, target.dot.dx, dotE),
+    dy: lerp(origin.dot.dy, target.dot.dy, dotE),
+    scaleX: lerp(origin.dot.scaleX, target.dot.scaleX, dotE),
+    scaleY: lerp(origin.dot.scaleY, target.dot.scaleY, dotE),
+    scale: lerp(origin.dot.scale, target.dot.scale, dotE),
+    opacity: lerp(origin.dot.opacity, target.dot.opacity, dotE),
+  };
+  const items: PillBloomItemFrame[] = target.items.map((targetItem, index) => {
+    const originItem =
+      origin.items.find((entry) => entry.idx === targetItem.idx) ??
+      origin.items[index];
+    if (originItem === undefined) {
+      return { ...targetItem };
+    }
+    const seedItem = seed.items[index];
+    let vertGate = 1;
+    if (seedItem !== undefined) {
+      const margin =
+        seed.placement === "down"
+          ? seed.cardHeight - curBottom - (seedItem.bottom + 2)
+          : seedItem.top - 2 - curTop;
+      vertGate = clamp01((margin + 2) / 2);
+    }
+    const baseOpacity = lerp(
+      originItem.opacity,
+      hideItems ? 0 : targetItem.opacity,
+      e
+    );
+    const opacity =
+      !hideItems && wrapOpacity > 0 && contentOpacity > 0
+        ? baseOpacity * horizGate * vertGate
+        : baseOpacity;
+    return {
+      idx: targetItem.idx,
+      opacity,
+      shift: lerp(originItem.shift, targetItem.shift, e),
+    };
+  });
+  return finalizeFrame({
+    elapsedMs: t,
+    wrapOpacity,
+    yShift: lerp(origin.yShift, target.yShift, e),
+    scale: lerp(origin.scale, target.scale, e),
+    tintOpacity: lerp(origin.tintOpacity, target.tintOpacity, e),
+    contentOpacity,
+    curTop,
+    curRight,
+    curBottom,
+    curLeft,
+    curRadius,
+    clipPath: insetClipPath(curTop, curRight, curBottom, curLeft, curRadius),
+    shadow: bloomShadow(lift),
+    originX: lerp(origin.originX, target.originX, e),
+    originY: lerp(origin.originY, target.originY, e),
+    bloomY: lerp(origin.bloomY, target.bloomY, e),
+    dot,
+    items,
+  });
 }
 
 function prefersReducedMotion(): boolean {
@@ -270,407 +903,13 @@ function computePlacement(el: HTMLElement | null): Placement {
   return "down";
 }
 
-export interface DropletDot {
-  x: number;
-  y: number;
-  scaleX: number;
-  scaleY: number;
-  rotation: number;
-  opacity: number;
-}
-
-export interface DropletRing {
-  width: number;
-  opacity: number;
-}
-
-export interface DropletBridge {
-  mode: "dome" | "neck" | "snap";
-  spanY: number;
-  baseHalfW: number;
-  waistHalfW: number;
-  lipHalfW: number;
-  recoil: number;
-  tensionOpacity: number;
-  opacity: number;
-}
-
-export interface DropletCard {
-  opacity: number;
-  scaleX: number;
-  scaleY: number;
-  radius: number;
-  shift: number;
-}
-
-export interface DropletContent {
-  opacity: number;
-  shift: number;
-}
-
-export interface DropletFrame {
-  dot: DropletDot | null;
-  ring: DropletRing | null;
-  bridge: DropletBridge | null;
-  card: DropletCard;
-  content: DropletContent;
-  contentOpacity: number;
-  contentShift: number;
-}
-
-export const BRIDGE_HEIGHT_PX = 16;
-const EDGE_STROKE = "#d7d5cc";
-const CARD_GAP_PX = 10;
-const FILL_OVERLAP_PX = 1;
-
-function bridgeWidthFor(anchorWidth: number): number {
-  const measured = anchorWidth > 0 ? anchorWidth : 60;
-  if (measured < 44) return measured;
-  return Math.max(44, Math.min(measured, 72));
-}
-
-export function dropletFrame(progress: number, width: number): DropletFrame {
-  const p = clamp01(progress);
-  const effectiveWidth = width > 0 ? width : 60;
-
-  let dot: DropletDot | null = null;
-  if (p > 0) {
-    const dartT = clamp01(p / 0.22);
-    const travel = easeInQuad(dartT);
-    const stretch = Math.sin(Math.PI * dartT);
-    const fade = p >= 0.22 ? 1 : clamp01((p - 0.14) / 0.08);
-    dot = {
-      x: 4.5 * travel,
-      y: -4.5 * travel,
-      scaleX: 1 + 0.55 * stretch,
-      scaleY: 1 - 0.28 * stretch,
-      rotation: -45,
-      opacity: 1 - fade,
-    };
-  }
-
-  let ring: DropletRing | null = null;
-  if (p > 0.12 && p < 0.44) {
-    let strength: number;
-    if (p <= 0.24) {
-      strength = easeOutCubic((p - 0.12) / 0.12);
-    } else if (p < 0.28) {
-      strength = 1;
-    } else {
-      strength = 1 - easeInOutCubic((p - 0.28) / 0.16);
-    }
-    ring = {
-      width: 1 + 1.4 * strength,
-      opacity: Math.min(1, strength * 2),
-    };
-  }
-
-  const cardT = p >= 1 ? 1 : clamp01((p - 0.34) / 0.66);
-  const spring = p >= 1 ? 1 : dampedSpring(cardT);
-  const cardOpacity = p <= 0.34 ? 0 : p >= 0.48 ? 1 : (p - 0.34) / 0.14;
-  const card: DropletCard = {
-    opacity: cardOpacity,
-    scaleX: p >= 1 ? 1 : 0.9 + 0.1 * spring,
-    scaleY: p >= 1 ? 1 : 0.84 + 0.16 * spring,
-    radius: p >= 1 ? 8 : 15 - 7 * easeOutCubic(cardT),
-    shift: p >= 1 ? 0 : (1 - spring) * 7,
-  };
-
-  let bridge: DropletBridge | null = null;
-  const cardLipSpan = Math.max(
-    0,
-    Math.min(BRIDGE_HEIGHT_PX, CARD_GAP_PX - card.shift)
-  );
-  if (p > 0.24 && p < 0.64) {
-    const halfCap = Math.max(
-      13,
-      Math.min(18, Math.max(effectiveWidth, 44) * 0.25)
-    );
-    if (p < 0.36) {
-      const t = clamp01((p - 0.24) / 0.12);
-      const grow = easeInOutCubic(t);
-      const baseTarget = Math.max(11 + 0.4, halfCap * 0.8);
-      bridge = {
-        mode: "dome",
-        spanY: cardLipSpan * grow,
-        baseHalfW: baseTarget * grow,
-        waistHalfW: 11 * grow,
-        lipHalfW: 0,
-        recoil: 0,
-        tensionOpacity: 0.08 + 0.02 * grow,
-        opacity: 1,
-      };
-    } else if (p < 0.56) {
-      const t = clamp01((p - 0.36) / 0.2);
-      const sprout = easeOutCubic(t);
-      const waistHalfW = 11 - 10.2 * easeInOutCubic(t);
-      const baseHalfW = Math.max(
-        waistHalfW + 0.4,
-        halfCap * (0.8 + 0.2 * sprout)
-      );
-      const lipHalfW = (halfCap - 2) * sprout;
-      bridge = {
-        mode: "neck",
-        spanY: cardLipSpan,
-        baseHalfW,
-        waistHalfW,
-        lipHalfW,
-        recoil: 0,
-        tensionOpacity: 0.1 + 0.04 * easeInOutCubic(t),
-        opacity: 1,
-      };
-    } else {
-      const t = clamp01((p - 0.56) / 0.08);
-      const recoil = 1 - t;
-      bridge = {
-        mode: "snap",
-        spanY: CARD_GAP_PX,
-        baseHalfW: halfCap,
-        waistHalfW: 0.8,
-        lipHalfW: Math.max(2, halfCap - 2),
-        recoil,
-        tensionOpacity: 0.08 + 0.06 * recoil,
-        opacity: recoil,
-      };
-    }
-  }
-
-  const contentT = p >= 1 ? 1 : clamp01((p - 0.42) / 0.58);
-  const contentSpring = p >= 1 ? 1 : dampedSpring(contentT);
-  const contentOpacity =
-    p <= 0.42 ? 0 : p >= 0.7 ? 1 : (p - 0.42) / 0.28;
-  const content: DropletContent = {
-    opacity: contentOpacity,
-    shift: p >= 1 ? 0 : (1 - contentSpring) * 3,
-  };
-
-  return {
-    dot,
-    ring,
-    bridge,
-    card,
-    content,
-    contentOpacity,
-    contentShift: content.shift,
-  };
-}
-
-function fx(value: number): string {
-  return value.toFixed(2);
-}
-
-interface MeniscusBox {
-  cx: number;
-  dir: number;
-  anchorY: number;
-  lipY: number;
-  topY: number;
-  bottomY: number;
-}
-
-function meniscusBox(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): MeniscusBox {
-  const cx = width / 2;
-  const dir = placement === "up" ? -1 : 1;
-  const anchorY = placement === "up" ? BRIDGE_HEIGHT_PX : 0;
-  const lipY = anchorY + dir * bridge.spanY;
-  return {
-    cx,
-    dir,
-    anchorY,
-    lipY,
-    topY: anchorY - dir * FILL_OVERLAP_PX,
-    bottomY: lipY + dir * FILL_OVERLAP_PX,
-  };
-}
-
-interface SideCurves {
-  left: string;
-  right: string;
-}
-
-function domeCurves(
-  box: MeniscusBox,
-  spanY: number,
-  baseHalf: number,
-  waistHalf: number
-): SideCurves {
-  const { cx, dir, anchorY, lipY } = box;
-  const yAt = (fraction: number) => anchorY + dir * spanY * fraction;
-  const x = (half: number) => fx(cx + half);
-  const left = [
-    `C ${x(-baseHalf)} ${fx(yAt(0.18))} ${x(-waistHalf)} ${fx(yAt(0.34))} ${x(-waistHalf)} ${fx(yAt(0.5))}`,
-    `C ${x(-waistHalf)} ${fx(yAt(0.72))} ${x(-waistHalf * 0.58)} ${fx(lipY)} ${fx(cx)} ${fx(lipY)}`,
-  ].join(" ");
-  const right = [
-    `C ${x(waistHalf * 0.58)} ${fx(lipY)} ${x(waistHalf)} ${fx(yAt(0.72))} ${x(waistHalf)} ${fx(yAt(0.5))}`,
-    `C ${x(waistHalf)} ${fx(yAt(0.34))} ${x(baseHalf)} ${fx(yAt(0.18))} ${x(baseHalf)} ${fx(anchorY)}`,
-  ].join(" ");
-  return { left, right };
-}
-
-function neckCurves(
-  box: MeniscusBox,
-  spanY: number,
-  baseHalf: number,
-  waistHalf: number,
-  lipHalf: number
-): SideCurves {
-  const { cx, dir, anchorY, lipY } = box;
-  const yAt = (fraction: number) => anchorY + dir * spanY * fraction;
-  const x = (half: number) => fx(cx + half);
-  const left = [
-    `C ${x(-waistHalf)} ${fx(yAt(0.22))} ${x(-waistHalf)} ${fx(yAt(0.36))} ${x(-waistHalf)} ${fx(yAt(0.5))}`,
-    `C ${x(-waistHalf)} ${fx(yAt(0.64))} ${x(-lipHalf)} ${fx(yAt(0.78))} ${x(-lipHalf)} ${fx(lipY)}`,
-  ].join(" ");
-  const right = [
-    `C ${x(lipHalf)} ${fx(yAt(0.78))} ${x(waistHalf)} ${fx(yAt(0.64))} ${x(waistHalf)} ${fx(yAt(0.5))}`,
-    `C ${x(waistHalf)} ${fx(yAt(0.36))} ${x(waistHalf)} ${fx(yAt(0.22))} ${x(baseHalf)} ${fx(anchorY)}`,
-  ].join(" ");
-  return { left, right };
-}
-
-function domeEdgePath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): string {
-  const box = meniscusBox(bridge, width, placement);
-  const curves = domeCurves(
-    box,
-    bridge.spanY,
-    bridge.baseHalfW,
-    bridge.waistHalfW
-  );
-  return `M ${fx(box.cx - bridge.baseHalfW)} ${fx(box.anchorY)} ${curves.left} M ${fx(box.cx)} ${fx(box.lipY)} ${curves.right}`;
-}
-
-function domeFillPath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement,
-  inset: number,
-  extendTop: boolean
-): string {
-  const box = meniscusBox(bridge, width, placement);
-  const base = Math.max(0, bridge.baseHalfW - inset);
-  const waist = Math.max(0, bridge.waistHalfW - inset * 0.45);
-  const curves = domeCurves(box, bridge.spanY, base, waist);
-  const topY = extendTop ? box.topY : box.anchorY;
-  return `M ${fx(box.cx - base)} ${fx(topY)} L ${fx(box.cx - base)} ${fx(box.anchorY)} ${curves.left} ${curves.right} L ${fx(box.cx + base)} ${fx(topY)} Z`;
-}
-
-function neckEdgePath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): string {
-  const box = meniscusBox(bridge, width, placement);
-  const curves = neckCurves(
-    box,
-    bridge.spanY,
-    bridge.baseHalfW,
-    bridge.waistHalfW,
-    bridge.lipHalfW
-  );
-  return `M ${fx(box.cx - bridge.baseHalfW)} ${fx(box.anchorY)} ${curves.left} M ${fx(box.cx + bridge.lipHalfW)} ${fx(box.lipY)} ${curves.right}`;
-}
-
-function neckFillPath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement,
-  inset: number,
-  extendTop: boolean,
-  extendBottom: boolean
-): string {
-  const box = meniscusBox(bridge, width, placement);
-  const base = Math.max(0, bridge.baseHalfW - inset);
-  const waist = Math.max(0, bridge.waistHalfW - inset * 0.4);
-  const lip = Math.max(0, bridge.lipHalfW - inset);
-  const curves = neckCurves(box, bridge.spanY, base, waist, lip);
-  const topY = extendTop ? box.topY : box.anchorY;
-  const bottomY = extendBottom ? box.bottomY : box.lipY;
-  return `M ${fx(box.cx - base)} ${fx(topY)} L ${fx(box.cx - base)} ${fx(box.anchorY)} ${curves.left} L ${fx(box.cx - lip)} ${fx(bottomY)} L ${fx(box.cx + lip)} ${fx(bottomY)} L ${fx(box.cx + lip)} ${fx(box.lipY)} ${curves.right} L ${fx(box.cx + base)} ${fx(topY)} Z`;
-}
-
-interface SnapDimple {
-  cx: number;
-  edgeY: number;
-  dir: number;
-  halfW: number;
-  height: number;
-}
-
-interface SnapDimplePair {
-  anchor: SnapDimple;
-  card: SnapDimple;
-}
-
-function snapDimpleGeometry(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): SnapDimplePair {
-  const cx = width / 2;
-  const dir = placement === "up" ? -1 : 1;
-  const anchorY = placement === "up" ? BRIDGE_HEIGHT_PX : 0;
-  const cardLipY = anchorY + dir * CARD_GAP_PX;
-  const halfW = bridge.recoil * 2.4;
-  const height = bridge.recoil * 1.8;
-  return {
-    anchor: { cx, edgeY: anchorY, dir, halfW, height },
-    card: { cx, edgeY: cardLipY, dir: -dir, halfW, height },
-  };
-}
-
-function dimplePath(dimple: SnapDimple): string {
-  if (dimple.halfW <= 0.02 || dimple.height <= 0.02) return "";
-  const tipY = dimple.edgeY + dimple.dir * dimple.height;
-  const shoulderY = dimple.edgeY + dimple.dir * dimple.height * 0.55;
-  return `M ${fx(dimple.cx - dimple.halfW)} ${fx(dimple.edgeY)} C ${fx(dimple.cx - dimple.halfW)} ${fx(shoulderY)} ${fx(dimple.cx - dimple.halfW * 0.45)} ${fx(tipY)} ${fx(dimple.cx)} ${fx(tipY)} C ${fx(dimple.cx + dimple.halfW * 0.45)} ${fx(tipY)} ${fx(dimple.cx + dimple.halfW)} ${fx(shoulderY)} ${fx(dimple.cx + dimple.halfW)} ${fx(dimple.edgeY)}`;
-}
-
-export function dropletMeniscusPath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): string {
-  if (bridge.mode === "snap") {
-    const dimples = snapDimpleGeometry(bridge, width, placement);
-    return [dimplePath(dimples.anchor), dimplePath(dimples.card)]
-      .filter((part) => part !== "")
-      .join(" ");
-  }
-  if (bridge.mode === "dome") return domeEdgePath(bridge, width, placement);
-  return neckEdgePath(bridge, width, placement);
-}
-
-export function dropletMeniscusFillPath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): string {
-  if (bridge.mode === "snap") return dropletMeniscusPath(bridge, width, placement);
-  if (bridge.mode === "dome") {
-    return domeFillPath(bridge, width, placement, 0, true);
-  }
-  return neckFillPath(bridge, width, placement, 0, true, true);
-}
-
-export function dropletMeniscusTensionPath(
-  bridge: DropletBridge,
-  width: number,
-  placement: Placement
-): string {
-  if (bridge.mode === "snap") return "";
-  if (bridge.mode === "dome") {
-    return domeFillPath(bridge, width, placement, 1.1, false);
-  }
-  return neckFillPath(bridge, width, placement, 1.1, false, false);
+interface MetricsCache {
+  card: LineDetailCardData;
+  placement: Placement;
+  contentEl: HTMLDivElement | null;
+  live: boolean;
+  metrics: PillBloomMetrics;
+  nodes: HTMLElement[];
 }
 
 export interface LineDetailAnchorProps {
@@ -704,8 +943,8 @@ export function LineDetailAnchor({
   const [reduced, setReduced] = useState(false);
 
   const phaseRef = useRef<PopoverPhase>("closed");
-  const progressRef = useRef(0);
-  const anchorWidthRef = useRef(0);
+  const elapsedRef = useRef(0);
+  const placementRef = useRef<Placement>("down");
   const reducedRef = useRef(false);
   const hoveredRef = useRef(false);
   const suppressFocusOpenRef = useRef(false);
@@ -717,18 +956,23 @@ export function LineDetailAnchor({
   const rafRef = useRef<number | null>(null);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
+  const cardDataRef = useRef(card);
+  cardDataRef.current = card;
 
   const dotRef = useRef<HTMLSpanElement | null>(null);
-  const ringRef = useRef<HTMLSpanElement | null>(null);
-  const bridgeRef = useRef<SVGSVGElement | null>(null);
-  const meniscusFillRef = useRef<SVGPathElement | null>(null);
-  const meniscusEdgeRef = useRef<SVGPathElement | null>(null);
-  const tensionRef = useRef<SVGPathElement | null>(null);
-  const topDimpleRef = useRef<SVGPathElement | null>(null);
-  const cardDimpleRef = useRef<SVGPathElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const tintRef = useRef<HTMLSpanElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const metricsRef = useRef<MetricsCache | null>(null);
+  const lastFrameRef = useRef<ReversalOrigin | null>(null);
+  const reversalRef = useRef<{
+    direction: "opening" | "closing";
+    origin: ReversalOrigin;
+    durationMs: number;
+  } | null>(null);
+  const applyFrameRef = useRef<() => void>(() => undefined);
 
   const clearTimers = useCallback(() => {
     if (openTimerRef.current !== null) {
@@ -752,206 +996,296 @@ export function LineDetailAnchor({
     }
   }, []);
 
-  const applyFrame = useCallback(
-    (progress: number) => {
-      const p = clamp01(progress);
-      const currentPhase = phaseRef.current;
-      const dotEl = dotRef.current;
-      if (currentPhase === "closed") {
-        if (dotEl !== null) {
-          if (dotEl.style.transform !== "") dotEl.style.transform = "";
-          if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
-          if (dotEl.style.willChange !== "") dotEl.style.willChange = "";
-        }
-        return;
+  const ensureMetrics = useCallback((): MetricsCache => {
+    const contentEl = contentRef.current;
+    const cardEl = cardRef.current;
+    const wrapperEl = wrapperRef.current;
+    const currentCard = cardDataRef.current;
+    const cached = metricsRef.current;
+    if (
+      cached !== null &&
+      cached.card === currentCard &&
+      cached.placement === placementRef.current &&
+      cached.contentEl === contentEl
+    ) {
+      return cached;
+    }
+    const liveHeight = contentEl !== null ? contentEl.offsetHeight : 0;
+    const live = liveHeight > 0;
+    const cardWidth =
+      cardEl !== null &&
+      Number.isFinite(cardEl.offsetWidth) &&
+      cardEl.offsetWidth > 0
+        ? cardEl.offsetWidth
+        : 240;
+    const cardHeight = live ? liveHeight : 112;
+    let anchorWidth = 124;
+    let anchorHeight = 36;
+    if (wrapperEl !== null) {
+      const rect = wrapperEl.getBoundingClientRect();
+      if (Number.isFinite(rect.width) && rect.width > 0) {
+        anchorWidth = rect.width;
       }
+      if (Number.isFinite(rect.height) && rect.height > 0) {
+        anchorHeight = rect.height;
+      }
+    }
+    const nodeList =
+      contentEl !== null
+        ? Array.from(
+            contentEl.querySelectorAll<HTMLElement>("[data-cascade-item]")
+          )
+        : [];
+    nodeList.sort((a, b) => {
+      const rawA = Number(a.getAttribute("data-cascade-item") ?? "0");
+      const rawB = Number(b.getAttribute("data-cascade-item") ?? "0");
+      const safeA = Number.isFinite(rawA) ? rawA : 0;
+      const safeB = Number.isFinite(rawB) ? rawB : 0;
+      return safeA - safeB;
+    });
+    const items: PillBloomItem[] = nodeList.map((el, order) => {
+      const parsed = Number(el.getAttribute("data-cascade-item") ?? String(order));
+      const idx = Number.isFinite(parsed) ? parsed : order;
+      if (live) {
+        const measuredTop = el.offsetTop;
+        const top = Number.isFinite(measuredTop) ? measuredTop : 10 + order * 20;
+        const measuredHeight = el.offsetHeight;
+        const height =
+          Number.isFinite(measuredHeight) && measuredHeight > 0
+            ? measuredHeight
+            : 20;
+        return { idx, top, bottom: top + height };
+      }
+      const top = 10 + order * 20;
+      return { idx, top, bottom: top + 20 };
+    });
+    const cache: MetricsCache = {
+      card: currentCard,
+      placement: placementRef.current,
+      contentEl,
+      live,
+      metrics: {
+        cardWidth,
+        cardHeight,
+        anchorWidth,
+        anchorHeight,
+        placement: placementRef.current,
+        items,
+      },
+      nodes: nodeList,
+    };
+    metricsRef.current = cache;
+    return cache;
+  }, []);
 
-      const active = currentPhase === "opening" || currentPhase === "closing";
-      const willChange = active ? "transform, opacity" : "";
-      const popoverEl = popoverRef.current;
-      if (popoverEl !== null) {
-        const interactive =
-          currentPhase === "open" ||
-          (currentPhase === "opening" && p >= 0.52);
-        popoverEl.style.pointerEvents = interactive ? "" : "none";
-      }
-      if (dotEl !== null && dotEl.style.willChange !== willChange) {
-        dotEl.style.willChange = willChange;
-      }
-      const cardEl = cardRef.current;
-      if (cardEl !== null && cardEl.style.willChange !== willChange) {
-        cardEl.style.willChange = willChange;
-      }
-      const contentEl = contentRef.current;
-      if (contentEl !== null && contentEl.style.willChange !== willChange) {
-        contentEl.style.willChange = willChange;
-      }
+  const applyCurrentFrame = useCallback(() => {
+    const currentPhase = phaseRef.current;
+    const dotEl = dotRef.current;
+    const popoverEl = popoverRef.current;
+    const cardEl = cardRef.current;
+    const shellEl = shellRef.current;
+    const tintEl = tintRef.current;
+    const contentEl = contentRef.current;
 
-      if (reducedRef.current) {
-        if (dotEl !== null) {
-          if (dotEl.style.transform !== "") dotEl.style.transform = "";
-          if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
-        }
-        if (cardEl !== null) {
-          if (cardEl.style.transform !== "") cardEl.style.transform = "";
-          if (cardEl.style.borderRadius !== "") cardEl.style.borderRadius = "";
-          if (cardEl.style.transformOrigin !== "") {
-            cardEl.style.transformOrigin = "";
-          }
-        }
-        if (contentEl !== null) {
-          if (contentEl.style.transform !== "") contentEl.style.transform = "";
-          if (contentEl.style.opacity !== "") contentEl.style.opacity = "";
-        }
-        return;
-      }
-
-      const frame = dropletFrame(p, anchorWidthRef.current);
+    if (currentPhase === "closed") {
       if (dotEl !== null) {
-        if (frame.dot === null) {
-          if (dotEl.style.transform !== "") dotEl.style.transform = "";
-          if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
-        } else {
-          dotEl.style.opacity = Number(frame.dot.opacity.toFixed(4)).toString();
-          dotEl.style.transform = `translate(${frame.dot.x.toFixed(2)}px, ${frame.dot.y.toFixed(2)}px) rotate(${frame.dot.rotation.toFixed(0)}deg) scale(${frame.dot.scaleX.toFixed(4)}, ${frame.dot.scaleY.toFixed(4)})`;
-        }
+        if (dotEl.style.transform !== "") dotEl.style.transform = "";
+        if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
+        if (dotEl.style.willChange !== "") dotEl.style.willChange = "";
       }
-
-      const ringEl = ringRef.current;
-      if (ringEl !== null) {
-        if (frame.ring === null) {
-          ringEl.style.display = "none";
-          ringEl.setAttribute("data-active", "false");
-        } else {
-          ringEl.style.display = "";
-          ringEl.setAttribute("data-active", "true");
-          ringEl.style.opacity = Number(
-            (frame.ring.opacity * DOT_OPACITY[tone]).toFixed(4)
-          ).toString();
-          ringEl.style.boxShadow = `inset 0 0 0 ${frame.ring.width.toFixed(2)}px ${DOT_FILL[tone]}`;
-        }
+      if (popoverEl !== null && popoverEl.style.pointerEvents !== "") {
+        popoverEl.style.pointerEvents = "";
       }
+      return;
+    }
 
-      const bridgeEl = bridgeRef.current;
-      if (bridgeEl !== null) {
-        const b = frame.bridge;
-        if (b === null) {
-          bridgeEl.style.display = "none";
-          bridgeEl.setAttribute("data-active", "false");
-        } else {
-          bridgeEl.style.display = "";
-          bridgeEl.setAttribute("data-active", "true");
-          bridgeEl.style.opacity = Number(b.opacity.toFixed(4)).toString();
-          const bridgeWidth = bridgeWidthFor(anchorWidthRef.current);
-          const fillEl = meniscusFillRef.current;
-          const edgeEl = meniscusEdgeRef.current;
-          const tensionEl = tensionRef.current;
-          const anchorDimpleEl = topDimpleRef.current;
-          const cardDimpleEl = cardDimpleRef.current;
-          if (b.mode === "snap") {
-            if (fillEl !== null) {
-              fillEl.style.display = "none";
-              fillEl.setAttribute("d", "");
-            }
-            if (edgeEl !== null) {
-              edgeEl.style.display = "none";
-              edgeEl.setAttribute("d", "");
-            }
-            if (tensionEl !== null) {
-              tensionEl.style.display = "none";
-              tensionEl.setAttribute("d", "");
-              tensionEl.setAttribute("fill-opacity", "0");
-            }
-            const dimples = snapDimpleGeometry(b, bridgeWidth, placement);
-            const applyDimple = (
-              el: SVGPathElement | null,
-              dimple: SnapDimple
-            ) => {
-              if (el === null) return;
-              const d = dimplePath(dimple);
-              if (d === "") {
-                el.style.display = "none";
-                el.setAttribute("d", "");
-                return;
-              }
-              el.style.display = "";
-              el.setAttribute("d", d);
-            };
-            applyDimple(anchorDimpleEl, dimples.anchor);
-            applyDimple(cardDimpleEl, dimples.card);
-          } else {
-            const fillD = dropletMeniscusFillPath(b, bridgeWidth, placement);
-            const edgeD = dropletMeniscusPath(b, bridgeWidth, placement);
-            const tensionD = dropletMeniscusTensionPath(
-              b,
-              bridgeWidth,
-              placement
-            );
-            if (fillEl !== null) {
-              fillEl.style.display = "";
-              fillEl.setAttribute("d", fillD);
-            }
-            if (edgeEl !== null) {
-              edgeEl.style.display = "";
-              edgeEl.setAttribute("d", edgeD);
-            }
-            if (tensionEl !== null) {
-              tensionEl.style.display = tensionD === "" ? "none" : "";
-              tensionEl.setAttribute("d", tensionD);
-              tensionEl.setAttribute(
-                "fill-opacity",
-                Number(b.tensionOpacity.toFixed(4)).toString()
-              );
-            }
-            if (anchorDimpleEl !== null) {
-              anchorDimpleEl.style.display = "none";
-              anchorDimpleEl.setAttribute("d", "");
-            }
-            if (cardDimpleEl !== null) {
-              cardDimpleEl.style.display = "none";
-              cardDimpleEl.setAttribute("d", "");
-            }
-          }
-        }
+    if (reducedRef.current) {
+      if (popoverEl !== null) {
+        popoverEl.style.pointerEvents =
+          currentPhase === "open" ? "" : "none";
       }
-
+      if (dotEl !== null) {
+        if (dotEl.style.transform !== "") dotEl.style.transform = "";
+        if (dotEl.style.opacity !== "") dotEl.style.opacity = "";
+        if (dotEl.style.willChange !== "") dotEl.style.willChange = "";
+      }
       if (cardEl !== null) {
-        const dir = placement === "up" ? -1 : 1;
-        const measured = anchorWidthRef.current > 0 ? anchorWidthRef.current : 60;
-        const c = frame.card;
-        cardEl.style.transformOrigin = `calc(100% - ${(Math.max(measured, 24) / 2).toFixed(1)}px) ${placement === "up" ? "100%" : "0px"}`;
-        cardEl.style.opacity = Number(c.opacity.toFixed(4)).toString();
-        cardEl.style.borderRadius = `${c.radius.toFixed(2)}px`;
-        cardEl.style.transform = `translateY(${(-dir * c.shift).toFixed(2)}px) scale(${c.scaleX.toFixed(4)}, ${c.scaleY.toFixed(4)})`;
+        if (cardEl.style.willChange !== "") cardEl.style.willChange = "";
+        if (cardEl.style.transform !== "") cardEl.style.transform = "";
+        if (cardEl.style.borderRadius !== "") cardEl.style.borderRadius = "";
+        if (cardEl.style.transformOrigin !== "") {
+          cardEl.style.transformOrigin = "";
+        }
+      }
+      if (shellEl !== null) {
+        if (shellEl.style.top !== "") shellEl.style.top = "";
+        if (shellEl.style.right !== "") shellEl.style.right = "";
+        if (shellEl.style.bottom !== "") shellEl.style.bottom = "";
+        if (shellEl.style.left !== "") shellEl.style.left = "";
+        if (shellEl.style.borderRadius !== "") shellEl.style.borderRadius = "";
+        if (shellEl.style.boxShadow !== "") shellEl.style.boxShadow = "";
+      }
+      if (tintEl !== null && tintEl.style.opacity !== "0") {
+        tintEl.style.opacity = "0";
       }
       if (contentEl !== null) {
-        const dir = placement === "up" ? -1 : 1;
-        contentEl.style.opacity = Number(frame.content.opacity.toFixed(4)).toString();
-        contentEl.style.transform = `translateY(${(-dir * frame.content.shift).toFixed(2)}px)`;
+        if (contentEl.style.clipPath !== "") contentEl.style.clipPath = "";
+        if (contentEl.style.opacity !== "") contentEl.style.opacity = "";
+        if (contentEl.style.transform !== "") contentEl.style.transform = "";
+        if (contentEl.style.willChange !== "") contentEl.style.willChange = "";
+        const itemEls = contentEl.querySelectorAll<HTMLElement>(
+          "[data-cascade-item]"
+        );
+        itemEls.forEach((el) => {
+          if (el.style.opacity !== "") el.style.opacity = "";
+          if (el.style.transform !== "") el.style.transform = "";
+        });
       }
-    },
-    [placement, tone]
-  );
+      return;
+    }
 
-  const applyFrameRef = useRef(applyFrame);
-  applyFrameRef.current = applyFrame;
+    const active = currentPhase === "opening" || currentPhase === "closing";
+    const willChange = active ? "transform, opacity" : "";
+    if (cardEl !== null && cardEl.style.willChange !== willChange) {
+      cardEl.style.willChange = willChange;
+    }
+    if (dotEl !== null && dotEl.style.willChange !== willChange) {
+      dotEl.style.willChange = willChange;
+    }
+
+    const cache = ensureMetrics();
+    if (currentPhase === "open") {
+      const restFrame = pillBloomFrame(
+        "opening",
+        OPEN_DURATION_MS,
+        cache.metrics
+      );
+      if (popoverEl !== null) popoverEl.style.pointerEvents = "";
+      if (cardEl !== null) {
+        cardEl.style.opacity = "1";
+        cardEl.style.transformOrigin = `${restFrame.originX.toFixed(1)}px ${restFrame.originY.toFixed(1)}px`;
+        cardEl.style.transform = "translate3d(0, 0, 0) scale(1)";
+      }
+      if (shellEl !== null) {
+        shellEl.style.top = "0px";
+        shellEl.style.right = "0px";
+        shellEl.style.bottom = "0px";
+        shellEl.style.left = "0px";
+        shellEl.style.borderRadius = "8px";
+        shellEl.style.boxShadow = "";
+      }
+      if (tintEl !== null) {
+        tintEl.style.background = DOT_FILL[tone];
+        tintEl.style.opacity = "0";
+      }
+      if (contentEl !== null) {
+        contentEl.style.clipPath = "inset(0px 0px 0px 0px round 8px)";
+        contentEl.style.opacity = "1";
+      }
+      cache.nodes.forEach((el) => {
+        el.style.opacity = "1";
+        el.style.transform = "";
+      });
+      if (dotEl !== null) {
+        dotEl.style.opacity = "0";
+        dotEl.style.transform = `translate3d(${restFrame.dot.dx.toFixed(2)}px, ${restFrame.dot.dy.toFixed(2)}px, 0) scale(0.6)`;
+      }
+      reversalRef.current = null;
+      lastFrameRef.current = captureReversalOrigin(restFrame, 1);
+      return;
+    }
+
+    const elapsed = clampPhaseElapsed(currentPhase, elapsedRef.current);
+    const reversal = reversalRef.current;
+    const activeReversal =
+      reversal !== null && reversal.direction === currentPhase ? reversal : null;
+    const reversalElapsed =
+      activeReversal !== null
+        ? clampElapsed(elapsedRef.current, activeReversal.durationMs)
+        : elapsed;
+    const frame =
+      activeReversal !== null
+        ? pillBloomReversalFrame(
+            currentPhase,
+            reversalElapsed,
+            activeReversal.durationMs,
+            activeReversal.origin,
+            cache.metrics
+          )
+        : pillBloomFrame(currentPhase, elapsed, cache.metrics);
+    const frameLift =
+      activeReversal !== null
+        ? lerp(
+            activeReversal.origin.lift,
+            currentPhase === "closing" ? 0 : 1,
+            reversalEasedProgress(
+              currentPhase,
+              reversalElapsed,
+              activeReversal.durationMs
+            )
+          )
+        : frameLiftForPhase(currentPhase, elapsed);
+    if (popoverEl !== null) {
+      const interactive = currentPhase === "opening" && reversalElapsed >= 95;
+      popoverEl.style.pointerEvents = interactive ? "" : "none";
+    }
+    if (cardEl !== null) {
+      cardEl.style.opacity = frame.wrapOpacity.toFixed(4);
+      cardEl.style.transformOrigin = `${frame.originX.toFixed(1)}px ${frame.originY.toFixed(1)}px`;
+      cardEl.style.transform = `translate3d(0, ${frame.yShift.toFixed(2)}px, 0) scale(${frame.scale.toFixed(4)})`;
+    }
+    if (shellEl !== null) {
+      shellEl.style.top = `${frame.curTop.toFixed(2)}px`;
+      shellEl.style.right = `${frame.curRight.toFixed(2)}px`;
+      shellEl.style.bottom = `${frame.curBottom.toFixed(2)}px`;
+      shellEl.style.left = `${frame.curLeft.toFixed(2)}px`;
+      shellEl.style.borderRadius = `${frame.curRadius.toFixed(2)}px`;
+      shellEl.style.boxShadow = frame.shadow;
+    }
+    if (tintEl !== null) {
+      tintEl.style.background = DOT_FILL[tone];
+      tintEl.style.opacity = frame.tintOpacity.toFixed(4);
+    }
+    if (contentEl !== null) {
+      contentEl.style.clipPath = frame.clipPath;
+      contentEl.style.opacity = frame.contentOpacity.toFixed(4);
+    }
+    if (currentPhase === "opening" || activeReversal !== null) {
+      frame.items.forEach((itemFrame, index) => {
+        const el = cache.nodes[index];
+        if (el === undefined) return;
+        el.style.opacity = itemFrame.opacity.toFixed(4);
+        el.style.transform = `translate3d(0, ${itemFrame.shift.toFixed(2)}px, 0)`;
+      });
+    } else {
+      cache.nodes.forEach((el) => {
+        el.style.opacity = "1";
+        el.style.transform = "";
+      });
+    }
+    if (dotEl !== null) {
+      dotEl.style.opacity = frame.dot.opacity.toFixed(4);
+      dotEl.style.transform = `translate3d(${frame.dot.dx.toFixed(2)}px, ${frame.dot.dy.toFixed(2)}px, 0) scale(${frame.dot.scaleX.toFixed(4)}, ${frame.dot.scaleY.toFixed(4)})`;
+    }
+    lastFrameRef.current = captureReversalOrigin(frame, frameLift);
+  }, [ensureMetrics, tone]);
+
+  applyFrameRef.current = applyCurrentFrame;
 
   useLayoutEffect(() => {
-    if (phase === "opening" || phase === "closing") {
-      applyFrameRef.current(progressRef.current);
-    } else if (phase === "open") {
-      applyFrameRef.current(1);
-    } else {
-      applyFrameRef.current(0);
-    }
-  }, [phase, placement, reduced, tone]);
+    applyFrameRef.current();
+  }, [phase, placement, reduced, tone, card]);
 
   const closeImmediate = useCallback(() => {
     clearTimers();
     stopAnimation();
     const wasMounted = phaseRef.current !== "closed";
     phaseRef.current = "closed";
-    progressRef.current = 0;
+    elapsedRef.current = 0;
+    metricsRef.current = null;
+    reversalRef.current = null;
+    lastFrameRef.current = null;
+    applyFrameRef.current();
     setPhase("closed");
     if (wasMounted) onOpenChangeRef.current?.(false);
   }, [clearTimers, stopAnimation]);
@@ -959,62 +1293,94 @@ export function LineDetailAnchor({
   const startOpen = useCallback(() => {
     if (!enabled || !enabledRef.current) return;
     clearTimers();
-    if (phaseRef.current === "open" || phaseRef.current === "opening") return;
-    const wasClosed = phaseRef.current === "closed";
+    const currentPhase = phaseRef.current;
+    if (currentPhase === "open" || currentPhase === "opening") return;
+    const wasClosed = currentPhase === "closed";
     const nextPlacement = computePlacement(wrapperRef.current);
     const isReduced = prefersReducedMotion();
+    let reversal: {
+      direction: "opening";
+      origin: ReversalOrigin;
+      durationMs: number;
+    } | null = null;
+    if (currentPhase === "closing" && !isReduced) {
+      let origin = lastFrameRef.current;
+      if (origin === null) {
+        const cache = ensureMetrics();
+        const closingFrame = pillBloomFrame(
+          "closing",
+          clampPhaseElapsed("closing", elapsedRef.current),
+          cache.metrics
+        );
+        origin = captureReversalOrigin(
+          closingFrame,
+          frameLiftForPhase("closing", elapsedRef.current)
+        );
+      }
+      reversal = {
+        direction: "opening",
+        origin,
+        durationMs: reversalDurationMs("opening", elapsedRef.current, origin),
+      };
+    }
     reducedRef.current = isReduced;
-    anchorWidthRef.current =
-      wrapperRef.current?.getBoundingClientRect().width ?? 0;
+    placementRef.current = nextPlacement;
+    metricsRef.current = null;
     setPlacement(nextPlacement);
     setReduced(isReduced);
     if (wasClosed) onOpenChangeRef.current?.(true);
 
     if (isReduced) {
       stopAnimation();
+      reversalRef.current = null;
       phaseRef.current = "opening";
-      progressRef.current = 0;
+      elapsedRef.current = 0;
       setPhase("opening");
       rafRef.current = window.requestAnimationFrame(() => {
         rafRef.current = null;
         if (phaseRef.current !== "opening") return;
         phaseRef.current = "open";
-        progressRef.current = 1;
+        elapsedRef.current = 0;
         setPhase("open");
       });
       return;
     }
 
     stopAnimation();
-    const startProgress = progressRef.current;
+    reversalRef.current = reversal;
     phaseRef.current = "opening";
+    elapsedRef.current = 0;
     setPhase("opening");
+    const duration = reversal !== null ? reversal.durationMs : OPEN_DURATION_MS;
     let startTime: number | null = null;
     const step = (now: number) => {
+      if (phaseRef.current !== "opening") return;
       if (startTime === null) startTime = now - 16;
       const elapsed = Math.max(0, now - startTime);
-      const next = Math.min(1, startProgress + elapsed / OPEN_DURATION_MS);
-      progressRef.current = next;
-      if (next >= 1) {
+      elapsedRef.current = elapsed;
+      if (elapsed >= duration) {
         rafRef.current = null;
+        reversalRef.current = null;
         phaseRef.current = "open";
-        progressRef.current = 1;
-        applyFrameRef.current(1);
+        elapsedRef.current = OPEN_DURATION_MS;
+        applyFrameRef.current();
         setPhase("open");
         return;
       }
-      applyFrameRef.current(next);
+      applyFrameRef.current();
       rafRef.current = window.requestAnimationFrame(step);
     };
     rafRef.current = window.requestAnimationFrame(step);
-  }, [clearTimers, enabled, stopAnimation]);
+  }, [clearTimers, enabled, ensureMetrics, stopAnimation]);
 
   const startClose = useCallback(() => {
     clearTimers();
-    if (phaseRef.current === "closed" || phaseRef.current === "closing") return;
+    const currentPhase = phaseRef.current;
+    if (currentPhase === "closed" || currentPhase === "closing") return;
     if (reducedRef.current) {
       stopAnimation();
       phaseRef.current = "closing";
+      elapsedRef.current = 0;
       setPhase("closing");
       reducedTimerRef.current = window.setTimeout(() => {
         reducedTimerRef.current = null;
@@ -1023,29 +1389,66 @@ export function LineDetailAnchor({
       return;
     }
     stopAnimation();
-    const startProgress = progressRef.current;
-    if (startProgress <= 0) {
-      closeImmediate();
-      return;
-    }
-    phaseRef.current = "closing";
-    setPhase("closing");
-    let startTime: number | null = null;
-    const step = (now: number) => {
-      if (startTime === null) startTime = now - 16;
-      const elapsed = Math.max(0, now - startTime);
-      const next = Math.max(0, startProgress - elapsed / CLOSE_DURATION_MS);
-      progressRef.current = next;
-      if (next <= 0) {
-        rafRef.current = null;
+    let reversal: {
+      direction: "closing";
+      origin: ReversalOrigin;
+      durationMs: number;
+    } | null = null;
+    if (currentPhase === "opening") {
+      if (elapsedRef.current <= 0) {
         closeImmediate();
         return;
       }
-      applyFrameRef.current(next);
+      let origin = lastFrameRef.current;
+      if (origin === null) {
+        const cache = ensureMetrics();
+        const openingFrame = pillBloomFrame(
+          "opening",
+          clampPhaseElapsed("opening", elapsedRef.current),
+          cache.metrics
+        );
+        origin = captureReversalOrigin(
+          openingFrame,
+          frameLiftForPhase("opening", elapsedRef.current)
+        );
+      }
+      reversal = {
+        direction: "closing",
+        origin,
+        durationMs: reversalDurationMs("closing", elapsedRef.current, origin),
+      };
+    }
+    reversalRef.current = reversal;
+    phaseRef.current = "closing";
+    elapsedRef.current = 0;
+    setPhase("closing");
+    const duration = reversal !== null ? reversal.durationMs : CLOSE_DURATION_MS;
+    let startTime: number | null = null;
+    const step = (now: number) => {
+      if (phaseRef.current !== "closing") return;
+      if (startTime === null) startTime = now - 16;
+      const elapsed = Math.max(0, now - startTime);
+      elapsedRef.current = elapsed;
+      if (elapsed >= duration) {
+        rafRef.current = null;
+        if (reversal !== null) {
+          elapsedRef.current = duration;
+          applyFrameRef.current();
+          rafRef.current = window.requestAnimationFrame(() => {
+            rafRef.current = null;
+            if (phaseRef.current !== "closing") return;
+            closeImmediate();
+          });
+          return;
+        }
+        closeImmediate();
+        return;
+      }
+      applyFrameRef.current();
       rafRef.current = window.requestAnimationFrame(step);
     };
     rafRef.current = window.requestAnimationFrame(step);
-  }, [clearTimers, closeImmediate, stopAnimation]);
+  }, [clearTimers, closeImmediate, ensureMetrics, stopAnimation]);
 
   useEffect(() => {
     if (!enabled) {
@@ -1190,7 +1593,6 @@ export function LineDetailAnchor({
   const mounted = phase !== "closed";
   const isOpen = phase === "open" || phase === "opening";
   const cardId = mounted ? `line-detail-${generatedId}` : undefined;
-  const bridgeWidth = bridgeWidthFor(anchorWidthRef.current);
   const reducedCardStyle: React.CSSProperties | undefined =
     mounted && reduced
       ? {
@@ -1223,16 +1625,6 @@ export function LineDetailAnchor({
           className={`pointer-events-none absolute top-[5px] right-[5px] h-[5px] w-[5px] rounded-full ${DOT_TONE_CLASS[tone]}`}
         />
       ) : null}
-      {mounted && !reduced && phase !== "open" ? (
-        <span
-          ref={ringRef}
-          aria-hidden="true"
-          data-line-detail-ring={tone}
-          data-active="false"
-          className="pointer-events-none absolute inset-0 z-10 rounded-md"
-          style={{ display: "none" }}
-        />
-      ) : null}
       {mounted ? (
         <div
           ref={popoverRef}
@@ -1251,13 +1643,26 @@ export function LineDetailAnchor({
             data-line-detail-card={tone}
             data-placement={placement}
             style={reducedCardStyle}
-            className="w-60 rounded-lg border border-rule bg-white p-2.5 shadow-pop"
+            className="relative w-60"
           >
-            <div ref={contentRef}>
+            <div
+              ref={shellRef}
+              data-line-detail-shell={tone}
+              className="pointer-events-none absolute inset-0 rounded-lg border border-rule bg-white shadow-pop overflow-hidden"
+            >
+              <span
+                ref={tintRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{ opacity: 0 }}
+              />
+            </div>
+            <div ref={contentRef} className="relative p-2.5">
               <dl className="space-y-1">
-                {card.rows.map((row) => (
+                {card.rows.map((row, idx) => (
                   <div
                     key={row.label}
+                    data-cascade-item={idx}
                     className={
                       row.dividerBefore
                         ? "mt-1.5 flex items-baseline justify-between gap-3 border-t border-rule pt-1.5"
@@ -1288,7 +1693,10 @@ export function LineDetailAnchor({
                 ))}
               </dl>
               {card.footerPill !== undefined ? (
-                <div className="mt-2 border-t border-rule pt-2">
+                <div
+                  data-cascade-item={card.rows.length}
+                  className="mt-2 border-t border-rule pt-2"
+                >
                   <div
                     data-profit-pill={card.footerPill.tone}
                     className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 text-caption font-medium ${PILL_TONE_CLASS[card.footerPill.tone]}`}
@@ -1303,56 +1711,6 @@ export function LineDetailAnchor({
             </div>
           </div>
         </div>
-      ) : null}
-      {mounted && !reduced && phase !== "open" ? (
-        <svg
-          ref={bridgeRef}
-          aria-hidden="true"
-          data-line-detail-bridge={tone}
-          data-placement={placement}
-          data-active="false"
-          width={bridgeWidth}
-          height={BRIDGE_HEIGHT_PX}
-          viewBox={`0 0 ${bridgeWidth} ${BRIDGE_HEIGHT_PX}`}
-          className={`pointer-events-none absolute left-1/2 z-30 -translate-x-1/2 overflow-visible ${
-            placement === "up" ? "bottom-full" : "top-full"
-          }`}
-          style={{ display: "none" }}
-        >
-          <path ref={meniscusFillRef} fill="#ffffff" stroke="none" />
-          <path
-            ref={meniscusEdgeRef}
-            fill="none"
-            stroke={EDGE_STROKE}
-            strokeWidth="1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <path
-            ref={tensionRef}
-            fill={DOT_FILL[tone]}
-            stroke="none"
-            fillOpacity={0}
-          />
-          <path
-            ref={topDimpleRef}
-            fill="#ffffff"
-            stroke={EDGE_STROKE}
-            strokeWidth="1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ display: "none" }}
-          />
-          <path
-            ref={cardDimpleRef}
-            fill="#ffffff"
-            stroke={EDGE_STROKE}
-            strokeWidth="1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ display: "none" }}
-          />
-        </svg>
       ) : null}
     </div>
   );
