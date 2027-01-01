@@ -129,6 +129,8 @@ export function SavePOReconciliation(arg1:string,arg2:backend.POReconciliationSe
 
 export function SetAuthService(arg1:auth.Service):Promise<void>;
 
+export function SetCorrectionContext(arg1:number,arg2:string,arg3:number,arg4:string):Promise<void>;
+
 export function SetDraftContext(arg1:number):Promise<void>;
 
 export function SetQuoteNumber(arg1:string,arg2:number):Promise<void>;

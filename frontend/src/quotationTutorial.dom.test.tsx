@@ -101,6 +101,7 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     SetDraftContext: (...args: unknown[]) => mocks.setDraftContext(...args),
     ClearDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
+    SetCorrectionContext: vi.fn(async () => {}),
     ClearRevisionContext: vi.fn(async () => {}),
   };
 });

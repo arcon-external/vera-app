@@ -20,6 +20,8 @@ export interface QuotationHeroProps {
   ppnAmount: number;
   quoteNumber?: string | null;
   nextRevision?: number | null;
+  correctingRevision?: number | null;
+  correctionReason?: string;
   draftSavedLabel?: string | null;
   ready?: boolean;
   statusOverride?: string | null;
@@ -45,6 +47,8 @@ export function QuotationHero({
   ppnAmount,
   quoteNumber = null,
   nextRevision = null,
+  correctingRevision = null,
+  correctionReason = "",
   draftSavedLabel = null,
   ready = false,
   statusOverride = null,
@@ -52,8 +56,13 @@ export function QuotationHero({
   const { validity, paymentTerm, incoterm, taxZone, taxType, serviceCategory } =
     details;
   const number = quoteNumber?.trim() ?? "";
+  const correcting =
+    correctingRevision !== null && correctingRevision !== undefined;
+  const correctingLabel = correcting
+    ? padRevision(correctingRevision ?? 0)
+    : null;
   const currentRevision = nextRevision === null ? null : nextRevision - 1;
-  const issued = currentRevision !== null;
+  const issued = currentRevision !== null || correcting;
 
   const taxLabel =
     [
@@ -68,15 +77,17 @@ export function QuotationHero({
 
   const status =
     statusOverride ??
-    (issued
-      ? `Revision ${padRevision(currentRevision)} stays as issued. Export creates revision ${padRevision(
-          currentRevision + 1
-        )}.`
-      : draftSavedLabel
-        ? `Draft saved ${draftSavedLabel}. Save again to update it.`
-        : ready
-          ? "Ready to export. Review the three stages, then export."
-          : "Not saved yet. Save draft stores it so you can continue later.");
+    (correcting
+      ? `Correction mode: exporting replaces revision ${correctingLabel} in place. The old QR becomes superseded.`
+      : issued
+        ? `Revision ${padRevision(currentRevision ?? 0)} stays as issued. Export creates revision ${padRevision(
+            (currentRevision ?? 0) + 1
+          )}.`
+        : draftSavedLabel
+          ? `Draft saved ${draftSavedLabel}. Save again to update it.`
+          : ready
+            ? "Ready to export. Review the three stages, then export."
+            : "Not saved yet. Save draft stores it so you can continue later.");
 
   return (
     <section
@@ -95,13 +106,17 @@ export function QuotationHero({
           Quotation
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          {issued ? (
+          {correcting ? (
+            <span className="rounded-md border border-white/40 bg-white/15 px-2 py-0.5 text-micro uppercase tracking-wide">
+              {`CORRECTING REV ${correctingLabel}`}
+            </span>
+          ) : issued ? (
             <>
               <span className="rounded-md border border-white/25 bg-white/10 px-2 py-0.5 text-micro uppercase tracking-wide">
-                {`CURRENT REV ${padRevision(currentRevision)}`}
+                {`CURRENT REV ${padRevision(currentRevision ?? 0)}`}
               </span>
               <span className="rounded-md border border-white/40 bg-white/15 px-2 py-0.5 text-micro uppercase tracking-wide">
-                {`NEXT REV ${padRevision(currentRevision + 1)}`}
+                {`NEXT REV ${padRevision((currentRevision ?? 0) + 1)}`}
               </span>
             </>
           ) : (
@@ -167,6 +182,11 @@ export function QuotationHero({
       </dl>
 
       <p className="relative z-10 mt-3 text-caption text-accent-200">{status}</p>
+      {correcting && correctionReason.trim() !== "" ? (
+        <p className="relative z-10 mt-1 text-caption text-accent-200">
+          {`Reason: ${correctionReason.trim()}`}
+        </p>
+      ) : null}
     </section>
   );
 }

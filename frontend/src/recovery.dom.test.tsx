@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import "./components/QuotationCreateWorkspace";
 import { ToastProvider } from "./toast";
 import {
   FEATURES_TUTORIAL_VERSION,
@@ -52,6 +53,7 @@ const mocks = vi.hoisted(() => ({
   loadRecovery: vi.fn(async (..._args: unknown[]): Promise<string> => ""),
   saveRecovery: vi.fn(async (..._args: unknown[]) => {}),
   clearRecovery: vi.fn(async (..._args: unknown[]) => {}),
+  clearRevisionContext: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
 vi.mock("./homeSource", async (importOriginal) => {
@@ -103,9 +105,10 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     GetQuotationPreviewHTML: (...args: unknown[]) => mocks.getQuotationPreviewHTML(...args),
     SaveDraft: (...args: unknown[]) => mocks.saveDraft(...args),
     ClearDraftContext: vi.fn(async () => {}),
-    ClearRevisionContext: vi.fn(async () => {}),
+    ClearRevisionContext: (...args: unknown[]) => mocks.clearRevisionContext(...args),
     SetDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
+    SetCorrectionContext: vi.fn(async () => {}),
   };
 });
 
@@ -466,6 +469,21 @@ describe("Local recovery snapshot (#537)", () => {
     expect(noteBox()?.textContent).toContain("Deliver by Friday");
     expect(button("Customer").textContent).toContain("Acme");
     expect(mocks.clearRecovery).toHaveBeenCalledWith(USER.ID);
+  });
+
+  it("clears the revision context when restoring a recovery draft", async () => {
+    mocks.loadRecovery.mockResolvedValue(snapshotJSON());
+    await renderApp();
+    expect(recoveryBannerShown()).toBe(true);
+    mocks.clearRevisionContext.mockClear();
+
+    await act(async () => {
+      textButton("Restore").click();
+    });
+    await flush();
+
+    expect(recoveryBannerShown()).toBe(false);
+    expect(mocks.clearRevisionContext).toHaveBeenCalled();
   });
 
   it("discards the snapshot and leaves the editor untouched", async () => {

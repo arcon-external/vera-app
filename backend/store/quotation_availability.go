@@ -426,8 +426,7 @@ func availabilityLeaf(availability QuotationAvailability, itemNo int, subNo *int
 }
 
 func quotationExpiryAt(issuedAt time.Time, validityDays int16, now time.Time) (time.Time, bool) {
-	issued := issuedAt.In(companyLocation)
-	issuedDay := time.Date(issued.Year(), issued.Month(), issued.Day(), 0, 0, 0, 0, time.UTC)
+	issuedDay := CompanyDateOnly(issuedAt)
 	validUntil := issuedDay.AddDate(0, 0, int(validityDays))
 	return validUntil, companyToday(now).After(validUntil)
 }

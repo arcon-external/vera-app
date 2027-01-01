@@ -220,12 +220,15 @@ func buildSubSubItems(lows []QuotationSubSubItemInput) []QuotationSubSubItem {
 	return out
 }
 
-func buildDates(validity uint8) (string, string) {
-	now := time.Now()
-	date := now.Format("January 02, 2006")
-	validUntil := now.AddDate(0, 0, int(validity)).Format("January 02, 2006")
+func buildDatesOn(day time.Time, validity uint8) (string, string) {
+	date := day.Format("January 02, 2006")
+	validUntil := day.AddDate(0, 0, int(validity)).Format("January 02, 2006")
 
 	return date, validUntil
+}
+
+func buildDates(validity uint8) (string, string) {
+	return buildDatesOn(time.Now(), validity)
 }
 
 func buildPrices(items []QuotationItem, discountPercent uint8) (uint64, uint64, uint64) {

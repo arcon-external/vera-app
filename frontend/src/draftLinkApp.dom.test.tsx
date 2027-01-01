@@ -80,6 +80,7 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     ClearRevisionContext: vi.fn(async () => {}),
     SetDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
+    SetCorrectionContext: vi.fn(async () => {}),
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
     ListCustomers: (...args: unknown[]) => mocks.listCustomers(...args),
     ListPOSourceQuotations: (...args: unknown[]) => mocks.listPOSources(...args),

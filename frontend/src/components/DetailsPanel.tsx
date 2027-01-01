@@ -37,6 +37,7 @@ interface DetailsPanelProps {
   onCustomerChange: (value: number) => void;
   onPaste: (event: React.ClipboardEvent<HTMLInputElement>) => void;
   revealNoteToolbarOnFocus?: boolean;
+  customerLocked?: boolean;
 }
 
 const fieldClass =
@@ -183,6 +184,7 @@ export function DetailsPanel({
   onCustomerChange,
   onPaste,
   revealNoteToolbarOnFocus = false,
+  customerLocked = false,
 }: DetailsPanelProps) {
   const localizedTax = taxRateLabel(value.taxZone, value.taxType, value.serviceCategory);
 
@@ -220,6 +222,7 @@ export function DetailsPanel({
               value={customerId}
               options={customerOptions}
               ariaLabel="Customer"
+              disabled={customerLocked}
               onChange={(next) => onCustomerChange(Number(next))}
             />
           </Field>

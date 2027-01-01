@@ -137,32 +137,35 @@ type QuotationSummary struct {
 }
 
 type QuotationRecord struct {
-	UUID               string
-	ServiceCategory    string
-	PDFPath            string
-	CustomerAddress    string
-	RecipientName      string
-	RecipientAddress   string
-	Incoterm           string
-	CanonicalSHA256    string
-	SigKeyID           string
-	Signature          string
-	ShortID            string
-	TaxZone            string
-	TaxCategory        string
-	HTMLSnapshot       string
-	Note               string
-	HasDocument        bool
-	TaxType            string
-	AvailableRevisions []int16
-	Currency           string
-	ClosedAt           *time.Time
-	ClosedByName       string
-	ClosedReason       string
-	ValidUntil         *time.Time
-	ExpiredUnclosed    bool
-	Items              []RevisionItem
-	PDFData            []byte
+	UUID                                string
+	ServiceCategory                     string
+	PDFPath                             string
+	CustomerAddress                     string
+	RecipientName                       string
+	RecipientAddress                    string
+	Incoterm                            string
+	CanonicalSHA256                     string
+	SigKeyID                            string
+	Signature                           string
+	ShortID                             string
+	TaxZone                             string
+	TaxCategory                         string
+	HTMLSnapshot                        string
+	Note                                string
+	HasDocument                         bool
+	TaxType                             string
+	AvailableRevisions                  []int16
+	Currency                            string
+	ClosedAt                            *time.Time
+	ClosedByName                        string
+	ClosedReason                        string
+	ValidUntil                          *time.Time
+	ExpiredUnclosed                     bool
+	IssuedAt                            string
+	CanCorrectSameRevision              bool
+	SameRevisionCorrectionBlockedReason string
+	Items                               []RevisionItem
+	PDFData                             []byte
 	QuotationSummary
 	Totals          RevisionTotals
 	CustomerCode    int16
@@ -380,7 +383,7 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 	}
 	schema := s.configSchema()
 	filter := fmt.Sprintf(`
-		SELECT q.id, q.uuid::text, q.quote_number, r.revision_number, c.customer_code,
+		SELECT q.id, q.uuid::text, q.quote_number, r.revision_number, r.id, c.customer_code,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name), ca.address,
 		       r.recipient_name, r.recipient_address,
 		       r.subject, r.incoterm, r.validity_days, r.payment_term_days,
@@ -399,12 +402,12 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		       t.marginalized_grand_after_tax, t.profit_amount, t.nett_profit,
 		       t.ppn_amount, t.customer_grand_total,
 		       q.closed_at, q.closed_reason, COALESCE(cb.display_name, ''),
-		       latest.created_at, latest.validity_days
+		       latest.revision_number, latest.created_at, latest.validity_days
 		FROM %s.quotations q
 		JOIN %s.customers c ON c.id = q.customer_id
 		LEFT JOIN %s.users cb ON cb.id = q.closed_by
 		LEFT JOIN LATERAL (
-			SELECT lr.created_at, lr.validity_days
+			SELECT lr.revision_number, lr.created_at, lr.validity_days
 			FROM %s.quotation_revisions lr
 			WHERE lr.quotation_id = q.id
 			ORDER BY lr.revision_number DESC
@@ -427,6 +430,8 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 	}
 
 	var record QuotationRecord
+	var revisionID int64
+	var latestRevisionNumber int16
 	var latestIssuedAt time.Time
 	var latestValidityDays int16
 	err = pool.QueryRow(ctx, filter, args...).Scan(
@@ -434,6 +439,7 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		&record.UUID,
 		&record.QuoteNumber,
 		&record.RevisionNumber,
+		&revisionID,
 		&record.CustomerCode,
 		&record.CustomerName,
 		&record.CustomerAddress,
@@ -475,6 +481,7 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		&record.ClosedAt,
 		&record.ClosedReason,
 		&record.ClosedByName,
+		&latestRevisionNumber,
 		&latestIssuedAt,
 		&latestValidityDays,
 	)
@@ -485,6 +492,28 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 	validUntil, expired := quotationExpiryAt(latestIssuedAt, latestValidityDays, time.Now())
 	record.ValidUntil = &validUntil
 	record.ExpiredUnclosed = expired && record.ClosedAt == nil
+	record.IssuedAt = CompanyDateOnly(record.CreatedAt).Format("2006-01-02")
+	switch {
+	case record.ClosedAt != nil:
+		record.CanCorrectSameRevision = false
+		record.SameRevisionCorrectionBlockedReason = "quotation_closed"
+	case record.RevisionNumber != latestRevisionNumber:
+		record.CanCorrectSameRevision = false
+		record.SameRevisionCorrectionBlockedReason = "revision_not_latest"
+	default:
+		hasPurchaseOrders, err := quotationRevisionHasPurchaseOrders(
+			ctx, pool, schema, quotationID, record.RevisionNumber, revisionID)
+		if err != nil {
+			return QuotationRecord{}, err
+		}
+		if hasPurchaseOrders {
+			record.CanCorrectSameRevision = false
+			record.SameRevisionCorrectionBlockedReason = "revision_has_purchase_orders"
+		} else {
+			record.CanCorrectSameRevision = true
+			record.SameRevisionCorrectionBlockedReason = ""
+		}
+	}
 
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT item_no, description, qty, uom, unit_price, margin_enabled,

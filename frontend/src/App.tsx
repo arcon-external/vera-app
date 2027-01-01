@@ -14,6 +14,7 @@ import {
   SetDraftContext,
   ClearDraftContext,
   SetRevisionContext,
+  SetCorrectionContext,
   ClearRevisionContext,
   ListPOSourceQuotations,
   ListPOSourceRevisions,
@@ -580,12 +581,17 @@ function App() {
       if (next === "reports" && user?.Role === "admin") setReportsOpened(true);
       if (next === "home") setSettingsOrigin(null);
       setPage(next);
+      if (next === "create" && page !== "create") {
+        void ClearRevisionContext().catch(() => undefined);
+      }
     },
     [closePurchaseOrder, page, saveScroll, user?.Role]
   );
   const [editingQuote, setEditingQuote] = useState<{
     number: string;
     revision: number;
+    correction: boolean;
+    reason: string;
   } | null>(null);
 
   const nextKey = useRef(1);
@@ -1045,6 +1051,7 @@ function App() {
     setEditingQuote(null);
     setActiveDraftId(0);
     setDraftSavedAt(null);
+    void ClearRevisionContext().catch(() => undefined);
     void ClearDraftContext().catch(() => undefined);
     clearRecoverySnapshot(userRef.current?.ID ?? null);
     setRecoveryPending(null);
@@ -1129,6 +1136,7 @@ function App() {
       setEditingQuote(null);
       setActiveDraftId(0);
       setDraftSavedAt(null);
+      void ClearRevisionContext().catch(() => undefined);
       void ClearDraftContext().catch(() => undefined);
       clearPreview();
       setStatus({ type: "idle", message: "" });
@@ -1303,7 +1311,6 @@ function App() {
   }, [adoptActiveUser, pushToast]);
 
   const handleNewQuotation = useCallback(() => {
-    void ClearRevisionContext().catch(() => undefined);
     if (newConfirmTimer.current) clearTimeout(newConfirmTimer.current);
     setConfirmingNew(false);
     resetForm();
@@ -1555,6 +1562,8 @@ function App() {
         setEditingQuote({
           number: quotation.QuoteNumber,
           revision: quotation.RevisionNumber + 1,
+          correction: false,
+          reason: "",
         });
         setActiveDraftId(0);
         setDraftSavedAt(null);
@@ -1570,6 +1579,76 @@ function App() {
         );
       } catch {
         pushToast("error", "We couldn't start editing this quotation. Try again.");
+      }
+    },
+    [clearPreview, companyCurrency, pushToast]
+  );
+
+  const handleCorrectQuotation = useCallback(
+    async (quotation: ArchivedQuotation, reason: string) => {
+      const blocked = currencyEditBlockMessage(quotation.Currency, companyCurrency, {
+        kind: "revision",
+        quoteNumber: quotation.QuoteNumber,
+        revision: quotation.RevisionNumber,
+      });
+      if (blocked) {
+        pushToast("error", blocked);
+        return;
+      }
+      try {
+        await SetCorrectionContext(
+          quotation.ID,
+          quotation.QuoteNumber,
+          quotation.RevisionNumber,
+          reason
+        );
+        const draft = archivedToEditorDraft(quotation);
+        nextKey.current = draft.items.length;
+        nextSubId.current = 1;
+        nextItemNoRef.current = { next: nextItemNo(draft.items) };
+        setItems(
+          draft.items.map((item, index) => ({
+            ...item,
+            key: index,
+            subItems: item.subItems.map((sub) => ({ ...sub, id: nextSubId.current++ })),
+          }))
+        );
+        setBoughtQuantities(new Map());
+        setEditingSource({
+          quotationId: quotation.ID,
+          revision: quotation.RevisionNumber,
+        });
+        setDetails(draft.details);
+        setPristineSubject(null);
+        setCustomerId(draft.customerCode);
+        setEditingQuote({
+          number: quotation.QuoteNumber,
+          revision: quotation.RevisionNumber,
+          correction: true,
+          reason,
+        });
+        setActiveDraftId(0);
+        setDraftSavedAt(null);
+        void ClearDraftContext().catch(() => undefined);
+        clearPreview();
+        setStatus({ type: "idle", message: "" });
+        setPage("create");
+        pushToast(
+          "info",
+          `Correcting Rev ${String(quotation.RevisionNumber).padStart(
+            2,
+            "0"
+          )} in place. Exporting replaces this revision; the old QR becomes superseded.`
+        );
+      } catch (error: unknown) {
+        pushToast(
+          "error",
+          errorMessage(
+            error,
+            "We couldn't start correcting this quotation. Try again."
+          )
+        );
+        throw error;
       }
     },
     [clearPreview, companyCurrency, pushToast]
@@ -2086,9 +2165,11 @@ function App() {
 
         return next;
       });
-      setCustomerId(Number.parseInt(cols[6], 10) || 2);
+      if (editingQuote?.correction !== true) {
+        setCustomerId(Number.parseInt(cols[6], 10) || 2);
+      }
     },
-    []
+    [editingQuote]
   );
 
   const handleExportPurchaseOrderReport = useCallback(
@@ -2115,6 +2196,10 @@ function App() {
     setStatus({ type: "loading", message: "Rendering PDF…" });
     try {
       const fromDraft = activeDraftId > 0;
+      const wasCorrection = editingQuote?.correction === true;
+      const correctedRevisionLabel = editingQuote
+        ? String(editingQuote.revision).padStart(2, "0")
+        : "";
       await Export(window.localStorage.getItem(EXPORT_DIR_KEY) ?? "");
       clearPreview();
       void ClearRevisionContext().catch(() => undefined);
@@ -2127,7 +2212,12 @@ function App() {
       if (fromDraft) setDraftCount((count) => Math.max(0, count - 1));
       clearRecoverySnapshot(userRef.current?.ID ?? null);
       setStatus({ type: "idle", message: "" });
-      pushToast("success", "Quotation exported.");
+      pushToast(
+        "success",
+        wasCorrection
+          ? `Quotation corrected. Revision ${correctedRevisionLabel} replaced; the old QR now verifies as superseded.`
+          : "Quotation exported."
+      );
     } catch (error: unknown) {
       const message = errorMessage(
         error,
@@ -2142,7 +2232,7 @@ function App() {
       setStatus({ type: "error", message });
       pushToast("error", message);
     }
-  }, [activeDraftId, clearPreview, pushToast, liveEntry, clearRecoverySnapshot, activeTutorial]);
+  }, [activeDraftId, clearPreview, pushToast, liveEntry, clearRecoverySnapshot, activeTutorial, editingQuote]);
 
   const ready = customerPreview !== null && breakdown !== null && quotationHTML !== null;
   const hasRenderableItems = items.some(
@@ -2152,6 +2242,10 @@ function App() {
       item.subItems.some((sub) => sub.description.trim() !== "")
   );
   const loading = status.type === "loading";
+  const correctionMode = editingQuote?.correction === true;
+  const correctingRevisionLabel = correctionMode && editingQuote
+    ? String(editingQuote.revision).padStart(2, "0")
+    : null;
 
   const requestNewQuotation = () => {
     if (!dirty) {
@@ -2675,16 +2769,30 @@ function App() {
                   </Button>
                 </span>
               ) : editingQuote ? (
-                <span className="truncate text-caption text-ink-500">
-                  Editing{" "}
-                  <span className="tnum font-medium text-ink-800">
-                    {editingQuote.number}
-                  </span>{" "}
-                  · next revision{" "}
-                  <span className="tnum font-medium text-ink-800">
-                    {String(editingQuote.revision).padStart(2, "0")}
+                editingQuote.correction ? (
+                  <span className="truncate text-caption text-ink-500">
+                    Correcting{" "}
+                    <span className="tnum font-medium text-ink-800">
+                      {editingQuote.number}
+                    </span>{" "}
+                    · revision{" "}
+                    <span className="tnum font-medium text-ink-800">
+                      {String(editingQuote.revision).padStart(2, "0")}
+                    </span>{" "}
+                    in place
                   </span>
-                </span>
+                ) : (
+                  <span className="truncate text-caption text-ink-500">
+                    Editing{" "}
+                    <span className="tnum font-medium text-ink-800">
+                      {editingQuote.number}
+                    </span>{" "}
+                    · next revision{" "}
+                    <span className="tnum font-medium text-ink-800">
+                      {String(editingQuote.revision).padStart(2, "0")}
+                    </span>
+                  </span>
+                )
               ) : draftSavedAt ? (
                 <span className="truncate text-caption text-ink-500">
                   Draft saved{" "}
@@ -2717,14 +2825,16 @@ function App() {
                 disabled={
                   activeTutorial === "quotation"
                     ? loading
-                    : loading || savingDraft || !dirty
+                    : loading || savingDraft || !dirty || correctionMode
                 }
                 title={
                   activeTutorial === "quotation"
                     ? TUTORIAL_PRACTICE_COPY
-                    : dirty
-                      ? "Save this quotation to come back to it later"
-                      : "Nothing to save yet"
+                    : correctionMode
+                      ? "Corrections must be exported; drafts are for new quotations"
+                      : dirty
+                        ? "Save this quotation to come back to it later"
+                        : "Nothing to save yet"
                 }
                 leading={
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -2755,6 +2865,11 @@ function App() {
               <Button
                 variant="primary"
                 onClick={handleExport}
+                aria-label={
+                  correctingRevisionLabel
+                    ? `Save & export corrected Rev ${correctingRevisionLabel}`
+                    : undefined
+                }
                 disabled={
                   activeTutorial === "quotation" ? loading : !ready || loading
                 }
@@ -2764,7 +2879,9 @@ function App() {
                   </svg>
                 }
               >
-                Export PDF
+                {correctingRevisionLabel
+                  ? `Save & export corrected Rev ${correctingRevisionLabel}`
+                  : "Export PDF"}
               </Button>
             </div>
           </>
@@ -3109,6 +3226,7 @@ function App() {
                 isAdmin={isAdmin}
                 onCloseQuotation={closeQuotationFromDetail}
                 onReopenQuotation={reopenQuotationFromDetail}
+                onCorrectQuotation={handleCorrectQuotation}
               />
             )
           }

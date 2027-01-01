@@ -186,7 +186,11 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 	requestContext := httpContext.Request().Context()
 	evidence, err := s.database.GetRevisionEvidenceByShortID(requestContext, normalized)
 	if err != nil {
-		return view
+		superseded, supersededErr := s.database.GetSupersededRevisionEvidenceByShortID(requestContext, normalized)
+		if supersededErr != nil {
+			return view
+		}
+		return s.verifySupersededRevision(requestContext, view, superseded.RevisionEvidence, claims)
 	}
 
 	verifyDisplay(&view, evidence)
@@ -246,6 +250,51 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 	}
 
 	view.Verdict = verdictValid
+	return view
+}
+
+func (s *Server) verifySupersededRevision(
+	requestContext context.Context,
+	view verifyView,
+	evidence store.RevisionEvidence,
+	claims map[string]string,
+) verifyView {
+	verifyDisplay(&view, evidence)
+
+	if profile, err := s.database.GetCompanyProfile(requestContext); err == nil {
+		verifyBrand(&view, profile.ThemePDeep, profile.ThemePAccent, profile.ThemePSoft, profile.ThemePInk)
+		if view.Issuer == "" {
+			view.Issuer = profile.LegalName
+		}
+	}
+
+	publicKey, err := s.resolveSigningKey(requestContext, evidence.SigKeyID)
+	if err != nil {
+		view.Verdict = verdictUnavailable
+		return view
+	}
+	if !backend.VerifyRevision(publicKey, backend.SignableFromEvidence(evidence), evidence.Signature) {
+		view.Verdict = verdictMismatch
+		view.Detail = "The stored record does not match its issued signature, which means it was altered after issue."
+		return view
+	}
+
+	if len(claims) > 0 {
+		for _, diff := range compareClaims(claims, evidence) {
+			if diff.Matches {
+				continue
+			}
+			view.Diffs = append(view.Diffs, diff)
+		}
+		if len(view.Diffs) > 0 {
+			view.Verdict = verdictMismatch
+			view.Detail = "The details below differ from the issued record."
+			return view
+		}
+	}
+
+	view.Verdict = verdictSuperseded
+	view.Detail = "This revision is genuine, but it was corrected and replaced. Ask for the current copy."
 	return view
 }
 

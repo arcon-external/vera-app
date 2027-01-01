@@ -78,6 +78,7 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
     ClearRevisionContext: vi.fn(async () => {}),
     SetDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
+    SetCorrectionContext: vi.fn(async () => {}),
   };
 });
 

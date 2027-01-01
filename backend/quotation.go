@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	texttemplate "text/template"
+	"time"
 	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -206,20 +207,23 @@ type QuotationData struct {
 }
 
 type Quotation struct {
-	ctx                context.Context
-	store              *store.Store
-	auth               *auth.Service
-	companyIdentity    *CompanyIdentity
-	cssTemplate        *texttemplate.Template
-	archiveQuoteNumber string
-	customerDirectory  []ManagedClient
-	lastInput          QuotationInput
-	Data               QuotationData
-	units              map[string]string
-	canonicalUoM       string
-	archiveRevision    uint16
-	prepared           bool
-	activeDraftID      int64
+	ctx                 context.Context
+	store               *store.Store
+	auth                *auth.Service
+	companyIdentity     *CompanyIdentity
+	cssTemplate         *texttemplate.Template
+	archiveQuoteNumber  string
+	customerDirectory   []ManagedClient
+	lastInput           QuotationInput
+	Data                QuotationData
+	units               map[string]string
+	canonicalUoM        string
+	archiveRevision     uint16
+	prepared            bool
+	activeDraftID       int64
+	correctionRevision  bool
+	correctionReason    string
+	correctionIssuedDay time.Time
 }
 
 type CompanyIdentity struct {
@@ -430,6 +434,64 @@ func (q *Quotation) SetRevisionContext(quoteNumber string, revision uint16) erro
 	q.archiveRevision = revision
 	q.Data.QuoteNumber = q.archiveQuoteNumber
 	q.Data.RevisionID = revision
+	q.correctionRevision = false
+	q.correctionReason = ""
+	q.correctionIssuedDay = time.Time{}
+	return nil
+}
+
+func (q *Quotation) SetCorrectionContext(id int64, quoteNumber string, revision uint16, reason string) error {
+	if err := q.requireUser(q.ctx); err != nil {
+		return err
+	}
+	trimmedNumber := strings.TrimSpace(quoteNumber)
+	if id < 1 || trimmedNumber == "" {
+		return fmt.Errorf("quotation and quote number are required for a correction")
+	}
+	trimmedReason := strings.TrimSpace(reason)
+	if utf8.RuneCountInString(trimmedReason) > 500 {
+		return store.ErrQuotationCorrectionReasonTooLong
+	}
+	if revision > 255 {
+		return fmt.Errorf("invalid revision")
+	}
+	client, err := api()
+	if err != nil {
+		return err
+	}
+	var detail apicontract.QuotationDetail
+	path := "/v1/quotations/" + strconv.FormatInt(id, 10) +
+		"?revision=" + strconv.Itoa(int(revision))
+	if err := client.Get(path, &detail); err != nil {
+		return err
+	}
+	if detail.QuoteNumber != trimmedNumber || detail.Revision != int16(revision) {
+		return fmt.Errorf("quotation revision not found")
+	}
+	if !detail.CanCorrectSameRevision {
+		switch detail.SameRevisionCorrectionBlockedReason {
+		case "quotation_closed":
+			return store.ErrQuotationClosed
+		case "revision_not_latest":
+			return store.ErrQuotationRevisionNotLatest
+		case "revision_has_purchase_orders":
+			return store.ErrQuotationRevisionHasPurchaseOrders
+		default:
+			return fmt.Errorf("this revision cannot be corrected")
+		}
+	}
+	issuedDay, err := time.Parse("2006-01-02", strings.TrimSpace(detail.IssuedAt))
+	if err != nil {
+		return fmt.Errorf("quotation issue date is unavailable")
+	}
+	q.correctionIssuedDay = time.Date(
+		issuedDay.Year(), issuedDay.Month(), issuedDay.Day(), 0, 0, 0, 0, time.UTC)
+	q.correctionRevision = true
+	q.correctionReason = trimmedReason
+	q.archiveQuoteNumber = trimmedNumber
+	q.archiveRevision = revision
+	q.Data.QuoteNumber = trimmedNumber
+	q.Data.RevisionID = revision
 	return nil
 }
 
@@ -450,6 +512,9 @@ func (q *Quotation) ClearRevisionContext() {
 	q.archiveRevision = 0
 	q.Data.QuoteNumber = ""
 	q.Data.RevisionID = 0
+	q.correctionRevision = false
+	q.correctionReason = ""
+	q.correctionIssuedDay = time.Time{}
 }
 
 func Startup(quotation *Quotation, ctx context.Context) error {
@@ -856,6 +921,9 @@ func (q *Quotation) Prepare(input QuotationInput) error {
 	q.Data.Items = items
 
 	date, validUntil := buildDates(input.Validity)
+	if q.correctionRevision {
+		date, validUntil = buildDatesOn(q.correctionIssuedDay, input.Validity)
+	}
 	q.Data.Date = date
 	q.Data.ValidUntil = validUntil
 
@@ -973,6 +1041,10 @@ func (q *Quotation) ExportTo(filePath string) error {
 	if q.archiveQuoteNumber != "" {
 		payload["quoteNumber"] = q.archiveQuoteNumber
 		payload["revision"] = q.archiveRevision
+	}
+	if q.correctionRevision {
+		payload["correction"] = true
+		payload["reason"] = q.correctionReason
 	}
 	if q.activeDraftID > 0 {
 		payload["draftId"] = q.activeDraftID

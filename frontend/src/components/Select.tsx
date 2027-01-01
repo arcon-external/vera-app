@@ -16,6 +16,7 @@ interface SelectProps {
   invalid?: boolean;
   errorMessage?: string;
   errorId?: string;
+  disabled?: boolean;
 }
 
 const MENU_MAX_HEIGHT = 256;
@@ -31,6 +32,7 @@ export function Select({
   invalid = false,
   errorMessage,
   errorId,
+  disabled = false,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
@@ -58,10 +60,11 @@ export function Select({
   }, []);
 
   const openMenu = useCallback(() => {
+    if (disabled) return;
     calcPos();
     setHighlighted(selectedIndex >= 0 ? selectedIndex : 0);
     setOpen(true);
-  }, [calcPos, selectedIndex]);
+  }, [calcPos, selectedIndex, disabled]);
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -78,6 +81,7 @@ export function Select({
 
   const onTriggerKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (disabled) return;
       if (!open) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
           event.preventDefault();
@@ -115,7 +119,7 @@ export function Select({
           break;
       }
     },
-    [open, openMenu, options.length, commit, highlighted, close]
+    [open, openMenu, options.length, commit, highlighted, close, disabled]
   );
 
   useEffect(() => {
@@ -159,6 +163,12 @@ export function Select({
     ? fieldErrorId("select-error", ariaLabel ?? "select", errorId)
     : undefined;
   const triggerClass = `flex w-full items-center justify-between gap-2 rounded-md border border-rule bg-white px-3 py-2 text-left text-body text-ink-900 outline-hidden transition duration-150 ease-out-quart hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20 ${className}`;
+  const resolvedTriggerClass = invalid
+    ? withInvalidFieldClass(triggerClass)
+    : triggerClass;
+  const triggerClassName = disabled
+    ? `${resolvedTriggerClass} disabled:cursor-not-allowed disabled:opacity-60`
+    : resolvedTriggerClass;
 
   const trigger = (
     <button
@@ -172,9 +182,10 @@ export function Select({
       aria-invalid={invalid ? "true" : undefined}
       aria-describedby={describedBy}
       data-invalid-field={invalid ? ariaLabel ?? errorId ?? "select" : undefined}
+      disabled={disabled}
       onClick={() => (open ? close() : openMenu())}
       onKeyDown={onTriggerKeyDown}
-      className={invalid ? withInvalidFieldClass(triggerClass) : triggerClass}
+      className={triggerClassName}
     >
       <span className="truncate">{selectedLabel}</span>
       <svg

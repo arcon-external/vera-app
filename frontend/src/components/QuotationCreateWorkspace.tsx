@@ -22,7 +22,12 @@ export interface QuotationCreateWorkspaceProps {
   details: DetailsState;
   onDetailsChange: (patch: Partial<DetailsState>) => void;
   selectedCustomerName: string;
-  editingQuote: { number: string; revision: number } | null;
+  editingQuote: {
+    number: string;
+    revision: number;
+    correction?: boolean;
+    reason?: string;
+  } | null;
   draftSavedAt: string | null;
   ready: boolean;
   customerId: number;
@@ -152,6 +157,28 @@ export function QuotationCreateWorkspace({
         </StatusBanner>
       ) : null}
 
+      {editingQuote?.correction ? (
+        <StatusBanner tone="warning">
+          <div className="flex flex-col gap-1">
+            <strong className="font-semibold">Correction mode</strong>
+            <span>
+              {`Correcting revision ${String(editingQuote.revision).padStart(
+                2,
+                "0"
+              )} in place. The revision number stays ${String(
+                editingQuote.revision
+              ).padStart(
+                2,
+                "0"
+              )}; the old QR code and printed copies will verify as superseded.`}
+            </span>
+            {editingQuote.reason?.trim() ? (
+              <span>{`Reason: ${editingQuote.reason.trim()}`}</span>
+            ) : null}
+          </div>
+        </StatusBanner>
+      ) : null}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-6">
           <QuotationHero
@@ -162,7 +189,15 @@ export function QuotationCreateWorkspace({
             customerGrand={quotationPricing.customerGrand}
             ppnAmount={quotationPricing.ppnAmount}
             quoteNumber={editingQuote?.number ?? null}
-            nextRevision={editingQuote?.revision ?? null}
+            nextRevision={
+              editingQuote && !editingQuote.correction
+                ? editingQuote.revision
+                : null
+            }
+            correctingRevision={
+              editingQuote?.correction ? editingQuote.revision : null
+            }
+            correctionReason={editingQuote?.reason ?? ""}
             draftSavedLabel={
               draftSavedAt === null ? null : relativeSavedAt(draftSavedAt)
             }
@@ -179,6 +214,7 @@ export function QuotationCreateWorkspace({
             onChange={onDetailsChange}
             onCustomerChange={onCustomerChange}
             onPaste={onPasteDetails}
+            customerLocked={editingQuote?.correction === true}
           />
 
           {liveEntry === null ? (

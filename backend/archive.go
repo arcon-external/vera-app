@@ -96,33 +96,36 @@ type ArchivedQuotation struct {
 	Items                       []ArchivedQuotationItem
 	AvailableRevisions          []int16
 	ArchivedQuotationSummary
-	OriginalGrand        int64
-	OriginalSubtotal     int64
-	MarginalizedAfterTax int64
-	PpnAmount            int64
-	NettProfit           int64
-	MarginalizedSubtotal int64
-	MarginalizedDiscount int64
-	ProfitAmount         int64
-	OriginalDiscount     int64
-	TaxAmount            int64
-	MarginalizedGrand    int64
-	CustomerGrandTotal   int64
-	CustomerCode         int16
-	DisplayLeadTime      string
-	LeadTimeYears        uint8
-	LeadTimeMonths       uint8
-	LeadTimeWeeks        uint8
-	LeadTimeDays         uint8
-	PaymentTermDays      int16
-	DiscountPercent      int16
-	ValidityDays         int16
-	TaxRateBps           int16
-	ClosedAt             *string
-	ClosedByName         string
-	ClosedReason         string
-	ValidUntil           *string
-	ExpiredUnclosed      bool
+	OriginalGrand                       int64
+	OriginalSubtotal                    int64
+	MarginalizedAfterTax                int64
+	PpnAmount                           int64
+	NettProfit                          int64
+	MarginalizedSubtotal                int64
+	MarginalizedDiscount                int64
+	ProfitAmount                        int64
+	OriginalDiscount                    int64
+	TaxAmount                           int64
+	MarginalizedGrand                   int64
+	CustomerGrandTotal                  int64
+	CustomerCode                        int16
+	DisplayLeadTime                     string
+	LeadTimeYears                       uint8
+	LeadTimeMonths                      uint8
+	LeadTimeWeeks                       uint8
+	LeadTimeDays                        uint8
+	PaymentTermDays                     int16
+	DiscountPercent                     int16
+	ValidityDays                        int16
+	TaxRateBps                          int16
+	ClosedAt                            *string
+	ClosedByName                        string
+	ClosedReason                        string
+	ValidUntil                          *string
+	ExpiredUnclosed                     bool
+	IssuedAt                            string
+	CanCorrectSameRevision              bool
+	SameRevisionCorrectionBlockedReason string
 }
 
 type ListPageQuery struct {
@@ -354,10 +357,13 @@ func archivedQuotation(detail apicontract.QuotationDetail) ArchivedQuotation {
 		HTMLSnapshot:                detail.HTMLSnapshot,
 		AvailableRevisions: append(make([]int16, 0, len(detail.AvailableRevisions)),
 			detail.AvailableRevisions...),
-		ClosedAt:        detail.ClosedAt,
-		ClosedByName:    detail.ClosedByName,
-		ClosedReason:    detail.ClosedReason,
-		ValidUntil:      detail.ValidUntil,
-		ExpiredUnclosed: detail.ExpiredUnclosed,
+		ClosedAt:                            detail.ClosedAt,
+		ClosedByName:                        detail.ClosedByName,
+		ClosedReason:                        detail.ClosedReason,
+		ValidUntil:                          detail.ValidUntil,
+		ExpiredUnclosed:                     detail.ExpiredUnclosed,
+		IssuedAt:                            detail.IssuedAt,
+		CanCorrectSameRevision:              detail.CanCorrectSameRevision,
+		SameRevisionCorrectionBlockedReason: detail.SameRevisionCorrectionBlockedReason,
 	}
 }

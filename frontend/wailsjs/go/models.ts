@@ -202,6 +202,9 @@ export namespace backend {
 	    ClosedReason: string;
 	    ValidUntil?: string;
 	    ExpiredUnclosed: boolean;
+	    IssuedAt: string;
+	    CanCorrectSameRevision: boolean;
+	    SameRevisionCorrectionBlockedReason: string;
 
 	    static createFrom(source: any = {}) {
 	        return new ArchivedQuotation(source);
@@ -269,6 +272,9 @@ export namespace backend {
 	        this.ClosedReason = source["ClosedReason"];
 	        this.ValidUntil = source["ValidUntil"];
 	        this.ExpiredUnclosed = source["ExpiredUnclosed"];
+	        this.IssuedAt = source["IssuedAt"];
+	        this.CanCorrectSameRevision = source["CanCorrectSameRevision"];
+	        this.SameRevisionCorrectionBlockedReason = source["SameRevisionCorrectionBlockedReason"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

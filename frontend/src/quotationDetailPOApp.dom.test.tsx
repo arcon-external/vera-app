@@ -36,6 +36,13 @@ const mocks = vi.hoisted(() => ({
   version: vi.fn(),
   changelog: vi.fn(),
   updates: vi.fn(),
+  setCorrectionContext: vi.fn(),
+  clearRevisionContext: vi.fn(),
+  prepareQuotation: vi.fn(),
+  exportQuotation: vi.fn(),
+  getCustomerPreview: vi.fn(),
+  getInternalBreakdown: vi.fn(),
+  getQuotationPreviewHTML: vi.fn(),
 }));
 
 vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
@@ -72,9 +79,15 @@ vi.mock("@backend/backend/Quotation", async (importOriginal) => {
   return {
     ...actual,
     ClearDraftContext: vi.fn(async () => {}),
-    ClearRevisionContext: vi.fn(async () => {}),
+    ClearRevisionContext: (...args: unknown[]) => mocks.clearRevisionContext(...args),
     SetDraftContext: vi.fn(async () => {}),
     SetRevisionContext: vi.fn(async () => {}),
+    SetCorrectionContext: (...args: unknown[]) => mocks.setCorrectionContext(...args),
+    Prepare: (...args: unknown[]) => mocks.prepareQuotation(...args),
+    Export: (...args: unknown[]) => mocks.exportQuotation(...args),
+    GetCustomerPreview: (...args: unknown[]) => mocks.getCustomerPreview(...args),
+    GetInternalBreakdown: (...args: unknown[]) => mocks.getInternalBreakdown(...args),
+    GetQuotationPreviewHTML: (...args: unknown[]) => mocks.getQuotationPreviewHTML(...args),
     ListDrafts: (...args: unknown[]) => mocks.listDrafts(...args),
     ListDraftsPage: async (...args: unknown[]) => {
       const rows = (await mocks.listDrafts(...args)) as unknown[];
@@ -217,6 +230,9 @@ function archived(revision: number) {
     HTMLSnapshot: "",
     AvailableRevisions: [2, 1, 0],
     Items: [],
+    IssuedAt: "2026-03-01",
+    CanCorrectSameRevision: true,
+    SameRevisionCorrectionBlockedReason: "",
   };
 }
 
@@ -409,6 +425,80 @@ beforeEach(() => {
   mocks.version.mockResolvedValue("v0.0.0");
   mocks.changelog.mockResolvedValue("");
   mocks.updates.mockResolvedValue({ UpdateAvailable: false });
+  mocks.setCorrectionContext.mockResolvedValue(undefined);
+  mocks.clearRevisionContext.mockResolvedValue(undefined);
+  mocks.prepareQuotation.mockResolvedValue(undefined);
+  mocks.exportQuotation.mockResolvedValue(undefined);
+  mocks.getCustomerPreview.mockResolvedValue({
+    Items: [],
+    Subject: "Electrical installation",
+    RecipientName: "Jane",
+    RecipientCompany: "PT. Infineon Technologies Batam",
+    RecipientAddress: "Gedung Penerima 3",
+    QuoteNumber: QUOTE_NUMBER,
+    RevisionID: 2,
+    Incoterm: "DAP",
+    DisplaySubTotal: "Rp0",
+    DisplayDiscountAmount: "Rp0",
+    DisplayGrandTotal: "Rp0",
+    DisplayPpnAmount: "Rp0",
+    SubTotal: 0,
+    DiscountAmount: 0,
+    GrandTotal: 0,
+    PpnAmount: 0,
+    OriginalSubTotal: 0,
+    OriginalDiscountAmount: 0,
+    OriginalGrandTotal: 0,
+    DiscountPercent: 0,
+    DisplayLeadTime: "-",
+    LeadTimeYears: 0,
+    LeadTimeMonths: 1,
+    LeadTimeWeeks: 0,
+    LeadTimeDays: 0,
+  });
+  mocks.getInternalBreakdown.mockResolvedValue({
+    Items: [],
+    TaxLabel: "",
+    TaxType: "Goods",
+    ServiceCategory: "",
+    PpnAmount: 0,
+    DisplayPpn: "Rp0",
+    DisplayCost: "Rp0",
+    DisplaySell: "Rp0",
+    DisplayCostDisc: "Rp0",
+    DisplaySellDisc: "Rp0",
+    DisplayCostGrd: "Rp0",
+    DisplayGrand: "Rp0",
+    DisplayProfit: "Rp0",
+    DisplayTax: "Rp0",
+    DisplayNett: "Rp0",
+    DisplayOriginalSubtotal: "Rp0",
+    DisplayOriginalDiscount: "Rp0",
+    DisplayOriginalGrand: "Rp0",
+    DisplayMarginalizedSubtotal: "Rp0",
+    DisplayMarginalizedDiscount: "Rp0",
+    DisplayMarginalizedGrand: "Rp0",
+    DisplayMarginalizedAfterTax: "Rp0",
+    CostSubtotal: 0,
+    SellSubtotal: 0,
+    DiscountCost: 0,
+    DiscountSell: 0,
+    CostGrand: 0,
+    GrandTotal: 0,
+    ProfitAmount: 0,
+    TaxAmount: 0,
+    NettProfit: 0,
+    TaxRateBps: 0,
+    DiscountPercent: 0,
+    OriginalSubtotal: 0,
+    OriginalDiscount: 0,
+    OriginalGrand: 0,
+    MarginalizedSubtotal: 0,
+    MarginalizedDiscount: 0,
+    MarginalizedGrand: 0,
+    MarginalizedGrandAfterTax: 0,
+  });
+  mocks.getQuotationPreviewHTML.mockResolvedValue("<html>preview</html>");
 
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -886,5 +976,267 @@ describe("create PO from the displayed Quotation revision (issue #499)", () => {
     expect(mocks.linkSource.mock.calls[0][0]).toEqual(
       expect.objectContaining({ TargetQuotationID: QUOTATION_ID, TargetRevisionNumber: 2 })
     );
+  });
+});
+
+describe("same-revision correction from the detail page", () => {
+  async function waitForText(text: string): Promise<void> {
+    const started = Date.now();
+    while (Date.now() - started < 4000) {
+      await flush();
+      if ((document.body.textContent ?? "").includes(text)) return;
+    }
+    throw new Error(`page never showed ${text}`);
+  }
+
+  function correctionReasonField(): HTMLTextAreaElement {
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Correction reason"]'
+    );
+    if (field === null) throw new Error("the correction reason textarea is not rendered");
+    return field;
+  }
+
+  function typeCorrectionReason(value: string): void {
+    const field = correctionReasonField();
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value"
+    )?.set;
+    setter?.call(field, value);
+    act(() => {
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  function confirmCorrection(label: string): void {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (dialog === null) throw new Error("correction dialog is not open");
+    const confirm = Array.from(dialog.querySelectorAll("button")).find(
+      (candidate) => candidate.getAttribute("aria-label") === label
+    );
+    if (confirm === undefined) throw new Error(`no dialog button labelled ${label}`);
+    act(() => confirm.click());
+  }
+
+  function correctionLine() {
+    return {
+      ItemNo: 1,
+      Description: "Line",
+      Qty: 1,
+      UoM: "Lot",
+      UnitPrice: 1000,
+      DisplayUnitPrice: "Rp1.000",
+      MarginEnabled: false,
+      MarginPercent: 0,
+      MarginAmount: 0,
+      DiscountEnabled: false,
+      DiscountPercent: 0,
+      ListUnitPrice: 1000,
+      DiscountAmount: 0,
+      DisplayMarginAmount: "Rp0",
+      OriginalTotal: 1000,
+      DisplayOriginalTotal: "Rp1.000",
+      MarginalizedUnitPrice: 1000,
+      DisplayMarginalizedUnit: "Rp1.000",
+      MarginalizedTotal: 1000,
+      DisplayMarginalizedTotal: "Rp1.000",
+      Subs: [],
+      ShowSubPrices: false,
+    };
+  }
+
+  async function enterCorrection(): Promise<void> {
+    mocks.getRevision.mockImplementation(async (_id: number, revision: number) => ({
+      ...archived(revision),
+      Items: [correctionLine()],
+    }));
+    await openArchivedQuotation();
+    act(() => button("Correct Rev 02").click());
+    await flush();
+    typeCorrectionReason("fix price");
+    confirmCorrection("Correct Rev 02");
+    await waitForText("Save & export corrected Rev 02");
+  }
+
+  it("keeps the customer locked when details are pasted in correction mode", async () => {
+    mocks.listCustomers.mockResolvedValue([
+      { Code: 2, Name: "Alpha Customer" },
+      { Code: 3, Name: "Beta Customer" },
+    ]);
+    await enterCorrection();
+    expect(button("Customer").textContent).toContain("Alpha Customer");
+    const subject = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Supply and installation of electrical and mechanical systems"]'
+    );
+    if (subject === null) throw new Error("subject input not found");
+    const pasted =
+      "Pasted correction subject\tPasted recipient\t45\t60\t7\t\t3\tFOB\tFTZ\tGoods\t";
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { getData: () => pasted },
+    });
+    act(() => {
+      subject.dispatchEvent(event);
+    });
+    await flush();
+    expect(subject.value).toBe("Pasted correction subject");
+    expect(button("Customer").textContent).toContain("Alpha Customer");
+    expect(button("Customer").textContent).not.toContain("Beta Customer");
+    act(() => textButton("Prepare").click());
+    await flush();
+    await flush();
+    expect(mocks.prepareQuotation).toHaveBeenCalledTimes(1);
+    const input = mocks.prepareQuotation.mock.calls[0][0] as { CustomerID?: number };
+    expect(input.CustomerID).toBe(2);
+  });
+
+  it("clears the revision context when a correction is discarded and when the editor is re-entered", async () => {
+    await enterCorrection();
+    mocks.clearRevisionContext.mockClear();
+
+    act(() => textButton("Archive").click());
+    await flush();
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    act(() => button("Discard changes").click());
+    await waitForRoute();
+    await flush();
+    expect(mocks.clearRevisionContext).toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "0",
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await waitForRoute();
+    await flush();
+    expect(document.querySelector('button[aria-label="Open Quotation"]')).not.toBeNull();
+
+    mocks.clearRevisionContext.mockClear();
+    act(() => button("Open Quotation").click());
+    await waitForRoute();
+    await flush();
+    expect(mocks.clearRevisionContext).toHaveBeenCalled();
+
+    act(() => textButton("Archive").click());
+    await waitForRoute();
+    await flush();
+    mocks.clearRevisionContext.mockClear();
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "1",
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    await waitForRoute();
+    await flush();
+    expect(mocks.clearRevisionContext).toHaveBeenCalled();
+  });
+
+  it("opens correction mode with banner, locked customer, corrected CTA, and corrected export toast", async () => {
+    const line = {
+      ItemNo: 1,
+      Description: "Line",
+      Qty: 1,
+      UoM: "Lot",
+      UnitPrice: 1000,
+      DisplayUnitPrice: "Rp1.000",
+      MarginEnabled: false,
+      MarginPercent: 0,
+      MarginAmount: 0,
+      DiscountEnabled: false,
+      DiscountPercent: 0,
+      ListUnitPrice: 1000,
+      DiscountAmount: 0,
+      DisplayMarginAmount: "Rp0",
+      OriginalTotal: 1000,
+      DisplayOriginalTotal: "Rp1.000",
+      MarginalizedUnitPrice: 1000,
+      DisplayMarginalizedUnit: "Rp1.000",
+      MarginalizedTotal: 1000,
+      DisplayMarginalizedTotal: "Rp1.000",
+      Subs: [],
+      ShowSubPrices: false,
+    };
+    mocks.getRevision.mockImplementation(async (_id: number, revision: number) => ({
+      ...archived(revision),
+      Items: [line],
+    }));
+    await openArchivedQuotation();
+    expect(document.body.textContent).toContain("Correct Rev 02");
+
+    act(() => button("Correct Rev 02").click());
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Correct Revision 02 in place?");
+    typeCorrectionReason("  Fix price  ");
+    confirmCorrection("Correct Rev 02");
+    await waitForText("Save & export corrected Rev 02");
+
+    expect(mocks.setCorrectionContext).toHaveBeenCalledWith(
+      QUOTATION_ID,
+      QUOTE_NUMBER,
+      2,
+      "Fix price"
+    );
+    expect(document.body.textContent).toContain("Correction mode");
+    expect(document.body.textContent).toContain(
+      "Correcting revision 02 in place. The revision number stays 02; the old QR code and printed copies will verify as superseded."
+    );
+    expect(document.body.textContent).toContain("CORRECTING REV 02");
+    expect(document.body.textContent).toContain(
+      "Correcting 1502260012 · revision 02 in place"
+    );
+    expect(button("Customer").disabled).toBe(true);
+    expect(textButton("Save draft").disabled).toBe(true);
+
+    act(() => textButton("Prepare").click());
+    await flush();
+    await flush();
+    await flush();
+    expect(mocks.prepareQuotation).toHaveBeenCalledTimes(1);
+    const exportButton = button("Save & export corrected Rev 02");
+    expect(exportButton.disabled).toBe(false);
+    act(() => exportButton.click());
+    await waitForText(
+      "Quotation corrected. Revision 02 replaced; the old QR now verifies as superseded."
+    );
+    expect(mocks.exportQuotation).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks correction when the quotation currency differs from the company currency", async () => {
+    mocks.getCompany.mockResolvedValue({ ...PROFILE, Currency: "USD" });
+    mocks.getProfile.mockResolvedValue({ ...PROFILE, Currency: "USD" });
+    mocks.getCatalogue.mockResolvedValue([
+      IDR,
+      {
+        code: "USD",
+        exponent: 2,
+        symbol: "$",
+        position: "before",
+        groupSep: ",",
+        decimalSep: ".",
+        symbolSpaced: false,
+      },
+    ]);
+    await openArchivedQuotation();
+
+    act(() => button("Correct Rev 02").click());
+    await flush();
+    typeCorrectionReason("fix price");
+    confirmCorrection("Correct Rev 02");
+    await waitForText("was issued in IDR");
+
+    expect(mocks.setCorrectionContext).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });
