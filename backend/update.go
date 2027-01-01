@@ -126,6 +126,9 @@ func (u *UpdateAPI) GetChangelog() (string, error) {
 }
 
 func (u *UpdateAPI) CheckForUpdates() (UpdateInfo, error) {
+	if currentEnvironment() == "staging" {
+		return UpdateInfo{Current: AppVersion}, nil
+	}
 	client, err := api()
 	if err != nil {
 		return UpdateInfo{Current: AppVersion}, err

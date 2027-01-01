@@ -47,6 +47,7 @@ vi.mock("@backend/backend/AuthAPI", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@backend/backend/AuthAPI")>();
   return {
     ...actual,
+    Environment: () => Promise.resolve("production"),
     RestoreSession: (...args: unknown[]) => mocks.restoreSession(...args),
     CurrentUser: (...args: unknown[]) => mocks.currentUser(...args),
     GetCompany: (...args: unknown[]) => mocks.getCompany(...args),
@@ -530,8 +531,12 @@ describe("blank-first PO editor and two-step link through the real App (rc3 C1/C
     await renderApp();
 
     act(() => button("Open Purchase Orders").click());
-    await flush();
-    await flush();
+    for (let i = 0; i < 100; i++) {
+      if (document.querySelector('input[aria-label="Customer PO number"]') !== null) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
 
     expect(input("Customer PO number")).not.toBeNull();
     expect(document.body.textContent).toContain("Quotation");
@@ -544,8 +549,15 @@ describe("blank-first PO editor and two-step link through the real App (rc3 C1/C
     await flush();
 
     act(() => button("Link quotation").click());
-    await flush();
-    await flush();
+    for (let i = 0; i < 100; i++) {
+      if (
+        (document.body.textContent ?? "").includes("Step 1 of 2") &&
+        document.querySelector('button[aria-label="Quotation 1502260001, PT. Source"]') !== null
+      ) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
 
     expect(document.body.textContent).toContain("Step 1 of 2");
     act(() => button("Quotation 1502260001, PT. Source").click());

@@ -5,6 +5,7 @@ import { BrowserOpenURL } from "../../wailsjs/runtime";
 import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { displayVersion } from "../version";
+import type { AppEnvironment } from "../environment";
 import { Button, StatusBanner } from "./ui";
 
 type UpdateState = backend.UpdateInfo & { checked: boolean; offline: boolean };
@@ -83,10 +84,13 @@ export function useUpdateState(signedIn: boolean): {
 export function UpdateBanner({
   state,
   onDismiss,
+  environment = "production",
 }: {
   state: UpdateState;
   onDismiss: () => void;
+  environment?: AppEnvironment;
 }) {
+  if (environment === "staging") return null;
   if (!state.UpdateAvailable || (!state.Required && isDismissed(state.Latest))) return null;
   const openDownload = () => {
     try {

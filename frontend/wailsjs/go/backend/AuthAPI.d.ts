@@ -8,6 +8,8 @@ export function CheckSession():Promise<backend.SessionStatus>;
 
 export function CurrentUser():Promise<backend.AuthUserDTO>;
 
+export function Environment():Promise<string>;
+
 export function GetCompany():Promise<backend.CompanyProfile>;
 
 export function Login(arg1:string,arg2:string,arg3:boolean):Promise<backend.AuthUserDTO>;

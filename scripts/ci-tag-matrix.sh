@@ -12,3 +12,7 @@ done
 
 go test -tags dev,production -count=1 \
   -run 'TestKeyring' ./backend/auth
+
+go vet -tags staging,webkit2_41 ./ ./backend/auth
+go test -tags staging,webkit2_41 -count=1 \
+  -run 'TestAPIBaseURL|TestProductionAPIURL|TestKeyring|TestResolveStaging|TestStaging|TestConfigureEnvironment' ./ ./backend/auth

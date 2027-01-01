@@ -26,6 +26,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "configure API endpoint: %v\n", err)
 		os.Exit(1)
 	}
+	backend.ConfigureEnvironment(appEnvironment())
 	client := apiclient.New(apiBase, backend.SessionToken)
 	backend.ConfigureAPI(client)
 	authAPI := backend.NewAuthAPI()
@@ -34,7 +35,7 @@ func main() {
 	recoveryAPI := backend.NewRecoveryAPI()
 
 	err = wails.Run(&options.App{
-		Title:            "Vera",
+		Title:            appTitle(),
 		Width:            1024,
 		Height:           768,
 		Assets:           assets,

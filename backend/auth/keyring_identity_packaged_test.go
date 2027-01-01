@@ -1,4 +1,4 @@
-//go:build !dev || production
+//go:build (!dev || production) && !staging
 
 package auth
 
@@ -16,11 +16,13 @@ func TestKeyringIdentityPackaged(t *testing.T) {
 func TestKeyringPackagedOperationsUseProductionAccount(t *testing.T) {
 	savedSet, savedGet, savedDelete := keyringSet, keyringGet, keyringDelete
 	t.Cleanup(func() { keyringSet, keyringGet, keyringDelete = savedSet, savedGet, savedDelete })
+	SetSessionAccount("")
+	t.Cleanup(func() { SetSessionAccount("") })
 
 	type call struct{ operation, service, account string }
 	var calls []call
 	record := func(operation, service, account string) {
-		calls = append(calls, call{operation: operation, service: service, account: account})
+		calls = append(calls, call{operation, service, account})
 	}
 	keyringSet = func(service, account, secret string) error {
 		record("set", service, account)

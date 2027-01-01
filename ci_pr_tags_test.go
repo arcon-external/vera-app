@@ -634,6 +634,8 @@ func TestCITagMatrixScript(t *testing.T) {
 		"for tags in production dev production,debug; do",
 		`go test -tags "$tags,webkit2_41" -count=1`,
 		"go test -tags dev,production -count=1",
+		"go vet -tags staging,webkit2_41 ./ ./backend/auth",
+		"go test -tags staging,webkit2_41 -count=1",
 	)
 }
 

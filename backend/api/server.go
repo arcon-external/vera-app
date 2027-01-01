@@ -31,8 +31,24 @@ type Server struct {
 	redeemLimiter  *ipRateLimiter
 	backupDir      string
 	dsn            string
+	environment    string
 	gcsMu          sync.Mutex
 	gcsClients     map[string]*gcsClient
+}
+
+func normalizeServerEnvironment(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "staging":
+		return "staging"
+	case "development", "dev":
+		return "development"
+	default:
+		return "production"
+	}
+}
+
+func (s *Server) SetEnvironment(env string) {
+	s.environment = normalizeServerEnvironment(env)
 }
 
 func (s *Server) SetSigner(signer *backend.Signer) {
@@ -66,6 +82,7 @@ func (s *Server) backupDirOrDefault() string {
 
 func NewServer(database *store.Store, service *auth.Service, templates *backend.Quotation) *Server {
 	server := &Server{echo: echo.New(), database: database, service: service, templates: templates,
+		environment:    normalizeServerEnvironment(os.Getenv("VERA_ENV")),
 		verifyLimiter:  newIPRateLimiter(30, time.Minute),
 		previewLimiter: newIPRateLimiter(previewsPerMinute, time.Minute),
 		loginLimiter:   newIPRateLimiter(loginAttemptsPerMinute, time.Minute),
@@ -184,6 +201,9 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 }
 
 func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if s.environment == "staging" {
+		writer.Header().Set("X-Vera-Environment", "staging")
+	}
 	s.echo.ServeHTTP(writer, request)
 }
 

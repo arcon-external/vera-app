@@ -33,7 +33,7 @@ func (a *RecoveryAPI) recoveryDir() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("locate the config directory: %w", err)
 	}
-	return filepath.Join(base, "vera", recoveryDirName), nil
+	return filepath.Join(base, appConfigDirName(), recoveryDirName), nil
 }
 
 func (a *RecoveryAPI) path(userID int64) (string, error) {

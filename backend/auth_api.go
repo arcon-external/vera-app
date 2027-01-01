@@ -64,6 +64,10 @@ func NewAuthAPI() *AuthAPI {
 	return &AuthAPI{}
 }
 
+func (a *AuthAPI) Environment() string {
+	return currentEnvironment()
+}
+
 func toAuthUserDTO(user serverUser) AuthUserDTO {
 	return AuthUserDTO{
 		ID:                 user.ID,

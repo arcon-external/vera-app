@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +39,54 @@ func serverAddr(getenv func(string) string) string {
 	return defaultAPIAddr
 }
 
+func serverEnvironment(getenv func(string) string) (string, error) {
+	raw := strings.TrimSpace(getenv("VERA_ENV"))
+	if raw == "" {
+		return "production", nil
+	}
+	switch strings.ToLower(raw) {
+	case "production":
+		return "production", nil
+	case "staging":
+		return "staging", nil
+	case "development":
+		return "development", nil
+	default:
+		return "", fmt.Errorf("invalid VERA_ENV %q: use production, staging or development", raw)
+	}
+}
+
+func validateStagingPublicBaseURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fmt.Errorf("VERA_ENV=staging requires VERA_PUBLIC_BASE_URL to be set to an https URL")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Hostname() == "" {
+		return fmt.Errorf("VERA_ENV=staging requires VERA_PUBLIC_BASE_URL to be a valid https URL")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("VERA_ENV=staging requires VERA_PUBLIC_BASE_URL to be an https URL without credentials")
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return fmt.Errorf("VERA_ENV=staging requires VERA_PUBLIC_BASE_URL to be an https URL")
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.RawFragment != "" {
+		return fmt.Errorf("VERA_ENV=staging requires VERA_PUBLIC_BASE_URL to be an https URL without a query or fragment")
+	}
+	host := strings.ToLower(strings.TrimRight(parsed.Hostname(), "."))
+	if isProductionHost(host) {
+		return fmt.Errorf("VERA_ENV=staging refuses VERA_PUBLIC_BASE_URL pointing at the production host %q", host)
+	}
+	return nil
+}
+
+func isProductionHost(host string) bool {
+	return host == "arconpentapersada.co.id" ||
+		strings.HasSuffix(host, ".arconpentapersada.co.id") ||
+		host == "vera-api-171860943410.asia-southeast1.run.app"
+}
+
 func parseServerFlags(args []string) (bool, error) {
 	flags := flag.NewFlagSet("veraserver", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -57,6 +107,16 @@ func runWith(args []string, getenv func(string) string,
 	localDevelopment, err := parseServerFlags(args)
 	if err != nil {
 		return err
+	}
+
+	environment, err := serverEnvironment(getenv)
+	if err != nil {
+		return err
+	}
+	if environment == "staging" {
+		if err := validateStagingPublicBaseURL(getenv("VERA_PUBLIC_BASE_URL")); err != nil {
+			return err
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -97,6 +157,7 @@ func runWith(args []string, getenv func(string) string,
 	}
 
 	server := api.NewServer(database, auth.NewService(database), templates)
+	server.SetEnvironment(environment)
 	server.SetDSN(config.DSN)
 
 	signer, err := backend.LoadSignerFromEnvironment(ctx, database)

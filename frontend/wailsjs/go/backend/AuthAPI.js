@@ -14,6 +14,10 @@ export function CurrentUser() {
   return window['go']['backend']['AuthAPI']['CurrentUser']();
 }
 
+export function Environment() {
+  return window['go']['backend']['AuthAPI']['Environment']();
+}
+
 export function GetCompany() {
   return window['go']['backend']['AuthAPI']['GetCompany']();
 }

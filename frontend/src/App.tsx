@@ -137,7 +137,7 @@ import {
   type PurchaseOrderSettings,
   type WorkspaceSettings,
 } from "./workspaceSettings";
-import { CheckSession, GetCompany, Logout, RenewSession, RestoreSession } from "@backend/backend/AuthAPI";
+import { CheckSession, Environment, GetCompany, Logout, RenewSession, RestoreSession } from "@backend/backend/AuthAPI";
 import { ClearRecovery, LoadRecovery, SaveRecovery } from "@backend/backend/RecoveryAPI";
 import { GetCompanyUnits, GetCurrencyCatalogue } from "@backend/backend/AdminAPI";
 import { loadBindings, matchShortcut } from "./shortcuts";
@@ -167,6 +167,7 @@ import { emitFeaturesTutorialAdvance } from "./tutorialAnchors";
 import { EXPORT_DIR_KEY } from "./exportDir";
 import { adminTabForPage } from "./adminTabs";
 import { CurrencyUnknownCard } from "./components/CurrencyUnknownCard";
+import { normalizeAppEnvironment, type AppEnvironment } from "./environment";
 
 const QuotationCreateWorkspace = lazy(() =>
   import("./components/QuotationCreateWorkspace").then((module) => ({
@@ -510,6 +511,21 @@ function RouteLoading() {
 
 function App() {
   const [page, setPage] = useState<AppPage>("home");
+  const [environment, setEnvironment] = useState<AppEnvironment>("production");
+  const environmentRequested = useRef(false);
+  useEffect(() => {
+    if (environmentRequested.current) return;
+    environmentRequested.current = true;
+    if (typeof Environment !== "function") return;
+    try {
+      void Promise.resolve(Environment())
+        .then((value: unknown) => {
+          setEnvironment(normalizeAppEnvironment(value));
+        })
+        .catch(() => {});
+    } catch {
+    }
+  }, []);
   const [settingsOrigin, setSettingsOrigin] = useState<SettingsOrigin>(null);
   const [selectedQuotation, setSelectedQuotation] = useState<{
     id: number;
@@ -879,7 +895,9 @@ function App() {
 
   const signedIn = user !== null;
 
-  const { state: updateState, dismiss: dismissUpdate } = useUpdateState(signedIn);
+  const { state: updateState, dismiss: dismissUpdate } = useUpdateState(
+    signedIn && environment !== "staging"
+  );
   const { notes: whatsNew, dismiss: dismissWhatsNew } = useWhatsNew(signedIn);
 
   const loadCompany = useCallback(async () => {
@@ -2687,7 +2705,11 @@ function App() {
           <div className="h-8 w-48 animate-pulse rounded-md bg-paper-muted" aria-label="Checking session" />
         </div>
       ) : user === null ? (
-        <LoginPage onSignedIn={handleSignedIn} sessionEnded={sessionEnded} />
+        <LoginPage
+          onSignedIn={handleSignedIn}
+          sessionEnded={sessionEnded}
+          environment={environment}
+        />
       ) : (
     <>
       {recoveryPending !== null ? (
@@ -2707,10 +2729,15 @@ function App() {
           onRenew={() => void handleRenewSession()}
         />
       ) : null}
-      {updateState?.UpdateAvailable ? (
-        <UpdateBanner state={updateState} onDismiss={dismissUpdate} />
+      {environment !== "staging" && updateState?.UpdateAvailable ? (
+        <UpdateBanner
+          state={updateState}
+          onDismiss={dismissUpdate}
+          environment={environment}
+        />
       ) : null}
       <AppShell
+      environment={environment}
       page={visiblePage}
       settingsOrigin={settingsOrigin}
       inert={poLeave.pendingPage !== null}
