@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"vera-app/backend/localseed"
@@ -24,12 +25,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	target := flags.String("target", "", "the resolved local database name, confirmed explicitly (required)")
 	actorEmail := flags.String("actor-email", "", "an existing local administrator's email; defaults to the first active admin")
 	jsonOutput := flags.Bool("json", false, "print the report as JSON")
+	staging := flags.Bool("staging", false, "seed the Staging Neon branch when VERA_ENV=staging; pass the Staging branch DSN")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() > 0 {
 		fmt.Fprintln(stderr, "veraseed: unexpected arguments:", flags.Args())
 		return 2
+	}
+	environment := strings.TrimSpace(os.Getenv("VERA_ENV"))
+	if *staging && !strings.EqualFold(environment, "staging") {
+		fmt.Fprintln(stderr, "veraseed: --staging requires VERA_ENV=staging; refusing before any migration or write")
+		return 1
 	}
 
 	config, err := store.LoadConfigFromEnvironment()
@@ -42,9 +49,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	report, runErr := localseed.Run(ctx, localseed.Options{
-		Config:     config,
-		Target:     *target,
-		ActorEmail: *actorEmail,
+		Config:      config,
+		Target:      *target,
+		ActorEmail:  *actorEmail,
+		Environment: environment,
+		Staging:     *staging,
 	})
 	if *jsonOutput {
 		encoder := json.NewEncoder(stdout)

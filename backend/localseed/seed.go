@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,9 +34,11 @@ const (
 var markerVersion = strconv.Itoa(ManifestVersion)
 
 type Options struct {
-	Config     store.Config
-	Target     string
-	ActorEmail string
+	Config      store.Config
+	Target      string
+	ActorEmail  string
+	Environment string
+	Staging     bool
 }
 
 type FixtureReport struct {
@@ -69,7 +72,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, fmt.Errorf("local seed manifest: %w", err)
 	}
 
-	target, err := ValidateTarget(opts.Config, opts.Target)
+	environment := opts.Environment
+	if environment == "" {
+		environment = os.Getenv("VERA_ENV")
+	}
+	target, err := ValidateTargetForEnvironment(opts.Config, opts.Target, environment, opts.Staging)
 	if err != nil {
 		return Report{}, err
 	}

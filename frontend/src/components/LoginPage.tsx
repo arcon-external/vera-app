@@ -5,6 +5,8 @@ import { backend } from "@backend/models";
 import { BrowserOpenURL } from "../../wailsjs/runtime";
 import { errorMessage } from "../errors";
 import { displayVersion } from "../version";
+import type { AppEnvironment } from "../environment";
+import { StagingBadge } from "./EnvironmentBadge";
 import { Button, Card, StatusBanner } from "./ui";
 import { VeraLogo } from "./VeraLogo";
 
@@ -223,10 +225,12 @@ export function LoginUpdateNotice({
 export function LoginPage({
   onSignedIn,
   sessionEnded = false,
+  environment = "production",
 }: {
   onSignedIn: (user: SignedInUser) => void;
   
   sessionEnded?: boolean;
+  environment?: AppEnvironment;
 }) {
   const [mode, setMode] = useState<"signin" | "setup">("signin");
   const [email, setEmail] = useState("");
@@ -248,6 +252,10 @@ export function LoginPage({
   
   
   useEffect(() => {
+    if (environment === "staging") {
+      setUpdateNotice(null);
+      return;
+    }
     let live = true;
     void fetchLoginUpdateNotice(CheckForUpdates).then((notice) => {
       if (live) setUpdateNotice(notice);
@@ -255,7 +263,7 @@ export function LoginPage({
     return () => {
       live = false;
     };
-  }, []);
+  }, [environment]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -329,6 +337,11 @@ export function LoginPage({
       <div className="w-full max-w-[420px]">
         <div className="mb-6 flex flex-col items-center text-center">
           <VeraLogo className="h-16 w-auto" />
+          {environment === "staging" ? (
+            <div className="mt-3">
+              <StagingBadge subtle />
+            </div>
+          ) : null}
           <p className="mt-3 text-display font-semibold tracking-[-0.03em] text-ink-950">
             Vera
           </p>
@@ -336,7 +349,7 @@ export function LoginPage({
             Quotation Generator · PT Arcon Penta Persada
           </p>
         </div>
-        {mode === "signin" && updateNotice !== null ? (
+        {mode === "signin" && environment !== "staging" && updateNotice !== null ? (
           <LoginUpdateNotice {...updateNotice} />
         ) : null}
         {mode === "signin" && sessionEnded ? (

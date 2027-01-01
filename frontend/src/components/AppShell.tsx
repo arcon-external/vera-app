@@ -2,8 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent, ReactNode } from "react";
 import { NotificationBell } from "./NotificationBell";
 import { VeraLogo } from "./VeraLogo";
+import { StagingBadge } from "./EnvironmentBadge";
 import type { SignedInUser } from "./LoginPage";
 import type { AppPage } from "../poLeaveGuard";
+import type { AppEnvironment } from "../environment";
 
 export type WorkspaceId =
   | "quotation"
@@ -165,6 +167,7 @@ interface AppShellProps {
   onOpenPurchaseOrderSettings?: () => void;
   settingsOrigin?: SettingsOrigin;
   inert?: boolean;
+  environment?: AppEnvironment;
 }
 
 function initials(name: string): string {
@@ -210,6 +213,7 @@ export function AppShell({
   onOpenPurchaseOrderSettings,
   settingsOrigin = null,
   inert = false,
+  environment = "production",
 }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -399,6 +403,8 @@ export function AppShell({
               </span>
             </div>
           )}
+
+          {environment === "staging" ? <StagingBadge /> : null}
 
           {tabs.length > 0 ? (
             <nav

@@ -19,6 +19,14 @@ func apiBaseURL() (string, error) {
 	return resolveDevAPIBaseURL(os.Getenv, devEnvFile)
 }
 
+func appEnvironment() string {
+	return "dev"
+}
+
+func appTitle() string {
+	return "Vera (Dev)"
+}
+
 func resolveDevAPIBaseURL(getenv func(string) string, path string) (string, error) {
 	raw := strings.TrimSpace(getenv(devAPIURLVariable))
 	if raw == "" {

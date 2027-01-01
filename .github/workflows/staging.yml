@@ -1,0 +1,284 @@
+name: Staging deploy and desktop build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_desktop:
+        description: "Also build staging Windows and macOS installers"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Build, push, deploy staging
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check staging deploy readiness
+        id: ready
+        env:
+          GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          VERA_STAGING_API_URL: ${{ vars.VERA_STAGING_API_URL }}
+        run: |
+          if [ -z "$GCP_WIF_PROVIDER" ] || [ -z "$GCP_SERVICE_ACCOUNT" ] || [ -z "$VERA_STAGING_API_URL" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Staging deploy is not configured yet; set GCP_WIF_PROVIDER, GCP_SERVICE_ACCOUNT and VERA_STAGING_API_URL. Skipping."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.ready.outputs.ready == 'true'
+        uses: actions/checkout@v7
+
+      - name: Authenticate to Google Cloud
+        if: steps.ready.outputs.ready == 'true'
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Docker Buildx
+        if: steps.ready.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Artifact Registry
+        if: steps.ready.outputs.ready == 'true'
+        run: gcloud auth configure-docker asia-southeast1-docker.pkg.dev --quiet
+
+      - name: Build and push staging image
+        if: steps.ready.outputs.ready == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.veraserver
+          platforms: linux/amd64
+          push: true
+          tags: asia-southeast1-docker.pkg.dev/vera-app-508411/vera/veraserver:staging-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Deploy staging service
+        if: steps.ready.outputs.ready == 'true'
+        uses: google-github-actions/deploy-cloudrun@v3
+        with:
+          service: vera-api-staging
+          region: asia-southeast1
+          image: asia-southeast1-docker.pkg.dev/vera-app-508411/vera/veraserver:staging-${{ github.sha }}
+          env_vars: |
+            VERA_ENV=staging
+            VERA_POSTGRES_SCHEMA=vera
+            VERA_PUBLIC_BASE_URL=${{ vars.VERA_STAGING_API_URL }}
+          secrets: |
+            VERA_POSTGRES_DSN=vera-staging-postgres-dsn:latest
+            VERA_SIGNING_KEY=vera-staging-signing-key:latest
+          flags: --min-instances=0 --max-instances=1
+
+      - name: Allow public staging invocations
+        if: steps.ready.outputs.ready == 'true'
+        run: |
+          gcloud run services add-iam-policy-binding vera-api-staging \
+            --project=vera-app-508411 \
+            --region=asia-southeast1 \
+            --member=allUsers \
+            --role=roles/run.invoker \
+            --quiet
+
+      - name: Verify staging service
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          BASE: ${{ vars.VERA_STAGING_API_URL }}
+        run: |
+          set -euo pipefail
+          BASE="${BASE%/}"
+          for i in $(seq 1 30); do
+            HEADERS=$(mktemp)
+            CODE=$(curl -s -m 10 -o /dev/null -D "$HEADERS" -w "%{http_code}" "$BASE/health" || true)
+            ENV_VALUE=$(awk 'tolower($1)=="x-vera-environment:" {gsub("\r", "", $2); print $2}' "$HEADERS" | head -n 1)
+            rm -f "$HEADERS"
+            if [ "$CODE" = "200" ] && [ "$ENV_VALUE" = "staging" ]; then
+              echo "staging deploy verified: health 200 and X-Vera-Environment: staging"
+              exit 0
+            fi
+            if [ "$i" = "30" ]; then
+              echo "staging service never returned health 200 with X-Vera-Environment: staging (last code=$CODE header=$ENV_VALUE)" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+
+  build-desktop-staging:
+    name: Build staging desktop
+    if: inputs.build_desktop == true
+    timeout-minutes: 30
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows/amd64
+            artifact: vera-staging-windows-amd64
+            artifact_path: build/bin/Vera-Staging-windows-amd64-installer.exe
+          - os: macos-latest
+            platform: darwin/universal
+            artifact: vera-staging-macos-universal
+            artifact_path: build/bin/Vera-Staging-macos-universal.dmg
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check staging API URL
+        id: config
+        env:
+          VERA_STAGING_API_URL: ${{ vars.VERA_STAGING_API_URL }}
+        run: |
+          if [ -z "$VERA_STAGING_API_URL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::VERA_STAGING_API_URL is not configured; skipping the staging desktop build."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install Wails CLI and packaging tools
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            choco install nsis -y
+            echo "C:\Program Files (x86)\NSIS" >> "$GITHUB_PATH"
+          else
+            brew install create-dmg
+          fi
+
+      - name: Install frontend dependencies
+        if: steps.config.outputs.configured == 'true'
+        run: npm --prefix frontend ci
+
+      - name: Apply staging desktop identity
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          node <<'NODE'
+          const fs = require("fs");
+          const wailsPath = "wails.json";
+          const wails = JSON.parse(fs.readFileSync(wailsPath, "utf8"));
+          wails.name = "VeraStaging";
+          wails.outputfilename = "VeraStaging";
+          wails.info = Object.assign({}, wails.info, {
+            productName: "Vera Staging",
+            comments: "Vera Staging (test environment)",
+          });
+          fs.writeFileSync(wailsPath, JSON.stringify(wails, null, 2) + "\n");
+
+          const nsiPath = "build/windows/installer/project.nsi";
+          const nsiDefines = [
+            '!define INFO_PROJECTNAME "VeraStaging"',
+            '!define INFO_PRODUCTNAME "Vera Staging"',
+            '!define PRODUCT_EXECUTABLE "VeraStaging.exe"',
+            '!define UNINST_KEY_NAME "PT Arcon Penta Persada Vera Staging"',
+            "",
+          ].join("\n");
+          const nsi = fs.readFileSync(nsiPath, "utf8");
+          if (!nsi.includes('!define INFO_PROJECTNAME "VeraStaging"')) {
+            fs.writeFileSync(nsiPath, nsi.replace('!include "wails_tools.nsh"', nsiDefines + '!include "wails_tools.nsh"'));
+          }
+
+          const toolsPath = "build/windows/installer/wails_tools.nsh";
+          let tools = fs.readFileSync(toolsPath, "utf8");
+          for (const [token, value] of [
+            ['!define INFO_PROJECTNAME "{{.Name}}"', '!define INFO_PROJECTNAME "VeraStaging"'],
+            ['!define INFO_COMPANYNAME "{{.Info.CompanyName}}"', '!define INFO_COMPANYNAME "' + wails.info.companyName + '"'],
+            ['!define INFO_PRODUCTNAME "{{.Info.ProductName}}"', '!define INFO_PRODUCTNAME "Vera Staging"'],
+            ['!define INFO_PRODUCTVERSION "{{.Info.ProductVersion}}"', '!define INFO_PRODUCTVERSION "' + wails.info.productVersion + '"'],
+            ['!define INFO_COPYRIGHT "{{.Info.Copyright}}"', '!define INFO_COPYRIGHT "' + wails.info.copyright + '"'],
+            ['!define UNINST_KEY_NAME "${INFO_COMPANYNAME}${INFO_PRODUCTNAME}"', '!define UNINST_KEY_NAME "PT Arcon Penta Persada Vera Staging"'],
+          ]) {
+            tools = tools.split(token).join(value);
+          }
+          fs.writeFileSync(toolsPath, tools);
+
+          const plistPath = "build/darwin/Info.plist";
+          let plist = fs.readFileSync(plistPath, "utf8");
+          plist = plist
+            .split("{{.Info.ProductName}}").join("Vera Staging")
+            .split("{{.OutputFilename}}").join("VeraStaging")
+            .split("com.wails.{{.Name}}").join("com.wails.VeraStaging")
+            .split("{{.Name}}").join("VeraStaging");
+          fs.writeFileSync(plistPath, plist);
+          NODE
+
+      - name: Resolve staging build ldflags
+        if: steps.config.outputs.configured == 'true'
+        id: meta
+        env:
+          VERA_STAGING_API_URL: ${{ vars.VERA_STAGING_API_URL }}
+        run: |
+          VERSION="$(node -e 'const fs = require("fs"); const version = JSON.parse(fs.readFileSync("wails.json", "utf8")).info.productVersion.replace(/^v/, ""); process.stdout.write(version);')"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          echo "ldflags=-X main.stagingAPIURL=${VERA_STAGING_API_URL} -X vera-app/backend.AppVersion=v${VERSION}-staging.${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Windows staging installer
+        if: steps.config.outputs.configured == 'true' && runner.os == 'Windows'
+        env:
+          LDFLAGS: ${{ steps.meta.outputs.ldflags }}
+        run: |
+          wails build --clean --trimpath --platform ${{ matrix.platform }} -nsis -tags staging -ldflags "$LDFLAGS"
+          cd build/bin
+          for f in *-installer.exe; do
+            if [ -e "$f" ]; then
+              mv "$f" Vera-Staging-windows-amd64-installer.exe
+            fi
+          done
+          ls -l Vera-Staging-windows-amd64-installer.exe
+
+      - name: Build macOS staging disk image
+        if: steps.config.outputs.configured == 'true' && runner.os == 'macOS'
+        env:
+          LDFLAGS: ${{ steps.meta.outputs.ldflags }}
+        run: |
+          wails build --clean --trimpath --platform ${{ matrix.platform }} -tags staging -ldflags "$LDFLAGS"
+          APP="$(ls -d build/bin/*.app | head -1)"
+          mv "$APP" "build/bin/Vera Staging.app"
+          APP="build/bin/Vera Staging.app"
+          create-dmg \
+            --volname "Vera Staging" \
+            --window-size 540 380 \
+            --app-drop-link 380 180 \
+            --format ULFO \
+            "build/bin/Vera-Staging-macos-universal.dmg" "$APP"
+
+      - name: Upload staging artifacts
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
