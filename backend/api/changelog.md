@@ -4,6 +4,16 @@ Staff-facing release notes for Vera. Entries use plain language and only
 describe user-visible changes; internal chores never appear here. Sections
 per version: Added, Changed, Fixed, Security.
 
+## [0.25.3] - 2027-01-01
+
+### Changed
+
+- **Stacked-card detail indicator replaces corner dots.** Quotation line-item
+  cells with expandable pricing details now show a quiet full-width stacked
+  paper lip beneath the bottom edge instead of corner dots, keeping
+  disabled fields completely bare while preserving the smooth Dynamic Pill
+  Bloom and soft settle bounce when hovering or focusing. (#784, #785)
+
 ## [0.25.2] - 2027-01-01
 
 ### Changed
