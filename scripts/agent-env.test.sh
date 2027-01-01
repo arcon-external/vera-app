@@ -413,8 +413,20 @@ assert_contains "reset refusal names --yes" "$err" "--yes"
 
 printf '\n== reset refuses before dropping when go is missing ==\n'
 : > "$FAKE_DOCKER_CALLS"
+no_go_bin="$tmp/no-go-bin"
+mkdir -p "$no_go_bin"
+for tool_dir in /usr/bin /bin; do
+  if [[ -d "$tool_dir" ]]; then
+    for tool_path in "$tool_dir"/*; do
+      [[ -e "$tool_path" ]] || continue
+      tool_name="${tool_path##*/}"
+      [[ "$tool_name" == "go" ]] && continue
+      [[ -e "$no_go_bin/$tool_name" ]] || ln -s "$tool_path" "$no_go_bin/$tool_name"
+    done
+  fi
+done
 mv "$fake_bin/go" "$fake_bin/go.hidden"
-export PATH="$fake_bin:/usr/bin:/bin"
+export PATH="$fake_bin:$no_go_bin"
 run_script reset --yes
 export PATH="$fake_bin:$original_path"
 mv "$fake_bin/go.hidden" "$fake_bin/go"
