@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"vera-app/backend/apiclient"
 )
 
 func backupCommands() *command {
@@ -17,24 +19,46 @@ func backupCommands() *command {
 	)
 }
 
+func backupClient(a *app, platformToken, adminPath, platformPath string) (*apiclient.Client, string, error) {
+	token := strings.TrimSpace(platformToken)
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("VERA_PLATFORM_OPERATOR_TOKEN"))
+	}
+	if token == "" {
+		client, err := a.client()
+		if err != nil {
+			return nil, "", err
+		}
+		return client, adminPath, nil
+	}
+	client, err := a.anonClient()
+	if err != nil {
+		return nil, "", err
+	}
+	client.SetPlatformToken(token)
+	return client, platformPath, nil
+}
+
 func backupDownloadCommand() *command {
 	var out string
+	var platformToken string
 	return &command{
 		name:    "download",
 		summary: "Download the most recent database dump.",
-		usage:   "vera backup download [--out backups/vera.dump]",
+		usage:   "vera backup download [--out backups/vera.dump] [--platform-token ...]",
 		flags: func(fs *flag.FlagSet) {
 			fs.StringVar(&out, "out", "", "where to write it (default: the name the server reports, in this directory)")
+			fs.StringVar(&platformToken, "platform-token", "", "platform operator token (default: $VERA_PLATFORM_OPERATOR_TOKEN)")
 		},
 		run: func(a *app) error {
 			if err := a.requireArgs(0, "no arguments"); err != nil {
 				return err
 			}
-			client, err := a.client()
+			client, path, err := backupClient(a, platformToken, "/v1/admin/backup/latest", "/v1/platform/backup/latest")
 			if err != nil {
 				return err
 			}
-			filename, _, body, err := client.OpenDownload("/v1/admin/backup/latest", "vera-backup.dump")
+			filename, _, body, err := client.OpenDownload(path, "vera-backup.dump")
 			if err != nil {
 				if strings.Contains(err.Error(), "no backups available") {
 					return fmt.Errorf("the server has no backups yet")
@@ -65,13 +89,15 @@ func backupDownloadCommand() *command {
 func backupRestoreCommand() *command {
 	var file string
 	var force bool
+	var platformToken string
 	return &command{
 		name:    "restore",
 		summary: "Replace the server's database with a dump. Destructive, and deliberately awkward.",
-		usage:   "vera backup restore --file backup.dump --yes",
+		usage:   "vera backup restore --file backup.dump --yes [--platform-token ...]",
 		flags: func(fs *flag.FlagSet) {
 			fs.StringVar(&file, "file", "", "the dump to upload (required)")
 			fs.BoolVar(&force, "force", false, "also proceed when the dump looks old or small")
+			fs.StringVar(&platformToken, "platform-token", "", "platform operator token (default: $VERA_PLATFORM_OPERATOR_TOKEN)")
 		},
 		run: func(a *app) error {
 			if err := a.requireArgs(0, "no arguments"); err != nil {
@@ -119,7 +145,7 @@ func backupRestoreCommand() *command {
 				return err
 			}
 
-			client, err := a.client()
+			client, path, err := backupClient(a, platformToken, "/v1/admin/backup/restore", "/v1/platform/backup/restore")
 			if err != nil {
 				return err
 			}
@@ -131,7 +157,7 @@ func backupRestoreCommand() *command {
 				AuditWarning    string `json:"auditWarning"`
 			}
 			a.note("Uploading %s…", humanBytes(info.Size()))
-			if err := client.UploadFile("/v1/admin/backup/restore", "dump", filepath.Base(file), upload, info.Size(), &response); err != nil {
+			if err := client.UploadFile(path, "dump", filepath.Base(file), upload, info.Size(), &response); err != nil {
 				return err
 			}
 

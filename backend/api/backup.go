@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -746,7 +747,43 @@ func writeBackupDownload(context echo.Context, name string, body io.Reader, size
 	return streamBackupDownload(context, name, body, size, limit)
 }
 
+func platformTokenMatch(provided, expected string) bool {
+	if expected == "" || provided == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+func (s *Server) platformTokenOrEnv() string {
+	if token := strings.TrimSpace(s.platformOperatorToken); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv("VERA_PLATFORM_OPERATOR_TOKEN"))
+}
+
+func (s *Server) requirePlatformOperator(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(context echo.Context) error {
+		expected := s.platformTokenOrEnv()
+		if expected == "" || !platformTokenMatch(context.Request().Header.Get("X-Vera-Platform-Token"), expected) {
+			return context.JSON(http.StatusForbidden, map[string]string{
+				"error": "platform operator token is required",
+				"code":  "platform_operator_required",
+			})
+		}
+		return next(context)
+	}
+}
+
 func (s *Server) requireGlobalBackupAccess(context echo.Context) (bool, error) {
+	if expected := s.platformTokenOrEnv(); expected != "" {
+		if !platformTokenMatch(context.Request().Header.Get("X-Vera-Platform-Token"), expected) {
+			return false, context.JSON(http.StatusForbidden, map[string]string{
+				"error": "platform operator token is required",
+				"code":  "platform_operator_required",
+			})
+		}
+		return true, nil
+	}
 	requestContext := context.Request().Context()
 	org, err := s.database.RequireOrg(requestContext)
 	if err != nil {

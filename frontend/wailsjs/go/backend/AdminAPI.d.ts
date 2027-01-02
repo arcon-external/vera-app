@@ -16,9 +16,11 @@ export function DecideEmailChange(arg1:number,arg2:boolean):Promise<void>;
 
 export function DeleteClient(arg1:number):Promise<string>;
 
+export function DeleteCompany(arg1:string,arg2:string):Promise<backend.CompanyDeleteResult>;
+
 export function DeleteUser(arg1:number):Promise<string>;
 
-export function DownloadBackup():Promise<string>;
+export function ExportCompanyData():Promise<string>;
 
 export function GetCompanyLabels():Promise<Array<backend.CompanyLabelEntry>>;
 
@@ -41,8 +43,6 @@ export function ListDeletionRequests():Promise<Array<backend.DeletionRequest>>;
 export function ListEmailChangeRequests():Promise<Array<backend.EmailChangeRow>>;
 
 export function ListUsers():Promise<Array<backend.ManagedUser>>;
-
-export function RestoreBackup():Promise<backend.RestoreResult>;
 
 export function SetCompanyLogo(arg1:string,arg2:string):Promise<void>;
 

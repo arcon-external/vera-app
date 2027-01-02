@@ -35,6 +35,12 @@ slides the idle deadline and never crosses the absolute cap.
 | Verification | Public portal at `/v/<handle>`; QR codes print on every exported document |
 | Database | Neon PG18 Singapore, `neondb`, `vera` schema, direct endpoint (never `-pooler`) |
 
+`VERA_ORG_BUCKET` selects the GCS bucket for per-organization objects stored
+under `orgs/<organization-uuid>/`; organization deletion removes only that
+prefix. `VERA_PLATFORM_OPERATOR_TOKEN` is the shared platform-operator secret
+checked in `X-Vera-Platform-Token` for global backup/restore across tenants;
+when unset, the legacy single-organization guard remains.
+
 Transport encryption is Cloud Run managed TLS. The desktop holds no
 `VERA_POSTGRES_DSN` and never opens a database connection. PDF rendering
 stays local. Offline mode is gone by design.

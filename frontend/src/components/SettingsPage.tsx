@@ -6,13 +6,13 @@ import { ChangePassword, LogoutEverywhere, MyEmailChangeRequests, RequestDeletio
 import { backend } from "@backend/models";
 import {
   ClearCompanyLogo,
-  DownloadBackup,
+  DeleteCompany,
+  ExportCompanyData,
   GetCompanyLabels,
   GetCompanyLogo,
   GetCompanyProfile,
   GetCompanyUnits,
   GetCurrencyCatalogue,
-  RestoreBackup,
   SetCompanyLogo,
   SetUserEmail,
   UpdateCompanyGeneral,
@@ -1097,7 +1097,7 @@ function PasswordCard() {
   );
 }
 
-export function BackupCard() {
+export function CompanyExportCard() {
   const [busy, setBusy] = useState(false);
   const { pushToast } = useToast();
 
@@ -1105,10 +1105,10 @@ export function BackupCard() {
     if (busy) return;
     setBusy(true);
     try {
-      const path = (await DownloadBackup()) as string;
-      pushToast("success", `Backup saved to ${path}.`);
+      const path = (await ExportCompanyData()) as string;
+      pushToast("success", `Company data exported to ${path}.`);
     } catch (err: unknown) {
-      pushToast("error", errorMessage(err, "We couldn't download the backup."));
+      pushToast("error", errorMessage(err, "We couldn't export the company data."));
     } finally {
       setBusy(false);
     }
@@ -1116,48 +1116,59 @@ export function BackupCard() {
 
   return (
     <Card className="p-5">
-      <SectionHeading title="Database backup" />
+      <SectionHeading title="Company data export" />
       <p className="max-w-2xl text-body text-ink-600">
-        Download the newest nightly database backup to this machine. To
-        restore one, use the restore section below. It takes a safety
-        snapshot first and signs everyone out.
+        Download a ZIP archive containing this company's records and files.
+        Passwords, sessions, and server signing keys are not included.
       </p>
       <div className="mt-4">
         <Button variant="secondary" onClick={() => void download()} busy={busy}>
-          {busy ? "Preparing…" : "Download latest backup"}
+          {busy ? "Preparing…" : "Export company data"}
         </Button>
       </div>
     </Card>
   );
 }
 
-interface RestoreOutcome {
-  SafetySnapshot: string;
-  Quotations: number;
-  Revisions: number;
-}
-
-export function RestoreCard() {
-  const [confirmText, setConfirmText] = useState("");
+export function DeleteCompanyCard({
+  companyName,
+  onDeleted,
+}: {
+  companyName?: string;
+  onDeleted?: () => void;
+}) {
+  const [confirmName, setConfirmName] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<RestoreOutcome | null>(null);
+  const [error, setError] = useState("");
   const { pushToast } = useToast();
-  const armed = confirmText.trim().toUpperCase() === "RESTORE";
+  const expectedName = companyName ?? "";
+  const armed =
+    Boolean(companyName) &&
+    confirmName === companyName &&
+    password.length > 0;
 
-  const restore = async () => {
+  const remove = async () => {
     if (busy || !armed) return;
     setBusy(true);
-    setOutcome(null);
+    setError("");
     try {
-      const result = (await RestoreBackup()) as RestoreOutcome;
-      setOutcome(result);
-      setConfirmText("");
+      const result = (await DeleteCompany(
+        confirmName,
+        password
+      )) as backend.CompanyDeleteResult;
+      setConfirmName("");
+      setPassword("");
+      const warning = result?.StorageWarning?.trim();
       pushToast(
         "success",
-        `Restore complete: ${result.Quotations} quotations, ${result.Revisions} revisions. Everyone has been signed out. Sign in again.`
+        warning ? `Company data deleted. ${warning}` : "Company data deleted."
       );
+      onDeleted?.();
     } catch (err: unknown) {
-      pushToast("error", errorMessage(err, "We couldn't restore the backup."));
+      const message = errorMessage(err, "We couldn't delete the company data.");
+      setError(message);
+      pushToast("error", message);
     } finally {
       setBusy(false);
     }
@@ -1165,39 +1176,47 @@ export function RestoreCard() {
 
   return (
     <Card className="border-danger-200 p-5">
-      <SectionHeading title="Restore database" />
+      <SectionHeading title="Delete company data" />
       <StatusBanner tone="danger">
-        Restoring replaces the entire database with the selected backup. A
-        safety snapshot of the current state is taken first, and{" "}
-        <span className="font-semibold">everyone is signed out immediately</span>,{" "}
-        including you. Coordinate with the team before proceeding.
+        Permanently deletes this company's records, accounts, and stored files.
+        No other company on Vera is affected. Export your company data first if
+        you may need a copy.
       </StatusBanner>
       <div className="mt-4 grid max-w-xl gap-3">
+        {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
         <label className="flex flex-col gap-1.5">
           <span className="text-caption font-medium text-ink-600">
-            Type RESTORE to arm the restore button
+            {expectedName
+              ? `Type ${expectedName} to confirm`
+              : "Type the company name to confirm"}
           </span>
           <input
             type="text"
-            value={confirmText}
-            onChange={(event) => setConfirmText(event.target.value)}
-            placeholder="RESTORE"
+            value={confirmName}
+            onChange={(event) => setConfirmName(event.target.value)}
+            placeholder={expectedName || "Company name"}
             autoComplete="off"
             className={fieldClass}
           />
         </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption font-medium text-ink-600">
+            Current admin password
+          </span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Your current password"
+            className={fieldClass}
+          />
+        </label>
         <div>
-          <Button variant="danger" onClick={() => void restore()} busy={busy} disabled={!armed}>
-            {busy ? "Restoring… (this takes a while)" : "Select backup and restore"}
+          <Button variant="danger" onClick={() => void remove()} busy={busy} disabled={!armed}>
+            {busy ? "Deleting…" : "Delete company data"}
           </Button>
         </div>
-        {outcome ? (
-          <p className="text-caption leading-relaxed text-ink-500">
-            Restored {outcome.Quotations} quotations and {outcome.Revisions} revisions.
-            Safety snapshot: <span className="font-medium text-ink-900">{outcome.SafetySnapshot}</span>.
-            Sign in again to continue.
-          </p>
-        ) : null}
       </div>
     </Card>
   );

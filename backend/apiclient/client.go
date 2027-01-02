@@ -16,9 +16,10 @@ import (
 )
 
 type Client struct {
-	token   func() string
-	http    *http.Client
-	baseURL string
+	token         func() string
+	http          *http.Client
+	baseURL       string
+	platformToken string
 }
 
 type ConflictInfo struct {
@@ -127,6 +128,19 @@ func (c *Client) SetTimeout(d time.Duration) {
 	}
 }
 
+func (c *Client) SetPlatformToken(token string) {
+	c.platformToken = strings.TrimSpace(token)
+}
+
+func (c *Client) authorize(request *http.Request) {
+	if token := c.token(); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	if c.platformToken != "" {
+		request.Header.Set("X-Vera-Platform-Token", c.platformToken)
+	}
+}
+
 func New(baseURL string, token func() string) *Client {
 	if token == nil {
 		token = func() string { return "" }
@@ -172,9 +186,7 @@ func (c *Client) do(method, path string, body any, out any) error {
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -267,9 +279,7 @@ func (c *Client) PostForm(path string, form map[string]string) (string, error) {
 		return "", fmt.Errorf("build form request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return "", &TransportError{Err: err}
@@ -293,9 +303,7 @@ func (c *Client) GetBody(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("build API request: %w", err)
 	}
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return "", &TransportError{Err: err}
@@ -384,9 +392,7 @@ func (c *Client) Upload(path, fieldName, filename string, data []byte, out any) 
 		return fmt.Errorf("build API request: %w", err)
 	}
 	request.Header.Set("Content-Type", writer.FormDataContentType())
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return &TransportError{Err: err}
@@ -412,9 +418,7 @@ func (c *Client) GetBytes(path string) (data []byte, header http.Header, err err
 	if err != nil {
 		return nil, nil, fmt.Errorf("build API request: %w", err)
 	}
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return nil, nil, &TransportError{Err: err}
@@ -452,9 +456,7 @@ func (c *Client) OpenDownload(path, defaultName string) (filename string, size i
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("build API request: %w", err)
 	}
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		return "", 0, nil, &TransportError{Err: err}
@@ -505,9 +507,7 @@ func (c *Client) UploadFile(path, fieldName, filename string, data io.Reader, si
 	}
 	request.ContentLength = -1
 	request.Header.Set("Content-Type", contentType)
-	if token := c.token(); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
+	c.authorize(request)
 	response, err := c.http.Do(request)
 	if err != nil {
 		reader.Close()

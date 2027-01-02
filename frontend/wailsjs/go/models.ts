@@ -353,6 +353,24 @@ export namespace backend {
 	        this.MustChangePassword = source["MustChangePassword"];
 	    }
 	}
+	export class CompanyDeleteResult {
+	    Deleted: boolean;
+	    OrganizationID: string;
+	    OrganizationName: string;
+	    StorageWarning: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CompanyDeleteResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Deleted = source["Deleted"];
+	        this.OrganizationID = source["OrganizationID"];
+	        this.OrganizationName = source["OrganizationName"];
+	        this.StorageWarning = source["StorageWarning"];
+	    }
+	}
 	export class CompanyLabelEntry {
 	    Key: string;
 	    Value: string;
@@ -3783,22 +3801,6 @@ export namespace backend {
 	}
 
 
-	export class RestoreResult {
-	    SafetySnapshot: string;
-	    Quotations: number;
-	    Revisions: number;
-
-	    static createFrom(source: any = {}) {
-	        return new RestoreResult(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.SafetySnapshot = source["SafetySnapshot"];
-	        this.Quotations = source["Quotations"];
-	        this.Revisions = source["Revisions"];
-	    }
-	}
 	export class SavedDraft {
 	    Payload: string;
 	    Subject: string;

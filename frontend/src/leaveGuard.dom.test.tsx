@@ -29,13 +29,13 @@ vi.mock("@backend/backend/AdminAPI", () => ({
   SetUserEmail: vi.fn(),
   SetUserRole: vi.fn(),
   ClearCompanyLogo: vi.fn(),
-  DownloadBackup: vi.fn(async () => "/tmp/backup.sql"),
+  DeleteCompany: vi.fn(),
+  ExportCompanyData: vi.fn(async () => "/tmp/vera-company-export.zip"),
   GetCompanyLabels: vi.fn(async () => []),
   GetCompanyLogo: vi.fn(async () => ({ LogoBase64: "", LogoMime: "", BuiltIn: true })),
   GetCompanyProfile: (...args: unknown[]) => profileMock(...args),
   GetCompanyUnits: vi.fn(async () => []),
   GetCurrencyCatalogue: vi.fn(async () => []),
-  RestoreBackup: vi.fn(),
   SetCompanyLogo: vi.fn(),
   UpdateCompanyGeneral: vi.fn(),
   UpdateCompanyLabels: vi.fn(),
@@ -247,6 +247,7 @@ describe("Admin/Company exercise: leaving unsaved edits asks (issue #491)", () =
     });
     await flush();
     expect(prompt()).toBeNull();
-    expect(document.body.textContent).toContain("Download latest backup");
+    expect(document.body.textContent).toContain("Company data export");
+    expect(document.body.textContent).toContain("Delete company data");
   });
 });

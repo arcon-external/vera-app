@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 
 	"vera-app/backend/currency"
 
@@ -538,19 +537,19 @@ func itoa(n int64) string {
 	return string(digits)
 }
 
-func (a *AdminAPI) DownloadBackup() (string, error) {
+func (a *AdminAPI) ExportCompanyData() (string, error) {
 	client, err := api()
 	if err != nil {
 		return "", err
 	}
-	filename, data, err := client.Download("/v1/admin/backup/latest", "vera-backup.dump")
+	filename, data, err := client.Download("/v1/admin/company/export", "vera-company-export.zip")
 	if err != nil {
 		return "", err
 	}
 	filePath, err := saveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           "Save Database Backup",
+		Title:           "Save Company Data Export",
 		DefaultFilename: filename,
-		Filters:         []runtime.FileFilter{{DisplayName: "Postgres Dump (*.dump)", Pattern: "*.dump"}},
+		Filters:         []runtime.FileFilter{{DisplayName: "ZIP Archive (*.zip)", Pattern: "*.zip"}},
 	})
 	if err != nil {
 		return "", fmt.Errorf("open save dialog: %w", err)
@@ -559,52 +558,29 @@ func (a *AdminAPI) DownloadBackup() (string, error) {
 		return "", fmt.Errorf("user cancelled")
 	}
 	if err := os.WriteFile(filePath, data, 0o600); err != nil {
-		return "", fmt.Errorf("write backup: %w", err)
+		return "", fmt.Errorf("write export: %w", err)
 	}
 	return filePath, nil
 }
 
-var openFileDialog = runtime.OpenFileDialog
-
-type RestoreResult struct {
-	SafetySnapshot string
-	Quotations     int64
-	Revisions      int64
+type CompanyDeleteResult struct {
+	Deleted          bool
+	OrganizationID   string
+	OrganizationName string
+	StorageWarning   string
 }
 
-func (a *AdminAPI) RestoreBackup() (RestoreResult, error) {
+func (a *AdminAPI) DeleteCompany(confirmName, password string) (CompanyDeleteResult, error) {
 	client, err := api()
 	if err != nil {
-		return RestoreResult{}, err
+		return CompanyDeleteResult{}, err
 	}
-	filePath, err := openFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:   "Select Database Backup to Restore",
-		Filters: []runtime.FileFilter{{DisplayName: "Postgres Dump (*.dump)", Pattern: "*.dump"}},
-	})
-	if err != nil {
-		return RestoreResult{}, fmt.Errorf("open file dialog: %w", err)
+	var result CompanyDeleteResult
+	if err := client.Post("/v1/admin/company/delete", map[string]string{
+		"confirmName": confirmName,
+		"password":    password,
+	}, &result); err != nil {
+		return CompanyDeleteResult{}, err
 	}
-	if filePath == "" {
-		return RestoreResult{}, fmt.Errorf("user cancelled")
-	}
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		return RestoreResult{}, fmt.Errorf("read backup file: %w", err)
-	}
-	if len(data) < 5 || len(data) > 512<<20 || string(data[:5]) != "PGDMP" {
-		return RestoreResult{}, fmt.Errorf("not a Postgres custom-format dump (missing PGDMP header)")
-	}
-	var response struct {
-		SafetySnapshot string `json:"safetySnapshot"`
-		Quotations     int64  `json:"quotations"`
-		Revisions      int64  `json:"revisions"`
-	}
-	if err := client.Upload("/v1/admin/backup/restore", "dump", filepath.Base(filePath), data, &response); err != nil {
-		return RestoreResult{}, err
-	}
-	return RestoreResult{
-		SafetySnapshot: response.SafetySnapshot,
-		Quotations:     response.Quotations,
-		Revisions:      response.Revisions,
-	}, nil
+	return result, nil
 }

@@ -18,7 +18,12 @@ import {
   unitsFingerprint,
 } from "../companySaves";
 import { ToastProvider } from "../toast";
-import { companySaveDeps, CompanyProfileCard } from "./SettingsPage";
+import {
+  companySaveDeps,
+  CompanyExportCard,
+  CompanyProfileCard,
+  DeleteCompanyCard,
+} from "./SettingsPage";
 import { CompanyPortalTab } from "./CompanyPortalTab";
 import { CompanyQuotationTab } from "./CompanyQuotationTab";
 import { tabId, tabPanelId } from "./TabBar";
@@ -428,13 +433,18 @@ const mocked = vi.hoisted(() => ({
 
 vi.mock("@backend/backend/AdminAPI", () => ({
   ClearCompanyLogo: vi.fn(async () => {}),
-  DownloadBackup: vi.fn(async () => ""),
+  DeleteCompany: vi.fn(async () => ({
+    Deleted: true,
+    OrganizationID: "",
+    OrganizationName: "",
+    StorageWarning: "",
+  })),
+  ExportCompanyData: vi.fn(async () => ""),
   GetCompanyLabels: vi.fn(async () => []),
   GetCompanyLogo: vi.fn(async () => ({})),
   GetCompanyProfile: vi.fn(async () => ({})),
   GetCompanyUnits: vi.fn(async () => []),
   GetCurrencyCatalogue: vi.fn(async () => []),
-  RestoreBackup: vi.fn(async () => ({})),
   SetCompanyLogo: vi.fn(async () => {}),
   SetUserEmail: vi.fn(async () => ({})),
   UpdateCompanyGeneral: mocked.updateGeneral,
@@ -478,5 +488,36 @@ describe("the page hands every save the identity refresh", () => {
     expect(refused.saved).toBe(false);
     expect(mocked.refreshIdentity).not.toHaveBeenCalled();
     expect(errorMessage(refused.error, "fallback")).toBe("company legal name is required");
+  });
+});
+
+describe("company data export and deletion cards", () => {
+  it("renders the export card and the protected delete card", () => {
+    const html = renderToString(
+      <ToastProvider>
+        <CompanyExportCard />
+        <DeleteCompanyCard companyName="PT Arcon" />
+      </ToastProvider>
+    );
+    expect(html).toContain("Company data export");
+    expect(html).toContain("Export company data");
+    expect(html).toContain("Delete company data");
+    expect(html).toContain("Type PT Arcon to confirm");
+    expect(html).toContain('type="password"');
+    expect(html).toContain('autoComplete="current-password"');
+  });
+
+  it("keeps the delete button disabled when the company name is omitted or empty", () => {
+    for (const card of [
+      <DeleteCompanyCard />,
+      <DeleteCompanyCard companyName="" />,
+    ]) {
+      const html = renderToString(<ToastProvider>{card}</ToastProvider>);
+      const deleteButton = buttons(html).find((segment) =>
+        segment.includes(">Delete company data</button>")
+      );
+      expect(deleteButton).toBeDefined();
+      expect(deleteButton).toContain(" disabled=");
+    }
   });
 });

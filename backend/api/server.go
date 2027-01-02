@@ -18,22 +18,24 @@ import (
 )
 
 type Server struct {
-	backups        backupSource
-	sink           backupSink
-	echo           *echo.Echo
-	database       *store.Store
-	service        *auth.Service
-	templates      *backend.Quotation
-	signer         *backend.Signer
-	verifyLimiter  *ipRateLimiter
-	previewLimiter *ipRateLimiter
-	loginLimiter   *ipRateLimiter
-	redeemLimiter  *ipRateLimiter
-	backupDir      string
-	dsn            string
-	environment    string
-	gcsMu          sync.Mutex
-	gcsClients     map[string]*gcsClient
+	backups               backupSource
+	sink                  backupSink
+	echo                  *echo.Echo
+	database              *store.Store
+	service               *auth.Service
+	templates             *backend.Quotation
+	signer                *backend.Signer
+	verifyLimiter         *ipRateLimiter
+	previewLimiter        *ipRateLimiter
+	loginLimiter          *ipRateLimiter
+	redeemLimiter         *ipRateLimiter
+	backupDir             string
+	dsn                   string
+	environment           string
+	gcsMu                 sync.Mutex
+	gcsClients            map[string]*gcsClient
+	platformOperatorToken string
+	orgObjects            orgObjectStore
 }
 
 func normalizeServerEnvironment(raw string) string {
@@ -57,6 +59,14 @@ func (s *Server) SetSigner(signer *backend.Signer) {
 
 func (s *Server) SetBackupDir(dir string) {
 	s.backupDir = dir
+}
+
+func (s *Server) SetPlatformOperatorToken(token string) {
+	s.platformOperatorToken = token
+}
+
+func (s *Server) SetOrgObjectStore(store orgObjectStore) {
+	s.orgObjects = store
 }
 
 func (s *Server) SetDSN(dsn string) {
@@ -163,6 +173,8 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 	server.echo.POST("/v1/auth/deletion-request", server.requestDeletion, server.requireSession)
 	server.echo.GET("/v1/auth/deletion-requests/mine", server.myDeletionRequests, server.requireSession)
 	server.echo.GET("/v1/admin/deletion-requests", server.listDeletionRequests, server.requireSession, server.requireAdmin)
+	server.echo.GET("/v1/platform/backup/latest", server.downloadBackup, server.requirePlatformOperator)
+	server.echo.POST("/v1/platform/backup/restore", server.restoreBackup, server.requirePlatformOperator)
 	server.echo.GET("/v1/admin/backup/latest", server.downloadBackup, server.requireSession, server.requireAdmin)
 	server.echo.POST("/v1/admin/backup/restore", server.restoreBackup, server.requireSession, server.requireAdmin)
 	server.echo.POST("/v1/admin/deletion-requests/:id/approve", server.decideDeletion(true), server.requireSession, server.requireAdmin)
@@ -175,6 +187,8 @@ func NewServer(database *store.Store, service *auth.Service, templates *backend.
 	server.echo.POST("/v1/admin/email-change-requests/:id/reject", server.decideEmailChange(false), server.requireSession, server.requireAdmin)
 	server.echo.GET("/v1/admin/company", server.getCompanyProfile, server.requireSession, server.requireAdmin)
 	server.echo.PUT("/v1/admin/company", server.updateCompanyProfile, server.requireSession, server.requireAdmin)
+	server.echo.GET("/v1/admin/company/export", server.exportCompanyData, server.requireSession, server.requireAdmin)
+	server.echo.POST("/v1/admin/company/delete", server.deleteCompany, server.requireSession, server.requireAdmin)
 	server.echo.PUT("/v1/admin/company/general", server.updateCompanyGeneral, server.requireSession, server.requireAdmin)
 	server.echo.PUT("/v1/admin/company/theme/quotation", server.updateQuotationTheme, server.requireSession, server.requireAdmin)
 	server.echo.PUT("/v1/admin/company/theme/portal", server.updatePortalTheme, server.requireSession, server.requireAdmin)
@@ -213,7 +227,7 @@ func skipDefaultBodyLimit(context echo.Context) bool {
 		return false
 	}
 	path := request.URL.Path
-	if path == "/verify" || path == "/v1/admin/backup/restore" {
+	if path == "/verify" || path == "/v1/admin/backup/restore" || path == "/v1/platform/backup/restore" {
 		return true
 	}
 	return strings.HasPrefix(path, "/v1/purchase-orders/") && strings.HasSuffix(path, "/document")

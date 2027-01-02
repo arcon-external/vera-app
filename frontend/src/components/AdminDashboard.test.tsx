@@ -37,7 +37,7 @@ describe("AdminDashboard body navigation (issue #494)", () => {
       "How the company appears, its currency and units, the quotation wording and the portal theme."
     );
     expect(render("backups")).toContain(
-      "Download or restore the nightly database backup."
+      "Export or permanently delete company data."
     );
   });
 

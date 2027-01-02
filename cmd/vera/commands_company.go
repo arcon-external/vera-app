@@ -40,7 +40,49 @@ func companyCommands() *command {
 		companySetCommand(),
 		companyThemeCommand(),
 		companyLogoCommand(),
+		companyExportCommand(),
 	)
+}
+
+func companyExportCommand() *command {
+	var out string
+	return &command{
+		name:    "export",
+		summary: "Export your organization's data and files as a ZIP archive.",
+		usage:   "vera company export [--out vera-company-export.zip]",
+		flags: func(fs *flag.FlagSet) {
+			fs.StringVar(&out, "out", "", "where to write it (default: the name the server reports, else vera-company-export.zip)")
+		},
+		run: func(a *app) error {
+			if err := a.requireArgs(0, "no arguments"); err != nil {
+				return err
+			}
+			client, err := a.client()
+			if err != nil {
+				return err
+			}
+			filename, _, body, err := client.OpenDownload("/v1/admin/company/export", "vera-company-export.zip")
+			if err != nil {
+				return err
+			}
+			defer body.Close()
+			destination := out
+			if destination == "" {
+				destination = filename
+			}
+			written, err := writeBackupStream(destination, body)
+			if err != nil {
+				return err
+			}
+			if err := a.emitJSON(map[string]any{
+				"out": destination, "bytes": written, "serverFilename": filename,
+			}); err != nil {
+				return err
+			}
+			a.line("Wrote %s (%s).", destination, humanBytes(written))
+			return nil
+		},
+	}
 }
 
 func companyShowCommand() *command {
