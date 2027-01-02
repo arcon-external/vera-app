@@ -8,6 +8,8 @@ export function ClearCompanyLogo():Promise<void>;
 
 export function CreateClient(arg1:number,arg2:string,arg3:string):Promise<backend.ManagedClient>;
 
+export function CreateTeam(arg1:string):Promise<backend.ManagedTeam>;
+
 export function CreateUser(arg1:string,arg2:string,arg3:string):Promise<backend.ManagedUser>;
 
 export function DecideDeletion(arg1:number,arg2:boolean):Promise<void>;
@@ -17,6 +19,8 @@ export function DecideEmailChange(arg1:number,arg2:boolean):Promise<void>;
 export function DeleteClient(arg1:number):Promise<string>;
 
 export function DeleteCompany(arg1:string,arg2:string):Promise<backend.CompanyDeleteResult>;
+
+export function DeleteTeam(arg1:number):Promise<void>;
 
 export function DeleteUser(arg1:number):Promise<string>;
 
@@ -42,11 +46,19 @@ export function ListDeletionRequests():Promise<Array<backend.DeletionRequest>>;
 
 export function ListEmailChangeRequests():Promise<Array<backend.EmailChangeRow>>;
 
+export function ListTeams():Promise<Array<backend.ManagedTeam>>;
+
 export function ListUsers():Promise<Array<backend.ManagedUser>>;
+
+export function RemoveTeamMember(arg1:number,arg2:number):Promise<void>;
+
+export function RenameTeam(arg1:number,arg2:string):Promise<backend.ManagedTeam>;
 
 export function SetCompanyLogo(arg1:string,arg2:string):Promise<void>;
 
 export function SetContext(arg1:context.Context):Promise<void>;
+
+export function SetTeamMember(arg1:number,arg2:number,arg3:string):Promise<backend.ManagedTeamMember>;
 
 export function SetUserActive(arg1:number,arg2:boolean):Promise<void>;
 

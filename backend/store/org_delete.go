@@ -46,6 +46,8 @@ var organizationDeleteTableOrder = []string{
 	"deletion_requests",
 	"email_change_requests",
 	"auth_audit",
+	"team_members",
+	"teams",
 	"users",
 }
 

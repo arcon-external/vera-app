@@ -6,6 +6,7 @@ import { StagingBadge } from "./EnvironmentBadge";
 import type { SignedInUser } from "./LoginPage";
 import type { AppPage } from "../poLeaveGuard";
 import type { AppEnvironment } from "../environment";
+import { formatUserRole } from "../teams";
 
 export type WorkspaceId =
   | "quotation"
@@ -515,7 +516,7 @@ export function AppShell({
                       {user.DisplayName}
                     </span>
                     <span className="block text-caption leading-tight text-ink-400">
-                      {isAdmin ? "Admin" : "Staff"}
+                      {formatUserRole(user?.Role ?? "staff")}
                     </span>
                   </span>
                   <svg
