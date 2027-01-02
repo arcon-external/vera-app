@@ -37,6 +37,8 @@ var organizationExportTables = []exportTableSpec{
 	{name: "users", orderBy: "id", exclude: []string{"password_hash", "avatar"}},
 	{name: "teams", orderBy: "id"},
 	{name: "team_members", orderBy: "team_id, user_id"},
+	{name: "approval_requests", orderBy: "id"},
+	{name: "approval_reviews", orderBy: "id"},
 	{name: "quotations", orderBy: "id"},
 	{name: "quotation_revisions", orderBy: "id"},
 	{name: "quotation_revision_items", orderBy: "id"},

@@ -20,6 +20,8 @@ import (
 var orgLifecycleTenantTables = []string{
 	"team_members",
 	"teams",
+	"approval_requests",
+	"approval_reviews",
 	"purchase_order_reconciliation_items",
 	"purchase_order_reconciliation_sessions",
 	"purchase_order_source_repair_decisions",
@@ -429,6 +431,26 @@ func seedOrgLifecycleFixture(
 			) VALUES ($1, $2, $3, 'item-1', 'total', 'difference', $4, 'unresolved', $5, '[]'::jsonb)`, schema),
 			orgID, reconciliationSessionID, fixture.purchaseOrderID,
 			"Total "+marker, fixture.userID); err != nil {
+			return err
+		}
+		var approvalRequestID int64
+		if err := tx.QueryRow(ctx, fmt.Sprintf(`
+			INSERT INTO %s.approval_requests (
+				org_id, team_id, document_type, document_id, document_label,
+				content_hash, submitted_by, status, decided_at, decided_by,
+				decision_feedback
+			) VALUES ($1, $2, 'purchase_order', $3, $4, $5, $6, 'approved', NOW(), $6, $7)
+			RETURNING id`, schema),
+			orgID, teamID, fixture.purchaseOrderID, "PO "+marker,
+			orgLifecycleSHA256([]byte(marker+"-approval")), fixture.userID,
+			"Approved "+marker).Scan(&approvalRequestID); err != nil {
+			return fmt.Errorf("insert approval_requests: %w", err)
+		}
+		if err := exec("insert approval_reviews", fmt.Sprintf(`
+			INSERT INTO %s.approval_reviews (
+				org_id, request_id, reviewer_id, decision, feedback
+			) VALUES ($1, $2, $3, 'approved', $4)`, schema),
+			orgID, approvalRequestID, fixture.userID, "Reviewed "+marker); err != nil {
 			return err
 		}
 		if err := exec("insert sessions", fmt.Sprintf(`

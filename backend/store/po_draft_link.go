@@ -367,6 +367,10 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
+	if err := markStaleApprovalsTx(ctx, tx, schema, org.ID,
+		ApprovalDocPurchaseOrder, linked.ID, HashPurchaseOrder(linked)); err != nil {
+		return PurchaseOrder{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return PurchaseOrder{}, fmt.Errorf("commit draft source link: %w", err)
 	}

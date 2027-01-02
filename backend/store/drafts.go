@@ -129,14 +129,20 @@ func (s *Store) UpdateDraft(
 		}
 	}
 
+	schema := s.configSchema()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return Draft{}, fmt.Errorf("begin draft update: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var draft Draft
-	err = pool.QueryRow(ctx, fmt.Sprintf(`
+	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_drafts
 		SET label = $3, subject = $4, customer_name = $5, customer_id = $6,
 		    item_count = $7, payload = $8, updated_at = NOW()
 		WHERE id = $1 AND user_id = $2 AND org_id = $9
 		RETURNING id, label, subject, customer_name, customer_id, item_count,
-		          currency, payload, created_at, updated_at`, s.configSchema()),
+		          currency, payload, created_at, updated_at`, schema),
 		draftID, userID, label, subject, customerName, customerID, itemCount, payload, org.ID).
 		Scan(&draft.ID, &draft.Label, &draft.Subject, &draft.CustomerName,
 			&draft.CustomerID, &draft.ItemCount, &draft.Currency, &draft.Payload,
@@ -146,6 +152,17 @@ func (s *Store) UpdateDraft(
 	}
 	if err != nil {
 		return Draft{}, fmt.Errorf("update draft: %w", err)
+	}
+	contentHash, err := HashCanonicalJSON(draft.Payload)
+	if err != nil {
+		return Draft{}, fmt.Errorf("hash draft: %w", err)
+	}
+	if err := markStaleApprovalsTx(ctx, tx, schema, org.ID,
+		ApprovalDocQuotationDraft, draft.ID, contentHash); err != nil {
+		return Draft{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Draft{}, fmt.Errorf("commit draft update: %w", err)
 	}
 	return draft, nil
 }

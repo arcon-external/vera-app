@@ -56,6 +56,8 @@ var rlsTenantTables = []string{
 	"purchase_order_reconciliation_sessions",
 	"deletion_audits",
 	"deletion_challenges",
+	"approval_requests",
+	"approval_reviews",
 }
 
 var rlsSharedTables = []string{
@@ -361,8 +363,8 @@ func TestRLSSchemaCoverageAndSharedTables(t *testing.T) {
 	}
 	defer func() { _ = conn.Close(baseCtx) }()
 
-	if len(rlsTenantTables) != 41 {
-		t.Fatalf("tenant table list has %d entries; want 41", len(rlsTenantTables))
+	if len(rlsTenantTables) != 43 {
+		t.Fatalf("tenant table list has %d entries; want 43", len(rlsTenantTables))
 	}
 	if len(rlsSharedTables) != 4 {
 		t.Fatalf("shared table list has %d entries; want 4", len(rlsSharedTables))
@@ -478,6 +480,14 @@ func TestMigration060IsIdempotent(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(baseCtx) }()
 		schema := quoteIdentifier(handle.Schema)
+		if _, err := tx.Exec(baseCtx, fmt.Sprintf(
+			"DROP TABLE IF EXISTS %s.approval_reviews", schema)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(baseCtx, fmt.Sprintf(
+			"DROP TABLE IF EXISTS %s.approval_requests", schema)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(baseCtx, fmt.Sprintf(
 			"DROP TABLE IF EXISTS %s.team_members", schema)); err != nil {
 			return err

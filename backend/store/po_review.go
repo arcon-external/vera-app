@@ -561,6 +561,17 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		return PurchaseOrder{}, ErrPurchaseOrderPDFConfirmationRequired
 	}
 
+	currentOrder, err := getPurchaseOrder(ctx, tx, schema, org.ID, input.ID)
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
+	prospective := purchaseOrderForFinalApproval(
+		currentOrder, input, calculation, lines, received, lateState)
+	if err := checkPurchaseOrderApprovalGate(
+		ctx, tx, schema, org.ID, input.ID, input.UpdatedBy, HashPurchaseOrder(prospective)); err != nil {
+		return PurchaseOrder{}, err
+	}
+
 	if input.Overwrite {
 		stored, err := getPurchaseOrder(ctx, tx, schema, org.ID, input.ID)
 		if err != nil {

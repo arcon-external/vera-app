@@ -932,6 +932,10 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
+	if err := markStaleApprovalsTx(ctx, tx, schema, org.ID,
+		ApprovalDocPurchaseOrder, updated.ID, HashPurchaseOrder(updated)); err != nil {
+		return PurchaseOrder{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return PurchaseOrder{}, fmt.Errorf("commit purchase order draft: %w", err)
 	}
