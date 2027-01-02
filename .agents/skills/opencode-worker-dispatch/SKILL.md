@@ -11,6 +11,7 @@ description: Dispatch fresh DeepSeek v4.1 Flash Max subagents via OpenCode API i
 - **Zero-token watching.** Launch `scripts/oc-dispatch.sh` as a single background command and end your turn to wait for the harness wakeup notification. Never poll `GET /api/session` in a loop.
 - Cap parallelism at **3** concurrent workers. State exact worker count and disjoint file ownership per worker before launching.
 - **Max 2 problems per worker** (enforced by `scripts/oc-wait.py`): when a task or review has >2 problems, split across multiple workers with disjoint file ownership (up to 3 concurrent; batch waves if >6).
+- **Human-readable session titles & labels** (enforced by `scripts/oc-wait.py`): format every OpenCode session `title` as `[<role>] <scope>: <short-summary>` (roles: `worker`, `fixer`, `reviewer`, `formalizer`, `perf-demon`, `research`, `skill-maker`; match `<scope>` to the worktree slug so `agent-env.sh cleanup` also detects active sessions cleanly). In user chat, always refer to background work by human-readable labels, never raw internal task IDs.
 - Give each worker its own worktree under `/home/tristan/dev/vera-wt/<slug>` from the integration clone. Never touch `/home/tristan/dev/vera-app`.
 - Never use `git stash`. Serialize heavy builds/tests with `flock -o /home/tristan/dev/vera-agents/rc7/heavy.lock <cmd>`.
 
@@ -30,7 +31,7 @@ Write `/tmp/opencode/<batch>.json` (1 to 3 entries max):
 ```json
 [
   {
-    "title": "<short-slug>",
+    "title": "[worker] <slug>: <short-summary>",
     "worktree": "/home/tristan/dev/vera-wt/<slug>",
     "problems": ["<problem-1>", "<problem-2>"],
     "prompt_file": "/tmp/opencode/<slug>-brief.md"

@@ -3,8 +3,15 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
+
+TITLE_RE = re.compile(
+    r"^\[(worker|fixer|reviewer|formalizer|perf-demon|research|skill-maker)\] "
+    r"[a-z0-9][a-z0-9._-]{1,47}: "
+    r"[A-Za-z0-9][A-Za-z0-9 ._,/+-]{2,79}$"
+)
 
 DEFAULT_MODEL = {
     "providerID": "opencode-go",
@@ -163,6 +170,12 @@ def validate_manifest(specs):
         title = spec.get("title")
         if not isinstance(title, str) or not title.strip():
             return f"manifest entry {idx} must declare a non-empty 'title'"
+        if not TITLE_RE.match(title):
+            return (
+                f"manifest entry '{title}' title must match "
+                "'[<role>] <scope>: <short-summary>' "
+                "(roles: worker, fixer, reviewer, formalizer, perf-demon, research, skill-maker)"
+            )
         worktree = spec.get("worktree")
         if not isinstance(worktree, str) or not worktree.strip():
             return f"manifest entry '{title}' must declare a non-empty 'worktree'"

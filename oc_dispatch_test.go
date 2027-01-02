@@ -41,10 +41,18 @@ else:
 		t.Fatalf("write fake oc: %v", err)
 	}
 
+	wtA := filepath.Join(tmp, "wt-a")
+	wtB := filepath.Join(tmp, "wt-b")
+	if err := os.MkdirAll(wtA, 0o755); err != nil {
+		t.Fatalf("mkdir wt-a: %v", err)
+	}
+	if err := os.MkdirAll(wtB, 0o755); err != nil {
+		t.Fatalf("mkdir wt-b: %v", err)
+	}
 	manifest := filepath.Join(tmp, "manifest.json")
-	specs := []map[string]string{
-		{"title": "worker-a", "worktree": tmp, "prompt": "task a"},
-		{"title": "worker-b", "worktree": tmp, "prompt": "task b"},
+	specs := []map[string]any{
+		{"title": "[worker] wt-a: run task a", "worktree": wtA, "problems": []string{"task a"}, "prompt": "task a"},
+		{"title": "[worker] wt-b: run task b", "worktree": wtB, "problems": []string{"task b"}, "prompt": "task b"},
 	}
 	rawManifest, err := json.Marshal(specs)
 	if err != nil {
