@@ -41,7 +41,8 @@ User task → Chief of Staff aligns (incl. UI design prototype for UI tasks) →
 - **Prove it works:** "done" requires direct command output and exit codes (never piped exit codes).
 - **Zero-token watching:** watching CI or OpenCode workers must never burn tokens — run a single blocking background command (`gh pr checks <pr> --repo arcon-external/vera-app --watch --interval 20` or `scripts/oc-dispatch.sh`) and end your turn to wait for wakeup; never poll in a loop.
 - **Attack the premise:** after 2 failed fixes, stop guessing, write down shared assumptions, and test them before fix #3.
-- **Fix the root cause:** fix at the first point of failure, then fix every place with the same fault.
+- **Do the hard, right thing:** reject workarounds, fix at the first point of failure and every place with the same fault; caching, timeouts, limits, and caps are crutches until the code itself is fast.
+- **Push to the limits of physics:** on hot paths and scale, never accept the first working result — compute hardware limits (bandwidth, cycles, cores, or frame time), iterate until near them, and keep only measured gains. Leave cold bugfixes simple.
 - **Smallest change that works wins.** Delete dead code before adding new code.
 - **Twice-hit rule:** corrected twice or stumbled into the same fault twice → convert into an unskippable automated check or test, never new prose.
 
