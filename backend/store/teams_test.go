@@ -560,6 +560,22 @@ func TestTeamMembershipsAndSupervision(t *testing.T) {
 	if err := database.SetUserActive(ctxA, inactiveStaff.ID, false); err != nil {
 		t.Fatalf("deactivate staff: %v", err)
 	}
+	downgradedSeat, err := database.CreateUser(ctxA, "membership-downgraded-seat@example.com",
+		"Membership Downgraded Seat", "hash", "supervisor")
+	if err != nil {
+		t.Fatalf("create downgraded seat user: %v", err)
+	}
+	if _, err := database.SetTeamMember(ctxA, alpha.ID, downgradedSeat.ID, "supervisor"); err != nil {
+		t.Fatalf("assign downgraded seat supervisor: %v", err)
+	}
+	if err := database.withOwnerConn(baseCtx, func(conn *pgx.Conn) error {
+		_, err := conn.Exec(baseCtx, fmt.Sprintf(
+			"UPDATE %s.users SET role = 'staff' WHERE id = $1 AND org_id = $2",
+			database.configSchema()), downgradedSeat.ID, orgA)
+		return err
+	}); err != nil {
+		t.Fatalf("downgrade user role behind team membership: %v", err)
+	}
 
 	memberships, err := database.ListUserTeams(ctxA, supervisor.ID)
 	if err != nil {
@@ -660,6 +676,8 @@ func TestTeamMembershipsAndSupervision(t *testing.T) {
 		{"shared team supervisor", ctxA, supervisor.ID, staff.ID, true},
 		{"other staff not supervised team", ctxA, supervisor.ID, otherStaff.ID, false},
 		{"member cannot supervise supervisor", ctxA, staff.ID, supervisor.ID, false},
+		{"self supervision", ctxA, supervisor.ID, supervisor.ID, false},
+		{"supervisor seat with staff account role", ctxA, downgradedSeat.ID, staff.ID, false},
 		{"inactive supervisor", ctxA, inactiveSupervisor.ID, staff.ID, false},
 		{"inactive member", ctxA, supervisor.ID, inactiveStaff.ID, false},
 		{"cross-org member", ctxA, supervisor.ID, staffB.ID, false},

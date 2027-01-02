@@ -43,6 +43,9 @@ interface DeletionRequestRow {
 export function UsersPage() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [teams, setTeams] = useState<ManagedTeam[]>([]);
+  const [teamsLoading, setTeamsLoading] = useState(true);
+  const [teamsLoaded, setTeamsLoaded] = useState(false);
+  const [teamsError, setTeamsError] = useState("");
   const [tab, setTab] = useState<"people" | "teams">("people");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -61,18 +64,26 @@ export function UsersPage() {
   const [invite, setInvite] = useState<{ email: string; token: string } | null>(null);
   const { pushToast } = useToast();
 
-  const fetchTeams = useCallback(async (): Promise<ManagedTeam[]> => {
+  const loadTeams = useCallback(async () => {
+    setTeamsLoading(true);
+    setTeamsError("");
     try {
-      return (await ListTeams()) as ManagedTeam[];
-    } catch {
-      return [];
+      const result = (await ListTeams()) as ManagedTeam[];
+      setTeams(result);
+      setTeamsLoaded(true);
+    } catch (err: unknown) {
+      const message = errorMessage(err, "We couldn't load teams. Try again.");
+      setTeamsError(message);
+      pushToast("error", message);
+    } finally {
+      setTeamsLoading(false);
     }
-  }, []);
+  }, [pushToast]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    const teamsPromise = fetchTeams();
+    const teamsPromise = loadTeams();
     try {
       const result = (await ListUsers()) as ManagedUser[];
       setUsers(result);
@@ -81,10 +92,10 @@ export function UsersPage() {
       setError(message);
       pushToast("error", message);
     } finally {
-      setTeams(await teamsPromise);
+      await teamsPromise;
       setLoading(false);
     }
-  }, [fetchTeams, pushToast]);
+  }, [loadTeams, pushToast]);
 
   useEffect(() => {
     void load();
@@ -99,13 +110,14 @@ export function UsersPage() {
   const teamCounts = useMemo(() => memberTeamCounts(teams), [teams]);
 
   const refresh = useCallback(async () => {
-    const teamsPromise = fetchTeams();
+    const teamsPromise = loadTeams();
     try {
       setUsers((await ListUsers()) as ManagedUser[]);
-    } catch {
+    } catch (err: unknown) {
+      pushToast("error", errorMessage(err, "We couldn't refresh users. Try again."));
     }
-    setTeams(await teamsPromise);
-  }, [fetchTeams]);
+    await teamsPromise;
+  }, [loadTeams, pushToast]);
 
   const handleRole = async (user: ManagedUser, role: string) => {
     if (user.Role === role) return;
@@ -357,7 +369,7 @@ export function UsersPage() {
                           <Badge tone="internal">Must set password</Badge>
                         </div>
                       ) : null}
-                      {user.Role === "staff" && user.IsActive ? (
+                      {user.Role === "staff" && user.IsActive && teamsLoaded && !teamsError ? (
                         <div className="mt-1.5">
                           {teamCount === 0 ? (
                             <Badge tone="warning">Unassigned</Badge>
@@ -575,6 +587,24 @@ export function UsersPage() {
         Changing an email signs that person out everywhere at once.
       </p>
         </>
+      ) : !teamsLoaded && teamsLoading ? (
+        <div
+          className="flex flex-col items-center gap-3 px-6 py-16 text-center"
+          aria-label="Loading teams"
+        >
+          <div className="h-8 w-64 animate-pulse rounded-md bg-paper-muted" />
+          <div className="h-32 w-full animate-pulse rounded-xl bg-paper-muted" />
+          <span className="sr-only">Loading teams…</span>
+        </div>
+      ) : teamsError ? (
+        <StatusBanner tone="danger">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{teamsError}</span>
+            <Button size="sm" variant="secondary" onClick={() => void loadTeams()}>
+              Retry
+            </Button>
+          </div>
+        </StatusBanner>
       ) : (
         <TeamsPanel
           users={users}

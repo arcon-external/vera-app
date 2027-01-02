@@ -3,11 +3,18 @@ DECLARE
     constraint_name TEXT;
 BEGIN
     FOR constraint_name IN
-        SELECT conname
-        FROM pg_constraint
-        WHERE conrelid = '{{schema}}.users'::regclass
-          AND contype = 'c'
-          AND pg_get_constraintdef(oid) ILIKE '%role%'
+        SELECT c.conname
+        FROM pg_constraint c
+        WHERE c.conrelid = '{{schema}}.users'::regclass
+          AND c.contype = 'c'
+          AND array_length(c.conkey, 1) = 1
+          AND c.conkey[1] = (
+              SELECT a.attnum
+              FROM pg_attribute a
+              WHERE a.attrelid = '{{schema}}.users'::regclass
+                AND a.attname = 'role'
+                AND NOT a.attisdropped
+          )
     LOOP
         EXECUTE format(
             'ALTER TABLE {{schema}}.users DROP CONSTRAINT %I',

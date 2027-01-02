@@ -18,6 +18,8 @@ import (
 )
 
 var orgLifecycleTenantTables = []string{
+	"team_members",
+	"teams",
 	"purchase_order_reconciliation_items",
 	"purchase_order_reconciliation_sessions",
 	"purchase_order_source_repair_decisions",
@@ -168,6 +170,20 @@ func seedOrgLifecycleFixture(
 			RETURNING id`, schema),
 			orgID, fixture.email, "User "+marker, fixture.passwordHash, fixture.avatarBytes).Scan(&fixture.userID); err != nil {
 			return fmt.Errorf("insert users: %w", err)
+		}
+		var teamID int64
+		if err := tx.QueryRow(ctx, fmt.Sprintf(`
+			INSERT INTO %s.teams (org_id, name)
+			VALUES ($1, $2)
+			RETURNING id`, schema),
+			orgID, "Team "+marker).Scan(&teamID); err != nil {
+			return fmt.Errorf("insert teams: %w", err)
+		}
+		if err := exec("insert team_members", fmt.Sprintf(`
+			INSERT INTO %s.team_members (org_id, team_id, user_id, team_role)
+			VALUES ($1, $2, $3, 'supervisor')`, schema),
+			orgID, teamID, fixture.userID); err != nil {
+			return err
 		}
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
 			INSERT INTO %s.customers (org_id, customer_code, legal_name)

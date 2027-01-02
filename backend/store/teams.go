@@ -275,7 +275,7 @@ func (s *Store) SetTeamMember(ctx context.Context, teamID, userID int64, teamRol
 	var email, displayName, userRole string
 	var isActive bool
 	err = tx.QueryRow(ctx, fmt.Sprintf(
-		"SELECT email, display_name, role, is_active FROM %s.users WHERE id = $1 AND org_id = $2",
+		"SELECT email, display_name, role, is_active FROM %s.users WHERE id = $1 AND org_id = $2 FOR SHARE",
 		schema), userID, org.ID).Scan(&email, &displayName, &userRole, &isActive)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TeamMember{}, fmt.Errorf("user %d not found: %w", userID, pgx.ErrNoRows)
@@ -421,6 +421,9 @@ func (s *Store) ListSupervisedTeamIDs(ctx context.Context, userID int64) ([]int6
 }
 
 func (s *Store) CanSuperviseUser(ctx context.Context, supervisorID, memberID int64) (bool, error) {
+	if supervisorID == memberID {
+		return false, nil
+	}
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
 		return false, err
@@ -448,6 +451,7 @@ func (s *Store) CanSuperviseUser(ctx context.Context, supervisorID, memberID int
 			  AND sup.user_id = $2
 			  AND sup.team_role = 'supervisor'
 			  AND mem.user_id = $3
+			  AND supervisor_user.role IN ('supervisor', 'admin')
 			  AND supervisor_user.is_active = TRUE
 			  AND member_user.is_active = TRUE
 		)`, schema, schema, schema, schema), org.ID, supervisorID, memberID).Scan(&allowed)
