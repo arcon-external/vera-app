@@ -78,9 +78,13 @@ jobs:
             VERA_ENV=staging
             VERA_POSTGRES_SCHEMA=vera
             VERA_PUBLIC_BASE_URL=${{ vars.VERA_STAGING_API_URL }}
+            VERA_ORG_BUCKET=vera-orgs-staging-508411
+            GOMEMLIMIT=400MiB
           secrets: |
             VERA_POSTGRES_DSN=vera-staging-postgres-dsn:latest
+            VERA_POSTGRES_APP_DSN=vera-staging-postgres-app-dsn:latest
             VERA_SIGNING_KEY=vera-staging-signing-key:latest
+            VERA_PLATFORM_OPERATOR_TOKEN=vera-staging-platform-token:latest
           flags: --min-instances=0 --max-instances=1
 
       - name: Allow public staging invocations
