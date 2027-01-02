@@ -7,6 +7,7 @@ import {
   IssuePasswordReset,
   ListDeletionRequests,
   ListEmailChangeRequests,
+  ListTeams,
   ListUsers,
   SetUserActive,
   SetUserEmail,
@@ -14,9 +15,12 @@ import {
 } from "@backend/backend/AdminAPI";
 import { backend } from "@backend/models";
 import { errorMessage } from "../errors";
+import { memberTeamCounts } from "../teams";
 import { useToast } from "../toast";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
 import { Select } from "./Select";
+import { TabBar } from "./TabBar";
+import { TeamsPanel } from "./TeamsPanel";
 import { ListToolbar } from "./search/ListToolbar";
 import { HighlightMatches, matchesSearch } from "./search/match";
 import { SearchEmptyState } from "./search/SearchEmptyState";
@@ -24,6 +28,7 @@ import { SearchField } from "./search/SearchField";
 import { useSearchShortcut } from "./search/useSearchShortcut";
 
 type ManagedUser = backend.ManagedUser;
+type ManagedTeam = backend.ManagedTeam;
 type EmailChangeRow = backend.EmailChangeRow;
 
 interface DeletionRequestRow {
@@ -37,12 +42,15 @@ interface DeletionRequestRow {
 
 export function UsersPage() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [teams, setTeams] = useState<ManagedTeam[]>([]);
+  const [tab, setTab] = useState<"people" | "teams">("people");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const shortcutHint = useSearchShortcut(searchRef);
   const [showCreate, setShowCreate] = useState(false);
+  const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [deleteText, setDeleteText] = useState("");
@@ -53,9 +61,18 @@ export function UsersPage() {
   const [invite, setInvite] = useState<{ email: string; token: string } | null>(null);
   const { pushToast } = useToast();
 
+  const fetchTeams = useCallback(async (): Promise<ManagedTeam[]> => {
+    try {
+      return (await ListTeams()) as ManagedTeam[];
+    } catch {
+      return [];
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    const teamsPromise = fetchTeams();
     try {
       const result = (await ListUsers()) as ManagedUser[];
       setUsers(result);
@@ -64,9 +81,10 @@ export function UsersPage() {
       setError(message);
       pushToast("error", message);
     } finally {
+      setTeams(await teamsPromise);
       setLoading(false);
     }
-  }, [pushToast]);
+  }, [fetchTeams, pushToast]);
 
   useEffect(() => {
     void load();
@@ -78,19 +96,23 @@ export function UsersPage() {
     );
   }, [users, query]);
 
-  const refreshRow = useCallback(async () => {
+  const teamCounts = useMemo(() => memberTeamCounts(teams), [teams]);
+
+  const refresh = useCallback(async () => {
+    const teamsPromise = fetchTeams();
     try {
       setUsers((await ListUsers()) as ManagedUser[]);
     } catch {
     }
-  }, []);
+    setTeams(await teamsPromise);
+  }, [fetchTeams]);
 
   const handleRole = async (user: ManagedUser, role: string) => {
     if (user.Role === role) return;
     try {
       await SetUserRole(user.ID, role);
       pushToast("success", `${user.Email} is now ${role}.`);
-      await refreshRow();
+      await refresh();
     } catch (err: unknown) {
       pushToast("error", errorMessage(err, "We couldn't change the role."));
     }
@@ -104,7 +126,7 @@ export function UsersPage() {
         active ? `${user.Email} reactivated.` : `${user.Email} deactivated and signed out everywhere.`
       );
       setConfirmId(null);
-      await refreshRow();
+      await refresh();
     } catch (err: unknown) {
       pushToast("error", errorMessage(err, "We couldn't update this account."));
     }
@@ -136,7 +158,7 @@ export function UsersPage() {
       pushToast("success", `Permanently deleted ${email}.`);
       setDeleteId(null);
       setDeleteText("");
-      await refreshRow();
+      await refresh();
     } catch (err: unknown) {
       pushToast("error", errorMessage(err, "We couldn't delete this account."));
     }
@@ -157,7 +179,7 @@ export function UsersPage() {
       );
       setEmailId(null);
       setEmailText("");
-      await refreshRow();
+      await refresh();
     } catch (err: unknown) {
       pushToast("error", errorMessage(err, "We couldn't change this email."));
     } finally {
@@ -177,18 +199,41 @@ export function UsersPage() {
             admins see this page.
           </p>
         </div>
-        <Button variant="primary" onClick={() => setShowCreate((open) => !open)}>
-          New user
-        </Button>
+        {tab === "people" ? (
+          <Button variant="primary" onClick={() => setShowCreate((open) => !open)}>
+            New user
+          </Button>
+        ) : (
+          <Button variant="primary" onClick={() => setShowCreateTeam((open) => !open)}>
+            New team
+          </Button>
+        )}
       </div>
 
+      <TabBar
+        items={[
+          { id: "people", label: `People (${users.length})` },
+          { id: "teams", label: `Teams (${teams.length})` },
+        ]}
+        active={tab}
+        onSelect={(id) => {
+          const next = id === "teams" ? "teams" : "people";
+          if (next === "people") setShowCreateTeam(false);
+          if (next === "teams") setShowCreate(false);
+          setTab(next);
+        }}
+        label="Team views"
+      />
+
+      {tab === "people" ? (
+        <>
       {showCreate ? (
         <CreateUserForm
           onDone={(email, token) => {
             setShowCreate(false);
             setInvite({ email, token });
             setCodeCopied(false);
-            void refreshRow();
+            void refresh();
           }}
           onCancel={() => setShowCreate(false)}
         />
@@ -295,7 +340,9 @@ export function UsersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-rule">
-                {visible.map((user) => (
+                {visible.map((user) => {
+                  const teamCount = teamCounts.get(user.ID) ?? 0;
+                  return (
                   <Fragment key={user.ID}>
                   <tr className="align-middle transition-colors duration-150 hover:bg-paper-subtle/50">
                     <td className="px-5 py-3">
@@ -310,13 +357,28 @@ export function UsersPage() {
                           <Badge tone="internal">Must set password</Badge>
                         </div>
                       ) : null}
+                      {user.Role === "staff" && user.IsActive ? (
+                        <div className="mt-1.5">
+                          {teamCount === 0 ? (
+                            <Badge tone="warning">Unassigned</Badge>
+                          ) : (
+                            <span className="text-caption text-ink-400">
+                              {teamCount} {teamCount === 1 ? "team" : "teams"}
+                            </span>
+                          )}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3">
                       <span className="inline-flex items-center gap-1.5">
                         <span
                           aria-hidden="true"
                           className={`h-1.5 w-1.5 rounded-full ${
-                            user.Role === "admin" ? "bg-accent-600" : "bg-ink-300"
+                            user.Role === "admin"
+                              ? "bg-accent-600"
+                              : user.Role === "supervisor"
+                                ? "bg-accent-400"
+                                : "bg-ink-300"
                           }`}
                         />
                         <select
@@ -326,6 +388,7 @@ export function UsersPage() {
                           className="rounded-md border border-transparent bg-transparent py-1 pr-1 text-body text-ink-800 outline-hidden transition hover:border-rule focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20"
                         >
                           <option value="staff">Staff</option>
+                          <option value="supervisor">Supervisor</option>
                           <option value="admin">Admin</option>
                         </select>
                       </span>
@@ -494,7 +557,8 @@ export function UsersPage() {
                     </tr>
                   ) : null}
                   </Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -510,6 +574,16 @@ export function UsersPage() {
         Deletion is permanent and only offered for deactivated accounts.
         Changing an email signs that person out everywhere at once.
       </p>
+        </>
+      ) : (
+        <TeamsPanel
+          users={users}
+          teams={teams}
+          onRefresh={refresh}
+          createOpen={showCreateTeam}
+          onCreateOpenChange={setShowCreateTeam}
+        />
+      )}
     </section>
   );
 }
@@ -747,6 +821,7 @@ function CreateUserForm({
             ariaLabel="Role"
             options={[
               { value: "staff", label: "Staff (quotations only)" },
+              { value: "supervisor", label: "Supervisor" },
               { value: "admin", label: "Admin (full access)" },
             ]}
             onChange={(next) => setRole(String(next))}
