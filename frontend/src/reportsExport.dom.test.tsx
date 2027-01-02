@@ -337,6 +337,7 @@ async function renderApp(): Promise<void> {
     );
   });
   await flush();
+  await waitForRoute();
 }
 
 async function waitForRoute(): Promise<void> {
