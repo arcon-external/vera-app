@@ -57,6 +57,7 @@ export interface HomePageProps extends HomeNavigation {
   onRetry: (key: HomeSectionKey) => void;
   startPage?: number;
   startFilter?: WorkspaceId;
+  onOpenApprovals?: () => void;
 }
 
 const iconProps = {
@@ -156,6 +157,14 @@ function ReportsIcon() {
       <path d="M4 20h16" />
       <path d="M7 20v-6M12 20V8M17 20v-9" />
       <path d="M5 9l4-4 3 3 5-5" />
+    </svg>
+  );
+}
+function ApprovalsIcon() {
+  return (
+    <svg {...iconProps}>
+      <path d="M12 3l7 3v6c0 4.2-2.8 7.3-7 9-4.2-1.7-7-4.8-7-9V6z" />
+      <path d="M9 12l2 2 4-4" />
     </svg>
   );
 }
@@ -866,11 +875,13 @@ function WorkspaceDock({
   draftCount,
   poDraftCount,
   nav,
+  onOpenApprovals,
 }: {
   isAdmin: boolean;
   draftCount: number | null;
   poDraftCount: number | null;
   nav: HomeNavigation;
+  onOpenApprovals?: () => void;
 }) {
   const destinations: Destination[] = [
     {
@@ -889,6 +900,18 @@ function WorkspaceDock({
       icon: <PurchaseOrderIcon />,
       onClick: nav.onOpenPurchaseOrders,
     },
+    ...(onOpenApprovals
+      ? [
+          {
+            key: "approvals",
+            title: "Approvals",
+            meta: "Review queue",
+            ariaLabel: "Open Approvals",
+            icon: <ApprovalsIcon />,
+            onClick: onOpenApprovals,
+          },
+        ]
+      : []),
     ...(isAdmin
       ? [
           { key: "reports", title: "Reports", meta: "PO performance", ariaLabel: "Open Reports", icon: <ReportsIcon />, onClick: nav.onOpenReports },
@@ -900,7 +923,14 @@ function WorkspaceDock({
     { key: "do", title: "Delivery Order", meta: "Coming later", ariaLabel: "Delivery Order (coming later)", icon: <DeliveryOrderIcon /> },
     { key: "invoice", title: "Invoice", meta: "Coming later", ariaLabel: "Invoice (coming later)", icon: <InvoiceIcon /> },
   ];
-  const columns = destinations.length === 6 ? "md:grid-cols-3 xl:grid-cols-6" : destinations.length === 5 ? "md:grid-cols-3 xl:grid-cols-5" : "xl:grid-cols-4";
+  const columns =
+    destinations.length === 7
+      ? "md:grid-cols-4 xl:grid-cols-7"
+      : destinations.length === 6
+        ? "md:grid-cols-3 xl:grid-cols-6"
+        : destinations.length === 5
+          ? "md:grid-cols-3 xl:grid-cols-5"
+          : "xl:grid-cols-4";
 
   return (
     <nav aria-label="Workspaces">
@@ -962,6 +992,7 @@ export function HomePage(props: HomePageProps) {
         draftCount={data.drafts.status === "ready" ? data.drafts.data.total : null}
         poDraftCount={data.poDrafts.status === "ready" ? data.poDrafts.data.total : null}
         nav={props}
+        onOpenApprovals={props.onOpenApprovals}
       />
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
         <NextUp
@@ -997,6 +1028,7 @@ export interface HomeDashboardProps extends HomeNavigation {
   isAdmin: boolean;
   currency: CurrencyInfo | null;
   now?: Date;
+  onOpenApprovals?: () => void;
 }
 
 export function HomeDashboard({ source, displayName, isAdmin, currency, now, ...nav }: HomeDashboardProps) {

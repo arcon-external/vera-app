@@ -13,6 +13,7 @@ import {
   GetCompanyProfile,
   GetCompanyUnits,
   GetCurrencyCatalogue,
+  SetCompanyApprovalRequired,
   SetCompanyLogo,
   SetUserEmail,
   UpdateCompanyGeneral,
@@ -539,6 +540,9 @@ export function CompanyProfileCard({
   const [savedPortalTheme, setSavedPortalTheme] = useState<string | null>(null);
   const [generalBusy, setGeneralBusy] = useState(false);
   const [generalError, setGeneralError] = useState("");
+  const [approvalRequired, setApprovalRequired] = useState(false);
+  const [approvalBusy, setApprovalBusy] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
   const [unitsBusy, setUnitsBusy] = useState(false);
   const [unitsError, setUnitsError] = useState("");
   const [wordingBusy, setWordingBusy] = useState(false);
@@ -636,6 +640,8 @@ export function CompanyProfileCard({
       setForm(nextForm);
       setExtras(loadedExtras);
       setTheme(nextTheme);
+      setApprovalRequired(Boolean(loadedExtras.approvalRequired));
+      setApprovalError("");
       setSavedGeneral(generalFingerprint(nextForm, loadedExtras));
       setSavedQuotationTheme(quotationThemeFingerprint(nextTheme));
       setSavedPortalTheme(portalThemeFingerprint(nextTheme));
@@ -738,6 +744,30 @@ export function CompanyProfileCard({
       pushToast("error", message);
     } finally {
       setLogoBusy(false);
+    }
+  };
+
+  const changeApprovalRequired = async (next: boolean) => {
+    if (approvalBusy || loading) return;
+    setApprovalBusy(true);
+    setApprovalError("");
+    try {
+      const updated = (await SetCompanyApprovalRequired(next)) as backend.CompanyProfile;
+      const resolved = Boolean(updated?.approvalRequired ?? next);
+      setApprovalRequired(resolved);
+      onSaved?.();
+      pushToast(
+        "success",
+        resolved
+          ? "Supervisor approval is now required."
+          : "Supervisor approval is no longer required."
+      );
+    } catch (err: unknown) {
+      const message = errorMessage(err, "We couldn't change the approval setting.");
+      setApprovalError(message);
+      pushToast("error", message);
+    } finally {
+      setApprovalBusy(false);
     }
   };
 
@@ -964,6 +994,10 @@ export function CompanyProfileCard({
             error={generalError === "" ? null : generalError}
             disabled={loading}
             onSave={() => void saveGeneral()}
+            approvalRequired={approvalRequired}
+            approvalBusy={approvalBusy}
+            approvalError={approvalError === "" ? null : approvalError}
+            onApprovalRequiredChange={(next) => void changeApprovalRequired(next)}
           />
         ) : companyTab === "units" ? (
           <CompanyUnitsPanel

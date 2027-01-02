@@ -168,6 +168,7 @@ import { EXPORT_DIR_KEY } from "./exportDir";
 import { adminTabForPage } from "./adminTabs";
 import { CurrencyUnknownCard } from "./components/CurrencyUnknownCard";
 import { normalizeAppEnvironment, type AppEnvironment } from "./environment";
+import { canReviewApprovals } from "./approvals";
 
 const QuotationCreateWorkspace = lazy(() =>
   import("./components/QuotationCreateWorkspace").then((module) => ({
@@ -222,6 +223,11 @@ const TutorialOverlay = lazy(() =>
 const SettingsPage = lazy(() =>
   import("./components/SettingsPage").then((module) => ({
     default: module.SettingsPage,
+  }))
+);
+const ApprovalsPage = lazy(() =>
+  import("./components/ApprovalsPage").then((module) => ({
+    default: module.ApprovalsPage,
   }))
 );
 const QuotationSettingsPage = lazy(() =>
@@ -887,6 +893,7 @@ function App() {
     [invalidateReports]
   );
   const [companyName, setCompanyName] = useState(DEFAULT_COMPANY_NAME);
+  const [approvalRequired, setApprovalRequired] = useState(false);
   const [companyCurrency, setCompanyCurrency] = useState(DEFAULT_CURRENCY_CODE);
   const [currencyCatalogue, setCurrencyCatalogue] = useState<CurrencyInfo[] | null>(null);
   const [storedUoMs, setStoredUoMs] = useState<CompanyUnitOption[] | null>(null);
@@ -906,6 +913,7 @@ function App() {
       if (profile?.LegalName?.trim()) setCompanyName(profile.LegalName.trim());
       setCompanyCurrency(normalizeCurrencyCode(profile?.Currency));
       setCanonicalUoM((profile?.CanonicalUoM ?? "").trim());
+      setApprovalRequired(Boolean(profile?.approvalRequired));
     } catch {
     }
   }, []);
@@ -916,6 +924,7 @@ function App() {
       setCompanyName(DEFAULT_COMPANY_NAME);
       setCompanyCurrency(DEFAULT_CURRENCY_CODE);
       setCanonicalUoM("");
+      setApprovalRequired(false);
     }
   }, [signedIn, loadCompany]);
 
@@ -2746,6 +2755,7 @@ function App() {
       draftCount={draftCount}
       companyName={companyName}
       user={user}
+      approvalRequired={approvalRequired}
       onSignOut={() =>
         poLeave.request(visiblePage, () => void handleSignOut())
       }
@@ -2987,6 +2997,12 @@ function App() {
           onOpenPurchaseOrders={() => poLeave.request("po")}
           onOpenReports={() => poLeave.request("reports")}
           onOpenAdmin={() => poLeave.request("admin-clients")}
+          onOpenApprovals={
+            user !== null &&
+            (approvalRequired || canReviewApprovals(user.Role))
+              ? () => poLeave.request("approvals")
+              : undefined
+          }
           onViewDrafts={() => poLeave.request("drafts")}
           onViewPODrafts={() => poLeave.request("po-drafts")}
           onOpenArchive={() => poLeave.request("archive")}
@@ -3273,6 +3289,10 @@ function App() {
           }}
           onDeleted={() => void handleSignOut()}
         />
+      ) : null}
+
+      {visiblePage === "approvals" && user !== null ? (
+        <ApprovalsPage user={user} />
       ) : null}
 
       {visiblePage === "settings" && user !== null ? (

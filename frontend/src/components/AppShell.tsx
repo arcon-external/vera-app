@@ -6,6 +6,7 @@ import { StagingBadge } from "./EnvironmentBadge";
 import type { SignedInUser } from "./LoginPage";
 import type { AppPage } from "../poLeaveGuard";
 import type { AppEnvironment } from "../environment";
+import { canReviewApprovals } from "../approvals";
 import { formatUserRole } from "../teams";
 
 export type WorkspaceId =
@@ -13,6 +14,7 @@ export type WorkspaceId =
   | "purchase-order"
   | "reports"
   | "admin"
+  | "approvals"
   | "account"
   | "quotation-settings"
   | "purchase-order-settings";
@@ -51,6 +53,7 @@ export function workspaceForPage(page: AppPage): WorkspaceId | null {
   if (page === "quotation-settings") return "quotation-settings";
   if (page === "po-settings") return "purchase-order-settings";
   if (page === "reports") return "reports";
+  if (page === "approvals") return "approvals";
   if (page.startsWith("admin-")) return "admin";
   if (page === "po" || page === "po-drafts" || page === "po-archive") {
     return "purchase-order";
@@ -106,6 +109,8 @@ export function workspaceName(workspace: WorkspaceId | null): string {
       return "Reports";
     case "admin":
       return "Admin Dashboard";
+    case "approvals":
+      return "Approvals";
     case "account":
       return "Account settings";
     case "quotation-settings":
@@ -162,6 +167,7 @@ interface AppShellProps {
   children: ReactNode;
   actionBar?: ReactNode;
   user?: SignedInUser | null;
+  approvalRequired?: boolean;
   onSignOut?: () => void;
   onBack?: () => void;
   onOpenQuotationSettings?: () => void;
@@ -208,6 +214,7 @@ export function AppShell({
   children,
   actionBar,
   user,
+  approvalRequired = false,
   onSignOut,
   onBack,
   onOpenQuotationSettings,
@@ -253,6 +260,10 @@ export function AppShell({
   const tabs = workspaceTabs(workspace);
   const name = workspaceName(workspace);
   const isAdmin = user?.Role === "admin";
+  const showApprovals =
+    user !== null &&
+    user !== undefined &&
+    (approvalRequired || canReviewApprovals(user.Role));
   const profileContext = profileMenuContext(page, settingsOrigin);
   const offersQuotationSettings =
     profileContext === "quotation" && onOpenQuotationSettings !== undefined;
@@ -460,10 +471,25 @@ export function AppShell({
           </span>
           {user ? (
             <>
-              <div className="ml-auto lg:ml-0">
+              <div className="ml-auto flex items-center gap-1 lg:ml-0">
+                {showApprovals ? (
+                  <button
+                    type="button"
+                    aria-current={page === "approvals" ? "page" : undefined}
+                    onClick={() => onNavigate("approvals")}
+                    className={`inline-flex min-h-9 items-center whitespace-nowrap rounded-lg px-3 py-2 text-small font-medium transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                      page === "approvals"
+                        ? "bg-ink-900 text-white"
+                        : "text-ink-500 hover:bg-paper-muted hover:text-ink-900"
+                    }`}
+                  >
+                    Approvals
+                  </button>
+                ) : null}
                 <NotificationBell
                   user={user}
                   onOpenTeam={isAdmin ? () => onNavigate("admin-team") : undefined}
+                  onOpenApprovals={() => onNavigate("approvals")}
                 />
               </div>
               <div

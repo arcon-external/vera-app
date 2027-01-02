@@ -62,6 +62,9 @@ export interface PurchaseOrderWorkspacePageProps {
   tutorialReview?: PurchaseOrderReviewDTO | null;
   tutorialReconciliationTransport?: ReconciliationTransport;
   onTutorialAction?: () => void;
+  approvalRequired?: boolean;
+  userRole?: string;
+  onOpenApprovals?: () => void;
 }
 
 export function PurchaseOrderWorkspacePage({
@@ -102,6 +105,9 @@ export function PurchaseOrderWorkspacePage({
   tutorialReview = null,
   tutorialReconciliationTransport,
   onTutorialAction,
+  approvalRequired = false,
+  userRole = "",
+  onOpenApprovals,
 }: PurchaseOrderWorkspacePageProps) {
   const { draft, phase } = workspace;
   const tutorialCurrency =
@@ -193,6 +199,9 @@ export function PurchaseOrderWorkspacePage({
           reconciliationTransport={reconciliationTransport}
           actorId={actorId}
           actorName={actorName}
+          approvalRequired={approvalRequired}
+          userRole={userRole}
+          onOpenApprovals={onOpenApprovals}
         />
       );
     }
@@ -330,6 +339,9 @@ export function PurchaseOrderWorkspacePage({
       reconciliationTransport={reconciliationTransport}
       actorId={actorId}
       actorName={actorName}
+      approvalRequired={approvalRequired}
+      userRole={userRole}
+      onOpenApprovals={onOpenApprovals}
     />
   );
 }

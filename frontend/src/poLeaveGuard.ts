@@ -14,6 +14,7 @@ export type AppPage =
   | "admin-team"
   | "admin-company"
   | "admin-backups"
+  | "approvals"
   | "settings"
   | "quotation-settings"
   | "po-settings";

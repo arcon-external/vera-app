@@ -143,6 +143,7 @@ import {
   QUOTE_BAR_REVEAL,
 } from "../tutorialAnchors";
 import { PurchaseOrderFinalConfirmationView } from "./PurchaseOrderFinalize";
+import { ApprovalStatusBar } from "./ApprovalStatusBar";
 import { PurchaseOrderTotals } from "./PurchaseOrderTotals";
 import {
   ItemEditor,
@@ -344,6 +345,9 @@ export interface PurchaseOrderEditorViewProps {
   finalSaveBlockers?: FinalSaveBlockerLink[];
   autoMatchToken?: number;
   validationAttempted?: boolean;
+  approvalRequired?: boolean;
+  userRole?: string;
+  onOpenApprovals?: () => void;
 }
 
 export interface PurchaseOrderEditorPageProps {
@@ -381,6 +385,9 @@ export interface PurchaseOrderEditorPageProps {
   tutorialReview?: PurchaseOrderReviewDTO | null;
   onTutorialAction?: () => void;
   tutorialReveal?: string | null;
+  approvalRequired?: boolean;
+  userRole?: string;
+  onOpenApprovals?: () => void;
 }
 
 export interface POEditorShellActions {
@@ -645,6 +652,9 @@ export function PurchaseOrderEditorView({
   finalSaveBlockers = EMPTY_BLOCKERS,
   autoMatchToken = 0,
   validationAttempted = false,
+  approvalRequired = false,
+  userRole = "",
+  onOpenApprovals,
 }: PurchaseOrderEditorViewProps) {
   const dirty = useMemo(() => isPurchaseOrderDirty(state), [state]);
   const correcting = mode === "correction";
@@ -2776,6 +2786,17 @@ export function PurchaseOrderEditorView({
               </>
             )}
 
+            {approvalRequired && userRole === "staff" && !correcting ? (
+              <ApprovalStatusBar
+                documentType="purchase_order"
+                documentId={state.orderId > 0 ? state.orderId : null}
+                approvalRequired={approvalRequired}
+                userRole={userRole}
+                revisionKey={`${state.orderId}:${state.version}`}
+                onOpenApprovals={onOpenApprovals}
+              />
+            ) : null}
+
             {actionsInShell ? null : (
             <>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
@@ -2827,10 +2848,15 @@ export function PurchaseOrderEditorView({
       state.printedTotalsKnown,
       state.saving,
       state.sourceRevision,
+      state.orderId,
+      state.version,
       actionsInShell,
       finalSaveBlockers,
       dirty,
       correcting,
+      approvalRequired,
+      userRole,
+      onOpenApprovals,
       sourceLess,
       finalSaving,
       gateUnresolvedCount,
@@ -3054,6 +3080,9 @@ export function PurchaseOrderEditorPage({
   tutorialReview = null,
   onTutorialAction,
   tutorialReveal = null,
+  approvalRequired = false,
+  userRole = "",
+  onOpenApprovals,
 }: PurchaseOrderEditorPageProps) {
   const [savedCorrection, setSavedCorrection] = useState(false);
   const correcting = mode === "correction" || savedCorrection;
@@ -4472,6 +4501,16 @@ export function PurchaseOrderEditorPage({
           : null);
       return (
         <>
+          {approvalRequired && userRole === "staff" && !correcting ? (
+            <ApprovalStatusBar
+              documentType="purchase_order"
+              documentId={state.orderId > 0 ? state.orderId : null}
+              approvalRequired={approvalRequired}
+              userRole={userRole}
+              revisionKey={`${state.orderId}:${state.version}`}
+              onOpenApprovals={onOpenApprovals}
+            />
+          ) : null}
           <PurchaseOrderFinalConfirmationView
             review={review}
             evaluation={evaluation}
@@ -4734,6 +4773,9 @@ export function PurchaseOrderEditorPage({
           onBlockedActivate={blockedActivate}
           totalsInRail
           sourcePanelInRail
+          approvalRequired={approvalRequired}
+          userRole={userRole}
+          onOpenApprovals={onOpenApprovals}
         />
         </div>
         <aside
