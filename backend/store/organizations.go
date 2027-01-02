@@ -117,19 +117,11 @@ func (s *Store) OrgForLoginEmail(ctx context.Context, email string) (string, boo
 }
 
 func (s *Store) OrgForLoginEmailWithError(ctx context.Context, email string) (string, bool, error) {
-	return s.orgForLookup(ctx, `
-		SELECT org_id::text
-		FROM %s.users
-		WHERE LOWER(email) = LOWER($1)
-		LIMIT 1`, email)
+	return s.orgForLookup(ctx, `SELECT %s.org_id_for_login_email($1)::text`, email)
 }
 
 func (s *Store) orgForSessionToken(ctx context.Context, tokenHash string) (string, bool, error) {
-	return s.orgForLookup(ctx, `
-		SELECT org_id::text
-		FROM %s.sessions
-		WHERE token_hash = $1
-		LIMIT 1`, tokenHash)
+	return s.orgForLookup(ctx, `SELECT %s.org_id_for_session_token($1)::text`, tokenHash)
 }
 
 func (s *Store) OrgForSessionToken(ctx context.Context, tokenHash string) (string, bool) {
@@ -147,11 +139,7 @@ func (s *Store) OrgForInviteToken(ctx context.Context, tokenHash string) (string
 }
 
 func (s *Store) OrgForInviteTokenWithError(ctx context.Context, tokenHash string) (string, bool, error) {
-	return s.orgForLookup(ctx, `
-		SELECT org_id::text
-		FROM %s.invite_tokens
-		WHERE token_hash = $1
-		LIMIT 1`, tokenHash)
+	return s.orgForLookup(ctx, `SELECT %s.org_id_for_invite_token($1)::text`, tokenHash)
 }
 
 func (s *Store) OrgForVerificationShortID(ctx context.Context, shortID string) (string, bool) {
@@ -164,20 +152,7 @@ func (s *Store) OrgForVerificationShortIDWithError(ctx context.Context, shortID 
 	if normalized == "" {
 		return "", false, nil
 	}
-	return s.orgForLookup(ctx, `
-		SELECT org_id::text
-		FROM (
-			SELECT q.org_id AS org_id
-			FROM %s.quotation_revisions r
-			JOIN %s.quotations q ON q.id = r.quotation_id
-			WHERE r.short_id = $1
-			UNION ALL
-			SELECT q.org_id AS org_id
-			FROM %s.quotation_superseded_verifications s
-			JOIN %s.quotations q ON q.id = s.quotation_id
-			WHERE s.short_id = $1
-		) matches
-		LIMIT 1`, normalized)
+	return s.orgForLookup(ctx, `SELECT %s.org_id_for_verification_short_id($1)::text`, normalized)
 }
 
 func (s *Store) orgForLookup(ctx context.Context, query string, args ...any) (string, bool, error) {
@@ -195,12 +170,15 @@ func (s *Store) orgForLookup(ctx context.Context, query string, args ...any) (st
 		}
 		formatted = fmt.Sprintf(query, values...)
 	}
-	var orgID string
+	var orgID *string
 	if err := pool.QueryRow(ctx, formatted, args...).Scan(&orgID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", false, nil
 		}
 		return "", false, err
 	}
-	return orgID, true, nil
+	if orgID == nil {
+		return "", false, nil
+	}
+	return *orgID, true, nil
 }

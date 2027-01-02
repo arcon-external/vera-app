@@ -14,7 +14,7 @@ func TestMigration040DropsExtractionTableAndKeepsThePODocumentPath(t *testing.T)
 	}
 
 	var applied int
-	if err := pool.QueryRow(ctx, `
+	if err := ownerPool(t, database).QueryRow(ctx, `
 		SELECT COUNT(*) FROM `+database.configSchema()+`.schema_migrations
 		WHERE version IN (38, 40)`).Scan(&applied); err != nil {
 		t.Fatalf("read migration ledger: %v", err)

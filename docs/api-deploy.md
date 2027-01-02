@@ -42,6 +42,24 @@ stays local. Offline mode is gone by design.
 History: 3studio-server (Docker) and Tailscale Funnel hosted this before
 Sep 2026; both retired. Nothing project-related remains on that box.
 
+## Runtime role and row-level security
+
+`VERA_POSTGRES_APP_DSN` and `VERA_POSTGRES_APP_ROLE` (optional) split
+migrations from runtime. `VERA_POSTGRES_DSN` migrates as the schema owner;
+then the pool connects with `VERA_POSTGRES_APP_DSN`. That DSN MUST be a
+dedicated non-privileged `LOGIN` role: never the owner, a superuser or
+`BYPASSRLS` role, and never a member of the owner (directly, via schema or
+table ownership, or via another privileged role). `VERA_POSTGRES_APP_ROLE` is
+only optional sub-role narrowing via `SET ROLE` on top of an already
+non-privileged app DSN. Startup checks both `session_user` and `current_user`,
+including inherited privileged roles and schema/table ownership; migrations
+replay least-privilege grants for the runtime role (`SELECT` on
+`organizations`/`tax_rates`, `SELECT, INSERT` on `signing_keys`, DML on tenant
+tables, sequence usage, and only the required runtime functions). Each
+connection is fail-closed with `app.org_id` set from the request context
+(empty when absent) and cleared on release; a failed reset destroys the
+connection. Both unset keeps the single owner pool.
+
 ## Deploy (automatic)
 
 Merging to `main` triggers `.github/workflows/deploy.yml`: build

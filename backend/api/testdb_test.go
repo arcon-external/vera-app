@@ -36,6 +36,7 @@ func openTestDatabaseStore(tb testing.TB, identity string) *store.Store {
 	clone := testDatabase(tb, identity)
 	database, err := store.Open(context.Background(), store.Config{
 		DSN:    clone.DSN,
+		AppDSN: clone.AppDSN,
 		Schema: clone.Schema,
 	})
 	if err != nil {

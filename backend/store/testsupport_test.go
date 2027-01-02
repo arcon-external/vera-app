@@ -20,6 +20,7 @@ const (
 type testDatabase struct {
 	Store    *Store
 	DSN      string
+	AppDSN   string
 	Database string
 	Identity string
 	Schema   string
@@ -41,6 +42,7 @@ func openTestDatabaseWithTracer(t *testing.T, identity string, tracer pgx.QueryT
 
 	database, err := Open(context.Background(), Config{
 		DSN:    clone.DSN,
+		AppDSN: clone.AppDSN,
 		Schema: clone.Schema,
 		Tracer: tracer,
 	})
@@ -52,6 +54,7 @@ func openTestDatabaseWithTracer(t *testing.T, identity string, tracer pgx.QueryT
 	return &testDatabase{
 		Store:    database,
 		DSN:      clone.DSN,
+		AppDSN:   clone.AppDSN,
 		Database: clone.Name,
 		Identity: clone.Identity,
 		Schema:   clone.Schema,
@@ -69,6 +72,16 @@ func migrateTestDatabase(ctx context.Context, dsn string) error {
 
 func testStoreDSN(database *Store) string {
 	return database.config.DSN
+}
+
+func ownerPool(tb testing.TB, database *Store) *pgxpool.Pool {
+	tb.Helper()
+	pool, err := pgxpool.New(context.Background(), database.config.DSN)
+	if err != nil {
+		tb.Fatalf("open owner pool: %v", err)
+	}
+	tb.Cleanup(pool.Close)
+	return pool
 }
 
 func testOrgID(tb testing.TB, database *Store) string {
@@ -89,6 +102,20 @@ func testOrgID(tb testing.TB, database *Store) string {
 func testOrgCtx(tb testing.TB, database *Store) context.Context {
 	tb.Helper()
 	return ContextWithOrg(context.Background(), testOrgID(tb, database))
+}
+
+func insertOrganization(t *testing.T, database *Store, name string) string {
+	t.Helper()
+	ctx := context.Background()
+	var orgID string
+	if err := database.withOwnerConn(ctx, func(conn *pgx.Conn) error {
+		return conn.QueryRow(ctx, fmt.Sprintf(
+			`INSERT INTO %s.organizations (name) VALUES ($1) RETURNING id::text`,
+			database.configSchema()), name).Scan(&orgID)
+	}); err != nil {
+		t.Fatalf("create organization %q: %v", name, err)
+	}
+	return orgID
 }
 
 func openTracedSchema(t *testing.T, schema string) (*Store, *recordingTracer) {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type EmailChangeRequest struct {
@@ -24,6 +26,26 @@ func validEmailFormat(email string) bool {
 	}
 	local, domain, found := strings.Cut(trimmed, "@")
 	return found && local != "" && domain != "" && !strings.Contains(domain, "@")
+}
+
+type emailQueryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func emailTakenByOther(ctx context.Context, q emailQueryer, schema, email string, userID int64) (bool, error) {
+	var taken bool
+	if err := q.QueryRow(ctx, fmt.Sprintf(`
+		SELECT EXISTS (
+			SELECT 1 FROM %s.users WHERE LOWER(email) = LOWER($1) AND id <> $2
+		) OR (
+			%s.org_id_for_login_email($1) IS NOT NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM %s.users WHERE id = $2 AND LOWER(email) = LOWER($1)
+			)
+		)`, schema, schema, schema), email, userID).Scan(&taken); err != nil {
+		return false, fmt.Errorf("check email collision: %w", err)
+	}
+	return taken, nil
 }
 
 func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (oldEmail, newEmail string, err error) {
@@ -50,11 +72,9 @@ func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (o
 		userID, org.ID).Scan(&oldEmail); err != nil {
 		return "", "", fmt.Errorf("user %d not found", userID)
 	}
-	var taken bool
-	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s.users WHERE LOWER(email) = LOWER($1) AND id <> $2)`,
-		s.configSchema()), trimmed, userID).Scan(&taken); err != nil {
-		return "", "", fmt.Errorf("check email collision: %w", err)
+	taken, err := emailTakenByOther(ctx, tx, s.configSchema(), trimmed, userID)
+	if err != nil {
+		return "", "", err
 	}
 	if taken {
 		return "", "", fmt.Errorf("email %q is already in use", trimmed)
@@ -96,11 +116,9 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEm
 	if strings.EqualFold(user.Email, trimmed) {
 		return EmailChangeRequest{}, fmt.Errorf("already using email %q", trimmed)
 	}
-	var taken bool
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s.users WHERE LOWER(email) = LOWER($1) AND id <> $2)`,
-		s.configSchema()), trimmed, userID).Scan(&taken); err != nil {
-		return EmailChangeRequest{}, fmt.Errorf("check email collision: %w", err)
+	taken, err := emailTakenByOther(ctx, pool, s.configSchema(), trimmed, userID)
+	if err != nil {
+		return EmailChangeRequest{}, err
 	}
 	if taken {
 		return EmailChangeRequest{}, fmt.Errorf("email %q is already in use", trimmed)
@@ -232,11 +250,9 @@ func (s *Store) DecideEmailChange(ctx context.Context, requestID int64, deciderI
 	}
 	if approve {
 		request.ProposedEmail = strings.ToLower(strings.TrimSpace(request.ProposedEmail))
-		var taken bool
-		if err := tx.QueryRow(ctx, fmt.Sprintf(
-			`SELECT EXISTS (SELECT 1 FROM %s.users WHERE LOWER(email) = LOWER($1) AND id <> $2)`,
-			s.configSchema()), request.ProposedEmail, request.UserID).Scan(&taken); err != nil {
-			return EmailChangeRequest{}, fmt.Errorf("check email collision: %w", err)
+		taken, err := emailTakenByOther(ctx, tx, s.configSchema(), request.ProposedEmail, request.UserID)
+		if err != nil {
+			return EmailChangeRequest{}, err
 		}
 		if taken {
 			return EmailChangeRequest{}, fmt.Errorf("email %q is already in use", request.ProposedEmail)

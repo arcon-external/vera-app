@@ -559,8 +559,7 @@ func loadDeletionQuotationFacts(ctx context.Context, q purchaseOrderQuerier, sch
 		       (SELECT COUNT(*) FROM %s.quotation_documents d
 		        JOIN %s.quotation_revisions r ON r.id = d.revision_id AND r.org_id = d.org_id
 		        WHERE r.quotation_id = q.id AND r.org_id = $2 AND d.org_id = $2),
-		       (SELECT COUNT(*) FROM %s.purchase_orders f
-		        WHERE f.quotation_id = q.id AND f.org_id <> $2)
+		       %s.foreign_linked_po_count(q.id)
 		FROM %s.quotations q
 		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $2
 		WHERE q.id = $1 AND q.org_id = $2`, schema, schema, schema, schema, schema, schema), id, orgID).Scan(

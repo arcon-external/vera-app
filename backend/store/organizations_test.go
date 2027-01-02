@@ -93,11 +93,8 @@ func TestRequireOrgRefusesSuspendedOrg(t *testing.T) {
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	if _, err := pool.Exec(ctx, "UPDATE "+database.configSchema()+".organizations SET suspended_at = NOW() WHERE id = $1", seeded.ID); err != nil {
+	if _, err := ownerPool(t, database).Exec(ctx,
+		"UPDATE "+database.configSchema()+".organizations SET suspended_at = NOW() WHERE id = $1", seeded.ID); err != nil {
 		t.Fatalf("suspend organization: %v", err)
 	}
 	if _, err := database.RequireOrg(ContextWithOrg(ctx, seeded.ID)); err == nil {

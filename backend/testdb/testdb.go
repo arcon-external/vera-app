@@ -22,6 +22,8 @@ import (
 
 const (
 	Schema              = "vera_test"
+	AppRole             = "vera_test_app"
+	AppPassword         = "vera_test_app"
 	MaxIdentifierLength = 63
 	Timeout             = 2 * time.Minute
 )
@@ -30,6 +32,7 @@ type Migrate func(ctx context.Context, dsn string) error
 
 type Database struct {
 	DSN         string
+	AppDSN      string
 	Name        string
 	Identity    string
 	Schema      string
@@ -154,6 +157,10 @@ func Acquire(tb testing.TB, dsn, identity string, migrate Migrate) *Database {
 	if err != nil {
 		tb.Fatalf("test database %s: %v", name, err)
 	}
+	cloneAppDSN, err := AppDSNFor(cloneDSN, AppRole, AppPassword)
+	if err != nil {
+		tb.Fatalf("test database %s: %v", name, err)
+	}
 	reservation, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		tb.Fatalf("test database clone %s: connect to reserve the name: %v", name, err)
@@ -208,6 +215,7 @@ func Acquire(tb testing.TB, dsn, identity string, migrate Migrate) *Database {
 
 	database := &Database{
 		DSN:         cloneDSN,
+		AppDSN:      cloneAppDSN,
 		Name:        name,
 		Identity:    identity,
 		Schema:      Schema,
@@ -325,6 +333,9 @@ func buildTemplate(dsn string, migrate Migrate) error {
 	if err := migrate(ctx, templateDSN); err != nil {
 		return fmt.Errorf("migrate the test database template: %w", err)
 	}
+	if err := EnsureAppRole(ctx, templateDSN, Schema); err != nil {
+		return fmt.Errorf("create the test app role in the template: %w", err)
+	}
 
 	admin, err := pgxpool.New(ctx, dsn)
 	if err != nil {
@@ -334,6 +345,168 @@ func buildTemplate(dsn string, migrate Migrate) error {
 	process.builds.Add(1)
 	return nil
 }
+
+func EnsureAppRole(ctx context.Context, dsn, schema string) error {
+	if !testSchemaPattern.MatchString(schema) {
+		return fmt.Errorf("invalid test schema %q: use lowercase letters, digits, and underscores only", schema)
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect to create the test app role: %w", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	var currentUser string
+	var canCreateRole bool
+	if err := conn.QueryRow(ctx,
+		`SELECT current_user, rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user`,
+	).Scan(&currentUser, &canCreateRole); err != nil {
+		return fmt.Errorf("read the test role's privileges: %w", err)
+	}
+	if !canCreateRole {
+		return fmt.Errorf(
+			"creating test app role %s requires a Postgres role with CREATEROLE, but %q cannot: "+
+				"grant `ALTER ROLE %q CREATEROLE` as a superuser, or point VERA_POSTGRES_TEST_DSN at a role that can",
+			AppRole, currentUser, currentUser)
+	}
+
+	var exists bool
+	if err := conn.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, AppRole).Scan(&exists); err != nil {
+		return fmt.Errorf("check test app role %s: %w", AppRole, err)
+	}
+	if !exists {
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '%s'",
+			AppRole, AppPassword)); err != nil {
+			return fmt.Errorf("create test app role %s: %w", AppRole, err)
+		}
+	}
+	if _, err := conn.Exec(ctx, fmt.Sprintf(
+		"ALTER ROLE %s WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '%s'",
+		AppRole, AppPassword)); err != nil {
+		return fmt.Errorf("harden test app role %s: %w", AppRole, err)
+	}
+	if err := grantTestAppPrivileges(ctx, conn, schema); err != nil {
+		return err
+	}
+	return nil
+}
+
+var testAppAllowedFunctions = []string{
+	"current_org_uuid()",
+	"org_id_for_login_email(text)",
+	"org_id_for_session_token(text)",
+	"org_id_for_invite_token(text)",
+	"org_id_for_verification_short_id(text)",
+	"foreign_linked_po_count(bigint)",
+}
+
+var testAppRevokedFunctions = []string{
+	"delete_stale_sessions(timestamptz)",
+	"total_user_count()",
+}
+
+func grantTestAppPrivileges(ctx context.Context, conn *pgx.Conn, schema string) error {
+	quotedSchema := quoteIdentifier(schema)
+	quotedRole := quoteIdentifier(AppRole)
+	statements := []string{
+		fmt.Sprintf("GRANT USAGE ON SCHEMA %s TO %s", quotedSchema, quotedRole),
+		fmt.Sprintf("REVOKE ALL ON TABLE %s.schema_migrations FROM %s", quotedSchema, quotedRole),
+		fmt.Sprintf("REVOKE ALL ON TABLE %s.organizations FROM %s", quotedSchema, quotedRole),
+		fmt.Sprintf("GRANT SELECT ON TABLE %s.organizations TO %s", quotedSchema, quotedRole),
+		fmt.Sprintf("REVOKE ALL ON TABLE %s.tax_rates FROM %s", quotedSchema, quotedRole),
+		fmt.Sprintf("GRANT SELECT ON TABLE %s.tax_rates TO %s", quotedSchema, quotedRole),
+		fmt.Sprintf("REVOKE ALL ON TABLE %s.signing_keys FROM %s", quotedSchema, quotedRole),
+		fmt.Sprintf("GRANT SELECT, INSERT ON TABLE %s.signing_keys TO %s", quotedSchema, quotedRole),
+	}
+	for _, statement := range statements {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			return fmt.Errorf("ensure test app role %s privileges: %w", AppRole, err)
+		}
+	}
+	rows, err := conn.Query(ctx, `
+		SELECT tablename
+		FROM pg_tables
+		WHERE schemaname = $1
+		  AND tablename NOT IN ('schema_migrations', 'organizations', 'tax_rates', 'signing_keys')
+		ORDER BY tablename`, schema)
+	if err != nil {
+		return fmt.Errorf("list test schema tables: %w", err)
+	}
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			rows.Close()
+			return fmt.Errorf("read test schema table: %w", err)
+		}
+		tables = append(tables, table)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("list test schema tables: %w", err)
+	}
+	rows.Close()
+	for _, table := range tables {
+		quotedTable := quotedSchema + "." + quoteIdentifier(table)
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"REVOKE ALL ON TABLE %s FROM %s", quotedTable, quotedRole)); err != nil {
+			return fmt.Errorf("revoke test app privileges on %s: %w", table, err)
+		}
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %s TO %s", quotedTable, quotedRole)); err != nil {
+			return fmt.Errorf("grant test app privileges on %s: %w", table, err)
+		}
+	}
+	if _, err := conn.Exec(ctx, fmt.Sprintf(
+		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %s TO %s", quotedSchema, quotedRole)); err != nil {
+		return fmt.Errorf("ensure test app role %s sequence privileges: %w", AppRole, err)
+	}
+	if _, err := conn.Exec(ctx, fmt.Sprintf(
+		"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %s FROM %s", quotedSchema, quotedRole)); err != nil {
+		return fmt.Errorf("revoke test app role %s function privileges: %w", AppRole, err)
+	}
+	for _, signature := range testAppAllowedFunctions {
+		exists, err := testFunctionExists(ctx, conn, schema, signature)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"GRANT EXECUTE ON FUNCTION %s.%s TO %s", quotedSchema, signature, quotedRole)); err != nil {
+			return fmt.Errorf("grant test app execute on %s: %w", signature, err)
+		}
+	}
+	for _, signature := range testAppRevokedFunctions {
+		exists, err := testFunctionExists(ctx, conn, schema, signature)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"REVOKE EXECUTE ON FUNCTION %s.%s FROM %s", quotedSchema, signature, quotedRole)); err != nil {
+			return fmt.Errorf("revoke test app execute on %s: %w", signature, err)
+		}
+	}
+	return nil
+}
+
+func testFunctionExists(ctx context.Context, conn *pgx.Conn, schema, signature string) (bool, error) {
+	var exists bool
+	if err := conn.QueryRow(ctx,
+		"SELECT to_regprocedure(format('%I.%s', $1::text, $2::text)) IS NOT NULL",
+		schema, signature).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check test function %s: %w", signature, err)
+	}
+	return exists, nil
+}
+
+var testSchemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 func destroyPoolConn(conn *pgxpool.Conn) {
 	_ = conn.Hijack().Close(context.Background())
@@ -412,6 +585,82 @@ func DSNFor(dsn, database string) (string, error) {
 		return keywordDatabasePattern.ReplaceAllString(trimmed, "${1}database="+database), nil
 	}
 	return trimmed + " database=" + database, nil
+}
+
+func AppDSNFor(dsn, user, password string) (string, error) {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return "", fmt.Errorf("Postgres DSN is empty")
+	}
+	if strings.Contains(trimmed, "://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("parse Postgres DSN: %w", err)
+		}
+		parsed.User = url.UserPassword(user, password)
+		return parsed.String(), nil
+	}
+	stripped := keywordCredentialPattern.ReplaceAllString(trimmed, "$1")
+	stripped = strings.TrimSpace(collapseKeywordWhitespace(stripped))
+	credentials := "user=" + keywordValue(user) + " password=" + keywordValue(password)
+	if stripped == "" {
+		return credentials, nil
+	}
+	return stripped + " " + credentials, nil
+}
+
+var keywordCredentialPattern = regexp.MustCompile(`(?i)(^|\s)(user|password)\s*=\s*('(?:[^'\\]|\\.|'')*'|[^\s]+)`)
+
+func keywordValue(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\r\n'\"\\") {
+		return value
+	}
+	escaped := strings.ReplaceAll(value, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
+	return "'" + escaped + "'"
+}
+
+func collapseKeywordWhitespace(value string) string {
+	var builder strings.Builder
+	builder.Grow(len(value))
+	inQuote := false
+	escaped := false
+	pendingSpace := false
+	for _, character := range value {
+		if escaped {
+			builder.WriteRune(character)
+			escaped = false
+			continue
+		}
+		if character == '\\' {
+			if pendingSpace && !inQuote {
+				builder.WriteByte(' ')
+				pendingSpace = false
+			}
+			builder.WriteRune(character)
+			escaped = true
+			continue
+		}
+		if character == '\'' {
+			if pendingSpace && !inQuote {
+				builder.WriteByte(' ')
+				pendingSpace = false
+			}
+			builder.WriteRune(character)
+			inQuote = !inQuote
+			continue
+		}
+		if !inQuote && (character == ' ' || character == '\t' || character == '\n' || character == '\r') {
+			pendingSpace = true
+			continue
+		}
+		if pendingSpace && !inQuote {
+			builder.WriteByte(' ')
+			pendingSpace = false
+		}
+		builder.WriteRune(character)
+	}
+	return builder.String()
 }
 
 var keywordDatabasePattern = regexp.MustCompile(`(?i)(^|\s)(database|dbname)\s*=\s*('(?:[^']|'')*'|[^\s]+)`)

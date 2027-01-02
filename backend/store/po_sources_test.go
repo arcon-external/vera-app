@@ -209,16 +209,7 @@ func TestPOSourceOccupancyIsOrganizationScopedAndNamesAMissingQuotation(t *testi
 		t.Fatalf("create in org A: %v", err)
 	}
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var orgB string
-	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
-		`INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text`,
-		database.configSchema())).Scan(&orgB); err != nil {
-		t.Fatalf("insert second org: %v", err)
-	}
+	orgB := insertOrganization(t, database, "Other Org")
 	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
 	if _, err := database.GetPOSourceOccupancy(ctxB, quotation.ID); !errors.Is(err, ErrPOSourceNotFound) {

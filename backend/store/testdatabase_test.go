@@ -24,10 +24,10 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 
 	t.Run("first test", func(t *testing.T) {
 		first = *openTestDatabase(t, "vera_probe_isolation_a")
-		ctx := context.Background()
+		firstCtx := testOrgCtx(t, first.Store)
 
 		var seeded int
-		if err := first.Store.pool.QueryRow(ctx,
+		if err := first.Store.pool.QueryRow(firstCtx,
 			`SELECT COUNT(*) FROM `+quoteIdentifier(first.Schema)+`.customers
 			WHERE customer_code BETWEEN 2 AND 6`).Scan(&seeded); err != nil {
 			t.Fatalf("read the migrated seed: %v", err)
@@ -36,7 +36,7 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 			t.Fatalf("seeded clients = %d; want the five migration 011 rows", seeded)
 		}
 
-		if _, err := first.Store.pool.Exec(ctx,
+		if _, err := first.Store.pool.Exec(firstCtx,
 			`INSERT INTO `+quoteIdentifier(first.Schema)+`.customers (org_id, customer_code, legal_name)
 			VALUES ($1, 99, 'PT. First Test')`, testOrgID(t, first.Store)); err != nil {
 			t.Fatalf("write the first test's row: %v", err)
@@ -46,8 +46,9 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 		if second.Database == first.Database {
 			t.Fatalf("both tests were given the database %q; they are not isolated", first.Database)
 		}
+		secondCtx := testOrgCtx(t, second.Store)
 		var leaked int
-		if err := second.Store.pool.QueryRow(ctx,
+		if err := second.Store.pool.QueryRow(secondCtx,
 			`SELECT COUNT(*) FROM `+quoteIdentifier(second.Schema)+`.customers
 			WHERE customer_code = 99`).Scan(&leaked); err != nil {
 			t.Fatalf("read across the clone boundary: %v", err)
@@ -55,13 +56,13 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 		if leaked != 0 {
 			t.Errorf("the second test sees %d row(s) the first test wrote; the clones share data", leaked)
 		}
-		if _, err := second.Store.pool.Exec(ctx,
+		if _, err := second.Store.pool.Exec(secondCtx,
 			`INSERT INTO `+quoteIdentifier(second.Schema)+`.customers (org_id, customer_code, legal_name)
 			VALUES ($1, 98, 'PT. Second Test')`, testOrgID(t, second.Store)); err != nil {
 			t.Fatalf("write the second test's row: %v", err)
 		}
 		var back int
-		if err := first.Store.pool.QueryRow(ctx,
+		if err := first.Store.pool.QueryRow(firstCtx,
 			`SELECT COUNT(*) FROM `+quoteIdentifier(first.Schema)+`.customers
 			WHERE customer_code = 98`).Scan(&back); err != nil {
 			t.Fatalf("read back into the first clone: %v", err)
@@ -141,7 +142,7 @@ func TestTheTemplateIsBuiltOncePerProcessAndReused(t *testing.T) {
 	ctx := context.Background()
 	for _, handle := range []*testDatabase{first, second} {
 		var applied int
-		if err := handle.Store.pool.QueryRow(ctx,
+		if err := ownerPool(t, handle.Store).QueryRow(ctx,
 			`SELECT COUNT(*) FROM `+quoteIdentifier(handle.Schema)+`.schema_migrations`).Scan(&applied); err != nil {
 			t.Fatalf("read %s's migration ledger: %v", handle.Database, err)
 		}
@@ -214,8 +215,9 @@ func TestTheCloneDSNIsUsable(t *testing.T) {
 		VALUES ($1, 97, 'PT. Raw Connection')`, testOrgID(t, handle.Store)); err != nil {
 		t.Fatalf("write through the clone DSN: %v", err)
 	}
+	orgCtx := ContextWithOrg(ctx, testOrgID(t, handle.Store))
 	var seen int
-	if err := handle.Store.pool.QueryRow(ctx,
+	if err := handle.Store.pool.QueryRow(orgCtx,
 		`SELECT COUNT(*) FROM `+quoteIdentifier(handle.Schema)+`.customers
 		WHERE customer_code = 97`).Scan(&seen); err != nil {
 		t.Fatalf("read the raw connection's row through the store: %v", err)

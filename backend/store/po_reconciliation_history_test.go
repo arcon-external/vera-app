@@ -222,12 +222,7 @@ func TestListPOReconciliationSessionsLegacyAndTenant(t *testing.T) {
 		t.Errorf("invalid id error = %v; want ErrPurchaseOrderNotFound", err)
 	}
 
-	var otherOrgID string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text", schema)).
-		Scan(&otherOrgID); err != nil {
-		t.Fatalf("seed other organization: %v", err)
-	}
+	otherOrgID := insertOrganization(t, database, "Other Org")
 	otherCtx := ContextWithOrg(testOrgCtx(t, database), otherOrgID)
 	if _, err := database.ListPOReconciliationSessions(otherCtx, saved.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("foreign history = %v; want ErrPurchaseOrderNotFound", err)

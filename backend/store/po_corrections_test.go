@@ -501,16 +501,7 @@ func TestPurchaseOrderHistoryIsOrganizationScoped(t *testing.T) {
 		t.Fatalf("correct: %v", err)
 	}
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrgID string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text",
-		database.configSchema())).Scan(&otherOrgID); err != nil {
-		t.Fatalf("seed other organization: %v", err)
-	}
+	otherOrgID := insertOrganization(t, database, "Other Org")
 	otherCtx := ContextWithOrg(testOrgCtx(t, database), otherOrgID)
 	if _, err := database.GetPurchaseOrderHistory(otherCtx, saved.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Fatalf("foreign history = %v; want ErrPurchaseOrderNotFound", err)

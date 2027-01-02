@@ -215,6 +215,13 @@ func (s *Server) restoreBackup(context echo.Context) error {
 			"error": fmt.Sprintf("migrate after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
 		})
 	}
+	org, err := s.database.DefaultOrganization(requestCtx)
+	if err != nil {
+		return context.JSON(http.StatusInternalServerError, map[string]string{
+			"error": fmt.Sprintf("resolve organization after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
+		})
+	}
+	auditCtx := store.ContextWithOrg(requestCtx, org.ID)
 	quotations, revisions, err := s.database.RestoreRowCounts(requestCtx)
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{
@@ -235,7 +242,7 @@ func (s *Server) restoreBackup(context echo.Context) error {
 		details += "; " + sessionWarning
 	}
 	auditWarning := ""
-	if err := s.database.Audit(requestCtx, &actorID, "backup.restore", nil, details); err != nil {
+	if err := s.database.Audit(auditCtx, &actorID, "backup.restore", nil, details); err != nil {
 		auditWarning = "restore succeeded but the audit entry could not be written"
 	}
 	response := map[string]any{

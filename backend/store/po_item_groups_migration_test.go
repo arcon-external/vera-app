@@ -17,6 +17,7 @@ func seedItemGroupPurchaseOrder(t *testing.T, database *Store) (orderID, firstLi
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}
+	ctx = ContextWithOrg(ctx, org.ID)
 	schema := database.configSchema()
 	var customerID int64
 	if err := database.pool.QueryRow(ctx, fmt.Sprintf(
@@ -195,7 +196,8 @@ func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 	}
 
 	t.Run("without the key the same statement succeeds", func(t *testing.T) {
-		tx, err := database.pool.Begin(ctx)
+		owner := ownerPool(t, database)
+		tx, err := owner.Begin(ctx)
 		if err != nil {
 			t.Fatalf("begin red-proof transaction: %v", err)
 		}

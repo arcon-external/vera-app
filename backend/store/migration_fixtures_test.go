@@ -41,6 +41,7 @@ func seedLegacyUser(t *testing.T, database *Store) AuthUser {
 	ctx := context.Background()
 	if testHasColumn(t, database, "users", "org_id") {
 		orgID := legacyOrgID(t, database)
+		ctx = ContextWithOrg(ctx, orgID)
 		err = database.pool.QueryRow(ctx, fmt.Sprintf(
 			`INSERT INTO %s.users (org_id, email, display_name, password_hash, role)
 			 VALUES ($1, $2, 'Legacy User', 'hash', 'admin') RETURNING id`, schema),
@@ -72,6 +73,7 @@ func seedLegacyQuotation(
 	orgID := ""
 	if hasOrg {
 		orgID = legacyOrgID(t, database)
+		ctx = ContextWithOrg(ctx, orgID)
 	}
 	uuid, err := NewQuotationUUID()
 	if err != nil {
@@ -253,7 +255,7 @@ func seedLegacyQuotation(
 
 func seedOrgProfile(t *testing.T, database *Store, orgID, legalName string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := ContextWithOrg(context.Background(), orgID)
 	schema := database.configSchema()
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.company_uom (org_id, value, label, sort_order)

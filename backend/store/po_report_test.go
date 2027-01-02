@@ -790,17 +790,12 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.organizations (name) VALUES ('Other Tenant') RETURNING id::text`,
-		database.configSchema())).Scan(&otherOrg); err != nil {
-		t.Fatalf("create second organization: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Other Tenant")
 	otherCtx := ContextWithOrg(ctx, otherOrg)
 	otherQuotation := seedQuotationInOrg(t, database, otherCtx, 3, "PT. Other Tenant",
 		"Other tenant source", 100, 200)
 	var otherPO int64
-	if err := pool.QueryRow(ctx, fmt.Sprintf(`
+	if err := pool.QueryRow(otherCtx, fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_orders (
 			org_id, quotation_id, source_revision, state, customer_id, customer_name,
 			received_date, currency, tax_zone, tax_type, service_category,
@@ -819,7 +814,7 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 		RETURNING id`, database.configSchema()), otherOrg, user.ID, otherQuotation.ID).Scan(&otherPO); err != nil {
 		t.Fatalf("insert the other tenant's saved PO: %v", err)
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+	if _, err := pool.Exec(otherCtx, fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_items (
 			org_id, purchase_order_id, line_number, description, quotation_item_no,
 			quantity_scaled, uom, unit_price_minor, gross_minor, discount_minor, net_minor
@@ -973,7 +968,7 @@ func TestPurchaseOrderReportMigrationCreatesThePartialIndex(t *testing.T) {
 		}
 	}
 	var applied bool
-	if err := pool.QueryRow(testOrgCtx(t, database), `
+	if err := ownerPool(t, database).QueryRow(context.Background(), `
 		SELECT EXISTS (
 			SELECT 1 FROM `+database.configSchema()+`.schema_migrations WHERE version = 51
 		)`).Scan(&applied); err != nil {
