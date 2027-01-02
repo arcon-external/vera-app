@@ -27,7 +27,7 @@ func TestPOReconciliationMigration041Schema(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	var applied int
-	if err := pool.QueryRow(ctx, `
+	if err := ownerPool(t, database).QueryRow(ctx, `
 		SELECT COUNT(*) FROM `+database.configSchema()+`.schema_migrations
 		WHERE version IN (38, 40, 41)`).Scan(&applied); err != nil {
 		t.Fatalf("read migration ledger: %v", err)
@@ -144,16 +144,7 @@ func TestPOReconciliationSessionCreatedOnDraftCreation(t *testing.T) {
 		}
 	}
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO `+database.configSchema()+`.organizations (name)
-		VALUES ('Recon Other') RETURNING id::text`).Scan(&otherOrg); err != nil {
-		t.Fatalf("seed second organization: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Recon Other")
 	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
 	if _, err := database.GetPOReconciliation(other, draft.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("cross-org read = %v; want ErrPurchaseOrderNotFound", err)

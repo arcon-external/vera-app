@@ -592,10 +592,7 @@ func round2Claims(t *testing.T, database *Store, ctx context.Context, poID int64
 
 func round2ResetTo042(t *testing.T, database *Store, ctx context.Context) {
 	t.Helper()
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
+	pool := ownerPool(t, database)
 	if _, err := pool.Exec(ctx, `DROP TABLE IF EXISTS `+database.configSchema()+`.purchase_order_line_aliases CASCADE`); err != nil {
 		t.Fatalf("drop alias table: %v", err)
 	}
@@ -606,12 +603,8 @@ func round2ResetTo042(t *testing.T, database *Store, ctx context.Context) {
 
 func round2LedgerHas43(t *testing.T, database *Store, ctx context.Context) bool {
 	t.Helper()
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM `+database.configSchema()+`.schema_migrations WHERE version = 43`).Scan(&count); err != nil {
+	if err := ownerPool(t, database).QueryRow(ctx, `SELECT COUNT(*) FROM `+database.configSchema()+`.schema_migrations WHERE version = 43`).Scan(&count); err != nil {
 		t.Fatalf("read ledger: %v", err)
 	}
 	return count == 1

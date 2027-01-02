@@ -444,16 +444,7 @@ func TestListPurchaseOrdersIsOrganizationScoped(t *testing.T) {
 	quotation := seedPOListQuotation(t, database, 2, "PT. Alpha", "Scoped")
 	order := createPOForList(t, database, ctxA, quotation, user, "2026-02-10")
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var orgB string
-	if err := pool.QueryRow(ctxA, fmt.Sprintf(
-		`INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text`,
-		database.configSchema())).Scan(&orgB); err != nil {
-		t.Fatalf("insert second org: %v", err)
-	}
+	orgB := insertOrganization(t, database, "Other Org")
 	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
 	page, err := database.ListPurchaseOrders(ctxB, PurchaseOrderListQuery{Page: 1})

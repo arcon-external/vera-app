@@ -20,6 +20,10 @@ profile.cov
 go.work
 go.work.sum
 
+# --- Python ---
+__pycache__/
+*.pyc
+
 # --- Node.js / React (Frontend) ---
 # Assuming your frontend is in a 'frontend' directory
 frontend/node_modules/

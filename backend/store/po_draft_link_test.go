@@ -872,16 +872,7 @@ func TestDraftLinkIsIsolatedToItsOrganization(t *testing.T) {
 	})
 	mine := seedNeverLinkableDraft(t, database, staff, ctx, false)
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO `+database.configSchema()+`.organizations (name)
-		VALUES ('Other Link Tenant') RETURNING id::text`).Scan(&otherOrg); err != nil {
-		t.Fatalf("seed second organization: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Other Link Tenant")
 	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
 
 	if _, err := database.PreviewPurchaseOrderDraftLink(other, mine.ID, quotation.ID, quotation.RevisionNumber); !errors.Is(err, ErrPurchaseOrderNotFound) {

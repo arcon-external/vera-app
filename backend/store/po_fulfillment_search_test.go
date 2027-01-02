@@ -275,13 +275,9 @@ func TestPurchaseOrderFulfillmentSearchIgnoresDraftPOsOtherOrgsAndCurrencies(t *
 
 	otherQuote := idrQuotation(t, database, 4, "PT. Other Org",
 		"Other org subject", "Other org line")
-	var otherOrgID string
-	if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.organizations (name) VALUES ('Other Organization') RETURNING id`,
-		schema)).Scan(&otherOrgID); err != nil {
-		t.Fatalf("create second organization: %v", err)
-	}
-	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
+	otherOrgID := insertOrganization(t, database, "Other Organization")
+	owner := ownerPool(t, database)
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_orders (
 			org_id, quotation_id, source_revision, state, customer_id, customer_name,
 			po_number, po_number_key, received_date, currency, tax_zone,

@@ -25,13 +25,14 @@ func TestPurchaseOrderFulfillmentSearchPerformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
+	owner := ownerPool(t, database)
 
 	const (
 		quotationCount = 2000
 		leavesPerQuote = 8
 		savedPOCount   = 1000
 	)
-	seedFulfillmentSearchScale(t, ctx, pool, schema, org.ID, user.ID,
+	seedFulfillmentSearchScale(t, ctx, pool, owner, schema, org.ID, user.ID,
 		quotationCount, leavesPerQuote, savedPOCount)
 
 	query := fulfillmentQuery("IDR", "all", "pump impeller", 1, 25)
@@ -103,6 +104,7 @@ func seedFulfillmentSearchScale(
 	t *testing.T,
 	ctx context.Context,
 	pool *pgxpool.Pool,
+	owner *pgxpool.Pool,
 	schema, orgID string,
 	userID int64,
 	quotationCount, leavesPerQuote, savedPOCount int,
@@ -199,9 +201,11 @@ func seedFulfillmentSearchScale(
 		  ON r.quotation_id = po.quotation_id AND r.revision_number = 0
 		WHERE po.org_id = $1 AND po.po_number LIKE 'CUST-PO-%%'`, schema), orgID)
 
-	exec("analyze", fmt.Sprintf(`
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		ANALYZE %[1]s.quotations, %[1]s.quotation_revisions,
 		        %[1]s.quotation_revision_items, %[1]s.quotation_revision_sub_items,
 		        %[1]s.purchase_orders, %[1]s.purchase_order_items,
-		        %[1]s.purchase_order_allocations`, schema))
+		        %[1]s.purchase_order_allocations`, schema)); err != nil {
+		t.Fatalf("analyze fulfillment search scale: %v", err)
+	}
 }

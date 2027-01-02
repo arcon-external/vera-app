@@ -310,16 +310,7 @@ func TestPurchaseOrderDocumentsAreScopedToTheirOrganization(t *testing.T) {
 	draftA := createFinalizeDraft(t, database, ctxA, user, firstQuotation)
 	attachTestDocument(t, database, ctxA, draftA.ID, user, minimalPDF(nil, ""))
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var orgB string
-	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
-		"INSERT INTO %s.organizations (name) VALUES ('Second Org') RETURNING id::text",
-		database.configSchema())).Scan(&orgB); err != nil {
-		t.Fatalf("create second org: %v", err)
-	}
+	orgB := insertOrganization(t, database, "Second Org")
 	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 	secondQuotation := seedQuotationInOrg(t, database, ctxB, 3, "PT. Buyer B", "Org B", 100, 150)
 	draftB, err := database.CreatePurchaseOrderDraft(ctxB, PurchaseOrderCreate{

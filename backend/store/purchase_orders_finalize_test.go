@@ -561,16 +561,7 @@ func TestGetPurchaseOrderReviewReturnsTheExactSource(t *testing.T) {
 		t.Errorf("document state = %q; want %q", review.DocumentState, PurchaseOrderDocumentNone)
 	}
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"INSERT INTO %s.organizations (name) VALUES ('Review Other') RETURNING id::text",
-		database.configSchema())).Scan(&otherOrg); err != nil {
-		t.Fatalf("insert other org: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Review Other")
 	if _, err := database.GetPurchaseOrderReview(
 		ContextWithOrg(testOrgCtx(t, database), otherOrg), draft.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("org B review = %v; want ErrPurchaseOrderNotFound", err)
@@ -584,16 +575,7 @@ func TestFinalizePurchaseOrderIsOrganizationScoped(t *testing.T) {
 	ctx := poContext(t, database)
 	draft := createFinalizeDraft(t, database, ctx, user, quotation)
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"INSERT INTO %s.organizations (name) VALUES ('Finalize Other') RETURNING id::text",
-		database.configSchema())).Scan(&otherOrg); err != nil {
-		t.Fatalf("insert other org: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Finalize Other")
 	input := finalizeInput(draft, user, "PO-ORG")
 	if _, err := database.FinalizePurchaseOrder(
 		ContextWithOrg(testOrgCtx(t, database), otherOrg), input); !errors.Is(err, ErrPurchaseOrderNotFound) {

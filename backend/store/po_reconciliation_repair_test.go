@@ -835,10 +835,7 @@ func TestRepairLateFailureRollsBackEverything(t *testing.T) {
 	original := seedRepairQuotation(t, database, 2, "PT. Buyer", "Original", "Jl. Billing A", 100, 45)
 	target := seedRepairQuotation(t, database, 2, "PT. Buyer", "Replacement", "Jl. Billing A", 120, 45)
 	saved, _, admin := poRepairSavedOrder(t, database, ctx, original, "PO-518-B2-LATE")
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
+	pool := ownerPool(t, database)
 	schema := database.configSchema()
 
 	before := poRepairFingerprint(t, ctx, database, saved.ID)

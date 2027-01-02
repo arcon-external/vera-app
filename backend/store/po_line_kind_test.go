@@ -13,7 +13,7 @@ import (
 
 func readStoredLineKinds(t *testing.T, database *Store, orderID int64) map[int]string {
 	t.Helper()
-	rows, err := database.pool.Query(t.Context(), fmt.Sprintf(`
+	rows, err := database.pool.Query(testOrgCtx(t, database), fmt.Sprintf(`
 		SELECT line_number, line_kind
 		FROM %s.purchase_order_items
 		WHERE purchase_order_id = $1
@@ -230,7 +230,7 @@ func correctionItemLineKinds(items []PurchaseOrderCorrectionItem) []string {
 func allocationCountForItem(t *testing.T, database *Store, itemID int64) int {
 	t.Helper()
 	var count int
-	if err := database.pool.QueryRow(t.Context(), fmt.Sprintf(
+	if err := database.pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
 		`SELECT COUNT(*) FROM %s.purchase_order_allocations WHERE purchase_order_item_id = $1`,
 		database.configSchema()), itemID).Scan(&count); err != nil {
 		t.Fatalf("count allocations for line %d: %v", itemID, err)

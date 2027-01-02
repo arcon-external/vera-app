@@ -14,12 +14,7 @@ import (
 
 func createIsolatedOrg(t *testing.T, database *Store, name string) string {
 	t.Helper()
-	var orgID string
-	if err := database.pool.QueryRow(context.Background(), fmt.Sprintf(
-		`INSERT INTO %s.organizations (name) VALUES ($1) RETURNING id::text`,
-		database.configSchema()), name).Scan(&orgID); err != nil {
-		t.Fatalf("create organization %q: %v", name, err)
-	}
+	orgID := insertOrganization(t, database, name)
 	seedOrgProfile(t, database, orgID, name)
 	return orgID
 }
@@ -35,7 +30,7 @@ func insertSavedTenantPO(
 ) int64 {
 	t.Helper()
 	schema := database.configSchema()
-	ctx := context.Background()
+	ctx := ContextWithOrg(context.Background(), orgID)
 	var orderID int64
 	if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_orders (

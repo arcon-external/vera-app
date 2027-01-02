@@ -406,11 +406,7 @@ func TestPOReconciliationDatabaseGuards(t *testing.T) {
 		t.Errorf("deactivating a saved session failed: %v; a repair needs this transition", err)
 	}
 
-	var otherOrg string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO `+schema+`.organizations (name) VALUES ('Recon Guard Other') RETURNING id::text`).Scan(&otherOrg); err != nil {
-		t.Fatalf("seed second organization: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Recon Guard Other")
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO `+schema+`.purchase_order_reconciliation_sessions
 			(org_id, purchase_order_id, source_quotation_id, source_revision,

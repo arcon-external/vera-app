@@ -12,10 +12,15 @@ import (
 
 const defaultSchema = "vera"
 
-var schemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+var (
+	schemaPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+	uuidPattern   = regexp.MustCompile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+)
 
 type Config struct {
 	DSN                 string
+	AppDSN              string
+	AppRole             string
 	Schema              string
 	StrictPOAllocations bool
 	Tracer              pgx.QueryTracer
@@ -38,12 +43,25 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid Postgres schema %q: use lowercase letters, digits, and underscores only", schema)
 	}
 
+	appDSN := strings.TrimSpace(getenv("VERA_POSTGRES_APP_DSN"))
+	appRole := strings.TrimSpace(getenv("VERA_POSTGRES_APP_ROLE"))
+	if appRole != "" && !schemaPattern.MatchString(appRole) {
+		return Config{}, fmt.Errorf(
+			"invalid VERA_POSTGRES_APP_ROLE %q: use lowercase letters, digits, and underscores only", appRole)
+	}
+
 	strict, err := strictPOAllocationsFromEnvironment(getenv)
 	if err != nil {
 		return Config{}, err
 	}
 
-	return Config{DSN: dsn, Schema: schema, StrictPOAllocations: strict}, nil
+	return Config{
+		DSN:                 dsn,
+		AppDSN:              appDSN,
+		AppRole:             appRole,
+		Schema:              schema,
+		StrictPOAllocations: strict,
+	}, nil
 }
 
 func strictPOAllocationsFromEnvironment(getenv func(string) string) (bool, error) {
@@ -99,7 +117,15 @@ func buildDSNFromEnvironment(getenv func(string) string) string {
 }
 
 func (c Config) RedactedDSN() string {
-	parsed, err := url.Parse(c.DSN)
+	return redactDSN(c.DSN)
+}
+
+func (c Config) RedactedAppDSN() string {
+	return redactDSN(c.AppDSN)
+}
+
+func redactDSN(dsn string) string {
+	parsed, err := url.Parse(dsn)
 	if err != nil {
 		return "<invalid Postgres DSN>"
 	}

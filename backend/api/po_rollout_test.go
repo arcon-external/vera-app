@@ -17,6 +17,7 @@ func strictQuotationServer(t *testing.T, identity string) (*Server, string) {
 	clone := testDatabase(t, identity)
 	database, err := store.Open(ctx, store.Config{
 		DSN:                 clone.DSN,
+		AppDSN:              clone.AppDSN,
 		Schema:              clone.Schema,
 		StrictPOAllocations: true,
 	})

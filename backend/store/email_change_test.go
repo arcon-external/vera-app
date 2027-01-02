@@ -233,7 +233,8 @@ func TestMigration028SkipsCollidingEmails(t *testing.T) {
 			t.Fatalf("seed %q: %v", row.email, err)
 		}
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s.schema_migrations WHERE version = 28`, database.configSchema())); err != nil {
+	if _, err := ownerPool(t, database).Exec(ctx, fmt.Sprintf(
+		`DELETE FROM %s.schema_migrations WHERE version = 28`, database.configSchema())); err != nil {
 		t.Fatalf("mark migration pending: %v", err)
 	}
 	for run := 1; run <= 2; run++ {

@@ -127,6 +127,95 @@ func TestLoadConfigRefusesAnUnknownStrictPOAllocationsValue(t *testing.T) {
 	}
 }
 
+func TestLoadConfigReadsAppRoleAndAppDSN(t *testing.T) {
+	appDSN := "postgres://vera_app:appsecret@example.test:5432/quotes?sslmode=require"
+	config, err := LoadConfig(func(key string) string {
+		switch key {
+		case "VERA_POSTGRES_DSN":
+			return "postgres://vera:secret@example.test:5432/quotes?sslmode=require"
+		case "VERA_POSTGRES_APP_DSN":
+			return "  " + appDSN + "  "
+		case "VERA_POSTGRES_APP_ROLE":
+			return "  vera_app  "
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if config.AppDSN != appDSN {
+		t.Errorf("AppDSN = %q; want %q", config.AppDSN, appDSN)
+	}
+	if config.AppRole != "vera_app" {
+		t.Errorf("AppRole = %q; want vera_app", config.AppRole)
+	}
+	if config.RedactedAppDSN() == config.AppDSN || config.RedactedAppDSN() == "" {
+		t.Errorf("RedactedAppDSN = %q; expected a redacted non-empty DSN", config.RedactedAppDSN())
+	}
+	if containsSecret(config.RedactedAppDSN(), "appsecret") {
+		t.Errorf("RedactedAppDSN leaks password: %q", config.RedactedAppDSN())
+	}
+	if !containsSecret(config.RedactedAppDSN(), "vera_app") {
+		t.Errorf("RedactedAppDSN = %q; want it to keep the username", config.RedactedAppDSN())
+	}
+	if strings.Contains(config.RedactedAppDSN(), "@example.test:5432/quotes") == false {
+		t.Errorf("RedactedAppDSN = %q; want it to keep host and database", config.RedactedAppDSN())
+	}
+}
+
+func TestLoadConfigLeavesAppFieldsEmptyWhenUnset(t *testing.T) {
+	config, err := LoadConfig(func(key string) string {
+		if key == "VERA_POSTGRES_DSN" {
+			return "postgres://vera:secret@example.test:5432/quotes?sslmode=require"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("LoadConfig failed: %v", err)
+	}
+	if config.AppDSN != "" || config.AppRole != "" {
+		t.Errorf("AppDSN = %q, AppRole = %q; want both empty", config.AppDSN, config.AppRole)
+	}
+	if config.RedactedAppDSN() != "" {
+		t.Errorf("RedactedAppDSN = %q; want empty", config.RedactedAppDSN())
+	}
+}
+
+func TestLoadConfigRejectsUnsafeAppRole(t *testing.T) {
+	for _, role := range []string{
+		"vera_app;drop table quotations",
+		"Vera-App",
+		`vera"app`,
+		"vera app",
+		"123role",
+	} {
+		t.Run("role="+role, func(t *testing.T) {
+			_, err := LoadConfig(func(key string) string {
+				switch key {
+				case "VERA_POSTGRES_DSN":
+					return "postgres://localhost/quotes"
+				case "VERA_POSTGRES_APP_ROLE":
+					return role
+				}
+				return ""
+			})
+			if err == nil {
+				t.Fatalf("LoadConfig accepted unsafe app role %q", role)
+			}
+			if !strings.Contains(err.Error(), "VERA_POSTGRES_APP_ROLE") {
+				t.Errorf("error = %q; want it to name the variable", err)
+			}
+		})
+	}
+}
+
+func TestRedactedAppDSNHandlesInvalidURL(t *testing.T) {
+	config := Config{AppDSN: "postgres://vera:secret@[::1"}
+	if config.RedactedAppDSN() != "<invalid Postgres DSN>" {
+		t.Errorf("RedactedAppDSN = %q; want <invalid Postgres DSN>", config.RedactedAppDSN())
+	}
+}
+
 func containsSecret(value, secret string) bool {
 	return len(secret) > 0 && len(value) >= len(secret) && strings.Contains(value, secret)
 }

@@ -156,13 +156,21 @@ func (s *Store) SetMustChangePassword(ctx context.Context, userID int64, mustCha
 }
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
+	statement := fmt.Sprintf("SELECT COUNT(*) FROM %s.users", s.configSchema())
+	var count int
+	if s.config.AppDSN != "" || s.config.AppRole != "" {
+		if err := s.withOwnerConn(ctx, func(conn *pgx.Conn) error {
+			return conn.QueryRow(ctx, statement).Scan(&count)
+		}); err != nil {
+			return 0, fmt.Errorf("count users: %w", err)
+		}
+		return count, nil
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return 0, err
 	}
-	var count int
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT COUNT(*) FROM %s.users", s.configSchema())).Scan(&count); err != nil {
+	if err := pool.QueryRow(ctx, statement).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count users: %w", err)
 	}
 	return count, nil
@@ -198,16 +206,31 @@ func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash strin
 }
 
 func (s *Store) DeleteStaleSessions(ctx context.Context, before time.Time) (int64, error) {
+	statement := fmt.Sprintf(
+		"DELETE FROM %s.sessions WHERE COALESCE(revoked_at, expires_at) < $1", s.configSchema())
+	if s.config.AppDSN != "" || s.config.AppRole != "" {
+		var deleted int64
+		if err := s.withOwnerConn(ctx, func(conn *pgx.Conn) error {
+			tag, err := conn.Exec(ctx, statement, before)
+			if err != nil {
+				return err
+			}
+			deleted = tag.RowsAffected()
+			return nil
+		}); err != nil {
+			return 0, fmt.Errorf("delete stale sessions: %w", err)
+		}
+		return deleted, nil
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return 0, err
 	}
-	command, err := pool.Exec(ctx, fmt.Sprintf(`DELETE FROM %s.sessions
-		WHERE COALESCE(revoked_at, expires_at) < $1`, s.configSchema()), before)
+	tag, err := pool.Exec(ctx, statement, before)
 	if err != nil {
 		return 0, fmt.Errorf("delete stale sessions: %w", err)
 	}
-	return command.RowsAffected(), nil
+	return tag.RowsAffected(), nil
 }
 
 func (s *Store) GetSessionUser(ctx context.Context, tokenHash string, now time.Time) (AuthUser, error) {
@@ -317,11 +340,21 @@ func (s *Store) RevokeSession(ctx context.Context, tokenHash string) error {
 }
 
 func (s *Store) RevokeAllSessions(ctx context.Context) error {
+	statement := fmt.Sprintf("DELETE FROM %s.sessions", s.configSchema())
+	if s.config.AppDSN != "" || s.config.AppRole != "" {
+		if err := s.withOwnerConn(ctx, func(conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, statement)
+			return err
+		}); err != nil {
+			return fmt.Errorf("revoke all sessions: %w", err)
+		}
+		return nil
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s.sessions", s.configSchema())); err != nil {
+	if _, err := pool.Exec(ctx, statement); err != nil {
 		return fmt.Errorf("revoke all sessions: %w", err)
 	}
 	return nil
@@ -615,11 +648,12 @@ func (s *Store) InviteTokenIsLive(ctx context.Context, token string, now time.Ti
 	if !found {
 		return false, nil
 	}
-	if _, err := s.RequireOrg(ContextWithOrg(ctx, orgID)); err != nil {
+	orgCtx := ContextWithOrg(ctx, orgID)
+	if _, err := s.RequireOrg(orgCtx); err != nil {
 		return false, err
 	}
 	var live bool
-	err = pool.QueryRow(ctx, fmt.Sprintf(`
+	err = pool.QueryRow(orgCtx, fmt.Sprintf(`
 		SELECT EXISTS (SELECT 1 FROM %s.invite_tokens
 		WHERE org_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > $3)`, s.configSchema()),
 		orgID, tokenHash, now).Scan(&live)
@@ -645,35 +679,36 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 	if !found {
 		return 0, fmt.Errorf("invalid or expired invite token")
 	}
-	if _, err := s.RequireOrg(ContextWithOrg(ctx, orgID)); err != nil {
+	orgCtx := ContextWithOrg(ctx, orgID)
+	if _, err := s.RequireOrg(orgCtx); err != nil {
 		return 0, err
 	}
 
-	tx, err := pool.Begin(ctx)
+	tx, err := pool.Begin(orgCtx)
 	if err != nil {
 		return 0, fmt.Errorf("begin redeem transaction: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback(orgCtx) }()
 
 	var userID int64
-	err = tx.QueryRow(ctx, fmt.Sprintf(`
+	err = tx.QueryRow(orgCtx, fmt.Sprintf(`
 		UPDATE %s.invite_tokens SET used_at = $1
 		WHERE org_id = $3 AND token_hash = $2 AND used_at IS NULL AND expires_at > $1
 		RETURNING user_id`, s.configSchema()), now, tokenHash, orgID).Scan(&userID)
 	if err != nil {
 		return 0, fmt.Errorf("invalid or expired invite token")
 	}
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`
+	if _, err := tx.Exec(orgCtx, fmt.Sprintf(`
 		UPDATE %s.users SET password_hash = $3, must_change_password = FALSE
 		WHERE id = $1 AND org_id = $2`, s.configSchema()), userID, orgID, passwordHash); err != nil {
 		return 0, fmt.Errorf("set redeemed password: %w", err)
 	}
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`
+	if _, err := tx.Exec(orgCtx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
 		WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()), userID, orgID); err != nil {
 		return 0, fmt.Errorf("revoke sessions on redeem: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(orgCtx); err != nil {
 		return 0, fmt.Errorf("commit invite redeem: %w", err)
 	}
 	return userID, nil

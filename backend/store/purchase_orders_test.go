@@ -472,16 +472,7 @@ func TestPurchaseOrdersAreOrganizationScoped(t *testing.T) {
 	poQuotation := seedPOQuotation(t, database, "PT. Buyer", "Scoped")
 	user := poTestUser(t, database)
 	ctxA := poContext(t, database)
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var orgB string
-	if err := pool.QueryRow(ctxA, fmt.Sprintf(
-		`INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text`,
-		database.configSchema())).Scan(&orgB); err != nil {
-		t.Fatalf("insert second org: %v", err)
-	}
+	orgB := insertOrganization(t, database, "Other Org")
 	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
 	draftA, err := database.CreatePurchaseOrderDraft(ctxA, PurchaseOrderCreate{
@@ -1422,7 +1413,8 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 	if start < 0 || end < 0 || end <= start {
 		t.Fatal("cannot locate the backfill block in migration 031")
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+	owner := ownerPool(t, database)
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		ALTER TABLE %s.purchase_orders
 			DROP CONSTRAINT purchase_orders_grand_formula_check,
 			DROP CONSTRAINT purchase_orders_discount_bound_check,
@@ -1433,10 +1425,10 @@ func TestPurchaseOrderMigration031BackfillsAPreCalculationDraft(t *testing.T) {
 		schema, schema)); err != nil {
 		t.Fatalf("drop the calculation constraints: %v", err)
 	}
-	if _, err := pool.Exec(ctx, migrationSQL[start:end]); err != nil {
+	if _, err := owner.Exec(ctx, migrationSQL[start:end]); err != nil {
 		t.Fatalf("run migration 031 backfill: %v", err)
 	}
-	if _, err := pool.Exec(ctx, migrationSQL[end:]); err != nil {
+	if _, err := owner.Exec(ctx, migrationSQL[end:]); err != nil {
 		t.Fatalf("re-add the calculation constraints: %v", err)
 	}
 

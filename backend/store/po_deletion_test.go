@@ -521,13 +521,9 @@ func TestDeletionRefusesAQuotationFollowedByAnotherOrganization(t *testing.T) {
 	admin := deletionUser(t, database, "admin")
 	schema := database.configSchema()
 
-	var otherOrg string
-	if err := database.pool.QueryRow(ctx, fmt.Sprintf(
-		`INSERT INTO %s.organizations (name) VALUES ('PT. Other Tenant') RETURNING id::text`,
-		schema)).Scan(&otherOrg); err != nil {
-		t.Fatalf("insert a second organization: %v", err)
-	}
-	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
+	otherOrg := insertOrganization(t, database, "PT. Other Tenant")
+	owner := ownerPool(t, database)
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_orders (
 			org_id, quotation_id, source_revision, customer_id, customer_name,
 			received_date, currency, tax_zone, created_by, updated_by
@@ -1314,7 +1310,8 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 		t.Fatalf("create the deletion challenge: %v", err)
 	}
 
-	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
+	owner := ownerPool(t, database)
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		CREATE OR REPLACE FUNCTION %s.vera480_pause_challenge_insert()
 		RETURNS trigger AS $function$
 		BEGIN
@@ -1324,7 +1321,7 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 		$function$ LANGUAGE plpgsql`, schema)); err != nil {
 		t.Fatalf("create the challenge insert pause: %v", err)
 	}
-	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
+	if _, err := owner.Exec(ctx, fmt.Sprintf(`
 		CREATE TRIGGER vera480_pause_challenge_insert
 		BEFORE INSERT ON %s.deletion_challenges
 		FOR EACH ROW EXECUTE FUNCTION %s.vera480_pause_challenge_insert()`,

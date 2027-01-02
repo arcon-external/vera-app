@@ -426,16 +426,7 @@ func TestSourceLessDraftIsIsolatedToItsOrganization(t *testing.T) {
 	ctx := poContext(t, database)
 	mine := createBlankDraft(t, database, ctx, user)
 
-	pool, err := database.poolOrError()
-	if err != nil {
-		t.Fatalf("pool: %v", err)
-	}
-	var otherOrg string
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO `+database.configSchema()+`.organizations (name)
-		VALUES ('Other Tenant') RETURNING id::text`).Scan(&otherOrg); err != nil {
-		t.Fatalf("seed second organization: %v", err)
-	}
+	otherOrg := insertOrganization(t, database, "Other Tenant")
 	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
 	seedOrgProfile(t, database, otherOrg, "Other Tenant")
 
