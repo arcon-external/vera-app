@@ -46,6 +46,15 @@ func HashInviteToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func ValidUserRole(role string) bool {
+	switch role {
+	case "staff", "supervisor", "admin":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash, role string) (AuthUser, error) {
 	org, err := s.RequireOrg(ctx)
 	if err != nil {
@@ -55,7 +64,7 @@ func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash
 	if err != nil {
 		return AuthUser{}, err
 	}
-	if role != "staff" && role != "admin" {
+	if !ValidUserRole(role) {
 		return AuthUser{}, fmt.Errorf("invalid role %q", role)
 	}
 	if strings.TrimSpace(passwordHash) == "" {
@@ -444,10 +453,15 @@ func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) erro
 	if err != nil {
 		return err
 	}
-	if role != "staff" && role != "admin" {
+	if !ValidUserRole(role) {
 		return fmt.Errorf("invalid role %q", role)
 	}
-	command, err := pool.Exec(ctx, fmt.Sprintf(
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin user role update: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	command, err := tx.Exec(ctx, fmt.Sprintf(
 		"UPDATE %s.users SET role = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
 		userID, role, org.ID)
 	if err != nil {
@@ -455,6 +469,16 @@ func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) erro
 	}
 	if command.RowsAffected() == 0 {
 		return fmt.Errorf("user %d not found", userID)
+	}
+	if role == "staff" {
+		if _, err := tx.Exec(ctx, fmt.Sprintf(
+			"UPDATE %s.team_members SET team_role = 'member' WHERE org_id = $1 AND user_id = $2 AND team_role = 'supervisor'",
+			s.configSchema()), org.ID, userID); err != nil {
+			return fmt.Errorf("downgrade supervised teams: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit user role update: %w", err)
 	}
 	return nil
 }
