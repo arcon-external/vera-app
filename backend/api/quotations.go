@@ -112,6 +112,7 @@ type quotationDraftSnapshotItem struct {
 	DiscountPercent *string                         `json:"discountPercent"`
 	SubItems        []quotationDraftSnapshotSubItem `json:"subItems"`
 	ShowSubPrices   bool                            `json:"showSubPrices"`
+	No              uint32                          `json:"no"`
 }
 
 type quotationDraftSnapshotSubItem struct {
@@ -124,6 +125,7 @@ type quotationDraftSnapshotSubItem struct {
 	DiscountEnabled bool     `json:"discountEnabled"`
 	DiscountPercent *string  `json:"discountPercent"`
 	Bullets         []string `json:"bullets"`
+	No              uint32   `json:"no"`
 }
 
 type quotationDraftSnapshotDetails struct {
@@ -210,6 +212,37 @@ func quotationDraftItemHasContent(item quotationDraftSnapshotItem) bool {
 		}
 	}
 	return false
+}
+
+func quotationDraftEffectiveNumbers(submitted []uint32) ([]uint32, bool) {
+	seen := make(map[uint32]struct{}, len(submitted))
+	var highest uint32
+	for _, no := range submitted {
+		if no == 0 {
+			continue
+		}
+		if _, duplicate := seen[no]; duplicate {
+			return nil, false
+		}
+		seen[no] = struct{}{}
+		if no > highest {
+			highest = no
+		}
+	}
+	assigned := make([]uint32, len(submitted))
+	next := highest
+	for index, no := range submitted {
+		if no != 0 {
+			assigned[index] = no
+			continue
+		}
+		next++
+		if next == 0 {
+			return nil, false
+		}
+		assigned[index] = next
+	}
+	return assigned, true
 }
 
 func draftPayloadMatchesQuotationInput(payload json.RawMessage, input backend.QuotationInput) bool {
@@ -301,6 +334,27 @@ func draftPayloadMatchesQuotationInput(payload json.RawMessage, input backend.Qu
 	if len(items) != len(input.Items) {
 		return false
 	}
+	draftItemNumbers := make([]uint32, len(items))
+	for index := range items {
+		draftItemNumbers[index] = items[index].No
+	}
+	inputItemNumbers := make([]uint32, len(input.Items))
+	for index := range input.Items {
+		inputItemNumbers[index] = input.Items[index].No
+	}
+	effectiveDraftItemNumbers, ok := quotationDraftEffectiveNumbers(draftItemNumbers)
+	if !ok {
+		return false
+	}
+	effectiveInputItemNumbers, ok := quotationDraftEffectiveNumbers(inputItemNumbers)
+	if !ok {
+		return false
+	}
+	for index := range items {
+		if effectiveDraftItemNumbers[index] != effectiveInputItemNumbers[index] {
+			return false
+		}
+	}
 	for index, raw := range items {
 		expected := input.Items[index]
 		if len(raw.SubItems) == 0 {
@@ -337,6 +391,9 @@ func draftPayloadMatchesQuotationInput(payload json.RawMessage, input backend.Qu
 		if expected.Description != quotationDraftString(raw.Description, "") {
 			return false
 		}
+		if expected.UoM != quotationDraftString(raw.UoM, "Lot") {
+			return false
+		}
 		if expected.Qty != 1 || expected.UnitPrice != 0 ||
 			expected.MarginEnabled || expected.MarginPercent != 0 ||
 			expected.DiscountEnabled || expected.DiscountPercent != 0 {
@@ -347,6 +404,27 @@ func draftPayloadMatchesQuotationInput(payload json.RawMessage, input backend.Qu
 		}
 		if len(expected.SubItems) != len(raw.SubItems) {
 			return false
+		}
+		draftSubNumbers := make([]uint32, len(raw.SubItems))
+		for subIndex := range raw.SubItems {
+			draftSubNumbers[subIndex] = raw.SubItems[subIndex].No
+		}
+		inputSubNumbers := make([]uint32, len(expected.SubItems))
+		for subIndex := range expected.SubItems {
+			inputSubNumbers[subIndex] = expected.SubItems[subIndex].No
+		}
+		effectiveDraftSubNumbers, ok := quotationDraftEffectiveNumbers(draftSubNumbers)
+		if !ok {
+			return false
+		}
+		effectiveInputSubNumbers, ok := quotationDraftEffectiveNumbers(inputSubNumbers)
+		if !ok {
+			return false
+		}
+		for subIndex := range raw.SubItems {
+			if effectiveDraftSubNumbers[subIndex] != effectiveInputSubNumbers[subIndex] {
+				return false
+			}
 		}
 		for subIndex, rawSub := range raw.SubItems {
 			expectedSub := expected.SubItems[subIndex]

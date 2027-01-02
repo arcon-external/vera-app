@@ -726,4 +726,279 @@ func TestApprovalDraftPayloadMatchingSubItems(t *testing.T) {
 	if draftPayloadMatchesQuotationInput(changedSub, input) {
 		t.Error("draft with changed sub-item detail matched")
 	}
+
+	sub["bullets"] = []string{"Powder coated"}
+	input.Items[0].No = 1
+	input.Items[1].No = 2
+	input.Items[0].SubItems[0].No = 1
+	input.Items[0].SubItems[1].No = 2
+	if !draftPayloadMatchesQuotationInput(encoded, input) {
+		t.Error("draft without numbers did not match the same assigned numbers")
+	}
+	payloadItem := payload["items"].([]map[string]any)[0]
+	payloadItem["no"] = 1
+	payload["items"].([]map[string]any)[1]["no"] = 2
+	payloadSub := payloadItem["subItems"].([]map[string]any)[0]
+	payloadSub["no"] = 1
+	payloadItem["subItems"].([]map[string]any)[1]["no"] = 2
+	numbered, _ := json.Marshal(payload)
+	if !draftPayloadMatchesQuotationInput(numbered, input) {
+		t.Error("numbered draft did not match the same numbered input")
+	}
+	payloadItem["no"] = 3
+	changedItemNo, _ := json.Marshal(payload)
+	if draftPayloadMatchesQuotationInput(changedItemNo, input) {
+		t.Error("draft with changed item number matched")
+	}
+	payloadItem["no"] = 1
+	payloadSub["no"] = 3
+	changedSubNo, _ := json.Marshal(payload)
+	if draftPayloadMatchesQuotationInput(changedSubNo, input) {
+		t.Error("draft with changed sub-item number matched")
+	}
+	payloadSub["no"] = 1
+	payloadItem["uom"] = "Pc"
+	changedSubUoM, _ := json.Marshal(payload)
+	if draftPayloadMatchesQuotationInput(changedSubUoM, input) {
+		t.Error("draft with changed bundled uom matched")
+	}
+}
+
+func TestApprovalPurchaseOrderCorrectionGate(t *testing.T) {
+	const identity = "vera_api_approval_po_correction_gate"
+	server, adminToken := testQuotationServer(t, identity)
+	seedRoleUser(t, server, "approval-po-corr-staff@example.com", "Approval PO Correction Staff", "staff-password", "staff")
+	seedRoleUser(t, server, "approval-po-corr-supervisor@example.com", "Approval PO Correction Supervisor", "supervisor-password", "supervisor")
+	staffToken := doLogin(t, server, "approval-po-corr-staff@example.com", "staff-password")
+	supervisorToken := doLogin(t, server, "approval-po-corr-supervisor@example.com", "supervisor-password")
+
+	quotationID, _ := exportForSelector(t, server, adminToken, quotationInput())
+	saved := savedPOOverAPI(t, server, adminToken, quotationID)
+	path := "/v1/purchase-orders/" + strconv.FormatInt(saved.ID, 10)
+
+	approvalSetRequired(t, server, adminToken, true)
+	code, body := doJSON(t, server, http.MethodPost, path+"/correction", staffToken,
+		correctionBody(saved, "Staff correction while approvals are on"))
+	if code != http.StatusConflict || body["code"] != "approval_required" {
+		t.Fatalf("staff correction with approvals on = %d %v; want 409 approval_required", code, body)
+	}
+	code, response := doJSON(t, server, http.MethodGet, path, adminToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("reopen after refused correction = %d (%v); want 200", code, response)
+	}
+	if unchanged := decodePurchaseOrder(t, response); unchanged.Version != saved.Version {
+		t.Errorf("refused staff correction changed version to %d; want %d", unchanged.Version, saved.Version)
+	}
+
+	code, response = doJSON(t, server, http.MethodPost, path+"/correction", supervisorToken,
+		correctionBody(saved, "Supervisor correction"))
+	if code != http.StatusOK {
+		t.Fatalf("supervisor correction = %d (%v); want 200", code, response)
+	}
+	supervised := decodePurchaseOrder(t, response)
+
+	code, response = doJSON(t, server, http.MethodPost, path+"/correction", adminToken,
+		correctionBody(supervised, "Admin correction"))
+	if code != http.StatusOK {
+		t.Fatalf("admin correction = %d (%v); want 200", code, response)
+	}
+	corrected := decodePurchaseOrder(t, response)
+
+	approvalSetRequired(t, server, adminToken, false)
+	code, response = doJSON(t, server, http.MethodPost, path+"/correction", staffToken,
+		correctionBody(corrected, "Staff correction with approvals off"))
+	if code != http.StatusOK {
+		t.Fatalf("staff correction with approvals off = %d (%v); want 200", code, response)
+	}
+}
+
+func approvalBundledQuotationInput() map[string]any {
+	return map[string]any{
+		"Items": []map[string]any{
+			{
+				"No":            1,
+				"Description":   "Panel",
+				"Qty":           1,
+				"UoM":           "Lot",
+				"UnitPrice":     0,
+				"ShowSubPrices": true,
+				"SubItems": []map[string]any{
+					{
+						"No":          1,
+						"Description": "Enclosure",
+						"Qty":         2,
+						"UoM":         "Pc",
+						"UnitCost":    3500000,
+					},
+					{
+						"No":          2,
+						"Description": "Wiring",
+						"Qty":         1,
+						"UoM":         "LS",
+						"UnitCost":    1200000,
+					},
+				},
+			},
+			{
+				"No":          2,
+				"Description": "Plain item",
+				"Qty":         1,
+				"UoM":         "Lot",
+				"UnitPrice":   50000,
+			},
+		},
+		"Subject":         "Bundled quotation",
+		"RecipientName":   "Test Recipient",
+		"DiscountPercent": 0,
+		"TaxZone":         "FTZ",
+		"Validity":        30,
+		"PaymentTerm":     30,
+		"LeadTimeDays":    10,
+		"CustomerID":      2,
+		"Incoterm":        "EXW",
+	}
+}
+
+func approvalBundledQuotationPayload() map[string]any {
+	return map[string]any{
+		"customerId": 2,
+		"details": map[string]any{
+			"subject":         "Bundled quotation",
+			"recipientName":   "Test Recipient",
+			"validity":        30,
+			"paymentTerm":     30,
+			"leadTimeYears":   0,
+			"leadTimeMonths":  0,
+			"leadTimeWeeks":   0,
+			"leadTimeDays":    10,
+			"discountPercent": 0,
+			"incoterm":        "EXW",
+			"taxZone":         "FTZ",
+			"taxType":         "Goods",
+			"serviceCategory": "",
+			"note":            "",
+		},
+		"items": []map[string]any{
+			{
+				"no":              1,
+				"description":     "Panel",
+				"bullets":         []string{},
+				"qty":             "1",
+				"uom":             "Lot",
+				"unitPrice":       "0",
+				"marginEnabled":   false,
+				"marginPercent":   "0",
+				"discountEnabled": false,
+				"discountPercent": "0",
+				"showSubPrices":   true,
+				"subItems": []map[string]any{
+					{
+						"no":              1,
+						"description":     "Enclosure",
+						"qty":             "2",
+						"uom":             "Pc",
+						"unitCost":        "3500000",
+						"marginEnabled":   false,
+						"marginPercent":   "0",
+						"discountEnabled": false,
+						"discountPercent": "0",
+						"bullets":         []string{},
+					},
+					{
+						"no":              2,
+						"description":     "Wiring",
+						"qty":             "1",
+						"uom":             "LS",
+						"unitCost":        "1200000",
+						"marginEnabled":   false,
+						"marginPercent":   "0",
+						"discountEnabled": false,
+						"discountPercent": "0",
+						"bullets":         []string{},
+					},
+				},
+			},
+			{
+				"no":              2,
+				"description":     "Plain item",
+				"bullets":         []string{},
+				"qty":             "1",
+				"uom":             "Lot",
+				"unitPrice":       "50000",
+				"marginEnabled":   false,
+				"marginPercent":   "0",
+				"discountEnabled": false,
+				"discountPercent": "0",
+				"subItems":        []map[string]any{},
+				"showSubPrices":   false,
+			},
+		},
+	}
+}
+
+func TestApprovalQuotationExportNumberAndBundledUoMStaleness(t *testing.T) {
+	const identity = "vera_api_approval_payload_numbers"
+	server, adminToken := testQuotationServer(t, identity)
+	staffID := seedRoleUser(t, server, "approval-payload-staff@example.com", "Approval Payload Staff", "staff-password", "staff")
+	supervisorID := seedRoleUser(t, server, "approval-payload-supervisor@example.com", "Approval Payload Supervisor", "supervisor-password", "supervisor")
+	staffToken := doLogin(t, server, "approval-payload-staff@example.com", "staff-password")
+	supervisorToken := doLogin(t, server, "approval-payload-supervisor@example.com", "supervisor-password")
+
+	team := createTeamHTTP(t, server, adminToken, "Payload Approval Team")
+	teamID := bodyInt64(team, "id")
+	approvalAddMember(t, server, adminToken, teamID, staffID, "member")
+	approvalAddMember(t, server, adminToken, teamID, supervisorID, "supervisor")
+	approvalSetRequired(t, server, adminToken, true)
+
+	draftID := saveDraft(t, server, staffToken, map[string]any{
+		"label":        "Bundled approval draft",
+		"subject":      "Bundled quotation",
+		"customerName": "PT. Infineon Technologies Batam",
+		"itemCount":    2,
+		"payload":      approvalBundledQuotationPayload(),
+	})
+	code, submitted := doJSON(t, server, http.MethodPost, "/v1/approvals/submit", staffToken, map[string]any{
+		"documentType": "quotation_draft",
+		"documentId":   draftID,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("submit bundled draft = %d (%v); want 201", code, submitted)
+	}
+	requestID := bodyInt64(submitted, "id")
+	code, approved := doJSON(t, server, http.MethodPost,
+		"/v1/approvals/"+strconv.FormatInt(requestID, 10)+"/decide", supervisorToken,
+		map[string]any{"decision": "approved", "feedback": "ok"})
+	if code != http.StatusOK {
+		t.Fatalf("approve bundled draft = %d (%v); want 200", code, approved)
+	}
+
+	itemNoInput := approvalBundledQuotationInput()
+	itemNoInput["Items"].([]map[string]any)[0]["No"] = 3
+	code, body := doJSON(t, server, http.MethodPost, "/v1/quotations/export", staffToken,
+		approvalQuotationExportBody(itemNoInput, draftID))
+	if code != http.StatusConflict || body["code"] != "approval_stale" {
+		t.Fatalf("changed item number export = %d %v; want 409 approval_stale", code, body)
+	}
+
+	subNoInput := approvalBundledQuotationInput()
+	subNoInput["Items"].([]map[string]any)[0]["SubItems"].([]map[string]any)[0]["No"] = 3
+	code, body = doJSON(t, server, http.MethodPost, "/v1/quotations/export", staffToken,
+		approvalQuotationExportBody(subNoInput, draftID))
+	if code != http.StatusConflict || body["code"] != "approval_stale" {
+		t.Fatalf("changed sub-item number export = %d %v; want 409 approval_stale", code, body)
+	}
+
+	uoMInput := approvalBundledQuotationInput()
+	uoMInput["Items"].([]map[string]any)[0]["UoM"] = "Pc"
+	code, body = doJSON(t, server, http.MethodPost, "/v1/quotations/export", staffToken,
+		approvalQuotationExportBody(uoMInput, draftID))
+	if code != http.StatusConflict || body["code"] != "approval_stale" {
+		t.Fatalf("changed bundled uom export = %d %v; want 409 approval_stale", code, body)
+	}
+
+	code, body = doJSON(t, server, http.MethodPost, "/v1/quotations/export", staffToken,
+		approvalQuotationExportBody(approvalBundledQuotationInput(), draftID))
+	if code != http.StatusCreated {
+		t.Fatalf("matching bundled export = %d (%v); want 201", code, body)
+	}
 }
