@@ -581,8 +581,15 @@ func FormatQuoteNumber(cusID uint8, yy uint8, seq int64) string {
 	return apicontract.FormatQuoteNumber(int(cusID), int(yy), seq)
 }
 
-func NewQuotationForRequest(database *store.Store, user store.AuthUser, templates *Quotation) *Quotation {
+func NewQuotationForRequest(ctx context.Context, database *store.Store, user store.AuthUser, templates *Quotation) *Quotation {
 	quotation := &Quotation{}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, err := store.OrgIDFromContext(ctx); err != nil && user.OrgID != "" {
+		ctx = store.ContextWithOrg(ctx, user.OrgID)
+	}
+	quotation.ctx = ctx
 	quotation.SetStore(database)
 	quotation.SetAuthService(auth.NewStaticService(user, nil))
 	if templates != nil {

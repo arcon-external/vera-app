@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -10,7 +9,7 @@ import (
 
 func quotationClosureAdmin(t *testing.T, database *Store) AuthUser {
 	t.Helper()
-	user, err := database.CreateUser(context.Background(),
+	user, err := database.CreateUser(testOrgCtx(t, database),
 		fmt.Sprintf("closure-admin-%d@example.com", time.Now().UnixNano()),
 		"Closure Admin", "hash", "admin")
 	if err != nil {
@@ -31,7 +30,7 @@ func closureEvents(t *testing.T, database *Store, quotationID int64) []closureEv
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	rows, err := pool.Query(context.Background(), fmt.Sprintf(`
+	rows, err := pool.Query(testOrgCtx(t, database), fmt.Sprintf(`
 		SELECT action, reason, actor_id
 		FROM %s.quotation_closure_events
 		WHERE quotation_id = $1
@@ -331,7 +330,7 @@ func TestCloseQuotationSerialisesConcurrentCloses(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		reason := fmt.Sprintf("concurrent close %d", i)
 		go func() {
-			_, err := database.CloseQuotation(context.Background(), quotation.ID, reason, admin.ID)
+			_, err := database.CloseQuotation(testOrgCtx(t, database), quotation.ID, reason, admin.ID)
 			results <- err
 		}()
 	}
@@ -401,8 +400,9 @@ func TestQuotationClosureCheckRefusesAnIncompleteClose(t *testing.T) {
 	}
 
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.quotation_closure_events (quotation_id, action, actor_id)
-		VALUES ($1, 'archive', $2)`, schema), quotation.ID, admin.ID); err == nil {
+		INSERT INTO %s.quotation_closure_events (org_id, quotation_id, action, actor_id)
+		VALUES ($1, $2, 'archive', $3)`, schema),
+		testOrgID(t, database), quotation.ID, admin.ID); err == nil {
 		t.Error("the event table accepted an unknown action")
 	} else if !isSQLState(t, err, "23514") {
 		t.Errorf("unknown event action error = %v; want SQLSTATE 23514", err)

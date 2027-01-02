@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -13,8 +12,8 @@ func TestOldRevisionItemsReadBackAsNoRowDiscount(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_legacy_discount")
+	ctx := testOrgCtx(t, database)
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)

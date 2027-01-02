@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -72,7 +71,7 @@ func resetTestSequences(t *testing.T, database *Store) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), fmt.Sprintf(
+	if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(
 		"DELETE FROM %s.sequence_counters", database.configSchema())); err != nil {
 		t.Fatalf("reset sequence counters: %v", err)
 	}
@@ -84,8 +83,8 @@ func TestQuotationRevisionPersistence(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 	if pool, err := database.poolOrError(); err != nil {
 		t.Fatalf("pool: %v", err)
@@ -277,8 +276,8 @@ func TestPeekQuoteSequenceNeverConsumes(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_peek")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	const customer, yy = 2, 26
@@ -305,8 +304,8 @@ func TestQuoteSequencesArePerCustomerPerYear(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_cycles")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	if got, _, err := database.NextQuoteSequence(ctx, 1, 26); err != nil || got != 1 {
@@ -338,8 +337,8 @@ func TestQuoteSequenceOverflowWidensInsteadOfWrapping(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_overflow")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	pool, err := database.poolOrError()
@@ -348,8 +347,9 @@ func TestQuoteSequenceOverflowWidensInsteadOfWrapping(t *testing.T) {
 	}
 	key := SequenceKey(4, 26)
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.sequence_counters (name, next_value) VALUES ($1, 9999)
-		 ON CONFLICT (name) DO UPDATE SET next_value = 9999`, database.configSchema()), key); err != nil {
+		`INSERT INTO %s.sequence_counters (org_id, name, next_value) VALUES ($2, $1, 9999)
+		 ON CONFLICT (org_id, name) DO UPDATE SET next_value = 9999`, database.configSchema()),
+		key, testOrgID(t, database)); err != nil {
 		t.Fatalf("seed counter: %v", err)
 	}
 	if got, warn, err := database.NextQuoteSequence(ctx, 4, 26); err != nil || got != 9999 || !warn {
@@ -370,8 +370,9 @@ func TestQuoteNumberCompositeUniqueness(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_uniq")
+	ctx := testOrgCtx(t, database)
+	orgID := testOrgID(t, database)
 
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -387,8 +388,9 @@ func TestQuoteNumberCompositeUniqueness(t *testing.T) {
 		t.Fatalf("clean customers: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.customers (customer_code, legal_name) VALUES (11, 'Uniq A'), (12, 'Uniq B')
-		 ON CONFLICT DO NOTHING`, schema)); err != nil {
+		`INSERT INTO %s.customers (org_id, customer_code, legal_name)
+		 VALUES ($1, 11, 'Uniq A'), ($1, 12, 'Uniq B')
+		 ON CONFLICT DO NOTHING`, schema), orgID); err != nil {
 		t.Fatalf("seed customers: %v", err)
 	}
 	var idA, idB int64
@@ -401,15 +403,15 @@ func TestQuoteNumberCompositeUniqueness(t *testing.T) {
 		t.Fatalf("fetch customer B: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.quotations (quote_number, customer_id) VALUES ('1504260001', $1)`, schema), idA); err != nil {
+		`INSERT INTO %s.quotations (org_id, quote_number, customer_id) VALUES ($1, '1504260001', $2)`, schema), orgID, idA); err != nil {
 		t.Fatalf("insert first: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.quotations (quote_number, customer_id) VALUES ('1504260001', $1)`, schema), idB); err != nil {
+		`INSERT INTO %s.quotations (org_id, quote_number, customer_id) VALUES ($1, '1504260001', $2)`, schema), orgID, idB); err != nil {
 		t.Fatalf("same number for another customer rejected: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.quotations (quote_number, customer_id) VALUES ('1504260001', $1)`, schema), idA); err == nil {
+		`INSERT INTO %s.quotations (org_id, quote_number, customer_id) VALUES ($1, '1504260001', $2)`, schema), orgID, idA); err == nil {
 		t.Error("duplicate (customer, number) accepted; want unique violation")
 	}
 }

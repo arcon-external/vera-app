@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -179,7 +178,7 @@ func TestQuotationDetailReportsClosureAndLatestExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), "UPDATE "+database.configSchema()+
+	if _, err := pool.Exec(testOrgCtx(t, database), "UPDATE "+database.configSchema()+
 		".quotation_revisions SET created_at = $1, validity_days = 30 WHERE quotation_id = $2",
 		time.Now().AddDate(0, -2, 0), quotation.ID); err != nil {
 		t.Fatalf("age the revision: %v", err)

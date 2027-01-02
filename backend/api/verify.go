@@ -46,20 +46,21 @@ type verifyFieldDiff struct {
 }
 
 type verifyView struct {
-	Issuer    string
-	Total     string
-	PPN       string
-	Detail    string
-	LookupID  string
-	QuoteNo   string
-	Revision  string
-	Headline  string
-	IssueDate string
-	Verdict   string
-	Recipient string
-	Portal    theme.PortalPalette
-	Diffs     []verifyFieldDiff
-	AnyClaim  bool
+	Issuer       string
+	Total        string
+	PPN          string
+	Detail       string
+	LookupID     string
+	QuoteNo      string
+	Revision     string
+	Headline     string
+	IssueDate    string
+	Verdict      string
+	Recipient    string
+	Portal       theme.PortalPalette
+	Diffs        []verifyFieldDiff
+	AnyClaim     bool
+	LookupFailed bool
 }
 
 func (v verifyView) IsVerified() bool   { return v.Verdict == verdictValid }
@@ -184,18 +185,29 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 	view.LookupID = normalized
 
 	requestContext := httpContext.Request().Context()
-	evidence, err := s.database.GetRevisionEvidenceByShortID(requestContext, normalized)
+	orgID, found, err := s.database.OrgForVerificationShortIDWithError(requestContext, normalized)
 	if err != nil {
-		superseded, supersededErr := s.database.GetSupersededRevisionEvidenceByShortID(requestContext, normalized)
+		view.Verdict = verdictUnavailable
+		view.Detail = "Verification is temporarily unavailable. Please try again shortly."
+		view.LookupFailed = true
+		return view
+	}
+	if !found {
+		return view
+	}
+	verifyContext := store.ContextWithOrg(requestContext, orgID)
+	evidence, err := s.database.GetRevisionEvidenceByShortID(verifyContext, normalized)
+	if err != nil {
+		superseded, supersededErr := s.database.GetSupersededRevisionEvidenceByShortID(verifyContext, normalized)
 		if supersededErr != nil {
 			return view
 		}
-		return s.verifySupersededRevision(requestContext, view, superseded.RevisionEvidence, claims)
+		return s.verifySupersededRevision(verifyContext, view, superseded.RevisionEvidence, claims)
 	}
 
 	verifyDisplay(&view, evidence)
 
-	if profile, err := s.database.GetCompanyProfile(requestContext); err == nil {
+	if profile, err := s.database.GetCompanyProfileForVerification(verifyContext); err == nil {
 		verifyBrand(&view, profile.ThemePDeep, profile.ThemePAccent, profile.ThemePSoft, profile.ThemePInk)
 		if view.Issuer == "" {
 			view.Issuer = profile.LegalName
@@ -208,7 +220,7 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 			return view
 		}
 		signature, digest := s.signer.SignRevision(backend.SignableFromEvidence(evidence))
-		if err := s.database.SaveRevisionSignature(requestContext, evidence.ShortID, signature,
+		if err := s.database.SaveRevisionSignature(verifyContext, evidence.ShortID, signature,
 			s.signer.KeyID(), digest); err != nil {
 			view.Verdict = verdictUnavailable
 			return view
@@ -217,7 +229,7 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 		evidence.SigKeyID = s.signer.KeyID()
 	}
 
-	publicKey, err := s.resolveSigningKey(requestContext, evidence.SigKeyID)
+	publicKey, err := s.resolveSigningKey(verifyContext, evidence.SigKeyID)
 	if err != nil {
 		view.Verdict = verdictUnavailable
 		return view
@@ -242,7 +254,7 @@ func (s *Server) verifyDocument(httpContext echo.Context, lookupID string, claim
 		}
 	}
 
-	latest, err := s.database.LatestRevisionNumber(requestContext, evidence.QuotationID)
+	latest, err := s.database.LatestRevisionNumber(verifyContext, evidence.QuotationID)
 	if err == nil && latest > evidence.RevisionNumber {
 		view.Verdict = verdictSuperseded
 		view.Detail = "This revision is genuine, but " + "Rev " + pad2(latest) + " replaced it. Ask for the current revision."
@@ -261,7 +273,7 @@ func (s *Server) verifySupersededRevision(
 ) verifyView {
 	verifyDisplay(&view, evidence)
 
-	if profile, err := s.database.GetCompanyProfile(requestContext); err == nil {
+	if profile, err := s.database.GetCompanyProfileForVerification(requestContext); err == nil {
 		verifyBrand(&view, profile.ThemePDeep, profile.ThemePAccent, profile.ThemePSoft, profile.ThemePInk)
 		if view.Issuer == "" {
 			view.Issuer = profile.LegalName
@@ -378,6 +390,9 @@ func (s *Server) verifyPage(context echo.Context) error {
 	if view.IsNotFound() {
 		status = http.StatusNotFound
 	}
+	if view.LookupFailed {
+		status = http.StatusServiceUnavailable
+	}
 	return s.renderVerify(context, status, view)
 }
 
@@ -397,6 +412,9 @@ func (s *Server) verifySubmit(context echo.Context) error {
 	status := http.StatusOK
 	if view.IsNotFound() {
 		status = http.StatusNotFound
+	}
+	if view.LookupFailed {
+		status = http.StatusServiceUnavailable
 	}
 	return s.renderVerify(context, status, view)
 }

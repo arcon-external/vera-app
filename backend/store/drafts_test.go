@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,7 +11,7 @@ import (
 
 func draftTestUser(t *testing.T, database *Store, email string) AuthUser {
 	t.Helper()
-	user, err := database.CreateUser(context.Background(), email, "Draft Tester", "hash", "staff")
+	user, err := database.CreateUser(testOrgCtx(t, database), email, "Draft Tester", "hash", "staff")
 	if err != nil {
 		t.Fatalf("create draft test user %s: %v", email, err)
 	}
@@ -22,7 +21,7 @@ func draftTestUser(t *testing.T, database *Store, email string) AuthUser {
 
 func deleteTestUser(t *testing.T, database *Store, userID int64) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	if err := database.SetUserActive(ctx, userID, false); err != nil {
 		t.Logf("deactivate test user: %v", err)
 		return
@@ -41,7 +40,7 @@ func draftTestStore(t *testing.T) *Store {
 	database := openTestSchema(t, "vera_test_drafts")
 	t.Cleanup(database.Close)
 	for _, email := range []string{"draft-a@example.com", "draft-b@example.com", "draft-admin@example.com"} {
-		if existing, err := database.GetUserByEmail(context.Background(), email); err == nil {
+		if existing, err := database.GetUserByEmail(testOrgCtx(t, database), email); err == nil {
 			deleteTestUser(t, database, existing.ID)
 		}
 	}
@@ -49,8 +48,8 @@ func draftTestStore(t *testing.T) *Store {
 }
 
 func TestDraftsArePrivateToTheirOwner(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 	intruder := draftTestUser(t, database, "draft-b@example.com")
 
@@ -133,8 +132,8 @@ func TestDraftsArePrivateToTheirOwner(t *testing.T) {
 }
 
 func TestDraftSaveUpdatesInPlace(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	draft, err := database.CreateDraft(ctx, owner.ID, "First", "Subject", "Client", nil, 1,
@@ -167,8 +166,8 @@ func TestDraftSaveUpdatesInPlace(t *testing.T) {
 }
 
 func TestDraftsStoreUnvalidatedState(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	garbage := json.RawMessage(`{"Items":"not an array","qty":"","margin":"NaN","notes":{"a":[1,2]}}`)
@@ -196,8 +195,8 @@ func TestDraftsStoreUnvalidatedState(t *testing.T) {
 }
 
 func TestDraftAcceptsAClientByCode(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	schema := database.configSchema()
@@ -218,8 +217,8 @@ func TestDraftAcceptsAClientByCode(t *testing.T) {
 }
 
 func TestDraftRejectsUnknownClient(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	if _, err := database.CreateDraft(ctx, owner.ID, "", "", "Ghost", int64Pointer(99),
@@ -229,8 +228,8 @@ func TestDraftRejectsUnknownClient(t *testing.T) {
 }
 
 func TestDraftsDieWithTheAccount(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	if _, err := database.CreateDraft(ctx, owner.ID, "Doomed", "Subject", "Client", nil, 1,

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -68,6 +69,26 @@ func migrateTestDatabase(ctx context.Context, dsn string) error {
 
 func testStoreDSN(database *Store) string {
 	return database.config.DSN
+}
+
+func testOrgID(tb testing.TB, database *Store) string {
+	tb.Helper()
+	pool, err := database.poolOrError()
+	if err != nil {
+		tb.Fatalf("pool: %v", err)
+	}
+	var orgID string
+	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
+		`SELECT id::text FROM %s.organizations ORDER BY created_at ASC, id ASC LIMIT 1`,
+		database.configSchema())).Scan(&orgID); err != nil {
+		tb.Fatalf("read test organization: %v", err)
+	}
+	return orgID
+}
+
+func testOrgCtx(tb testing.TB, database *Store) context.Context {
+	tb.Helper()
+	return ContextWithOrg(context.Background(), testOrgID(tb, database))
 }
 
 func openTracedSchema(t *testing.T, schema string) (*Store, *recordingTracer) {

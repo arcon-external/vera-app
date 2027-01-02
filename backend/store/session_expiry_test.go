@@ -12,7 +12,7 @@ import (
 
 func sessionInfo(t *testing.T, database *Store, tokenHash string, now time.Time) SessionInfo {
 	t.Helper()
-	_, info, err := database.GetSession(context.Background(), tokenHash, now)
+	_, info, err := database.GetSession(testOrgCtx(t, database), tokenHash, now)
 	if err != nil {
 		t.Fatalf("GetSession(%q): %v", tokenHash, err)
 	}
@@ -35,7 +35,7 @@ func wantSessionCode(t *testing.T, err error, code string) {
 
 func TestCreateSessionStampsTheIdleAndAbsoluteDeadlines(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_create")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "expiry@example.com", "Expiry", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestCreateSessionStampsTheIdleAndAbsoluteDeadlines(t *testing.T) {
 
 func TestRenewSessionExtendsTheIdleDeadlineUpToTheAbsoluteCap(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_renew")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "renew@example.com", "Renew", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestRenewSessionExtendsTheIdleDeadlineUpToTheAbsoluteCap(t *testing.T) {
 
 func TestRenewSessionRefusesEndedSessions(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_renew_refused")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "refused@example.com", "Refused", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestRenewSessionRefusesEndedSessions(t *testing.T) {
 
 func TestRenewSessionRefusesAnEndBetweenReadAndWrite(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_renew_race")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "race@example.com", "Race", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestRenewSessionRefusesAnEndBetweenReadAndWrite(t *testing.T) {
 
 func TestRenewSessionRefusesAnInactiveAccount(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_renew_inactive")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "inactive@example.com", "Inactive", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestRenewSessionRefusesAnInactiveAccount(t *testing.T) {
 
 func TestSessionExpiryHonoursTheAbsoluteCap(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_absolute_read")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "cap@example.com", "Cap", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)

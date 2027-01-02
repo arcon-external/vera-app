@@ -11,7 +11,7 @@ import (
 
 func seedPOListQuotation(t *testing.T, database *Store, code int16, customerName, subject string) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     code,
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. List " + customerName,
@@ -454,7 +454,7 @@ func TestListPurchaseOrdersIsOrganizationScoped(t *testing.T) {
 		database.configSchema())).Scan(&orgB); err != nil {
 		t.Fatalf("insert second org: %v", err)
 	}
-	ctxB := ContextWithOrg(context.Background(), orgB)
+	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
 	page, err := database.ListPurchaseOrders(ctxB, PurchaseOrderListQuery{Page: 1})
 	if err != nil {

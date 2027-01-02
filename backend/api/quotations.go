@@ -36,7 +36,7 @@ func decodeInput(raw map[string]any) (backend.QuotationInput, error) {
 }
 
 func (s *Server) prepareQuotation(ctx context.Context, user store.AuthUser, input backend.QuotationInput) (*backend.Quotation, error) {
-	quotation := backend.NewQuotationForRequest(s.database, user, s.templates)
+	quotation := backend.NewQuotationForRequest(ctx, s.database, user, s.templates)
 	if err := quotation.Prepare(input); err != nil {
 		return nil, err
 	}

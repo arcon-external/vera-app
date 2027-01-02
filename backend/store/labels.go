@@ -11,12 +11,16 @@ import (
 )
 
 func (s *Store) GetCompanyLabels(ctx context.Context) (labels.DocumentLabels, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return labels.DocumentLabels{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return labels.DocumentLabels{}, err
 	}
 	rows, err := pool.Query(ctx, fmt.Sprintf(
-		`SELECT key, value FROM %s.company_labels`, s.configSchema()))
+		`SELECT key, value FROM %s.company_labels WHERE org_id = $1`, s.configSchema()), org.ID)
 	if err != nil {
 		return labels.DocumentLabels{}, fmt.Errorf("get company labels: %w", err)
 	}
@@ -39,6 +43,10 @@ func (s *Store) UpdateCompanyLabels(ctx context.Context, rows []labels.CompanyLa
 	if err := labels.CheckOverrides(rows); err != nil {
 		return labels.DocumentLabels{}, err
 	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return labels.DocumentLabels{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return labels.DocumentLabels{}, err
@@ -51,7 +59,7 @@ func (s *Store) UpdateCompanyLabels(ctx context.Context, rows []labels.CompanyLa
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		`DELETE FROM %s.company_labels`, s.configSchema())); err != nil {
+		`DELETE FROM %s.company_labels WHERE org_id = $1`, s.configSchema()), org.ID); err != nil {
 		return labels.DocumentLabels{}, fmt.Errorf("replace company labels: %w", err)
 	}
 	for _, row := range rows {
@@ -60,8 +68,8 @@ func (s *Store) UpdateCompanyLabels(ctx context.Context, rows []labels.CompanyLa
 			continue
 		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf(
-			`INSERT INTO %s.company_labels (key, value) VALUES ($1, $2)`,
-			s.configSchema()), strings.TrimSpace(row.Key), value); err != nil {
+			`INSERT INTO %s.company_labels (org_id, key, value) VALUES ($1, $2, $3)`,
+			s.configSchema()), org.ID, strings.TrimSpace(row.Key), value); err != nil {
 			return labels.DocumentLabels{}, fmt.Errorf("replace company labels: %w", err)
 		}
 	}

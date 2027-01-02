@@ -746,7 +746,36 @@ func writeBackupDownload(context echo.Context, name string, body io.Reader, size
 	return streamBackupDownload(context, name, body, size, limit)
 }
 
+func (s *Server) requireGlobalBackupAccess(context echo.Context) (bool, error) {
+	requestContext := context.Request().Context()
+	org, err := s.database.RequireOrg(requestContext)
+	if err != nil {
+		return false, context.JSON(http.StatusForbidden, map[string]string{
+			"error": "global backups are unavailable in a multi-tenant database",
+			"code":  "global_backup_forbidden",
+		})
+	}
+	orgCount, err := s.database.CountOrganizations(requestContext)
+	if err != nil {
+		return false, context.JSON(http.StatusInternalServerError, map[string]string{"error": "count organizations"})
+	}
+	legacy, err := s.database.IsLegacyOrganization(requestContext, org.ID)
+	if err != nil {
+		return false, context.JSON(http.StatusInternalServerError, map[string]string{"error": "check legacy organization"})
+	}
+	if orgCount != 1 || !legacy {
+		return false, context.JSON(http.StatusForbidden, map[string]string{
+			"error": "global backups are unavailable in a multi-tenant database",
+			"code":  "global_backup_forbidden",
+		})
+	}
+	return true, nil
+}
+
 func (s *Server) downloadBackup(context echo.Context) error {
+	if allowed, err := s.requireGlobalBackupAccess(context); !allowed {
+		return err
+	}
 	source := s.backups
 	if source == nil {
 		if bucket := os.Getenv("VERA_BACKUP_BUCKET"); bucket != "" {

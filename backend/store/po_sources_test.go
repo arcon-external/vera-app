@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -215,22 +214,15 @@ func TestPOSourceOccupancyIsOrganizationScopedAndNamesAMissingQuotation(t *testi
 		t.Fatalf("pool: %v", err)
 	}
 	var orgB string
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
 		`INSERT INTO %s.organizations (name) VALUES ('Other Org') RETURNING id::text`,
 		database.configSchema())).Scan(&orgB); err != nil {
 		t.Fatalf("insert second org: %v", err)
 	}
-	ctxB := ContextWithOrg(context.Background(), orgB)
+	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
-	occupancy, err := database.GetPOSourceOccupancy(ctxB, quotation.ID)
-	if err != nil {
-		t.Fatalf("get org B occupancy: %v", err)
-	}
-	if occupancy.ActivePO != nil {
-		t.Errorf("org B saw org A's active PO: %+v", occupancy.ActivePO)
-	}
-	if occupancy.QuotationID != quotation.ID {
-		t.Errorf("org B occupancy quotation = %d; want %d", occupancy.QuotationID, quotation.ID)
+	if _, err := database.GetPOSourceOccupancy(ctxB, quotation.ID); !errors.Is(err, ErrPOSourceNotFound) {
+		t.Errorf("org B occupancy of org A quotation = %v; want ErrPOSourceNotFound", err)
 	}
 
 	if _, err := database.GetPOSourceOccupancy(ctxA, quotation.ID+9999); !errors.Is(err, ErrPOSourceNotFound) {
@@ -245,7 +237,7 @@ func TestMigration053ReplacesTheOneActivePOIndex(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	var oldExists, lookupExists bool
-	if err := pool.QueryRow(context.Background(), `
+	if err := pool.QueryRow(testOrgCtx(t, database), `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_indexes
 			WHERE schemaname = $1 AND indexname = 'purchase_orders_active_quotation_idx'
@@ -255,7 +247,7 @@ func TestMigration053ReplacesTheOneActivePOIndex(t *testing.T) {
 	if oldExists {
 		t.Error("migration 053 left the one-active-PO unique index in place")
 	}
-	if err := pool.QueryRow(context.Background(), `
+	if err := pool.QueryRow(testOrgCtx(t, database), `
 		SELECT EXISTS (
 			SELECT 1 FROM pg_indexes
 			WHERE schemaname = $1 AND indexname = 'purchase_orders_source_lookup_idx'

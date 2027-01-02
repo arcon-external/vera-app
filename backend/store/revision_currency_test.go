@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -13,8 +12,8 @@ func TestRevisionCurrencyPersistence(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_revision_currency")
+	ctx := testOrgCtx(t, database)
 
 	newDraft := func(currencyCode string) RevisionDraft {
 		return RevisionDraft{

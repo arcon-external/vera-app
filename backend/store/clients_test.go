@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -15,7 +14,7 @@ func clientTestCleanup(t *testing.T, database *Store, codes ...int16) {
 		t.Fatalf("pool: %v", err)
 	}
 	for _, code := range codes {
-		if _, err := pool.Exec(context.Background(), fmt.Sprintf(
+		if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(
 			`DELETE FROM %s.customers WHERE customer_code = $1`, database.configSchema()), code); err != nil {
 			t.Fatalf("clean client %d: %v", code, err)
 		}
@@ -27,8 +26,8 @@ func TestClientCRUD(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_clients")
+	ctx := testOrgCtx(t, database)
 	clientTestCleanup(t, database, 90, 91)
 
 	created, err := database.CreateClient(ctx, 90, "Test Client A", "Test Street 1")
@@ -122,8 +121,8 @@ func TestClientDeleteBlockedByQuotations(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_client_guard")
+	ctx := testOrgCtx(t, database)
 	clientTestCleanup(t, database, 92)
 
 	client, err := database.CreateClient(ctx, 92, "Guarded Client", "Guard Street")
@@ -135,8 +134,8 @@ func TestClientDeleteBlockedByQuotations(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`INSERT INTO %s.quotations (quote_number, customer_id) VALUES ('1592260001', $1)`,
-		database.configSchema()), client.ID); err != nil {
+		`INSERT INTO %s.quotations (org_id, quote_number, customer_id) VALUES ($1, '1592260001', $2)`,
+		database.configSchema()), testOrgID(t, database), client.ID); err != nil {
 		t.Fatalf("seed quotation: %v", err)
 	}
 
@@ -161,8 +160,8 @@ func TestLegacyClientSeedPopulatesDirectory(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_client_seed")
+	ctx := testOrgCtx(t, database)
 
 	rows, err := database.ListClients(ctx)
 	if err != nil {

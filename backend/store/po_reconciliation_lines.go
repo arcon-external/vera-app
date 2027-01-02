@@ -108,7 +108,7 @@ func seedReconciliationLineIdentitiesTx(ctx context.Context, q purchaseOrderQuer
 	if _, err := q.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_reconciliation_sessions SET
 			line_identities = $2, updated_at = NOW()
-		WHERE id = $1`, schema), sessionID, raw); err != nil {
+		WHERE id = $1 AND org_id = $3`, schema), sessionID, raw, orgID); err != nil {
 		return fmt.Errorf("seed reconciliation line identities: %w", err)
 	}
 	return nil
@@ -258,7 +258,7 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
 			UPDATE %s.purchase_order_reconciliation_sessions SET
 				line_identities = $2, updated_at = NOW()
-			WHERE id = $1`, schema), sessionID, raw); err != nil {
+			WHERE id = $1 AND org_id = $3`, schema), sessionID, raw, orgID); err != nil {
 			return fmt.Errorf("sync reconciliation line identities: %w", err)
 		}
 	}
@@ -296,9 +296,9 @@ func syncReconciliationLineStateTx(ctx context.Context, q purchaseOrderQuerier, 
 			UPDATE %s.purchase_order_reconciliation_items SET
 				status = $3, resolution = $4, label = $5, actor_id = $6,
 				history = $7
-			WHERE session_id = $1 AND key = $2`, schema),
+			WHERE session_id = $1 AND key = $2 AND org_id = $8`, schema),
 			sessionID, change.key, change.status, resolutionParam,
-			change.label, actorID, string(historyRaw),
+			change.label, actorID, string(historyRaw), orgID,
 		); err != nil {
 			return fmt.Errorf("resolve reconciliation item %q: %w", change.key, err)
 		}

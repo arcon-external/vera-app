@@ -132,6 +132,9 @@ func stageRestoreUpload(request *http.Request) (string, error) {
 }
 
 func (s *Server) restoreBackup(context echo.Context) error {
+	if allowed, err := s.requireGlobalBackupAccess(context); !allowed {
+		return err
+	}
 	me, _ := context.Get("user").(store.AuthUser)
 	request := context.Request()
 	if request.ContentLength > maxRestoreRequestBytes() {
@@ -250,14 +253,8 @@ func (s *Server) restoreBackup(context echo.Context) error {
 }
 
 func (s *Server) revokeRestoredSessions(ctx context.Context) error {
-	users, err := s.database.ListUsers(ctx)
-	if err != nil {
-		return fmt.Errorf("list users: %w", err)
-	}
-	for _, user := range users {
-		if err := s.database.RevokeUserSessions(ctx, user.ID); err != nil {
-			return fmt.Errorf("revoke sessions for user %d: %w", user.ID, err)
-		}
+	if err := s.database.RevokeAllSessions(ctx); err != nil {
+		return fmt.Errorf("revoke all sessions: %w", err)
 	}
 	return nil
 }

@@ -12,7 +12,7 @@ func seedItemGroupPurchaseOrder(t *testing.T, database *Store) (orderID, firstLi
 	t.Helper()
 	ctx := context.Background()
 	quotation := seedBackfillQuotation(t, database)
-	user := poTestUser(t, database)
+	user := seedLegacyUser(t, database)
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
@@ -37,9 +37,25 @@ func seedItemGroupPurchaseOrder(t *testing.T, database *Store) (orderID, firstLi
 		user.ID, subtotal).Scan(&orderID); err != nil {
 		t.Fatalf("insert fixture purchase order: %v", err)
 	}
+	hasOrg := po518HasColumn(t, database.pool, database.config.Schema,
+		"purchase_order_items", "org_id")
 	insertLine := func(lineNumber int, net int64) int64 {
 		t.Helper()
 		var id int64
+		if hasOrg {
+			if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
+				INSERT INTO %s.purchase_order_items (
+					org_id, purchase_order_id, line_number, description,
+					quantity_scaled, uom, unit_price_minor,
+					gross_minor, discount_minor, net_minor)
+				VALUES ($1,$2,$3,$4,$5,'Pc',$6,$6,0,$6)
+				RETURNING id`, schema),
+				org.ID, orderID, lineNumber, fmt.Sprintf("Fixture line %d", lineNumber),
+				QuantityScale, net).Scan(&id); err != nil {
+				t.Fatalf("insert fixture line %d: %v", lineNumber, err)
+			}
+			return id
+		}
 		if err := database.pool.QueryRow(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_items (
 				purchase_order_id, line_number, description,
@@ -130,7 +146,7 @@ func TestItemGroupMigrationFrom053AddsTheAggregateLayer(t *testing.T) {
 
 func insertItemGroupHeader(t *testing.T, database *Store, orderID int64, displayOrder int, title string, quantity int64, uom string) int64 {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	schema := database.configSchema()
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
@@ -151,7 +167,7 @@ func insertItemGroupHeader(t *testing.T, database *Store, orderID int64, display
 
 func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_cross_po")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	firstOrder, firstLine, _ := seedItemGroupPurchaseOrder(t, database)
 	_, secondLine, _ := seedItemGroupPurchaseOrder(t, database)
 	groupID := insertItemGroupHeader(t, database, firstOrder, 1, "Package A", 10000, "Lot")
@@ -197,7 +213,7 @@ func TestItemGroupCrossPurchaseOrderAttachmentIsRefused(t *testing.T) {
 
 func TestItemGroupDeleteClearsMembershipAndPurchaseOrderDeleteCascades(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_cascade")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	orderID, lineID, _ := seedItemGroupPurchaseOrder(t, database)
 	schema := database.configSchema()
 	groupID := insertItemGroupHeader(t, database, orderID, 1, "Package", 10000, "Lot")
@@ -248,7 +264,7 @@ func TestItemGroupDeleteClearsMembershipAndPurchaseOrderDeleteCascades(t *testin
 
 func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_checks")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	orderID, _, _ := seedItemGroupPurchaseOrder(t, database)
 	schema := database.configSchema()
 
@@ -329,7 +345,7 @@ func TestItemGroupSchemaChecksAndUniqueness(t *testing.T) {
 
 func TestItemGroupCorrectionSnapshotIsImmutable(t *testing.T) {
 	database := openTestSchema(t, "vera_po_654_correction")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	orderID, _, _ := seedItemGroupPurchaseOrder(t, database)
 	user := poTestUser(t, database)
 	schema := database.configSchema()
@@ -355,19 +371,19 @@ func TestItemGroupCorrectionSnapshotIsImmutable(t *testing.T) {
 	}
 	if _, err := database.pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_correction_item_groups (
-			correction_id, display_order, title, ordered_quantity_scaled,
+			org_id, correction_id, display_order, title, ordered_quantity_scaled,
 			ordered_uom, show_children_to_customer
-		) VALUES ($1, 1, 'Package', 10000, 'Lot', FALSE)`, schema), correctionID); err != nil {
+		) VALUES ($1, $2, 1, 'Package', 10000, 'Lot', FALSE)`, schema), org.ID, correctionID); err != nil {
 		t.Fatalf("insert snapshot group: %v", err)
 	}
 	insertSnapshottedLine := func(lineNumber int, groupOrder *int) error {
 		_, err := database.pool.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_correction_items (
-				correction_id, line_number, description, quantity_scaled, uom,
+				org_id, correction_id, line_number, description, quantity_scaled, uom,
 				unit_price_minor, gross_minor, discount_minor, net_minor,
 				aggregate_group_order
-			) VALUES ($1, $2, 'Snapshot line', 10000, 'Pc', 100, 100, 0, 100, $3)`, schema),
-			correctionID, lineNumber, groupOrder)
+			) VALUES ($1, $2, $3, 'Snapshot line', 10000, 'Pc', 100, 100, 0, 100, $4)`, schema),
+			org.ID, correctionID, lineNumber, groupOrder)
 		return err
 	}
 	order := 1

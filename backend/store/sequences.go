@@ -34,14 +34,18 @@ func (s *Store) PeekQuoteSequence(ctx context.Context, customerCode, yy int) (se
 	if err := checkSequenceScope(customerCode, yy); err != nil {
 		return 0, false, err
 	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return 0, false, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return 0, false, err
 	}
 	var next int64 = 1
 	err = pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT COALESCE((SELECT next_value FROM %s.sequence_counters WHERE name = $1), 1)",
-		s.configSchema()), SequenceKey(customerCode, yy)).Scan(&next)
+		"SELECT COALESCE((SELECT next_value FROM %s.sequence_counters WHERE org_id = $1 AND name = $2), 1)",
+		s.configSchema()), org.ID, SequenceKey(customerCode, yy)).Scan(&next)
 	if err != nil {
 		return 0, false, fmt.Errorf("peek quote sequence: %w", err)
 	}
@@ -53,6 +57,10 @@ func (s *Store) PeekQuoteSequence(ctx context.Context, customerCode, yy int) (se
 
 func (s *Store) NextQuoteSequence(ctx context.Context, customerCode, yy int) (seq int64, warn bool, err error) {
 	if err := checkSequenceScope(customerCode, yy); err != nil {
+		return 0, false, err
+	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
 		return 0, false, err
 	}
 	pool, err := s.poolOrError()
@@ -67,7 +75,7 @@ func (s *Store) NextQuoteSequence(ctx context.Context, customerCode, yy int) (se
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	sequence, err := nextQuoteSequenceTx(ctx, tx, schema, customerCode, yy)
+	sequence, err := nextQuoteSequenceTx(ctx, tx, schema, org.ID, customerCode, yy)
 	if err != nil {
 		return 0, false, err
 	}

@@ -22,7 +22,7 @@ func draftTestServer(t *testing.T, schema string) (*Server, string, string, *sto
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
-	if _, err := database.CreateUser(context.Background(),
+	if _, err := database.CreateUser(testOrgCtx(t, database),
 		"draft-intruder@example.com", "Intruder", hash, "admin"); err != nil {
 		t.Fatalf("create intruder: %v", err)
 	}

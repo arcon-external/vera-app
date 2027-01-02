@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -431,7 +430,7 @@ func readRollbackPrecheck(t *testing.T) string {
 func runRollbackPrecheck(t *testing.T, database *Store, precheck string) []rollbackPrecheckRow {
 	t.Helper()
 	sql := strings.ReplaceAll(precheck, `:"schema"`, quoteIdentifier(database.config.Schema))
-	rows, err := database.pool.Query(context.Background(), sql)
+	rows, err := database.pool.Query(testOrgCtx(t, database), sql)
 	if err != nil {
 		t.Fatalf("run the rollback precheck: %v", err)
 	}

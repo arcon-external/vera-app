@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,7 @@ func listPageQuotation(
 	t *testing.T, database *Store, code int16, customerName, subject string,
 ) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     code,
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. Page " + customerName,
@@ -55,7 +54,7 @@ func listPageQuotation(
 
 func TestListQuotationsPagePagesAndCounts(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_list_page")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	for index := 1; index <= 5; index++ {
 		code := int16(2)
@@ -131,7 +130,7 @@ func TestListQuotationsPagePagesAndCounts(t *testing.T) {
 
 func TestListQuotationsPageSearchesLatestRevisionFields(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_list_search")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	byNumber := listPageQuotation(t, database, 2, "PT. Number Buyer", "Plain subject")
 	byCustomer := listPageQuotation(t, database, 3, "PT. Angkasa Nusantara", "Other subject")
@@ -243,7 +242,7 @@ func TestListQuotationsPageSearchesLatestRevisionFields(t *testing.T) {
 
 func TestListQuotationsPageEscapesWildcardsAndRefusesInvalidInput(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_list_escape")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	literal := listPageQuotation(t, database, 2, `PT. Fifty 50%_off\path`, "Literal subject")
 	other := listPageQuotation(t, database, 3, "PT. Other Buyer", "Plain subject")

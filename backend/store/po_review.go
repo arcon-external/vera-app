@@ -355,14 +355,14 @@ func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseO
 	if order.SourceState != PurchaseOrderSourceStateLive {
 		return PurchaseOrderReview{}, ErrPurchaseOrderSourceMissing
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, order.QuotationID, order.SourceRevision)
+	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, org.ID, order.QuotationID, order.SourceRevision)
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
 	if err := checkPurchaseOrderSourceMatches(order, source); err != nil {
 		return PurchaseOrderReview{}, err
 	}
-	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
+	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, org.ID, order.ID)
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
@@ -379,13 +379,13 @@ func (s *Store) GetPurchaseOrderReview(ctx context.Context, id int64) (PurchaseO
 	return review, nil
 }
 
-func purchaseOrderDocumentState(ctx context.Context, q purchaseOrderQuerier, schema string, purchaseOrderID int64) (string, error) {
+func purchaseOrderDocumentState(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, purchaseOrderID int64) (string, error) {
 	var attached bool
 	err := q.QueryRow(ctx, fmt.Sprintf(`
 		SELECT EXISTS (
 			SELECT 1 FROM %s.purchase_order_documents
-			WHERE purchase_order_id = $1 AND active
-		)`, schema), purchaseOrderID).Scan(&attached)
+			WHERE purchase_order_id = $1 AND org_id = $2 AND active
+		)`, schema), purchaseOrderID, orgID).Scan(&attached)
 	if err != nil {
 		return "", fmt.Errorf("read purchase order %d document state: %w", purchaseOrderID, err)
 	}
@@ -448,7 +448,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := lockQuotationForAllocation(ctx, tx, schema, peekedQuotationID); err != nil {
+	if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, peekedQuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
 	lock, err := lockPurchaseOrderWrite(ctx, tx, schema, org.ID, input.ID,
@@ -477,7 +477,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	ppnBps = lock.PpnBps
 	storedReceived = lock.ReceivedDate
 
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, quotationID, sourceRevision)
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, org.ID, quotationID, sourceRevision)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -527,7 +527,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 	if err := validatePurchaseOrderAggregatePlacement(input.AggregateGroups, input.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := validatePurchaseOrderReferences(ctx, tx, schema, quotationID, sourceRevision, input.Items); err != nil {
+	if err := validatePurchaseOrderReferences(ctx, tx, schema, org.ID, quotationID, sourceRevision, input.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
 	lines, calculation, err := calculatePurchaseOrderLines(
@@ -552,7 +552,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 		return PurchaseOrder{}, err
 	}
 
-	documentState, err := purchaseOrderDocumentState(ctx, tx, schema, input.ID)
+	documentState, err := purchaseOrderDocumentState(ctx, tx, schema, org.ID, input.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -573,7 +573,7 @@ func (s *Store) FinalizePurchaseOrder(ctx context.Context, input PurchaseOrderFi
 			return PurchaseOrder{}, err
 		}
 		if err := snapshotPurchaseOrderCorrectionAllocations(
-			ctx, tx, schema, correctionID, input.ID); err != nil {
+			ctx, tx, schema, org.ID, correctionID, input.ID); err != nil {
 			return PurchaseOrder{}, err
 		}
 	}

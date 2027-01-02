@@ -1319,9 +1319,9 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 	}
 
 	purchaseOrderTestExec(t, "vera_api_po_confirmation", fmt.Sprintf(`
-		INSERT INTO %s.sequence_counters (name, next_value)
-		VALUES ($1, 8000)
-		ON CONFLICT (name) DO UPDATE SET next_value = 8000`,
+		INSERT INTO %[1]s.sequence_counters (org_id, name, next_value)
+		SELECT o.id, $1, 8000 FROM %[1]s.organizations o ORDER BY o.created_at, o.id LIMIT 1
+		ON CONFLICT (org_id, name) DO UPDATE SET next_value = 8000`,
 		testSchemaIdent()),
 		"po-confirmation:default:02:"+fmt.Sprintf("%02d",
 			time.Now().In(time.FixedZone("WIB", 7*60*60)).Year()%100))
@@ -1336,9 +1336,9 @@ func TestPurchaseOrderConfirmationNumbersOverTheAPI(t *testing.T) {
 	}
 
 	purchaseOrderTestExec(t, "vera_api_po_confirmation", fmt.Sprintf(`
-		INSERT INTO %s.sequence_counters (name, next_value)
-		VALUES ($1, 100000)
-		ON CONFLICT (name) DO UPDATE SET next_value = 100000`,
+		INSERT INTO %[1]s.sequence_counters (org_id, name, next_value)
+		SELECT o.id, $1, 100000 FROM %[1]s.organizations o ORDER BY o.created_at, o.id LIMIT 1
+		ON CONFLICT (org_id, name) DO UPDATE SET next_value = 100000`,
 		testSchemaIdent()),
 		"po-confirmation:default:03:"+fmt.Sprintf("%02d",
 			time.Now().In(time.FixedZone("WIB", 7*60*60)).Year()%100))

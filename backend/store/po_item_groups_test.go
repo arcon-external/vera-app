@@ -184,7 +184,7 @@ func newItemGroupDraft(t *testing.T, schemaName string) itemGroupDraft {
 	if err != nil {
 		t.Fatalf("create aggregate fixture draft: %v", err)
 	}
-	org, err := database.DefaultOrganization(context.Background())
+	org, err := database.DefaultOrganization(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}

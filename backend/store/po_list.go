@@ -116,7 +116,7 @@ func (s *Store) ListPurchaseOrders(ctx context.Context, query PurchaseOrderListQ
 	schema := s.configSchema()
 	fromClause := fmt.Sprintf(`
 		FROM %s.purchase_orders po
-		LEFT JOIN %s.quotations q ON q.id = po.quotation_id`, schema, schema)
+		LEFT JOIN %s.quotations q ON q.id = po.quotation_id AND q.org_id = po.org_id`, schema, schema)
 
 	where := " WHERE po.org_id = $1"
 	args := []any{org.ID}

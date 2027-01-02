@@ -222,7 +222,7 @@ func (s *Store) PreviewDeletion(ctx context.Context, input DeletionPreviewInput)
 		return DeletionPreview{}, err
 	}
 	schema := s.configSchema()
-	if err := requireDeletionAdmin(ctx, pool, schema, input.ActorID); err != nil {
+	if err := requireDeletionAdmin(ctx, pool, schema, org.ID, input.ActorID); err != nil {
 		return DeletionPreview{}, err
 	}
 	if err := purgeExpiredDeletionChallenges(ctx, pool, schema, org.ID, ""); err != nil {
@@ -258,7 +258,7 @@ func (s *Store) CreateDeletionChallenge(ctx context.Context, input DeletionChall
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := requireDeletionAdmin(ctx, tx, schema, input.ActorID); err != nil {
+	if err := requireDeletionAdmin(ctx, tx, schema, org.ID, input.ActorID); err != nil {
 		return DeletionChallenge{}, err
 	}
 	if err := lockDeletionChain(ctx, tx, schema, org.ID, input.TargetType, input.TargetID); err != nil {
@@ -340,7 +340,7 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 	}
 	schema := s.configSchema()
 
-	if err := requireDeletionAdmin(ctx, pool, schema, input.ActorID); err != nil {
+	if err := requireDeletionAdmin(ctx, pool, schema, org.ID, input.ActorID); err != nil {
 		return DeletionResult{}, err
 	}
 	submittedChallenge := ""
@@ -366,7 +366,7 @@ func (s *Store) ConfirmDeletion(ctx context.Context, input DeletionConfirmInput)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := requireDeletionAdmin(ctx, tx, schema, input.ActorID); err != nil {
+	if err := requireDeletionAdmin(ctx, tx, schema, org.ID, input.ActorID); err != nil {
 		return DeletionResult{}, err
 	}
 	if err := lockDeletionChain(ctx, tx, schema, org.ID, input.TargetType, input.TargetID); err != nil {
@@ -486,14 +486,14 @@ func validateDeletionTarget(targetType string, targetID int64) error {
 	return nil
 }
 
-func requireDeletionAdmin(ctx context.Context, q purchaseOrderQuerier, schema string, userID int64) error {
+func requireDeletionAdmin(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, userID int64) error {
 	if userID < 1 {
 		return ErrDeletionForbidden
 	}
 	var role string
 	var active bool
 	err := q.QueryRow(ctx, fmt.Sprintf(
-		`SELECT role, is_active FROM %s.users WHERE id = $1`, schema), userID).Scan(&role, &active)
+		`SELECT role, is_active FROM %s.users WHERE id = $1 AND org_id = $2`, schema), userID, orgID).Scan(&role, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrDeletionForbidden
 	}
@@ -553,16 +553,17 @@ func loadDeletionQuotationFacts(ctx context.Context, q purchaseOrderQuerier, sch
 		SELECT q.id, q.uuid::text, q.quote_number, c.legal_name,
 		       COALESCE((
 		           SELECT array_agg(r.revision_number ORDER BY r.revision_number)
-		           FROM %s.quotation_revisions r WHERE r.quotation_id = q.id
+		           FROM %s.quotation_revisions r
+		           WHERE r.quotation_id = q.id AND r.org_id = $2
 		       ), ARRAY[]::smallint[]),
 		       (SELECT COUNT(*) FROM %s.quotation_documents d
-		        JOIN %s.quotation_revisions r ON r.id = d.revision_id
-		        WHERE r.quotation_id = q.id),
+		        JOIN %s.quotation_revisions r ON r.id = d.revision_id AND r.org_id = d.org_id
+		        WHERE r.quotation_id = q.id AND r.org_id = $2 AND d.org_id = $2),
 		       (SELECT COUNT(*) FROM %s.purchase_orders f
 		        WHERE f.quotation_id = q.id AND f.org_id <> $2)
 		FROM %s.quotations q
-		JOIN %s.customers c ON c.id = q.customer_id
-		WHERE q.id = $1`, schema, schema, schema, schema, schema, schema), id, orgID).Scan(
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $2
+		WHERE q.id = $1 AND q.org_id = $2`, schema, schema, schema, schema, schema, schema), id, orgID).Scan(
 		&facts.ID, &facts.UUID, &facts.QuoteNumber, &facts.CustomerName,
 		&facts.Revisions, &facts.DocumentVersions, &facts.ForeignLinkedPOs,
 	)
@@ -587,13 +588,13 @@ func loadDeletionPOFacts(ctx context.Context, q purchaseOrderQuerier, schema, or
 		       COALESCE(po.former_quote_number, ''),
 		       po.source_revision,
 		       (SELECT COUNT(*) FROM %s.purchase_order_documents d
-		        WHERE d.purchase_order_id = po.id),
+		        WHERE d.purchase_order_id = po.id AND d.org_id = $2),
 		       (SELECT COUNT(*) FROM %s.purchase_order_corrections c
-		        WHERE c.purchase_order_id = po.id),
+		        WHERE c.purchase_order_id = po.id AND c.org_id = $2),
 		       (SELECT COUNT(*) FROM %s.purchase_order_items i
-		        WHERE i.purchase_order_id = po.id)
+		        WHERE i.purchase_order_id = po.id AND i.org_id = $2)
 		FROM %s.purchase_orders po
-		LEFT JOIN %s.quotations q ON q.id = po.quotation_id
+		LEFT JOIN %s.quotations q ON q.id = po.quotation_id AND q.org_id = po.org_id
 		WHERE po.id = $1 AND po.org_id = $2`,
 		schema, schema, schema, schema, schema), id, orgID).Scan(
 		&facts.ID, &facts.UUID, &facts.State, &facts.PONumber,
@@ -624,13 +625,13 @@ func loadDeletionChainPOs(ctx context.Context, q purchaseOrderQuerier, schema, o
 		       COALESCE(q.quote_number, po.former_quote_number, ''),
 		       po.source_revision,
 		       (SELECT COUNT(*) FROM %s.purchase_order_documents d
-		        WHERE d.purchase_order_id = po.id),
+		        WHERE d.purchase_order_id = po.id AND d.org_id = $2),
 		       (SELECT COUNT(*) FROM %s.purchase_order_corrections c
-		        WHERE c.purchase_order_id = po.id),
+		        WHERE c.purchase_order_id = po.id AND c.org_id = $2),
 		       (SELECT COUNT(*) FROM %s.purchase_order_items i
-		        WHERE i.purchase_order_id = po.id)
+		        WHERE i.purchase_order_id = po.id AND i.org_id = $2)
 		FROM %s.purchase_orders po
-		JOIN %s.quotations q ON q.id = po.quotation_id
+		JOIN %s.quotations q ON q.id = po.quotation_id AND q.org_id = po.org_id
 		WHERE po.quotation_id = $1 AND po.org_id = $2
 		ORDER BY po.id`, schema, schema, schema, schema, schema), quotationID, orgID)
 	if err != nil {
@@ -1118,7 +1119,7 @@ func removeDeletionTargets(ctx context.Context, tx pgx.Tx, schema, orgID string,
 			}
 		}
 		tag, err := tx.Exec(ctx, fmt.Sprintf(
-			"DELETE FROM %s.quotations WHERE id = $1", schema), input.TargetID)
+			"DELETE FROM %s.quotations WHERE id = $1 AND org_id = $2", schema), input.TargetID, orgID)
 		if err != nil {
 			if isMissingQuotationConflict(err) {
 				return nil, ErrDeletionCrossOrgLinked
@@ -1143,7 +1144,7 @@ func removeDeletionTargets(ctx context.Context, tx pgx.Tx, schema, orgID string,
 				}
 			}
 			tag, err := tx.Exec(ctx, fmt.Sprintf(
-				"DELETE FROM %s.quotations WHERE id = $1", schema), facts.Quotation.ID)
+				"DELETE FROM %s.quotations WHERE id = $1 AND org_id = $2", schema), facts.Quotation.ID, orgID)
 			if err != nil {
 				if isMissingQuotationConflict(err) {
 					return nil, ErrDeletionCrossOrgLinked
@@ -1247,8 +1248,8 @@ func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType
 		if peekedQuotationID > 0 {
 			var parent int64
 			err := tx.QueryRow(ctx, fmt.Sprintf(
-				"SELECT id FROM %s.quotations WHERE id = $1 FOR UPDATE", schema),
-				peekedQuotationID).Scan(&parent)
+				"SELECT id FROM %s.quotations WHERE id = $1 AND org_id = $2 FOR UPDATE", schema),
+				peekedQuotationID, orgID).Scan(&parent)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return fmt.Errorf("lock deletion quotation %d: %w", peekedQuotationID, err)
 			}
@@ -1280,7 +1281,7 @@ func lockDeletionChain(ctx context.Context, tx pgx.Tx, schema, orgID, targetType
 	if quotationID > 0 {
 		var exists int64
 		err := tx.QueryRow(ctx, fmt.Sprintf(
-			"SELECT id FROM %s.quotations WHERE id = $1 FOR UPDATE", schema), quotationID).Scan(&exists)
+			"SELECT id FROM %s.quotations WHERE id = $1 AND org_id = $2 FOR UPDATE", schema), quotationID, orgID).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDeletionTargetNotFound
 		}

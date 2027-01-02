@@ -91,6 +91,7 @@ type RevisionEvidence struct {
 	GrandTotal       int64
 	ItemCount        int
 	QuotationID      int64
+	OrgID            string
 	DiscountPercent  int16
 	LeadTimeDays     int16
 	LeadTimeYears    int16
@@ -234,6 +235,10 @@ type revisionEvidenceQuerier interface {
 }
 
 func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string) (RevisionEvidence, error) {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return RevisionEvidence{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return RevisionEvidence{}, err
@@ -242,10 +247,14 @@ func (s *Store) GetRevisionEvidenceByShortID(ctx context.Context, shortID string
 	if len(normalized) != ShortIDLength {
 		return RevisionEvidence{}, fmt.Errorf("revision not found")
 	}
-	return loadRevisionEvidence(ctx, pool, s.configSchema(), "r.short_id = $1", normalized)
+	return loadRevisionEvidence(ctx, pool, s.configSchema(), orgID, "r.short_id = $1", normalized)
 }
 
 func (s *Store) GetSupersededRevisionEvidenceByShortID(ctx context.Context, shortID string) (SupersededVerification, error) {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return SupersededVerification{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return SupersededVerification{}, err
@@ -258,16 +267,17 @@ func (s *Store) GetSupersededRevisionEvidenceByShortID(ctx context.Context, shor
 	var result SupersededVerification
 	var itemsRaw []byte
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		SELECT short_id, quotation_id, revision_number, quote_number,
-		       recipient_name, recipient_company, recipient_address, subject, incoterm,
-		       validity_days, payment_term_days, lead_time_days, lead_time_years,
-		       lead_time_months, lead_time_weeks, discount_percent, currency, note,
-		       issuer_name, subtotal, discount_amount, ppn_amount, grand_total,
-		       items, signature, sig_key_id, canonical_sha256, issued_at,
-		       superseded_at, superseded_by, superseded_by_name, replaced_by_short_id, reason
-		FROM %s.quotation_superseded_verifications
-		WHERE short_id = $1`, schema), normalized).Scan(
-		&result.ShortID, &result.QuotationID, &result.RevisionNumber, &result.QuoteNumber,
+		SELECT s.short_id, s.quotation_id, q.org_id::text, s.revision_number, s.quote_number,
+		       s.recipient_name, s.recipient_company, s.recipient_address, s.subject, s.incoterm,
+		       s.validity_days, s.payment_term_days, s.lead_time_days, s.lead_time_years,
+		       s.lead_time_months, s.lead_time_weeks, s.discount_percent, s.currency, s.note,
+		       s.issuer_name, s.subtotal, s.discount_amount, s.ppn_amount, s.grand_total,
+		       s.items, s.signature, s.sig_key_id, s.canonical_sha256, s.issued_at,
+		       s.superseded_at, s.superseded_by, s.superseded_by_name, s.replaced_by_short_id, s.reason
+		FROM %s.quotation_superseded_verifications s
+		JOIN %s.quotations q ON q.id = s.quotation_id AND q.org_id = $2
+		WHERE s.short_id = $1 AND s.org_id = $2`, schema, schema), normalized, orgID).Scan(
+		&result.ShortID, &result.QuotationID, &result.OrgID, &result.RevisionNumber, &result.QuoteNumber,
 		&result.RecipientName, &result.RecipientCompany, &result.RecipientAddress, &result.Subject, &result.Incoterm,
 		&result.ValidityDays, &result.PaymentTermDays, &result.LeadTimeDays, &result.LeadTimeYears,
 		&result.LeadTimeMonths, &result.LeadTimeWeeks, &result.DiscountPercent, &result.Currency, &result.Note,
@@ -288,17 +298,17 @@ func (s *Store) GetSupersededRevisionEvidenceByShortID(ctx context.Context, shor
 }
 
 func loadRevisionEvidenceByRevisionID(
-	ctx context.Context, q revisionEvidenceQuerier, schema string, revisionID int64,
+	ctx context.Context, q revisionEvidenceQuerier, schema, orgID string, revisionID int64,
 ) (RevisionEvidence, error) {
-	return loadRevisionEvidence(ctx, q, schema, "r.id = $1", revisionID)
+	return loadRevisionEvidence(ctx, q, schema, orgID, "r.id = $1", revisionID)
 }
 
 func loadRevisionEvidence(
-	ctx context.Context, q revisionEvidenceQuerier, schema, filter string, arg any,
+	ctx context.Context, q revisionEvidenceQuerier, schema, orgID, filter string, arg any,
 ) (RevisionEvidence, error) {
 	var evidence RevisionEvidence
 	err := q.QueryRow(ctx, fmt.Sprintf(`
-		SELECT r.short_id, q.id, q.quote_number, r.revision_number,
+		SELECT r.short_id, q.id, q.org_id::text, q.quote_number, r.revision_number,
 		       r.recipient_name, r.recipient_address,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name),
 		       r.subject, r.incoterm, r.currency, r.note,
@@ -309,11 +319,11 @@ func loadRevisionEvidence(
 		       t.marginalized_subtotal, t.marginalized_discount,
 		       t.ppn_amount, t.customer_grand_total
 		FROM %s.quotation_revisions r
-		JOIN %s.quotations q ON q.id = r.quotation_id
-		JOIN %s.customers c ON c.id = q.customer_id
-		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		WHERE %s`, schema, schema, schema, schema, filter), arg).Scan(
-		&evidence.ShortID, &evidence.QuotationID, &evidence.QuoteNumber, &evidence.RevisionNumber,
+		JOIN %s.quotations q ON q.id = r.quotation_id AND q.org_id = $2
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $2
+		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id AND t.org_id = $2
+		WHERE (%s) AND r.org_id = $2`, schema, schema, schema, schema, filter), arg, orgID).Scan(
+		&evidence.ShortID, &evidence.QuotationID, &evidence.OrgID, &evidence.QuoteNumber, &evidence.RevisionNumber,
 		&evidence.RecipientName, &evidence.RecipientAddress, &evidence.RecipientCompany,
 		&evidence.Subject, &evidence.Incoterm, &evidence.Currency, &evidence.Note,
 		&evidence.ValidityDays, &evidence.PaymentTermDays, &evidence.LeadTimeDays,
@@ -330,10 +340,10 @@ func loadRevisionEvidence(
 		SELECT i.item_no, i.description, i.qty, i.uom,
 		       i.marginalized_unit_price, i.marginalized_total, i.discount_percent
 		FROM %s.quotation_revision_items i
-		WHERE i.revision_id = (
+		WHERE i.org_id = $2 AND i.revision_id = (
 			SELECT id FROM %s.quotation_revisions r
-			WHERE %s)
-		ORDER BY i.item_no`, schema, schema, filter), arg)
+			WHERE (%s) AND r.org_id = $2)
+		ORDER BY i.item_no`, schema, schema, filter), arg, orgID)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision items: %w", err)
 	}
@@ -360,11 +370,11 @@ func loadRevisionEvidence(
 		SELECT s.id, ri.item_no, s.sub_no, s.description, s.qty, s.uom, s.unit_price, s.total,
 		       s.discount_percent
 		FROM %s.quotation_revision_sub_items s
-		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
-		WHERE ri.revision_id = (
+		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id AND ri.org_id = s.org_id
+		WHERE s.org_id = $2 AND ri.revision_id = (
 			SELECT id FROM %s.quotation_revisions r
-			WHERE %s)
-		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema, filter), arg)
+			WHERE (%s) AND r.org_id = $2)
+		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema, filter), arg, orgID)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision sub-items: %w", err)
 	}
@@ -400,12 +410,12 @@ func loadRevisionEvidence(
 	detailRows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT ss.revision_sub_item_id, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
-		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id
-		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
-		WHERE ri.revision_id = (
+		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id AND s.org_id = ss.org_id
+		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id AND ri.org_id = s.org_id
+		WHERE ss.org_id = $2 AND ri.revision_id = (
 			SELECT id FROM %s.quotation_revisions r
-			WHERE %s)
-		ORDER BY ss.revision_sub_item_id, ss.sub_sub_no`, schema, schema, schema, schema, filter), arg)
+			WHERE (%s) AND r.org_id = $2)
+		ORDER BY ss.revision_sub_item_id, ss.sub_sub_no`, schema, schema, schema, schema, filter), arg, orgID)
 	if err != nil {
 		return RevisionEvidence{}, fmt.Errorf("get revision sub-item details: %w", err)
 	}
@@ -433,20 +443,28 @@ func loadRevisionEvidence(
 }
 
 func (s *Store) LatestRevisionNumber(ctx context.Context, quotationID int64) (int16, error) {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return 0, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return 0, err
 	}
 	var latest int16
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT MAX(revision_number) FROM %s.quotation_revisions WHERE quotation_id = $1`,
-		s.configSchema()), quotationID).Scan(&latest); err != nil {
+		`SELECT MAX(revision_number) FROM %s.quotation_revisions WHERE quotation_id = $1 AND org_id = $2`,
+		s.configSchema()), quotationID, orgID).Scan(&latest); err != nil {
 		return 0, fmt.Errorf("latest revision: %w", err)
 	}
 	return latest, nil
 }
 
 func (s *Store) SaveRevisionSignature(ctx context.Context, shortID, signature, keyID, canonicalSHA256 string) error {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
@@ -454,8 +472,8 @@ func (s *Store) SaveRevisionSignature(ctx context.Context, shortID, signature, k
 	command, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_revisions
 		SET signature = $2, sig_key_id = $3, canonical_sha256 = $4
-		WHERE short_id = $1 AND signature = ''`, s.configSchema()),
-		shortID, signature, keyID, canonicalSHA256)
+		WHERE short_id = $1 AND org_id = $5 AND signature = ''`, s.configSchema()),
+		shortID, signature, keyID, canonicalSHA256, orgID)
 	if err != nil {
 		return fmt.Errorf("save revision signature: %w", err)
 	}

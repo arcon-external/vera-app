@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -19,7 +18,7 @@ func seedListPageQuotation(
 	if code != 2 {
 		seedQuotationClient(t, server.database, int(code), customerName)
 	}
-	record, err := server.database.SaveRevision(context.Background(), store.RevisionDraft{
+	record, err := server.database.SaveRevision(testOrgCtx(t, server.database), store.RevisionDraft{
 		CustomerCode:     code,
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. List " + customerName,

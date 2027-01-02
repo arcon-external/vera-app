@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -170,7 +169,7 @@ func TestPurchaseOrderFulfillmentSearchCapsLengthAndRefusesTooManyTokens(t *test
 
 func TestPurchaseOrderFulfillmentSearchUsesLatestRevisionOnly(t *testing.T) {
 	database := openTestSchema(t, "vera_po_rc3_search_latest")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	quotation := seedReportQuotation(t, database, 2, "PT. Revision Search",
 		"Legacy revision subject", "IDR", "FTZ", []reportQuotationLine{{
 			Description: "Legacy piston assembly", UoM: "Pc", Qty: 2, Cost: 6_000, Sell: 10_000,
@@ -233,11 +232,11 @@ func TestPurchaseOrderFulfillmentSearchIgnoresDraftPOsOtherOrgsAndCurrencies(t *
 	database := openTestSchema(t, "vera_po_rc3_search_scope")
 	ctx := poContext(t, database)
 	user := poTestUser(t, database)
-	org, err := database.DefaultOrganization(context.Background())
+	org, err := database.DefaultOrganization(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}
-	firstOrgCtx := ContextWithOrg(context.Background(), org.ID)
+	firstOrgCtx := ContextWithOrg(testOrgCtx(t, database), org.ID)
 	schema := database.configSchema()
 
 	draftQuote := idrQuotation(t, database, 2, "PT. Draft Number",

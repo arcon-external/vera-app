@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -9,6 +10,8 @@ import (
 
 	"vera-app/backend/store"
 )
+
+var ErrAuthUnavailable = errors.New("authentication service unavailable")
 
 type Service struct {
 	staticErr  error
@@ -44,7 +47,11 @@ func (s *Service) Bootstrap(ctx context.Context, email, displayName, password st
 	if err != nil {
 		return store.AuthUser{}, err
 	}
-	return s.store.CreateUser(ctx, email, displayName, hash, "admin")
+	org, err := s.store.DefaultOrganization(ctx)
+	if err != nil {
+		return store.AuthUser{}, err
+	}
+	return s.store.CreateUser(store.ContextWithOrg(ctx, org.ID), email, displayName, hash, "admin")
 }
 
 func (s *Service) Login(ctx context.Context, email, password string, remember bool) (string, store.AuthUser, error) {
@@ -58,7 +65,16 @@ func (s *Service) Login(ctx context.Context, email, password string, remember bo
 		return "", store.AuthUser{}, fmt.Errorf("invalid email or password")
 	}
 
-	user, err := s.store.GetUserByEmail(ctx, strings.TrimSpace(email))
+	trimmedEmail := strings.TrimSpace(email)
+	orgID, found, err := s.store.OrgForLoginEmailWithError(ctx, trimmedEmail)
+	if err != nil {
+		return "", store.AuthUser{}, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
+	}
+	if !found {
+		return fail()
+	}
+	orgCtx := store.ContextWithOrg(ctx, orgID)
+	user, err := s.store.GetUserByEmail(orgCtx, trimmedEmail)
 	if err != nil {
 		return fail()
 	}
@@ -70,7 +86,7 @@ func (s *Service) Login(ctx context.Context, email, password string, remember bo
 	}
 	if NeedsRehash(user.PasswordHash) {
 		if hash, err := HashPassword(password); err == nil {
-			if updated, err := s.store.RehashPassword(ctx, user.ID, user.PasswordHash, hash); err == nil && updated {
+			if updated, err := s.store.RehashPassword(orgCtx, user.ID, user.PasswordHash, hash); err == nil && updated {
 				user.PasswordHash = hash
 			}
 		}
@@ -84,10 +100,10 @@ func (s *Service) Login(ctx context.Context, email, password string, remember bo
 	if remember {
 		idle, absolute = SessionLifetimeRemembered, SessionAbsoluteRemembered
 	}
-	if err := s.store.CreateSession(ctx, user.ID, tokenHash, now.Add(idle), now.Add(absolute), remember); err != nil {
+	if err := s.store.CreateSession(orgCtx, user.ID, tokenHash, now.Add(idle), now.Add(absolute), remember); err != nil {
 		return "", store.AuthUser{}, err
 	}
-	if err := s.store.TouchLogin(ctx, user.ID, now); err != nil {
+	if err := s.store.TouchLogin(orgCtx, user.ID, now); err != nil {
 		return "", store.AuthUser{}, err
 	}
 	s.limiter.RecordSuccess(key)
@@ -104,7 +120,15 @@ func (s *Service) ValidateSession(ctx context.Context, token string) (store.Auth
 	if strings.TrimSpace(token) == "" {
 		return store.AuthUser{}, store.SessionInfo{}, fmt.Errorf("missing session")
 	}
-	return s.store.GetSession(ctx, HashSessionToken(token), s.now())
+	tokenHash := HashSessionToken(token)
+	orgID, found, err := s.store.OrgForSessionTokenWithError(ctx, tokenHash)
+	if err != nil {
+		return store.AuthUser{}, store.SessionInfo{}, err
+	}
+	if !found {
+		return store.AuthUser{}, store.SessionInfo{}, &store.SessionError{Code: store.SessionCodeInvalid, Message: "invalid session"}
+	}
+	return s.store.GetSession(store.ContextWithOrg(ctx, orgID), tokenHash, s.now())
 }
 
 func (s *Service) RenewSession(ctx context.Context, token string) (store.SessionInfo, error) {
@@ -113,7 +137,15 @@ func (s *Service) RenewSession(ctx context.Context, token string) (store.Session
 	}
 	now := s.now()
 	tokenHash := HashSessionToken(token)
-	_, current, err := s.store.GetSession(ctx, tokenHash, now)
+	orgID, found, err := s.store.OrgForSessionTokenWithError(ctx, tokenHash)
+	if err != nil {
+		return store.SessionInfo{}, err
+	}
+	if !found {
+		return store.SessionInfo{}, &store.SessionError{Code: store.SessionCodeInvalid, Message: "invalid session"}
+	}
+	orgCtx := store.ContextWithOrg(ctx, orgID)
+	_, current, err := s.store.GetSession(orgCtx, tokenHash, now)
 	if err != nil {
 		return store.SessionInfo{}, err
 	}
@@ -121,14 +153,26 @@ func (s *Service) RenewSession(ctx context.Context, token string) (store.Session
 	if current.Remembered {
 		idle = SessionLifetimeRemembered
 	}
-	return s.store.RenewSession(ctx, tokenHash, now, idle)
+	return s.store.RenewSession(orgCtx, tokenHash, now, idle)
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {
 	if strings.TrimSpace(token) == "" {
 		return nil
 	}
-	return s.store.RevokeSession(ctx, HashSessionToken(token))
+	tokenHash := HashSessionToken(token)
+	orgCtx := ctx
+	if _, err := store.OrgIDFromContext(ctx); err != nil {
+		orgID, found, lookupErr := s.store.OrgForSessionTokenWithError(ctx, tokenHash)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if !found {
+			return nil
+		}
+		orgCtx = store.ContextWithOrg(ctx, orgID)
+	}
+	return s.store.RevokeSession(orgCtx, tokenHash)
 }
 
 func (s *Service) UserCount(ctx context.Context) (int, error) {

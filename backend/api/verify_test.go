@@ -32,7 +32,7 @@ func attachedTestSigner(t *testing.T, server *Server, identity string) *backend.
 	t.Helper()
 	database := openTestStore(t, identity)
 	signer := backend.NewSigner(ed25519.NewKeyFromSeed(testSigningSeed))
-	if err := database.RegisterSigningKey(context.Background(), signer.KeyID(), signer.PublicKeyHex()); err != nil {
+	if err := database.RegisterSigningKey(testOrgCtx(t, database), signer.KeyID(), signer.PublicKeyHex()); err != nil {
 		t.Fatalf("register test signing key: %v", err)
 	}
 	server.SetSigner(signer)

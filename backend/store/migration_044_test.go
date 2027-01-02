@@ -94,7 +94,7 @@ func po518NextRevision(t *testing.T, database *Store, first QuotationRecord) Quo
 
 func po518RevisionN(t *testing.T, database *Store, first QuotationRecord, revision int16) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     int16(2),
 		CustomerName:     "PT. Buyer",
 		CustomerAddress:  "Jl. Billing 1",
@@ -188,13 +188,13 @@ func po518BeginRepairStamped(t *testing.T, database *Store, ctx context.Context,
 	if err != nil {
 		t.Fatalf("correction snapshot: %v", err)
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema,
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, orgID,
 		target.ID, target.RevisionNumber)
 	if err != nil {
 		t.Fatalf("load target source: %v", err)
 	}
 	if stamp == nil {
-		if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, correctionID, saved,
+		if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, orgID, correctionID, saved,
 			source, PurchaseOrderComparison{}, nil); err != nil {
 			t.Fatalf("source repair satellite: %v", err)
 		}
@@ -205,12 +205,12 @@ func po518BeginRepairStamped(t *testing.T, database *Store, ctx context.Context,
 		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_source_repairs (
-				correction_id, previous_quotation_id, previous_source_revision,
+				org_id, correction_id, previous_quotation_id, previous_source_revision,
 				previous_quote_number, previous_customer_id, previous_customer_name,
 				new_quotation_id, new_source_revision, new_quote_number,
 				new_customer_id, new_customer_name, reconciliation_seed_xid
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, schema),
-			correctionID, saved.QuotationID, saved.SourceRevision,
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, schema),
+			orgID, correctionID, saved.QuotationID, saved.SourceRevision,
 			saved.QuoteNumber, saved.CustomerID, saved.CustomerName,
 			source.QuotationID, source.RevisionNumber, source.QuoteNumber,
 			source.CustomerID, source.CustomerName, stampArg); err != nil {
@@ -459,11 +459,11 @@ func TestMigration044OrdinaryCorrectionCannotSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("correction snapshot: %v", err)
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, target_record.ID, target_record.RevisionNumber)
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, orgID, target_record.ID, target_record.RevisionNumber)
 	if err != nil {
 		t.Fatalf("load source: %v", err)
 	}
-	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, correctionID, saved,
+	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, orgID, correctionID, saved,
 		source, PurchaseOrderComparison{}, nil); err != nil {
 		t.Fatalf("satellite: %v", err)
 	}
@@ -711,17 +711,17 @@ func po518RetainedJSON(t *testing.T, ctx context.Context, database *Store, poID 
 			SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id)::text, '[]')
 			FROM %s.purchase_order_corrections t WHERE t.purchase_order_id = $1`,
 		"correction_items": `
-			SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.correction_id, t.line_number)::text, '[]')
+			SELECT coalesce(jsonb_agg(to_jsonb(t) - 'org_id' ORDER BY t.correction_id, t.line_number)::text, '[]')
 			FROM %s.purchase_order_correction_items t
 			WHERE t.correction_id IN (
 				SELECT id FROM %s.purchase_order_corrections WHERE purchase_order_id = $1)`,
 		"source_repairs": `
-			SELECT coalesce(jsonb_agg(to_jsonb(t) - 'reconciliation_seed_xid' ORDER BY t.correction_id)::text, '[]')
+			SELECT coalesce(jsonb_agg(to_jsonb(t) - 'reconciliation_seed_xid' - 'org_id' ORDER BY t.correction_id)::text, '[]')
 			FROM %s.purchase_order_source_repairs t
 			WHERE t.correction_id IN (
 				SELECT id FROM %s.purchase_order_corrections WHERE purchase_order_id = $1)`,
 		"source_repair_decisions": `
-			SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.correction_id, t.key)::text, '[]')
+			SELECT coalesce(jsonb_agg(to_jsonb(t) - 'org_id' ORDER BY t.correction_id, t.key)::text, '[]')
 			FROM %s.purchase_order_source_repair_decisions t
 			WHERE t.correction_id IN (
 				SELECT id FROM %s.purchase_order_corrections WHERE purchase_order_id = $1)`,
@@ -745,7 +745,7 @@ func po518RetainedJSON(t *testing.T, ctx context.Context, database *Store, poID 
 func TestMigration044Genuine043Upgrade(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_518_upgrade")
 	po518ApplyThrough(t, database, 43)
-	for _, version := range []int{45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58} {
+	for _, version := range []int{45, 46, 47, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 59} {
 		po518ApplyOnly(t, database, version)
 	}
 	ctx := poContext(t, database)
@@ -782,11 +782,11 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("legacy correction: %v", err)
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, target.ID, target.RevisionNumber)
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, orgID, target.ID, target.RevisionNumber)
 	if err != nil {
 		t.Fatalf("legacy source: %v", err)
 	}
-	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, correctionID, saved,
+	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, orgID, correctionID, saved,
 		source, PurchaseOrderComparison{}, nil); err != nil {
 		t.Fatalf("legacy satellite: %v", err)
 	}

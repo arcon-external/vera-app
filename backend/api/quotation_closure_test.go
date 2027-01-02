@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,8 +19,8 @@ import (
 
 func closureTestServer(t *testing.T, schema string) (*Server, *store.Store, string) {
 	t.Helper()
-	ctx := context.Background()
 	database := openTestDatabaseStore(t, schema)
+	ctx := testOrgCtx(t, database)
 	templates := &backend.Quotation{}
 	if err := backend.Startup(templates, ctx); err != nil {
 		t.Fatalf("load templates: %v", err)

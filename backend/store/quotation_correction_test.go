@@ -221,7 +221,7 @@ func correctionInputFor(old QuotationRecord, actor AuthUser) RevisionCorrectionI
 
 func correctionSeedQuotation(t *testing.T, database *Store, subject, signature string) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(),
+	record, err := database.SaveRevision(testOrgCtx(t, database),
 		correctionSeedDraft(subject, signature))
 	if err != nil {
 		t.Fatalf("seed correction quotation %q: %v", subject, err)
@@ -236,7 +236,7 @@ func correctionRevisionID(t *testing.T, database *Store, quotationID int64, revi
 		t.Fatalf("pool: %v", err)
 	}
 	var id int64
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(`
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(`
 		SELECT id FROM %s.quotation_revisions
 		WHERE quotation_id = $1 AND revision_number = $2`,
 		database.configSchema()), quotationID, revision).Scan(&id); err != nil {
@@ -252,7 +252,7 @@ func correctionOrgID(t *testing.T, database *Store, poID int64) string {
 		t.Fatalf("pool: %v", err)
 	}
 	var orgID string
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(`
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(`
 		SELECT org_id::text FROM %s.purchase_orders WHERE id = $1`,
 		database.configSchema()), poID).Scan(&orgID); err != nil {
 		t.Fatalf("read purchase order %d org: %v", poID, err)
@@ -286,12 +286,12 @@ func TestMigration058SupersededVerificationTable(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_superseded_verifications (
-			short_id, quotation_id, revision_number, quote_number,
+			org_id, short_id, quotation_id, revision_number, quote_number,
 			recipient_name, recipient_company, recipient_address, subject, incoterm,
 			validity_days, payment_term_days, lead_time_days, discount_percent, currency,
 			issuer_name, subtotal, discount_amount, ppn_amount, grand_total, items,
 			signature, sig_key_id, canonical_sha256, issued_at, replaced_by_short_id
-		) SELECT short_id, quotation_id, revision_number, quote_number,
+		) SELECT org_id, short_id, quotation_id, revision_number, quote_number,
 			recipient_name, recipient_company, recipient_address, subject, incoterm,
 			validity_days, payment_term_days, lead_time_days, discount_percent, currency,
 			issuer_name, subtotal, discount_amount, ppn_amount, grand_total, items,
@@ -681,7 +681,7 @@ func TestQuotationCorrectionGuards(t *testing.T) {
 		old := correctionSeedQuotation(t, database, "Missing quotation", "old-signature")
 		input := correctionInputFor(old, user)
 		input.QuotationID = old.ID + 999999
-		if _, err := database.CorrectRevision(context.Background(), input); !errors.Is(err, ErrPOSourceNotFound) {
+		if _, err := database.CorrectRevision(testOrgCtx(t, database), input); !errors.Is(err, ErrPOSourceNotFound) {
 			t.Fatalf("missing quotation error = %v; want ErrPOSourceNotFound", err)
 		}
 	})
@@ -691,7 +691,7 @@ func TestQuotationCorrectionGuards(t *testing.T) {
 		old := correctionSeedQuotation(t, database, "Missing revision", "old-signature")
 		input := correctionInputFor(old, user)
 		input.RevisionNumber = 9
-		if _, err := database.CorrectRevision(context.Background(), input); !errors.Is(err, ErrQuotationRevisionNotFound) {
+		if _, err := database.CorrectRevision(testOrgCtx(t, database), input); !errors.Is(err, ErrQuotationRevisionNotFound) {
 			t.Fatalf("missing revision error = %v; want ErrQuotationRevisionNotFound", err)
 		}
 	})
@@ -808,10 +808,10 @@ func TestQuotationCorrectionGuards(t *testing.T) {
 					var itemID int64
 					if err := pool.QueryRow(ctx, fmt.Sprintf(`
 						INSERT INTO %s.purchase_order_items (
-							purchase_order_id, line_number, description, quotation_item_no,
+							org_id, purchase_order_id, line_number, description, quotation_item_no,
 							quantity_scaled, uom, unit_price_minor
-						) VALUES ($1, 99, 'allocation line', 1, 1000, 'Pc', 1000)
-						RETURNING id`, schema), saved.ID).Scan(&itemID); err != nil {
+						) VALUES ($1, $2, 99, 'allocation line', 1, 1000, 'Pc', 1000)
+						RETURNING id`, schema), orgID, saved.ID).Scan(&itemID); err != nil {
 						t.Fatalf("insert po item for allocation: %v", err)
 					}
 					if _, err := pool.Exec(ctx, fmt.Sprintf(`
@@ -852,13 +852,14 @@ func TestQuotationCorrectionGuards(t *testing.T) {
 						t.Fatalf("read other po correction: %v", err)
 					}
 					revisionID := correctionRevisionID(t, database, target.ID, target.RevisionNumber)
+					orgID := correctionOrgID(t, database, saved.ID)
 					if _, err := pool.Exec(ctx, fmt.Sprintf(`
 						INSERT INTO %s.purchase_order_correction_allocations (
-							correction_id, line_number, quotation_id, source_revision,
+							org_id, correction_id, line_number, quotation_id, source_revision,
 							source_revision_id, quotation_item_no, quantity_scaled,
 							source_uom, ordered_uom, quoted_unit_price_minor, revenue_minor
-						) VALUES ($1, 1, $2, $3, $4, 1, 1000, 'Pc', 'Pc', 1000, 1000)`, schema),
-						correctionID, target.ID, target.RevisionNumber, revisionID); err != nil {
+						) VALUES ($1, $2, 1, $3, $4, $5, 1, 1000, 'Pc', 'Pc', 1000, 1000)`, schema),
+						orgID, correctionID, target.ID, target.RevisionNumber, revisionID); err != nil {
 						t.Fatalf("insert correction allocation referencing target: %v", err)
 					}
 				},
@@ -919,13 +920,14 @@ func TestQuotationCorrectionGuards(t *testing.T) {
 						saved.ID).Scan(&correctionID); err != nil {
 						t.Fatalf("read other po correction: %v", err)
 					}
+					orgID := correctionOrgID(t, database, saved.ID)
 					if _, err := pool.Exec(ctx, fmt.Sprintf(`
 						INSERT INTO %s.purchase_order_source_repairs (
-							correction_id, previous_quotation_id, previous_source_revision,
+							org_id, correction_id, previous_quotation_id, previous_source_revision,
 							previous_customer_id, new_quotation_id, new_source_revision,
 							new_customer_id
-						) VALUES ($1,$2,$3,2,$4,$5,3)`, schema),
-						correctionID, target.ID, target.RevisionNumber, other.ID, other.RevisionNumber); err != nil {
+						) VALUES ($1,$2,$3,$4,2,$5,$6,3)`, schema),
+						orgID, correctionID, target.ID, target.RevisionNumber, other.ID, other.RevisionNumber); err != nil {
 						t.Fatalf("insert source repair referencing target: %v", err)
 					}
 				},

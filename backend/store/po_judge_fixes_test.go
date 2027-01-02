@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ func legacyBasis(t *testing.T, database *Store, id int64, taxCategory string) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), `
+	if _, err := pool.Exec(testOrgCtx(t, database), `
 		UPDATE `+database.configSchema()+`.purchase_orders
 		SET tax_type = '', service_category = '', tax_category = $2
 		WHERE id = $1`, id, taxCategory); err != nil {

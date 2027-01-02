@@ -149,7 +149,7 @@ func TestRestoreRejectsNonDump(t *testing.T) {
 	server.SetBackupDir(t.TempDir())
 	server.SetDSN(database.DSN())
 
-	beforeQ, beforeR, err := database.RestoreRowCounts(context.Background())
+	beforeQ, beforeR, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts before: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestRestoreRejectsNonDump(t *testing.T) {
 		t.Errorf("error = %q; want PGDMP explanation", message)
 	}
 
-	afterQ, afterR, err := database.RestoreRowCounts(context.Background())
+	afterQ, afterR, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts after: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestRestoreSnapshotFailureLeavesDBUntouched(t *testing.T) {
 	}
 	t.Cleanup(func() { execCommand = previous })
 
-	beforeQ, _, err := database.RestoreRowCounts(context.Background())
+	beforeQ, _, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts before: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestRestoreSnapshotFailureLeavesDBUntouched(t *testing.T) {
 	if message, _ := response["error"].(string); !strings.Contains(message, "untouched") {
 		t.Errorf("error = %q; want untouched guarantee", message)
 	}
-	afterQ, _, err := database.RestoreRowCounts(context.Background())
+	afterQ, _, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts after: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestRestoreSnapshotUploadFailureLeavesDBUntouched(t *testing.T) {
 	server.SetBackupSink(&fakeBackupSink{err: errors.New("bucket down")})
 	stubDumpTools(t, "PGDMPsnapshot-bytes")
 
-	beforeQ, beforeR, err := database.RestoreRowCounts(context.Background())
+	beforeQ, beforeR, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts before: %v", err)
 	}
@@ -502,7 +502,7 @@ func TestRestoreSnapshotUploadFailureLeavesDBUntouched(t *testing.T) {
 	if message, _ := response["error"].(string); !strings.Contains(message, "untouched") {
 		t.Errorf("error = %q; want untouched guarantee", message)
 	}
-	afterQ, afterR, err := database.RestoreRowCounts(context.Background())
+	afterQ, afterR, err := database.RestoreRowCounts(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("row counts after: %v", err)
 	}

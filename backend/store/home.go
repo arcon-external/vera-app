@@ -71,8 +71,10 @@ func (s *Store) GetHomeSummary(ctx context.Context, month string, now time.Time)
 			SELECT r.revision_number, r.created_at, r.currency,
 			       t.marginalized_grand_total
 			FROM %[1]s.quotation_revisions r
-			LEFT JOIN %[1]s.quotation_revision_totals t ON t.revision_id = r.id
-			WHERE r.created_at >= $1 AND r.created_at < $2
+			JOIN %[1]s.quotations q ON q.id = r.quotation_id AND q.org_id = $3
+			LEFT JOIN %[1]s.quotation_revision_totals t
+			  ON t.revision_id = r.id AND t.org_id = $3
+			WHERE r.org_id = $3 AND r.created_at >= $1 AND r.created_at < $2
 		),
 		daily AS (
 			SELECT (created_at AT TIME ZONE 'Asia/Jakarta')::date AS day,

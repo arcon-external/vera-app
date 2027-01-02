@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -40,8 +39,8 @@ func TestLeadTimeUnitsRoundTripThroughStorage(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_lead_time_units")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	saved, err := database.SaveRevision(ctx, leadTimeDraft("", 2, 10, 4, 5))
@@ -75,8 +74,8 @@ func TestLegacyDayOnlyRevisionReadsBackAsZeroUnits(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_lead_time_legacy")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	saved, err := database.SaveRevision(ctx, leadTimeDraft("", 0, 0, 0, 60))
@@ -102,8 +101,8 @@ func TestLeadTimeOfZeroIsStorable(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_lead_time_zero")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	saved, err := database.SaveRevision(ctx, leadTimeDraft("", 0, 5, 0, 0))

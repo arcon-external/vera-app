@@ -10,7 +10,7 @@ import (
 
 func seedFinalizeQuotation(t *testing.T, database *Store, customerCode int, customerName, subject string) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     int16(customerCode),
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. Billing 1",
@@ -572,7 +572,7 @@ func TestGetPurchaseOrderReviewReturnsTheExactSource(t *testing.T) {
 		t.Fatalf("insert other org: %v", err)
 	}
 	if _, err := database.GetPurchaseOrderReview(
-		ContextWithOrg(context.Background(), otherOrg), draft.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
+		ContextWithOrg(testOrgCtx(t, database), otherOrg), draft.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("org B review = %v; want ErrPurchaseOrderNotFound", err)
 	}
 }
@@ -596,7 +596,7 @@ func TestFinalizePurchaseOrderIsOrganizationScoped(t *testing.T) {
 	}
 	input := finalizeInput(draft, user, "PO-ORG")
 	if _, err := database.FinalizePurchaseOrder(
-		ContextWithOrg(context.Background(), otherOrg), input); !errors.Is(err, ErrPurchaseOrderNotFound) {
+		ContextWithOrg(testOrgCtx(t, database), otherOrg), input); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("org B finalize = %v; want ErrPurchaseOrderNotFound", err)
 	}
 	if reloaded, err := database.GetPurchaseOrder(ctx, draft.ID); err != nil ||
@@ -656,7 +656,7 @@ func TestFinalizePurchaseOrderRefusesACorruptedSourceLink(t *testing.T) {
 
 func TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline(t *testing.T) {
 	database := openTestSchema(t, "vera_po_finalize_seed")
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Buyer",
 		CustomerAddress:  "Jl. Billing 1",
@@ -734,7 +734,7 @@ func TestPurchaseOrderDraftCopiesTheRowDiscountedBaseline(t *testing.T) {
 
 func seedLegacyHeaderQuotation(t *testing.T, database *Store, customerName, subject string) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. Billing 1",
@@ -777,14 +777,14 @@ func seedLegacyHeaderQuotation(t *testing.T, database *Store, customerName, subj
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+	if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(`
 		UPDATE %s.quotation_revisions
 		SET discount_percent = 10
 		WHERE quotation_id = $1 AND revision_number = $2`,
 		database.configSchema()), record.ID, record.RevisionNumber); err != nil {
 		t.Fatalf("write the legacy header discount: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+	if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(`
 		UPDATE %s.quotation_revision_totals
 		SET marginalized_discount = 20,
 		    marginalized_grand_total = 180,
@@ -850,7 +850,7 @@ func TestLegacyHeaderRevisionRemainsReadable(t *testing.T) {
 func TestRowOnlyRevisionTotalsAreTheSumOfRows(t *testing.T) {
 	database := openTestSchema(t, "vera_store_row_only_sums")
 	qctx := poContext(t, database)
-	saved, err := database.SaveRevision(context.Background(), RevisionDraft{
+	saved, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Row Only",
 		CustomerAddress:  "Jl. Sum 1",

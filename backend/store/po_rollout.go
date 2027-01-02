@@ -67,8 +67,8 @@ func loadStrictStoredLines(
 		SELECT i.id, i.quotation_item_no, i.quotation_sub_no,
 		       i.discount_enabled, i.discount_percent
 		FROM %s.purchase_order_items i
-		JOIN %s.purchase_orders po ON po.id = i.purchase_order_id
-		WHERE i.purchase_order_id = $1 AND po.org_id = $2`, schema, schema),
+		JOIN %s.purchase_orders po ON po.id = i.purchase_order_id AND po.org_id = i.org_id
+		WHERE i.purchase_order_id = $1 AND i.org_id = $2 AND po.org_id = $2`, schema, schema),
 		orderID, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order %d stored lines: %w", orderID, err)

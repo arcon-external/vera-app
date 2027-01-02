@@ -2,7 +2,6 @@ package store
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -13,8 +12,8 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_general")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:    "PT Arcon Penta Persada",
@@ -98,8 +97,8 @@ func TestUpdateQuotationThemeWritesOnlyTheQuotationColumns(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_q_theme")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:  "PT Arcon Penta Persada",
@@ -142,8 +141,8 @@ func TestUpdatePortalThemeWritesOnlyThePortalColumns(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_p_theme")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateQuotationTheme(ctx, "#0A1A5C", "#3B82F6", "#DBEAFE", "#111827"); err != nil {
 		t.Fatalf("seed quotation theme: %v", err)
@@ -173,8 +172,8 @@ func TestCompanyProfileRoundTrip(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_theme")
+	ctx := testOrgCtx(t, database)
 
 	seeded, err := database.GetCompanyProfile(ctx)
 	if err != nil {

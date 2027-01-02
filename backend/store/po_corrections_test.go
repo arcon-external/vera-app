@@ -511,7 +511,7 @@ func TestPurchaseOrderHistoryIsOrganizationScoped(t *testing.T) {
 		database.configSchema())).Scan(&otherOrgID); err != nil {
 		t.Fatalf("seed other organization: %v", err)
 	}
-	otherCtx := ContextWithOrg(context.Background(), otherOrgID)
+	otherCtx := ContextWithOrg(testOrgCtx(t, database), otherOrgID)
 	if _, err := database.GetPurchaseOrderHistory(otherCtx, saved.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Fatalf("foreign history = %v; want ErrPurchaseOrderNotFound", err)
 	}

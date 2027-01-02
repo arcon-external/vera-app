@@ -99,7 +99,7 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := requirePurchaseOrderRepairAdmin(ctx, tx, schema, input.UpdatedBy); err != nil {
+	if err := requirePurchaseOrderRepairAdmin(ctx, tx, schema, org.ID, input.UpdatedBy); err != nil {
 		return PurchaseOrder{}, err
 	}
 	peekedQuotationID, err := peekPurchaseOrderQuotationID(ctx, tx, schema, org.ID, input.ID)
@@ -115,7 +115,7 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	}
 	sort.Slice(quotationIDs, func(i, j int) bool { return quotationIDs[i] < quotationIDs[j] })
 	for _, quotationID := range quotationIDs {
-		if err := lockQuotationForAllocation(ctx, tx, schema, quotationID); err != nil {
+		if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, quotationID); err != nil {
 			return PurchaseOrder{}, err
 		}
 	}
@@ -142,7 +142,7 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 		return PurchaseOrder{}, err
 	}
 
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema,
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, org.ID,
 		input.QuotationID, input.RevisionNumber)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -172,7 +172,7 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	for index := range input.Items {
 		input.Items[index].LineNumber = index + 1
 	}
-	if err := validatePurchaseOrderReferences(ctx, tx, schema,
+	if err := validatePurchaseOrderReferences(ctx, tx, schema, org.ID,
 		source.QuotationID, source.RevisionNumber, input.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -208,12 +208,12 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, correctionID,
+	if err := insertPurchaseOrderSourceRepair(ctx, tx, schema, org.ID, correctionID,
 		stored, source, comparison, input.Decisions); err != nil {
 		return PurchaseOrder{}, err
 	}
 	if err := snapshotPurchaseOrderCorrectionAllocations(
-		ctx, tx, schema, correctionID, input.ID); err != nil {
+		ctx, tx, schema, org.ID, correctionID, input.ID); err != nil {
 		return PurchaseOrder{}, err
 	}
 
@@ -357,14 +357,14 @@ func (s *Store) RepairPurchaseOrderSource(ctx context.Context, input PurchaseOrd
 	return repaired, nil
 }
 
-func requirePurchaseOrderRepairAdmin(ctx context.Context, q purchaseOrderQuerier, schema string, userID int64) error {
+func requirePurchaseOrderRepairAdmin(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, userID int64) error {
 	if userID < 1 {
 		return ErrPurchaseOrderRepairForbidden
 	}
 	var role string
 	var active bool
 	err := q.QueryRow(ctx, fmt.Sprintf(
-		`SELECT role, is_active FROM %s.users WHERE id = $1`, schema), userID).Scan(&role, &active)
+		`SELECT role, is_active FROM %s.users WHERE id = $1 AND org_id = $2`, schema), userID, orgID).Scan(&role, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrPurchaseOrderRepairForbidden
 	}
@@ -402,7 +402,7 @@ func checkPurchaseOrderRepairTarget(
 func insertPurchaseOrderSourceRepair(
 	ctx context.Context,
 	q purchaseOrderQuerier,
-	schema string,
+	schema, orgID string,
 	correctionID int64,
 	stored PurchaseOrder,
 	source PurchaseOrderSource,
@@ -411,12 +411,12 @@ func insertPurchaseOrderSourceRepair(
 ) error {
 	if _, err := q.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_source_repairs (
-			correction_id, previous_quotation_id, previous_source_revision,
+			org_id, correction_id, previous_quotation_id, previous_source_revision,
 			previous_quote_number, previous_customer_id, previous_customer_name,
 			new_quotation_id, new_source_revision, new_quote_number,
 			new_customer_id, new_customer_name
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, schema),
-		correctionID, stored.QuotationID, stored.SourceRevision,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, schema),
+		orgID, correctionID, stored.QuotationID, stored.SourceRevision,
 		stored.QuoteNumber, stored.CustomerID, stored.CustomerName,
 		source.QuotationID, source.RevisionNumber, source.QuoteNumber,
 		source.CustomerID, source.CustomerName,
@@ -428,9 +428,9 @@ func insertPurchaseOrderSourceRepair(
 	for _, decision := range decisions {
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_source_repair_decisions (
-				correction_id, key, choice
-			) VALUES ($1,$2,$3)`, schema),
-			correctionID, decision.Key, decision.Choice,
+				org_id, correction_id, key, choice
+			) VALUES ($1,$2,$3,$4)`, schema),
+			orgID, correctionID, decision.Key, decision.Choice,
 		); err != nil {
 			return fmt.Errorf("store purchase order source repair decision %q: %w", decision.Key, err)
 		}
@@ -474,7 +474,7 @@ func (s *Store) ReviewPurchaseOrderSource(ctx context.Context, id, quotationID i
 	if order.State != PurchaseOrderStateSaved {
 		return PurchaseOrderReview{}, ErrPurchaseOrderNotSaved
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, quotationID, revision)
+	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, org.ID, quotationID, revision)
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}
@@ -484,7 +484,7 @@ func (s *Store) ReviewPurchaseOrderSource(ctx context.Context, id, quotationID i
 	if err := checkPurchaseOrderRepairTarget(ctx, pool, schema, org.ID, order, source); err != nil {
 		return PurchaseOrderReview{}, err
 	}
-	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
+	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, org.ID, order.ID)
 	if err != nil {
 		return PurchaseOrderReview{}, err
 	}

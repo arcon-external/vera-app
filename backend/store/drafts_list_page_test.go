@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,7 @@ func listPageDraft(
 	t *testing.T, database *Store, ownerID int64, label, customerName, subject string,
 ) Draft {
 	t.Helper()
-	draft, err := database.CreateDraft(context.Background(), ownerID, label, subject,
+	draft, err := database.CreateDraft(testOrgCtx(t, database), ownerID, label, subject,
 		customerName, nil, 1, "IDR", json.RawMessage(`{"v":1}`))
 	if err != nil {
 		t.Fatalf("create draft %q: %v", label, err)
@@ -22,8 +21,8 @@ func listPageDraft(
 }
 
 func TestListDraftsPageIsolatesOwnersAndPages(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 	intruder := draftTestUser(t, database, "draft-b@example.com")
 
@@ -114,8 +113,8 @@ func TestListDraftsPageIsolatesOwnersAndPages(t *testing.T) {
 }
 
 func TestListDraftsPageSearchesLabelCustomerAndSubject(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 	other := draftTestUser(t, database, "draft-b@example.com")
 

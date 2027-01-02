@@ -79,8 +79,10 @@ func TestDownloadBackupStreams64MiBWithoutBuffering(t *testing.T) {
 	dir := t.TempDir()
 	name := "vera-20260101-000000.dump"
 	writeLargeDump(t, dir, name, size)
-	server := &Server{backupDir: dir}
+	database := openTestDatabaseStore(t, "vera_api_stream_probe")
+	server := &Server{backupDir: dir, database: database}
 	request := httptest.NewRequest(http.MethodGet, "/v1/admin/backup/latest", nil)
+	request = request.WithContext(testOrgCtx(t, database))
 	writer := newCountingResponseWriter()
 	context := echo.New().NewContext(request, writer)
 	runtime.GC()

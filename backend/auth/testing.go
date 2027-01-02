@@ -14,9 +14,12 @@ func NewStaticService(user store.AuthUser, err error) *Service {
 	return service
 }
 
+const testOrganizationID = "00000000-0000-0000-0000-000000000001"
+
 func StaffTestService() *Service {
 	return NewStaticService(store.AuthUser{
 		ID:       1,
+		OrgID:    testOrganizationID,
 		Email:    "staff@example.com",
 		Role:     "staff",
 		IsActive: true,
@@ -26,6 +29,7 @@ func StaffTestService() *Service {
 func AdminTestService() *Service {
 	return NewStaticService(store.AuthUser{
 		ID:       2,
+		OrgID:    testOrganizationID,
 		Email:    "admin@example.com",
 		Role:     "admin",
 		IsActive: true,

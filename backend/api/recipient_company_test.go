@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,7 +15,7 @@ func TestCustomerRenameKeepsIssuedVerificationAndIssuesNewName(t *testing.T) {
 	server, token := testQuotationServer(t, schema)
 	database := openTestStore(t, schema)
 	attachedTestSigner(t, server, schema)
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	const issuedCompany = "PT. Infineon Technologies Batam"
 	firstShort, quoteNumber, quotationID := exportForVerification(t, server, token, schema)
@@ -132,7 +131,7 @@ func TestLegacyRevisionWithoutRecipientCompanySnapshotStillVerifies(t *testing.T
 	server, token := testQuotationServer(t, schema)
 	database := openTestStore(t, schema)
 	attachedTestSigner(t, server, schema)
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	const issuedCompany = "PT. Infineon Technologies Batam"
 	shortID, _, quotationID := exportForVerification(t, server, token, schema)

@@ -75,13 +75,17 @@ func unitListContains(units []CompanyUnit, value string) bool {
 }
 
 func (s *Store) GetCompanyUnits(ctx context.Context) ([]CompanyUnit, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
 	}
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
-		SELECT %s FROM %s.company_uom ORDER BY sort_order, id`,
-		unitColumnList, s.configSchema()))
+		SELECT %s FROM %s.company_uom WHERE org_id = $1 ORDER BY sort_order, id`,
+		unitColumnList, s.configSchema()), org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("get company units: %w", err)
 	}
@@ -101,6 +105,10 @@ func (s *Store) GetCompanyUnits(ctx context.Context) ([]CompanyUnit, error) {
 }
 
 func (s *Store) UpdateCompanyUnits(ctx context.Context, units []CompanyUnit, canonicalUoM string) ([]CompanyUnit, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
@@ -129,21 +137,21 @@ func (s *Store) UpdateCompanyUnits(ctx context.Context, units []CompanyUnit, can
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s.company_uom`, s.configSchema())); err != nil {
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`DELETE FROM %s.company_uom WHERE org_id = $1`, s.configSchema()), org.ID); err != nil {
 		return nil, fmt.Errorf("replace company units: %w", err)
 	}
 	for i, unit := range units {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO %s.company_uom (%s) VALUES ($1, $2, $3)`,
+			INSERT INTO %s.company_uom (org_id, %s) VALUES ($1, $2, $3, $4)`,
 			s.configSchema(), unitColumnList),
-			strings.TrimSpace(unit.Value), strings.TrimSpace(unit.Label), i+1); err != nil {
+			org.ID, strings.TrimSpace(unit.Value), strings.TrimSpace(unit.Label), i+1); err != nil {
 			return nil, fmt.Errorf("replace company units: %w", err)
 		}
 	}
 	if nextCanonical != "" {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
-			UPDATE %s.company_profile SET canonical_uom = $1, updated_at = NOW() WHERE id = 1`,
-			s.configSchema()), nextCanonical); err != nil {
+			UPDATE %s.company_profile SET canonical_uom = $1, updated_at = NOW() WHERE org_id = $2`,
+			s.configSchema()), nextCanonical, org.ID); err != nil {
 			return nil, fmt.Errorf("replace company units: %w", err)
 		}
 	}

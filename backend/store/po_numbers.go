@@ -40,18 +40,18 @@ func checkPOConfirmationScope(customerCode, yy int) error {
 	return nil
 }
 
-func nextPOConfirmationSequenceTx(ctx context.Context, tx pgx.Tx, schema string, customerCode, yy int) (sequence int64, warn bool, err error) {
+func nextPOConfirmationSequenceTx(ctx context.Context, tx pgx.Tx, schema, orgID string, customerCode, yy int) (sequence int64, warn bool, err error) {
 	if err := checkPOConfirmationScope(customerCode, yy); err != nil {
 		return 0, false, err
 	}
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.sequence_counters (name, next_value)
-		VALUES ($1, 2)
-		ON CONFLICT (name) DO UPDATE
+		INSERT INTO %s.sequence_counters (org_id, name, next_value)
+		VALUES ($1, $2, 2)
+		ON CONFLICT (org_id, name) DO UPDATE
 			SET next_value = sequence_counters.next_value + 1
-			WHERE sequence_counters.next_value <= $2
+			WHERE sequence_counters.next_value <= $3
 		RETURNING next_value - 1`, schema),
-		POConfirmationSequenceKey(customerCode, yy), POConfirmationSequenceMax).Scan(&sequence)
+		orgID, POConfirmationSequenceKey(customerCode, yy), POConfirmationSequenceMax).Scan(&sequence)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, true, fmt.Errorf("%w: customer %d year %d reached %d",
 			ErrPOConfirmationExhausted, customerCode, yy, POConfirmationSequenceMax)
@@ -92,12 +92,12 @@ func allocatePurchaseOrderConfirmationTx(ctx context.Context, tx pgx.Tx, schema,
 
 	var customerCode int16
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT customer_code FROM %s.customers WHERE id = $1`, schema),
-		customerID.Int64).Scan(&customerCode); err != nil {
+		`SELECT customer_code FROM %s.customers WHERE id = $1 AND org_id = $2`, schema),
+		customerID.Int64, orgID).Scan(&customerCode); err != nil {
 		return fmt.Errorf("read customer %d for confirmation: %w", customerID.Int64, err)
 	}
 	yy := poAssignmentYY(now)
-	sequence, _, err := nextPOConfirmationSequenceTx(ctx, tx, schema, int(customerCode), yy)
+	sequence, _, err := nextPOConfirmationSequenceTx(ctx, tx, schema, orgID, int(customerCode), yy)
 	if err != nil {
 		return err
 	}

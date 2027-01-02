@@ -20,6 +20,10 @@ type CustomerRef struct {
 }
 
 func (s *Store) ListClients(ctx context.Context) ([]ManagedClient, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
@@ -28,10 +32,11 @@ func (s *Store) ListClients(ctx context.Context) ([]ManagedClient, error) {
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT c.id, c.customer_code, c.legal_name,
 		       COALESCE((SELECT address FROM %s.customer_addresses
-		                 WHERE customer_id = c.id AND is_primary = TRUE LIMIT 1), ''),
-		       (SELECT COUNT(*) FROM %s.quotations q WHERE q.customer_id = c.id)
+		                 WHERE customer_id = c.id AND org_id = $1 AND is_primary = TRUE LIMIT 1), ''),
+		       (SELECT COUNT(*) FROM %s.quotations q WHERE q.customer_id = c.id AND q.org_id = $1)
 		FROM %s.customers c
-		ORDER BY c.customer_code`, schema, schema, schema))
+		WHERE c.org_id = $1
+		ORDER BY c.customer_code`, schema, schema, schema), org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list clients: %w", err)
 	}
@@ -53,6 +58,10 @@ func (s *Store) ListClients(ctx context.Context) ([]ManagedClient, error) {
 }
 
 func (s *Store) GetClientByID(ctx context.Context, id int64) (ManagedClient, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return ManagedClient{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return ManagedClient{}, err
@@ -62,11 +71,11 @@ func (s *Store) GetClientByID(ctx context.Context, id int64) (ManagedClient, err
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT c.id, c.customer_code, c.legal_name,
 		       COALESCE((SELECT address FROM %s.customer_addresses
-		                 WHERE customer_id = c.id AND is_primary = TRUE LIMIT 1), ''),
-		       (SELECT COUNT(*) FROM %s.quotations q WHERE q.customer_id = c.id)
+		                 WHERE customer_id = c.id AND org_id = $2 AND is_primary = TRUE LIMIT 1), ''),
+		       (SELECT COUNT(*) FROM %s.quotations q WHERE q.customer_id = c.id AND q.org_id = $2)
 		FROM %s.customers c
-		WHERE c.id = $1`, schema, schema, schema),
-		id).Scan(&client.ID, &client.Code, &client.Name,
+		WHERE c.id = $1 AND c.org_id = $2`, schema, schema, schema),
+		id, org.ID).Scan(&client.ID, &client.Code, &client.Name,
 		&client.PrimaryAddress, &client.QuotationCount)
 	if err != nil {
 		return ManagedClient{}, fmt.Errorf("client %d not found", id)
@@ -75,6 +84,10 @@ func (s *Store) GetClientByID(ctx context.Context, id int64) (ManagedClient, err
 }
 
 func (s *Store) GetCustomerByCode(ctx context.Context, code int) (CustomerRef, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CustomerRef{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CustomerRef{}, err
@@ -83,10 +96,10 @@ func (s *Store) GetCustomerByCode(ctx context.Context, code int) (CustomerRef, e
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT c.legal_name,
 		       COALESCE((SELECT address FROM %s.customer_addresses
-		                 WHERE customer_id = c.id AND is_primary = TRUE LIMIT 1), '')
+		                 WHERE customer_id = c.id AND org_id = $2 AND is_primary = TRUE LIMIT 1), '')
 		FROM %s.customers c
-		WHERE c.customer_code = $1`, s.configSchema(), s.configSchema()),
-		code).Scan(&ref.Name, &ref.Address)
+		WHERE c.customer_code = $1 AND c.org_id = $2`, s.configSchema(), s.configSchema()),
+		code, org.ID).Scan(&ref.Name, &ref.Address)
 	if err != nil {
 		return CustomerRef{}, fmt.Errorf("customer code %d not found", code)
 	}
@@ -107,6 +120,10 @@ func checkClientFields(code int, name, address string) error {
 }
 
 func (s *Store) CreateClient(ctx context.Context, code int, name, address string) (ManagedClient, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return ManagedClient{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return ManagedClient{}, err
@@ -124,7 +141,7 @@ func (s *Store) CreateClient(ctx context.Context, code int, name, address string
 	if code == 0 {
 		var max int
 		if err := tx.QueryRow(ctx, fmt.Sprintf(
-			`SELECT COALESCE(MAX(customer_code), 0) FROM %s.customers`, schema)).Scan(&max); err != nil {
+			`SELECT COALESCE(MAX(customer_code), 0) FROM %s.customers WHERE org_id = $1`, schema), org.ID).Scan(&max); err != nil {
 			return ManagedClient{}, fmt.Errorf("allocate client code: %w", err)
 		}
 		code = max + 1
@@ -134,16 +151,16 @@ func (s *Store) CreateClient(ctx context.Context, code int, name, address string
 	}
 	var exists bool
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE customer_code = $1)`, schema),
-		code).Scan(&exists); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE customer_code = $1 AND org_id = $2)`, schema),
+		code, org.ID).Scan(&exists); err != nil {
 		return ManagedClient{}, fmt.Errorf("check client code: %w", err)
 	}
 	if exists {
 		return ManagedClient{}, fmt.Errorf("client code %d is already in use", code)
 	}
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE LOWER(legal_name) = LOWER($1))`, schema),
-		strings.TrimSpace(name)).Scan(&exists); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE LOWER(legal_name) = LOWER($1) AND org_id = $2)`, schema),
+		strings.TrimSpace(name), org.ID).Scan(&exists); err != nil {
 		return ManagedClient{}, fmt.Errorf("check client name: %w", err)
 	}
 	if exists {
@@ -152,17 +169,17 @@ func (s *Store) CreateClient(ctx context.Context, code int, name, address string
 
 	var client ManagedClient
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.customers (customer_code, legal_name)
-		VALUES ($1, $2)
+		INSERT INTO %s.customers (org_id, customer_code, legal_name)
+		VALUES ($1, $2, $3)
 		RETURNING id, customer_code, legal_name`, schema),
-		code, strings.TrimSpace(name)).Scan(&client.ID, &client.Code, &client.Name)
+		org.ID, code, strings.TrimSpace(name)).Scan(&client.ID, &client.Code, &client.Name)
 	if err != nil {
 		return ManagedClient{}, fmt.Errorf("insert client: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.customer_addresses (customer_id, address, is_primary)
-		VALUES ($1, $2, TRUE)`, schema),
-		client.ID, strings.TrimSpace(address)); err != nil {
+		INSERT INTO %s.customer_addresses (org_id, customer_id, address, is_primary)
+		VALUES ($1, $2, $3, TRUE)`, schema),
+		org.ID, client.ID, strings.TrimSpace(address)); err != nil {
 		return ManagedClient{}, fmt.Errorf("insert client address: %w", err)
 	}
 	client.PrimaryAddress = strings.TrimSpace(address)
@@ -173,6 +190,10 @@ func (s *Store) CreateClient(ctx context.Context, code int, name, address string
 }
 
 func (s *Store) UpdateClient(ctx context.Context, id int64, name, address string) (ManagedClient, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return ManagedClient{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return ManagedClient{}, err
@@ -189,37 +210,37 @@ func (s *Store) UpdateClient(ctx context.Context, id int64, name, address string
 
 	var client ManagedClient
 	err = tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT id, customer_code FROM %s.customers WHERE id = $1`, schema),
-		id).Scan(&client.ID, &client.Code)
+		`SELECT id, customer_code FROM %s.customers WHERE id = $1 AND org_id = $2`, schema),
+		id, org.ID).Scan(&client.ID, &client.Code)
 	if err != nil {
 		return ManagedClient{}, fmt.Errorf("client %d not found", id)
 	}
 	var clash bool
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE LOWER(legal_name) = LOWER($1) AND id <> $2)`, schema),
-		strings.TrimSpace(name), id).Scan(&clash); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM %s.customers WHERE LOWER(legal_name) = LOWER($1) AND id <> $2 AND org_id = $3)`, schema),
+		strings.TrimSpace(name), id, org.ID).Scan(&clash); err != nil {
 		return ManagedClient{}, fmt.Errorf("check client name: %w", err)
 	}
 	if clash {
 		return ManagedClient{}, fmt.Errorf("client name %q is already in use", strings.TrimSpace(name))
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		`UPDATE %s.customers SET legal_name = $2, updated_at = NOW() WHERE id = $1`, schema),
-		id, strings.TrimSpace(name)); err != nil {
+		`UPDATE %s.customers SET legal_name = $2, updated_at = NOW() WHERE id = $1 AND org_id = $3`, schema),
+		id, strings.TrimSpace(name), org.ID); err != nil {
 		return ManagedClient{}, fmt.Errorf("update client: %w", err)
 	}
 	command, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.customer_addresses SET address = $2
-		WHERE customer_id = $1 AND is_primary = TRUE`, schema),
-		id, strings.TrimSpace(address))
+		WHERE customer_id = $1 AND org_id = $3 AND is_primary = TRUE`, schema),
+		id, strings.TrimSpace(address), org.ID)
 	if err != nil {
 		return ManagedClient{}, fmt.Errorf("update client address: %w", err)
 	}
 	if command.RowsAffected() == 0 {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
-			INSERT INTO %s.customer_addresses (customer_id, address, is_primary)
-			VALUES ($1, $2, TRUE)`, schema),
-			id, strings.TrimSpace(address)); err != nil {
+			INSERT INTO %s.customer_addresses (org_id, customer_id, address, is_primary)
+			VALUES ($1, $2, $3, TRUE)`, schema),
+			org.ID, id, strings.TrimSpace(address)); err != nil {
 			return ManagedClient{}, fmt.Errorf("insert client address: %w", err)
 		}
 	}
@@ -229,14 +250,18 @@ func (s *Store) UpdateClient(ctx context.Context, id int64, name, address string
 		return ManagedClient{}, fmt.Errorf("commit update client: %w", err)
 	}
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s.quotations WHERE customer_id = $1`, schema),
-		id).Scan(&client.QuotationCount); err != nil {
+		`SELECT COUNT(*) FROM %s.quotations WHERE customer_id = $1 AND org_id = $2`, schema),
+		id, org.ID).Scan(&client.QuotationCount); err != nil {
 		return ManagedClient{}, fmt.Errorf("count client quotations: %w", err)
 	}
 	return client, nil
 }
 
 func (s *Store) DeleteClient(ctx context.Context, id int64) (string, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", err
@@ -244,21 +269,21 @@ func (s *Store) DeleteClient(ctx context.Context, id int64) (string, error) {
 	schema := s.configSchema()
 	var name string
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT legal_name FROM %s.customers WHERE id = $1`, schema),
-		id).Scan(&name); err != nil {
+		`SELECT legal_name FROM %s.customers WHERE id = $1 AND org_id = $2`, schema),
+		id, org.ID).Scan(&name); err != nil {
 		return "", fmt.Errorf("client %d not found", id)
 	}
 	var count int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT COUNT(*) FROM %s.quotations WHERE customer_id = $1`, schema),
-		id).Scan(&count); err != nil {
+		`SELECT COUNT(*) FROM %s.quotations WHERE customer_id = $1 AND org_id = $2`, schema),
+		id, org.ID).Scan(&count); err != nil {
 		return "", fmt.Errorf("count client quotations: %w", err)
 	}
 	if count > 0 {
 		return "", fmt.Errorf("cannot delete client %q: %d quotations reference it", name, count)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`DELETE FROM %s.customers WHERE id = $1`, schema), id); err != nil {
+		`DELETE FROM %s.customers WHERE id = $1 AND org_id = $2`, schema), id, org.ID); err != nil {
 		return "", fmt.Errorf("delete client: %w", err)
 	}
 	return name, nil

@@ -76,7 +76,7 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargetsOverHTTP(t *
 	}
 
 	closedID, _ := exportForSelector(t, server, adminToken, quotationInput())
-	users, err := server.database.ListUsers(context.Background())
+	users, err := server.database.ListUsers(testOrgCtx(t, server.database))
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestDraftLinkAllowsFullyBoughtAndRefusesClosedAndExpiredTargetsOverHTTP(t *
 	if adminID < 1 {
 		t.Fatal("no admin user to close the quotation")
 	}
-	org, err := server.database.DefaultOrganization(context.Background())
+	org, err := server.database.DefaultOrganization(testOrgCtx(t, server.database))
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}

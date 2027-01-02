@@ -526,7 +526,7 @@ func TestPOSourceSelectionRevalidatesAtConfirmTime(t *testing.T) {
 		t.Errorf("missing quotation reason = %q; want quotation_not_found", reason)
 	}
 
-	if err := server.database.DeleteQuotation(context.Background(), id); err != nil {
+	if err := server.database.DeleteQuotation(testOrgCtx(t, server.database), id); err != nil {
 		t.Fatalf("delete quotation: %v", err)
 	}
 	_, body = doJSON(t, server, http.MethodPost, "/v1/po-sources/validate", token, map[string]any{

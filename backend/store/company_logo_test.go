@@ -2,7 +2,6 @@ package store
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -13,8 +12,8 @@ func TestCompanyLogoRoundTrip(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_logo")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.SetCompanyLogo(ctx, nil, ""); err != nil {
 		t.Fatalf("clean logo: %v", err)
@@ -62,8 +61,8 @@ func TestCompanyLogoValidation(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_logo_invalid")
+	ctx := testOrgCtx(t, database)
 
 	small := []byte{1, 2, 3}
 	if _, err := database.SetCompanyLogo(ctx, small, "application/pdf"); err == nil {

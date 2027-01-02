@@ -19,9 +19,10 @@ func poCounterNext(t *testing.T, database *Store, key string) int64 {
 		t.Fatalf("pool: %v", err)
 	}
 	var next int64
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
-		`SELECT COALESCE((SELECT next_value FROM %s.sequence_counters WHERE name = $1), 0)`,
-		database.configSchema()), key).Scan(&next); err != nil {
+	orgID := testOrgID(t, database)
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
+		`SELECT COALESCE((SELECT next_value FROM %s.sequence_counters WHERE org_id = $2 AND name = $1), 0)`,
+		database.configSchema()), key, orgID).Scan(&next); err != nil {
 		t.Fatalf("read counter %q: %v", key, err)
 	}
 	return next
@@ -33,10 +34,11 @@ func seedPOCounter(t *testing.T, database *Store, key string, next int64) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
-		INSERT INTO %s.sequence_counters (name, next_value) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET next_value = EXCLUDED.next_value`,
-		database.configSchema()), key, next); err != nil {
+	orgID := testOrgID(t, database)
+	if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(`
+		INSERT INTO %s.sequence_counters (org_id, name, next_value) VALUES ($3, $1, $2)
+		ON CONFLICT (org_id, name) DO UPDATE SET next_value = EXCLUDED.next_value`,
+		database.configSchema()), key, next, orgID); err != nil {
 		t.Fatalf("seed counter %q: %v", key, err)
 	}
 }
@@ -47,14 +49,14 @@ func allocatePOCounter(t *testing.T, database *Store, customerCode, yy int) (int
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin counter transaction: %v", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	sequence, warn, err := nextPOConfirmationSequenceTx(
-		ctx, tx, database.configSchema(), customerCode, yy)
+		ctx, tx, database.configSchema(), testOrgID(t, database), customerCode, yy)
 	if err != nil {
 		return 0, false, err
 	}
@@ -521,14 +523,14 @@ func TestPOConfirmationAllocationRollsBackWithItsTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	schema := database.configSchema()
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	sequence, warn, err := nextPOConfirmationSequenceTx(ctx, tx, schema, 2, 26)
+	sequence, warn, err := nextPOConfirmationSequenceTx(ctx, tx, schema, testOrgID(t, database), 2, 26)
 	if err != nil || sequence != 1 || warn {
 		t.Fatalf("allocate in rollback transaction = %d/%v/%v; want 1/false/nil",
 			sequence, warn, err)

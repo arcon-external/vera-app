@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/base64"
 	"net/http"
 	"strconv"
@@ -73,10 +72,10 @@ func TestCompanyLogoAdminRoundTrip(t *testing.T) {
 		t.Error("get after clear does not serve the baked-in artwork")
 	}
 
-	if count, err := database.AuditCount(context.Background(), "company.logo.update"); err != nil || count != 1 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "company.logo.update"); err != nil || count != 1 {
 		t.Errorf("audit company.logo.update = %d, %v; want 1, nil", count, err)
 	}
-	if count, err := database.AuditCount(context.Background(), "company.logo.clear"); err != nil || count != 1 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "company.logo.clear"); err != nil || count != 1 {
 		t.Errorf("audit company.logo.clear = %d, %v; want 1, nil", count, err)
 	}
 }

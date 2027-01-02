@@ -85,7 +85,7 @@ func (s *Store) AttachPurchaseOrderDocument(ctx context.Context, input PurchaseO
 	tag, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_documents
 		SET active = FALSE, replaced_at = NOW()
-		WHERE purchase_order_id = $1 AND active`, schema), input.PurchaseOrderID)
+		WHERE purchase_order_id = $1 AND org_id = $2 AND active`, schema), input.PurchaseOrderID, org.ID)
 	if err != nil {
 		return PurchaseOrderDocument{}, fmt.Errorf("close the active purchase order document: %w", err)
 	}
@@ -98,7 +98,7 @@ func (s *Store) AttachPurchaseOrderDocument(ctx context.Context, input PurchaseO
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT COALESCE(MAX(version), 0) + 1
 		FROM %s.purchase_order_documents
-		WHERE purchase_order_id = $1`, schema), input.PurchaseOrderID).Scan(&version); err != nil {
+		WHERE purchase_order_id = $1 AND org_id = $2`, schema), input.PurchaseOrderID, org.ID).Scan(&version); err != nil {
 		return PurchaseOrderDocument{}, fmt.Errorf("allocate purchase order document version: %w", err)
 	}
 
@@ -155,8 +155,8 @@ func (s *Store) GetPurchaseOrderDocumentState(ctx context.Context, purchaseOrder
 		       sha256, size_bytes, content_type, original_filename,
 		       uploaded_by, uploaded_at, active, replaced_at, removed_at, removed_by
 		FROM %s.purchase_order_documents
-		WHERE purchase_order_id = $1
-		ORDER BY version DESC`, schema), purchaseOrderID)
+		WHERE purchase_order_id = $1 AND org_id = $2
+		ORDER BY version DESC`, schema), purchaseOrderID, org.ID)
 	if err != nil {
 		return PurchaseOrderDocumentState{}, fmt.Errorf("load purchase order documents: %w", err)
 	}
@@ -210,7 +210,7 @@ func (s *Store) getPurchaseOrderDocument(ctx context.Context, purchaseOrderID in
 		       d.replaced_at, d.removed_at, d.removed_by
 		FROM %s.purchase_order_documents d
 		JOIN %s.purchase_orders po ON po.id = d.purchase_order_id
-		WHERE d.purchase_order_id = $1 AND po.org_id = $2`, schema, schema)
+		WHERE d.purchase_order_id = $1 AND po.org_id = $2 AND d.org_id = $2`, schema, schema)
 	args := []any{purchaseOrderID, org.ID}
 	if version == 0 {
 		query += " AND d.active"
@@ -261,11 +261,11 @@ func (s *Store) RemovePurchaseOrderDocument(ctx context.Context, input PurchaseO
 	document, err := scanPurchaseOrderDocument(tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.purchase_order_documents
 		SET active = FALSE, removed_at = NOW(), removed_by = $2
-		WHERE purchase_order_id = $1 AND active
+		WHERE purchase_order_id = $1 AND org_id = $3 AND active
 		RETURNING id, uuid::text, org_id::text, purchase_order_id, version,
 		          sha256, size_bytes, content_type, original_filename,
 		          uploaded_by, uploaded_at, active, replaced_at, removed_at, removed_by`, schema),
-		input.PurchaseOrderID, input.RemovedBy), false)
+		input.PurchaseOrderID, input.RemovedBy, org.ID), false)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PurchaseOrderDocument{}, ErrPurchaseOrderDocumentNotFound
 	}

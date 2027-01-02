@@ -499,7 +499,7 @@ func TestQuotationCorrectionCurrencyAndSignerGuardsOverHTTP(t *testing.T) {
 	server, token := testQuotationServer(t, identity)
 	attachedTestSigner(t, server, identity)
 	database := openTestStore(t, identity)
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	profile, err := database.GetCompanyProfile(ctx)
 	if err != nil {
 		t.Fatalf("company profile: %v", err)
@@ -548,6 +548,7 @@ func TestQuotationCorrectionSignsLegacyUnsignedArchivedSnapshot(t *testing.T) {
 		t.Fatalf("clear legacy revision signature: %v", err)
 	}
 	database := openTestStore(t, identity)
+	ctx = testOrgCtx(t, database)
 	before, err := database.GetRevisionEvidenceByShortID(ctx, oldShort)
 	if err != nil {
 		t.Fatalf("read unsigned legacy evidence: %v", err)

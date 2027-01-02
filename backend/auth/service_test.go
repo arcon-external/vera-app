@@ -26,6 +26,15 @@ func resetAuthSchema(t *testing.T, schema string) {
 	}
 }
 
+func testOrgCtx(t *testing.T, database *store.Store) context.Context {
+	t.Helper()
+	org, err := database.DefaultOrganization(context.Background())
+	if err != nil {
+		t.Fatalf("default organization: %v", err)
+	}
+	return store.ContextWithOrg(context.Background(), org.ID)
+}
+
 func testStore(t *testing.T, schema string) *store.Store {
 	t.Helper()
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
@@ -98,14 +107,14 @@ func TestLoginUpgradesOldPasswordHashOnce(t *testing.T) {
 	ctx := context.Background()
 	service := NewService(database)
 	oldHash := oldParameterHash("old password")
-	created, err := database.CreateUser(ctx, "old@example.com", "Old", oldHash, "staff")
+	created, err := database.CreateUser(testOrgCtx(t, database), "old@example.com", "Old", oldHash, "staff")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := service.Login(ctx, created.Email, "old password", false); err != nil {
 		t.Fatalf("old hash login failed: %v", err)
 	}
-	upgraded, err := database.GetUserByID(ctx, created.ID)
+	upgraded, err := database.GetUserByID(testOrgCtx(t, database), created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +127,7 @@ func TestLoginUpgradesOldPasswordHashOnce(t *testing.T) {
 	if _, _, err := service.Login(ctx, created.Email, "old password", false); err != nil {
 		t.Fatalf("second login failed: %v", err)
 	}
-	again, err := database.GetUserByID(ctx, created.ID)
+	again, err := database.GetUserByID(testOrgCtx(t, database), created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +171,7 @@ func TestAuthRoleGate(t *testing.T) {
 
 func TestCreateUserRequiresPassword(t *testing.T) {
 	database := testStore(t, "vera_auth_test_password")
-	ctx := context.Background()
-	if _, err := database.CreateUser(ctx, "nopass@example.com", "No Pass", "", "staff"); err == nil {
+	if _, err := database.CreateUser(testOrgCtx(t, database), "nopass@example.com", "No Pass", "", "staff"); err == nil {
 		t.Fatal("CreateUser without a password hash succeeded; email/password is mandatory")
 	}
 }
@@ -292,7 +300,7 @@ func TestRedeemRevokesTheSessionsTheOldPasswordAuthorized(t *testing.T) {
 		t.Fatalf("Login failed: %v", err)
 	}
 
-	invite, err := database.IssueInviteToken(ctx, admin.ID, time.Now().Add(time.Hour))
+	invite, err := database.IssueInviteToken(testOrgCtx(t, database), admin.ID, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("IssueInviteToken failed: %v", err)
 	}
@@ -300,7 +308,7 @@ func TestRedeemRevokesTheSessionsTheOldPasswordAuthorized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashPassword failed: %v", err)
 	}
-	if _, err := database.RedeemInviteToken(ctx, invite, hash, time.Now()); err != nil {
+	if _, err := database.RedeemInviteToken(testOrgCtx(t, database), invite, hash, time.Now()); err != nil {
 		t.Fatalf("RedeemInviteToken failed: %v", err)
 	}
 

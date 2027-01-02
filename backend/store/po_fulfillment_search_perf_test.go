@@ -13,7 +13,7 @@ import (
 
 func TestPurchaseOrderFulfillmentSearchPerformance(t *testing.T) {
 	database := openTestSchema(t, "vera_po_rc3_search_perf")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
@@ -116,21 +116,21 @@ func seedFulfillmentSearchScale(
 	}
 
 	exec("quotations", fmt.Sprintf(`
-		INSERT INTO %[1]s.quotations (quote_number, customer_id, created_at, updated_at)
-		SELECT 'PERF-' || lpad(g::text, 6, '0'),
+		INSERT INTO %[1]s.quotations (org_id, quote_number, customer_id, created_at, updated_at)
+		SELECT $2, 'PERF-' || lpad(g::text, 6, '0'),
 		       (SELECT id FROM %[1]s.customers WHERE customer_code = 2),
 		       NOW() - g * INTERVAL '1 minute',
 		       NOW() - g * INTERVAL '1 minute'
-		FROM generate_series(1, $1) AS g`, schema), quotationCount)
+		FROM generate_series(1, $1) AS g`, schema), quotationCount, orgID)
 
 	exec("revisions", fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revisions (
-			quotation_id, revision_number, recipient_name, recipient_address,
+			org_id, quotation_id, revision_number, recipient_name, recipient_address,
 			subject, incoterm, validity_days, payment_term_days, lead_time_days,
 			discount_percent, tax_zone, tax_category, tax_rate_bps,
 			tax_type, service_category, currency, recipient_company, created_at
 		)
-		SELECT q.id, 0, 'Perf Recipient', 'Jl. Perf 1',
+		SELECT q.org_id, q.id, 0, 'Perf Recipient', 'Jl. Perf 1',
 		       'Performance pump assembly ' || (q.id %% 100),
 		       'EXW', 30, 30, 0,
 		       0, 'FTZ', '', 0,
@@ -140,12 +140,12 @@ func seedFulfillmentSearchScale(
 
 	exec("items", fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revision_items (
-			revision_id, item_no, description, qty, uom, unit_price,
+			org_id, revision_id, item_no, description, qty, uom, unit_price,
 			margin_enabled, margin_percent, margin_amount, original_total,
 			marginalized_unit_price, marginalized_total, show_sub_prices,
 			discount_enabled, discount_percent, list_unit_price
 		)
-		SELECT r.id, leaf, 'Leaf ' || leaf || ' valve impeller ' || (r.quotation_id %% 100),
+		SELECT r.org_id, r.id, leaf, 'Leaf ' || leaf || ' valve impeller ' || (r.quotation_id %% 100),
 		       1, 'Pc', 1000,
 		       FALSE, 0, 0, 1000, 1000, 1000, FALSE, FALSE, 0, 1000
 		FROM %[1]s.quotation_revisions r
@@ -175,10 +175,10 @@ func seedFulfillmentSearchScale(
 
 	exec("saved PO items", fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_items (
-			purchase_order_id, line_number, description, quotation_item_no,
+			org_id, purchase_order_id, line_number, description, quotation_item_no,
 			quantity_scaled, uom, unit_price_minor, gross_minor, discount_minor, net_minor
 		)
-		SELECT po.id, 1, 'Saved line ' || po.po_number, 1,
+		SELECT po.org_id, po.id, 1, 'Saved line ' || po.po_number, 1,
 		       10000, 'Pc', 1000, 1000, 0, 1000
 		FROM %[1]s.purchase_orders po
 		WHERE po.org_id = $1 AND po.po_number LIKE 'CUST-PO-%%'`, schema), orgID)

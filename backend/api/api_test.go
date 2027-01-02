@@ -17,10 +17,10 @@ import (
 
 func testServer(t *testing.T, identity string) (*Server, context.Context) {
 	t.Helper()
-	ctx := context.Background()
 	database := openTestDatabaseStore(t, identity)
+	ctx := testOrgCtx(t, database)
 	service := auth.NewService(database)
-	if _, err := service.Bootstrap(ctx, "api-admin@example.com", "API Admin", "test-password"); err != nil {
+	if _, err := service.Bootstrap(context.Background(), "api-admin@example.com", "API Admin", "test-password"); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
 	return NewServer(database, service, nil), ctx

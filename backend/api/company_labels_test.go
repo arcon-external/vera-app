@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -78,7 +77,7 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 		`{"labels":[{"key":"docTitle","value":"ESTIMATE"}]}`); code != http.StatusOK {
 		t.Fatalf("put estimate = %d; want 200", code)
 	}
-	effective, err := database.GetCompanyLabels(context.Background())
+	effective, err := database.GetCompanyLabels(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("store labels: %v", err)
 	}
@@ -86,7 +85,7 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 		t.Errorf("stored docTitle = %q; want ESTIMATE", effective.DocTitle)
 	}
 
-	if count, err := database.AuditCount(context.Background(), "company.labels.update"); err != nil || count != 4 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "company.labels.update"); err != nil || count != 4 {
 		t.Errorf("audit company.labels.update = %d, %v; want 4, nil", count, err)
 	}
 }

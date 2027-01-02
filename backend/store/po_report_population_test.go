@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -210,7 +209,7 @@ func setQuotationIssueWindow(
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, err := pool.Exec(context.Background(), fmt.Sprintf(`
+	if _, err := pool.Exec(testOrgCtx(t, database), fmt.Sprintf(`
 		UPDATE %s.quotation_revisions
 		SET created_at = $2, validity_days = $3
 		WHERE quotation_id = $1`, database.configSchema()),

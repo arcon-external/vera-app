@@ -89,9 +89,9 @@ func readRolloutLineKinds(t *testing.T, database *Store, orderID int64) []string
 func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 	database := po518Unmigrated(t, "vera_rollout_658_rehearsal")
 	po518ApplyThrough(t, database, 53)
-	ctx := poContext(t, database)
-	user := poTestUser(t, database)
-	org, err := database.DefaultOrganization(context.Background())
+	ctx := context.Background()
+	user := seedLegacyUser(t, database)
+	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}
@@ -122,15 +122,27 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 	shapes := productionAllocationFixtures()
 	orderIDs := make([]int64, 0, len(shapes))
 	for _, shape := range shapes {
-		quotation := seedReportQuotation(t, database, shape.customerCode,
-			shape.customerName, shape.label, "IDR", "FTZ",
-			[]reportQuotationLine{{
-				Description: shape.label,
-				UoM:         "Pc",
-				Qty:         shape.quoteQty,
-				Cost:        shape.cost,
-				Sell:        shape.sell,
-			}})
+		quotation := seedLegacyQuotation(t, database, int16(shape.customerCode),
+			shape.customerName, shape.label,
+			[]RevisionItem{{
+				ItemNo:                1,
+				Description:           shape.label,
+				UoM:                   "Pc",
+				Qty:                   shape.quoteQty,
+				UnitPrice:             shape.cost,
+				OriginalTotal:         shape.quoteQty * shape.cost,
+				MarginalizedUnitPrice: shape.sell,
+				MarginalizedTotal:     shape.quoteQty * shape.sell,
+				ListUnitPrice:         shape.sell,
+			}},
+			RevisionTotals{
+				OriginalSubtotal:          shape.quoteQty * shape.cost,
+				OriginalGrand:             shape.quoteQty * shape.cost,
+				MarginalizedSubtotal:      shape.quoteQty * shape.sell,
+				MarginalizedGrand:         shape.quoteQty * shape.sell,
+				MarginalizedGrandAfterTax: shape.quoteQty * shape.sell,
+				CustomerGrandTotal:        shape.quoteQty * shape.sell,
+			})
 		orderIDs = append(orderIDs, seedPreAllocationPurchaseOrder(
 			t, database, ctx, user, org.ID, quotation, shape))
 	}
@@ -138,6 +150,7 @@ func TestAllocationRolloutRehearsalOnADisposableSchema(t *testing.T) {
 	if err := database.Migrate(ctx); err != nil {
 		t.Fatalf("apply migrations 054-056 over the production shapes: %v", err)
 	}
+	ctx = testOrgCtx(t, database)
 	for _, orderID := range orderIDs {
 		kinds := readRolloutLineKinds(t, database, orderID)
 		if len(kinds) != 1 || kinds[0] != PurchaseOrderLineKindQuotation {

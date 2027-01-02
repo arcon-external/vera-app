@@ -160,25 +160,30 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 
 	availability := fmt.Sprintf(`
 		WITH latest AS (
-			SELECT DISTINCT ON (quotation_id)
-			       quotation_id, id AS revision_id, revision_number, discount_percent
-			FROM %[1]s.quotation_revisions
-			ORDER BY quotation_id, revision_number DESC
+			SELECT DISTINCT ON (r.quotation_id)
+			       r.quotation_id, r.id AS revision_id, r.revision_number, r.discount_percent
+			FROM %[1]s.quotation_revisions r
+			JOIN %[1]s.quotations q ON q.id = r.quotation_id AND q.org_id = $2
+			WHERE r.org_id = $2
+			ORDER BY r.quotation_id, r.revision_number DESC
 		),
 		leaves AS (
 			SELECT l.quotation_id, i.item_no, NULL::integer AS sub_no,
 			       i.qty * %[2]d AS quoted_qty
 			FROM latest l
-			JOIN %[1]s.quotation_revision_items i ON i.revision_id = l.revision_id
+			JOIN %[1]s.quotation_revision_items i
+			  ON i.revision_id = l.revision_id AND i.org_id = $2
 			WHERE NOT i.show_sub_prices
 			   OR NOT EXISTS (
 			       SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-			       WHERE s.revision_item_id = i.id)
+			       WHERE s.revision_item_id = i.id AND s.org_id = $2)
 			UNION ALL
 			SELECT l.quotation_id, i.item_no, s.sub_no, s.qty * %[2]d
 			FROM latest l
-			JOIN %[1]s.quotation_revision_items i ON i.revision_id = l.revision_id
-			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+			JOIN %[1]s.quotation_revision_items i
+			  ON i.revision_id = l.revision_id AND i.org_id = $2
+			JOIN %[1]s.quotation_revision_sub_items s
+			  ON s.revision_item_id = i.id AND s.org_id = $2
 			WHERE i.show_sub_prices
 		),
 		bought AS (
@@ -186,11 +191,8 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 			       COALESCE(a.quotation_sub_no, 0) AS sub_no,
 			       SUM(a.quantity_scaled) AS bought_qty
 			FROM %[1]s.purchase_order_allocations a
-			JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-			WHERE a.org_id = $2 AND po.state = 'saved'
-			  -- Repair mode (#651): the record being repaired must not make its
-			  -- own quotation look All bought (or hide it under hideUsed). Its
-			  -- other POs still count.
+			JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
+			WHERE a.org_id = $2 AND po.org_id = $2 AND po.state = 'saved'
 			  AND ($3 = 0 OR po.id <> $3)
 			GROUP BY 1, 2, 3
 		),
@@ -215,15 +217,17 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 			SELECT r.revision_number, r.subject, r.discount_percent,
 			       r.created_at, r.validity_days
 			FROM %[1]s.quotation_revisions r
-			WHERE r.quotation_id = q.id
+			WHERE r.quotation_id = q.id AND r.org_id = $2
 			ORDER BY r.revision_number DESC
 			LIMIT 1
 		) l ON TRUE
-		JOIN %[1]s.customers c ON c.id = q.customer_id
+		JOIN %[1]s.customers c ON c.id = q.customer_id AND c.org_id = $2
 		JOIN (
-			SELECT quotation_id, COUNT(*) AS issued_revision_count
-			FROM %[1]s.quotation_revisions
-			GROUP BY quotation_id
+			SELECT r.quotation_id, COUNT(*) AS issued_revision_count
+			FROM %[1]s.quotation_revisions r
+			JOIN %[1]s.quotations q2 ON q2.id = r.quotation_id AND q2.org_id = $2
+			WHERE r.org_id = $2
+			GROUP BY r.quotation_id
 		) counts ON counts.quotation_id = q.id
 		LEFT JOIN source_state ss ON ss.quotation_id = q.id
 		LEFT JOIN LATERAL (
@@ -243,10 +247,10 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 		) po_counts ON po_counts.quotation_id = q.id`, schema)
 
 	today := companyToday(now).Format(time.DateOnly)
-	where := " WHERE (NOT $1 OR q.closed_at IS NOT NULL OR (l.created_at AT TIME ZONE 'Asia/Jakarta')::date + l.validity_days >= $4::date)"
+	where := " WHERE q.org_id = $2 AND (NOT $1 OR q.closed_at IS NOT NULL OR (l.created_at AT TIME ZONE 'Asia/Jakarta')::date + l.validity_days >= $4::date)"
 	args := []any{hideUsed, org.ID, excludePOID, today}
 	if query.awaiting {
-		where = " WHERE ($1 IS FALSE) AND " + posSourceAwaitingPredicate
+		where = " WHERE ($1 IS FALSE) AND q.org_id = $2 AND " + posSourceAwaitingPredicate
 		args = []any{hideUsed, org.ID, excludePOID}
 	}
 	if term := strings.TrimSpace(search); term != "" {
@@ -257,19 +261,22 @@ func (s *Store) listPOSourceQuotations(ctx context.Context, query posSourceListQ
 				q.quote_number ILIKE %[7]s ESCAPE '\'
 				OR EXISTS (
 					SELECT 1 FROM %[1]s.quotation_revisions sr
-					WHERE sr.quotation_id = q.id AND sr.subject ILIKE %[7]s ESCAPE '\'
+					WHERE sr.quotation_id = q.id AND sr.org_id = $2
+					  AND sr.subject ILIKE %[7]s ESCAPE '\'
 				)
 				OR c.legal_name ILIKE %[7]s ESCAPE '\'
 				OR EXISTS (
 					SELECT 1 FROM %[2]s.quotation_revision_items i
 					JOIN %[3]s.quotation_revisions sr ON sr.id = i.revision_id
-					WHERE sr.quotation_id = q.id AND i.description ILIKE %[7]s ESCAPE '\'
+					WHERE sr.quotation_id = q.id AND sr.org_id = $2 AND i.org_id = $2
+					  AND i.description ILIKE %[7]s ESCAPE '\'
 				)
 				OR EXISTS (
 					SELECT 1 FROM %[4]s.quotation_revision_sub_items si
 					JOIN %[5]s.quotation_revision_items i ON i.id = si.revision_item_id
 					JOIN %[6]s.quotation_revisions sr ON sr.id = i.revision_id
-					WHERE sr.quotation_id = q.id AND si.description ILIKE %[7]s ESCAPE '\'
+					WHERE sr.quotation_id = q.id AND sr.org_id = $2 AND i.org_id = $2 AND si.org_id = $2
+					  AND si.description ILIKE %[7]s ESCAPE '\'
 				)
 			)`, schema, schema, schema, schema, schema, schema, searchPlaceholder)
 		args = append(args, pattern)
@@ -378,6 +385,10 @@ func escapeLike(term string) string {
 }
 
 func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (POSourceQuotationDetail, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return POSourceQuotationDetail{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return POSourceQuotationDetail{}, err
@@ -390,12 +401,12 @@ func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (P
 		FROM %s.quotations q
 		JOIN LATERAL (
 			SELECT subject FROM %s.quotation_revisions r
-			WHERE r.quotation_id = q.id
+			WHERE r.quotation_id = q.id AND r.org_id = $2
 			ORDER BY r.revision_number DESC
 			LIMIT 1
 		) l ON TRUE
-		JOIN %s.customers c ON c.id = q.customer_id
-		WHERE q.id = $1`, schema, schema, schema), quotationID).Scan(
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $2
+		WHERE q.id = $1 AND q.org_id = $2`, schema, schema, schema), quotationID, org.ID).Scan(
 		&detail.ID, &detail.QuoteNumber, &detail.CustomerName, &detail.Subject)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return POSourceQuotationDetail{}, ErrPOSourceNotFound
@@ -407,8 +418,8 @@ func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (P
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT revision_number, created_at
 		FROM %s.quotation_revisions
-		WHERE quotation_id = $1
-		ORDER BY revision_number DESC`, schema), quotationID)
+		WHERE quotation_id = $1 AND org_id = $2
+		ORDER BY revision_number DESC`, schema), quotationID, org.ID)
 	if err != nil {
 		return POSourceQuotationDetail{}, fmt.Errorf("list po source revisions: %w", err)
 	}
@@ -428,6 +439,10 @@ func (s *Store) ListPOSourceRevisions(ctx context.Context, quotationID int64) (P
 }
 
 func (s *Store) ValidatePOSource(ctx context.Context, quotationID int64, revision int16) (POSourceValidation, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return POSourceValidation{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return POSourceValidation{}, err
@@ -442,17 +457,18 @@ func (s *Store) ValidatePOSource(ctx context.Context, quotationID int64, revisio
 		FROM %s.quotations q
 		JOIN LATERAL (
 			SELECT revision_number, subject FROM %s.quotation_revisions r
-			WHERE r.quotation_id = q.id
+			WHERE r.quotation_id = q.id AND r.org_id = $2
 			ORDER BY r.revision_number DESC
 			LIMIT 1
 		) l ON TRUE
-		JOIN %s.customers c ON c.id = q.customer_id
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $2
 		JOIN (
-			SELECT quotation_id, COUNT(*) AS issued_revision_count
-			FROM %s.quotation_revisions
-			GROUP BY quotation_id
+			SELECT r.quotation_id, COUNT(*) AS issued_revision_count
+			FROM %s.quotation_revisions r
+			WHERE r.org_id = $2
+			GROUP BY r.quotation_id
 		) counts ON counts.quotation_id = q.id
-		WHERE q.id = $1`, schema, schema, schema, schema), quotationID).Scan(
+		WHERE q.id = $1 AND q.org_id = $2`, schema, schema, schema, schema), quotationID, org.ID).Scan(
 		&validation.Quotation.ID,
 		&validation.Quotation.QuoteNumber,
 		&validation.Quotation.CustomerName,
@@ -471,8 +487,8 @@ func (s *Store) ValidatePOSource(ctx context.Context, quotationID int64, revisio
 	var issued bool
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT TRUE FROM %s.quotation_revisions
-		WHERE quotation_id = $1 AND revision_number = $2`, schema),
-		quotationID, revision).Scan(&issued); err != nil {
+		WHERE quotation_id = $1 AND revision_number = $2 AND org_id = $3`, schema),
+		quotationID, revision, org.ID).Scan(&issued); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			validation.Reason = POSourceReasonRevisionNotFound
 			return validation, nil

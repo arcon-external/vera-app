@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -32,7 +31,7 @@ func noteDraft(note string) RevisionDraft {
 
 func TestRevisionNoteRoundTripsThroughReadAndEvidence(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	const note = "Delivery is ex-works.\nInstallation by the customer."
 
 	saved, err := database.SaveRevision(ctx, noteDraft(note))
@@ -59,7 +58,7 @@ func TestRevisionNoteRoundTripsThroughReadAndEvidence(t *testing.T) {
 
 func TestAbsentRevisionNoteReadsAsEmpty(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note_absent")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	saved, err := database.SaveRevision(ctx, noteDraft(""))
 	if err != nil {
@@ -83,7 +82,7 @@ func TestAbsentRevisionNoteReadsAsEmpty(t *testing.T) {
 
 func TestRevisionNoteOverTheLimitIsRefused(t *testing.T) {
 	database := openTestSchema(t, "vera_test_quotation_note_limit")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.SaveRevision(ctx, noteDraft(strings.Repeat("a", 1001))); err == nil {
 		t.Fatal("a 1001-character note was stored; want a validation error")

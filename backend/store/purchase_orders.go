@@ -300,11 +300,11 @@ func (s *Store) CreatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := lockQuotationForAllocation(ctx, tx, schema, input.QuotationID); err != nil {
+	if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, input.QuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
 
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, input.QuotationID, input.RevisionNumber)
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, org.ID, input.QuotationID, input.RevisionNumber)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -822,7 +822,7 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := lockQuotationForAllocation(ctx, tx, schema, peekedQuotationID); err != nil {
+	if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, peekedQuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
 	lock, err := lockPurchaseOrderWrite(ctx, tx, schema, org.ID, input.ID,
@@ -879,13 +879,13 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 			return PurchaseOrder{}, err
 		}
 		if err := snapshotPurchaseOrderCorrectionAllocations(
-			ctx, tx, schema, correctionID, input.ID); err != nil {
+			ctx, tx, schema, org.ID, correctionID, input.ID); err != nil {
 			return PurchaseOrder{}, err
 		}
 	}
 
 	if lock.SourceState == PurchaseOrderSourceStateLive {
-		if err := validatePurchaseOrderReferences(ctx, tx, schema,
+		if err := validatePurchaseOrderReferences(ctx, tx, schema, org.ID,
 			lock.QuotationID, lock.SourceRevision, input.Items); err != nil {
 			return PurchaseOrder{}, err
 		}
@@ -912,7 +912,7 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	var source PurchaseOrderSource
 	if lock.SourceState == PurchaseOrderSourceStateLive {
 		source, err = loadPurchaseOrderSourceDetail(
-			ctx, tx, schema, lock.QuotationID, lock.SourceRevision)
+			ctx, tx, schema, org.ID, lock.QuotationID, lock.SourceRevision)
 		if err != nil {
 			return PurchaseOrder{}, err
 		}
@@ -938,7 +938,7 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	return updated, nil
 }
 
-func loadPurchaseOrderSource(ctx context.Context, q purchaseOrderQuerier, schema string, quotationID int64, revision int16) (PurchaseOrderSource, error) {
+func loadPurchaseOrderSource(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, quotationID int64, revision int16) (PurchaseOrderSource, error) {
 	source := PurchaseOrderSource{QuotationID: quotationID, RevisionNumber: revision}
 	var paymentTermDays int16
 	var printedSubtotal, printedDiscount, printedPpn, printedGrand pgtype.Int8
@@ -951,12 +951,13 @@ func loadPurchaseOrderSource(ctx context.Context, q purchaseOrderQuerier, schema
 		       t.ppn_amount,
 		       t.customer_grand_total
 		FROM %s.quotations q
-		JOIN %s.customers c ON c.id = q.customer_id
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $3
 		JOIN %s.quotation_revisions r
-		  ON r.quotation_id = q.id AND r.revision_number = $2
-		LEFT JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		WHERE q.id = $1`, schema, schema, schema, schema),
-		quotationID, revision).Scan(
+		  ON r.quotation_id = q.id AND r.revision_number = $2 AND r.org_id = $3
+		LEFT JOIN %s.quotation_revision_totals t
+		  ON t.revision_id = r.id AND t.org_id = $3
+		WHERE q.id = $1 AND q.org_id = $3`, schema, schema, schema, schema),
+		quotationID, revision, orgID).Scan(
 		&source.QuoteNumber,
 		&source.CustomerID,
 		&source.CustomerName,
@@ -1032,13 +1033,13 @@ type purchaseOrderSourceSub struct {
 	Details              []string
 }
 
-func loadPurchaseOrderSourceLines(ctx context.Context, q purchaseOrderQuerier, schema string, revisionID int64) ([]PurchaseOrderSourceLine, error) {
+func loadPurchaseOrderSourceLines(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, revisionID int64) ([]PurchaseOrderSourceLine, error) {
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT id, item_no, description, qty, uom, list_unit_price, show_sub_prices,
 		       discount_enabled, discount_percent, marginalized_unit_price, unit_price
 		FROM %s.quotation_revision_items
-		WHERE revision_id = $1
-		ORDER BY item_no`, schema), revisionID)
+		WHERE revision_id = $1 AND org_id = $2
+		ORDER BY item_no`, schema), revisionID, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order source items: %w", err)
 	}
@@ -1086,9 +1087,9 @@ func loadPurchaseOrderSourceLines(ctx context.Context, q purchaseOrderQuerier, s
 		       s.list_unit_price, s.discount_enabled, s.discount_percent,
 		       s.unit_price, s.unit_cost
 		FROM %s.quotation_revision_sub_items s
-		JOIN %s.quotation_revision_items i ON i.id = s.revision_item_id
-		WHERE i.revision_id = $1
-		ORDER BY i.item_no, s.sub_no`, schema, schema), revisionID)
+		JOIN %s.quotation_revision_items i ON i.id = s.revision_item_id AND i.org_id = s.org_id
+		WHERE i.revision_id = $1 AND i.org_id = $2
+		ORDER BY i.item_no, s.sub_no`, schema, schema), revisionID, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order source sub-items: %w", err)
 	}
@@ -1120,10 +1121,10 @@ func loadPurchaseOrderSourceLines(ctx context.Context, q purchaseOrderQuerier, s
 	detailRows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT i.item_no, s.sub_no, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
-		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id
-		JOIN %s.quotation_revision_items i ON i.id = s.revision_item_id
-		WHERE i.revision_id = $1
-		ORDER BY i.item_no, s.sub_no, ss.sub_sub_no`, schema, schema, schema), revisionID)
+		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id AND s.org_id = ss.org_id
+		JOIN %s.quotation_revision_items i ON i.id = s.revision_item_id AND i.org_id = s.org_id
+		WHERE i.revision_id = $1 AND i.org_id = $2
+		ORDER BY i.item_no, s.sub_no, ss.sub_sub_no`, schema, schema, schema), revisionID, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order source sub-sub items: %w", err)
 	}
@@ -1198,12 +1199,12 @@ func loadPurchaseOrderSourceLines(ctx context.Context, q purchaseOrderQuerier, s
 	return lines, nil
 }
 
-func loadPurchaseOrderSourceDetail(ctx context.Context, q purchaseOrderQuerier, schema string, quotationID int64, revision int16) (PurchaseOrderSource, error) {
-	source, err := loadPurchaseOrderSource(ctx, q, schema, quotationID, revision)
+func loadPurchaseOrderSourceDetail(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, quotationID int64, revision int16) (PurchaseOrderSource, error) {
+	source, err := loadPurchaseOrderSource(ctx, q, schema, orgID, quotationID, revision)
 	if err != nil {
 		return PurchaseOrderSource{}, err
 	}
-	source.Lines, err = loadPurchaseOrderSourceLines(ctx, q, schema, source.RevisionID)
+	source.Lines, err = loadPurchaseOrderSourceLines(ctx, q, schema, orgID, source.RevisionID)
 	if err != nil {
 		return PurchaseOrderSource{}, err
 	}
@@ -1253,19 +1254,22 @@ func checkSourceUnitPrice(value int64) error {
 	return nil
 }
 
-func validatePurchaseOrderReferences(ctx context.Context, q purchaseOrderQuerier, schema string, quotationID int64, revision int16, items []PurchaseOrderItem) error {
+func validatePurchaseOrderReferences(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, quotationID int64, revision int16, items []PurchaseOrderItem) error {
 	rows, err := q.Query(ctx, fmt.Sprintf(`
 		SELECT ri.item_no, 0 AS sub_no
 		FROM %s.quotation_revision_items ri
-		JOIN %s.quotation_revisions r ON r.id = ri.revision_id
-		WHERE r.quotation_id = $1 AND r.revision_number = $2
+		JOIN %s.quotation_revisions r ON r.id = ri.revision_id AND r.org_id = ri.org_id
+		JOIN %s.quotations q ON q.id = r.quotation_id AND q.org_id = r.org_id
+		WHERE r.quotation_id = $1 AND r.revision_number = $2 AND q.org_id = $3 AND ri.org_id = $3
 		UNION ALL
 		SELECT ri.item_no, s.sub_no
 		FROM %s.quotation_revision_sub_items s
-		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
-		JOIN %s.quotation_revisions r ON r.id = ri.revision_id
-		WHERE r.quotation_id = $1 AND r.revision_number = $2`, schema, schema, schema, schema, schema),
-		quotationID, revision)
+		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id AND ri.org_id = s.org_id
+		JOIN %s.quotation_revisions r ON r.id = ri.revision_id AND r.org_id = ri.org_id
+		JOIN %s.quotations q ON q.id = r.quotation_id AND q.org_id = r.org_id
+		WHERE r.quotation_id = $1 AND r.revision_number = $2 AND q.org_id = $3 AND s.org_id = $3`,
+		schema, schema, schema, schema, schema, schema, schema),
+		quotationID, revision, orgID)
 	if err != nil {
 		return fmt.Errorf("load purchase order source references: %w", err)
 	}
@@ -1375,8 +1379,8 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 	}
 	var parentOrg string
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		`SELECT org_id::text FROM %s.purchase_orders WHERE id = $1`, schema),
-		orderID).Scan(&parentOrg); err != nil {
+		`SELECT org_id::text FROM %s.purchase_orders WHERE id = $1 AND org_id = $2`, schema),
+		orderID, orgID).Scan(&parentOrg); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil, ErrPurchaseOrderNotFound
 		}
@@ -1391,8 +1395,8 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 		       discount_enabled, discount_percent, group_key,
 		       parent_description, description_lines, line_kind
 		FROM %s.purchase_order_items
-		WHERE purchase_order_id = $1
-		ORDER BY line_number`, schema), orderID)
+		WHERE purchase_order_id = $1 AND org_id = $2
+		ORDER BY line_number`, schema), orderID, orgID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load purchase order lines: %w", err)
 	}
@@ -1430,7 +1434,7 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 		liveIDs[line.item.ID] = true
 	}
 
-	claims, err := loadLineAliasClaimsTx(ctx, tx, schema, orderID)
+	claims, err := loadLineAliasClaimsTx(ctx, tx, schema, orgID, orderID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1542,8 +1546,8 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 	if len(removed) > 0 {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
 			DELETE FROM %s.purchase_order_items
-			WHERE purchase_order_id = $1 AND id = ANY($2)`, schema),
-			orderID, removed); err != nil {
+			WHERE purchase_order_id = $1 AND id = ANY($2) AND org_id = $3`, schema),
+			orderID, removed, orgID); err != nil {
 			return nil, nil, fmt.Errorf("clear removed purchase order lines: %w", err)
 		}
 	}
@@ -1573,13 +1577,13 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 					discount_minor = $12, net_minor = $13, client_key = $14,
 					group_key = $15, parent_description = $16,
 					description_lines = $17, line_kind = $18
-				WHERE id = $1`, schema),
+				WHERE id = $1 AND org_id = $19`, schema),
 				row.item.ID, lineNumber, item.Description, item.QuotationItemNo,
 				item.QuotationSubNo, item.QuantityScaled, item.UoM, item.UnitPriceMinor,
 				item.DiscountEnabled, item.DiscountPercent, item.GrossMinor,
 				item.DiscountMinor, item.NetMinor, nilIfEmptyString(clientKey),
 				item.GroupKey, item.ParentDescription,
-				encodeDescriptionLines(item.DescriptionLines), item.LineKind,
+				encodeDescriptionLines(item.DescriptionLines), item.LineKind, orgID,
 			); err != nil {
 				return nil, nil, fmt.Errorf("update purchase order line %d: %w", lineNumber, err)
 			}
@@ -1595,15 +1599,15 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 				quotation_sub_no, quantity_scaled, uom, unit_price_minor,
 				discount_enabled, discount_percent, gross_minor,
 				discount_minor, net_minor, client_key, group_key,
-				parent_description, description_lines, line_kind
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+				parent_description, description_lines, line_kind, org_id
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 			RETURNING id`, schema),
 			orderID, lineNumber, item.Description, item.QuotationItemNo,
 			item.QuotationSubNo, item.QuantityScaled, item.UoM, item.UnitPriceMinor,
 			item.DiscountEnabled, item.DiscountPercent, item.GrossMinor,
 			item.DiscountMinor, item.NetMinor, nilIfEmptyString(item.ClientKey),
 			item.GroupKey, item.ParentDescription,
-			encodeDescriptionLines(item.DescriptionLines), item.LineKind,
+			encodeDescriptionLines(item.DescriptionLines), item.LineKind, orgID,
 		).Scan(&id); err != nil {
 			return nil, nil, fmt.Errorf("insert purchase order line %d: %w", lineNumber, err)
 		}
@@ -1618,11 +1622,11 @@ func replacePurchaseOrderItems(ctx context.Context, tx pgx.Tx, schema, orgID str
 	return kept, removed, nil
 }
 
-func loadLineAliasClaimsTx(ctx context.Context, tx pgx.Tx, schema string, orderID int64) (map[string]*int64, error) {
+func loadLineAliasClaimsTx(ctx context.Context, tx pgx.Tx, schema, orgID string, orderID int64) (map[string]*int64, error) {
 	rows, err := tx.Query(ctx, fmt.Sprintf(`
 		SELECT client_key, owner_line_id
 		FROM %s.purchase_order_line_aliases
-		WHERE purchase_order_id = $1`, schema), orderID)
+		WHERE purchase_order_id = $1 AND org_id = $2`, schema), orderID, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("load line alias claims: %w", err)
 	}
@@ -1660,8 +1664,8 @@ func acquireLineAliasClaimTx(ctx context.Context, tx pgx.Tx, schema, orgID strin
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT owner_line_id
 		FROM %s.purchase_order_line_aliases
-		WHERE purchase_order_id = $1 AND client_key = $2`, schema),
-		orderID, alias).Scan(&recorded); err != nil {
+		WHERE purchase_order_id = $1 AND org_id = $3 AND client_key = $2`, schema),
+		orderID, alias, orgID).Scan(&recorded); err != nil {
 		return fmt.Errorf("read line alias claim: %w", err)
 	}
 	if !recorded.Valid {
@@ -1825,7 +1829,7 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		            WHEN po.former_quotation_id IS NOT NULL THEN 'former'
 		            ELSE 'never' END
 		FROM %s.purchase_orders po
-		LEFT JOIN %s.quotations q ON q.id = po.quotation_id
+		LEFT JOIN %s.quotations q ON q.id = po.quotation_id AND q.org_id = po.org_id
 		WHERE po.id = $1 AND po.org_id = $2`, schema, schema), id, orgID).Scan(
 		&order.ID,
 		&order.Version,
@@ -1975,9 +1979,9 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		       COALESCE(a.quoted_unit_price_minor, 0) AS quoted_unit_price_minor
 		FROM %s.purchase_order_items poi
 		LEFT JOIN %s.purchase_order_allocations a
-		  ON a.purchase_order_item_id = poi.id
-		WHERE poi.purchase_order_id = $1
-		ORDER BY poi.line_number`, schema, schema), id)
+		  ON a.purchase_order_item_id = poi.id AND a.org_id = poi.org_id
+		WHERE poi.purchase_order_id = $1 AND poi.org_id = $2
+		ORDER BY poi.line_number`, schema, schema), id, orgID)
 	if err != nil {
 		return PurchaseOrder{}, fmt.Errorf("load purchase order lines: %w", err)
 	}

@@ -51,11 +51,11 @@ func benchmarkPurchaseOrderReport(b *testing.B, total int) {
 		b.Fatalf("open benchmark store: %v", err)
 	}
 	b.Cleanup(database.Close)
-	org, err := database.DefaultOrganization(ctx)
+	ctx = testOrgCtx(b, database)
+	org, err := database.RequireOrg(ctx)
 	if err != nil {
 		b.Fatalf("default organization: %v", err)
 	}
-	ctx = ContextWithOrg(ctx, org.ID)
 	user, err := database.CreateUser(ctx, fmt.Sprintf("report-bench-%d@example.com", time.Now().UnixNano()),
 		"Report Benchmark", "hash", "staff")
 	if err != nil {
@@ -164,7 +164,7 @@ func reportQuantile(sorted []time.Duration, quantile float64) time.Duration {
 
 func seedReportBenchmark(b *testing.B, database *Store, orgID string, userID int64, total int) {
 	b.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(b, database)
 	pool, err := database.poolOrError()
 	if err != nil {
 		b.Fatalf("pool: %v", err)
@@ -177,19 +177,19 @@ func seedReportBenchmark(b *testing.B, database *Store, orgID string, userID int
 		b.Fatalf("seed benchmark customer: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %[1]s.quotations (quote_number, customer_id)
-		SELECT '99' || lpad(i::text, 8, '0'), $1
-		FROM generate_series(1, %[2]d) AS i`, schema, total), customerID); err != nil {
+		INSERT INTO %[1]s.quotations (org_id, quote_number, customer_id)
+		SELECT $2, '99' || lpad(i::text, 8, '0'), $1
+		FROM generate_series(1, %[2]d) AS i`, schema, total), customerID, orgID); err != nil {
 		b.Fatalf("seed benchmark quotations: %v", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revisions (
-			quotation_id, revision_number, recipient_name, recipient_address, subject,
+			org_id, quotation_id, revision_number, recipient_name, recipient_address, subject,
 			incoterm, validity_days, payment_term_days, lead_time_days,
 			discount_percent, tax_zone, tax_category, tax_rate_bps, tax_type,
 			service_category, short_id, currency, issuer_name, recipient_company, note
 		)
-		SELECT q.id, 0, 'Benchmark Recipient', 'Benchmark Address', 'Benchmark subject',
+		SELECT q.org_id, q.id, 0, 'Benchmark Recipient', 'Benchmark Address', 'Benchmark subject',
 		       'CIF', 30, 30, 10, 0, 'FTZ', '', 0, 'Goods', '',
 		       'bench-' || q.id, 'IDR', '', '', ''
 		FROM %[1]s.quotations q`, schema)); err != nil {
@@ -197,11 +197,11 @@ func seedReportBenchmark(b *testing.B, database *Store, orgID string, userID int
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revision_items (
-			revision_id, item_no, description, qty, uom, unit_price,
+			org_id, revision_id, item_no, description, qty, uom, unit_price,
 			margin_enabled, margin_percent, margin_amount, original_total,
 			marginalized_unit_price, marginalized_total, list_unit_price
 		)
-		SELECT r.id, 1, 'Benchmark line', 1, 'Pc', 100,
+		SELECT r.org_id, r.id, 1, 'Benchmark line', 1, 'Pc', 100,
 		       FALSE, 0, 0, 100, 200, 200, 200
 		FROM %[1]s.quotation_revisions r`, schema)); err != nil {
 		b.Fatalf("seed benchmark revision items: %v", err)
@@ -233,10 +233,10 @@ func seedReportBenchmark(b *testing.B, database *Store, orgID string, userID int
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_items (
-			purchase_order_id, line_number, description, quotation_item_no,
+			org_id, purchase_order_id, line_number, description, quotation_item_no,
 			quantity_scaled, uom, unit_price_minor, gross_minor, discount_minor, net_minor
 		)
-		SELECT po.id, 1, 'Benchmark line', 1, 10000, 'Pc', 200, 200, 0, 200
+		SELECT po.org_id, po.id, 1, 'Benchmark line', 1, 10000, 'Pc', 200, 200, 0, 200
 		FROM %[1]s.purchase_orders po`, schema)); err != nil {
 		b.Fatalf("seed benchmark purchase order items: %v", err)
 	}
@@ -264,7 +264,7 @@ func explainBenchmarkReport(b *testing.B, database *Store, orgID string, query p
 	if err != nil {
 		b.Fatalf("pool: %v", err)
 	}
-	rows, err := pool.Query(context.Background(),
+	rows, err := pool.Query(testOrgCtx(b, database),
 		"EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) "+purchaseOrderReportSQL(database.configSchema()),
 		orgID, query.Currency, query.From, query.To, query.Category,
 		historyTo.Format(time.DateOnly), query.Bucket, asOf.Format(time.DateOnly))
