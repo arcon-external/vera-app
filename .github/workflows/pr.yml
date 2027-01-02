@@ -489,6 +489,9 @@ jobs:
       - name: Test agent environment script
         run: bash scripts/agent-env.test.sh
 
+      - name: Test OpenCode dispatch guard
+        run: python3 scripts/oc-wait-test.py
+
       - name: Check no Ensemble artifacts
         run: |
           if git grep -n -E 'ensemble:(start|end)|ensemble_(dispatch|delegate|handoff|review|turn|remember|share|task_status|ask_person)|\.ensemble' -- ':!CHANGELOG.md' ':!backend/api/changelog.md' ':!standards_lint_test.go' ':!.github/workflows/pr.yml'; then

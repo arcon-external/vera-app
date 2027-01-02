@@ -151,9 +151,46 @@ def dispatch_one(spec, timeout):
     return wait_session(session_id, title=title, worktree=worktree, timeout=timeout)
 
 
+def validate_manifest(specs):
+    if not isinstance(specs, list) or len(specs) == 0:
+        return "manifest must be a non-empty JSON array"
+    if len(specs) > 3:
+        return "manifest exceeds max 3 concurrent OpenCode sessions"
+    seen_worktrees = set()
+    for idx, spec in enumerate(specs):
+        if not isinstance(spec, dict):
+            return f"manifest entry {idx} must be a JSON object"
+        title = spec.get("title")
+        if not isinstance(title, str) or not title.strip():
+            return f"manifest entry {idx} must declare a non-empty 'title'"
+        worktree = spec.get("worktree")
+        if not isinstance(worktree, str) or not worktree.strip():
+            return f"manifest entry '{title}' must declare a non-empty 'worktree'"
+        resolved_wt = os.path.realpath(os.path.expanduser(worktree))
+        if resolved_wt in seen_worktrees:
+            return f"manifest entry '{title}' reuses worktree '{worktree}' (worktrees must be disjoint)"
+        seen_worktrees.add(resolved_wt)
+        has_prompt = isinstance(spec.get("prompt"), str) and spec["prompt"].strip()
+        has_prompt_file = isinstance(spec.get("prompt_file"), str) and spec["prompt_file"].strip()
+        if not has_prompt and not has_prompt_file:
+            return f"manifest entry '{title}' must declare a non-empty 'prompt' or 'prompt_file'"
+        problems = spec.get("problems")
+        if (
+            not isinstance(problems, list)
+            or len(problems) < 1
+            or len(problems) > 2
+            or any(not isinstance(p, str) or not p.strip() for p in problems)
+        ):
+            return (
+                f"manifest entry '{title}' must declare 1..2 non-empty 'problems' "
+                "(max 2 problems per worker)"
+            )
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--manifest", help="JSON file with list of {title, worktree, prompt|prompt_file}")
+    parser.add_argument("--manifest", help="JSON file with list of {title, worktree, problems, prompt|prompt_file}")
     parser.add_argument("--wait-only", nargs="+", metavar="SESSION_ID")
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
@@ -166,11 +203,9 @@ def main():
     if args.manifest:
         with open(args.manifest, "r", encoding="utf-8") as fh:
             specs = json.load(fh)
-        if not isinstance(specs, list) or len(specs) == 0:
-            print("manifest must be a non-empty JSON array", file=sys.stderr)
-            sys.exit(2)
-        if len(specs) > 3:
-            print("manifest exceeds max 3 concurrent OpenCode sessions", file=sys.stderr)
+        err = validate_manifest(specs)
+        if err:
+            print(err, file=sys.stderr)
             sys.exit(2)
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(specs)) as ex:
             futures = [ex.submit(dispatch_one, spec, args.timeout) for spec in specs]
