@@ -15,22 +15,23 @@ import (
 
 func companyDTO(profile store.CompanyProfile) map[string]any {
 	return map[string]any{
-		"legalName":    profile.LegalName,
-		"address":      profile.Address,
-		"phone":        profile.Phone,
-		"email":        profile.Email,
-		"taxId":        profile.TaxID,
-		"hasLogo":      profile.HasLogo,
-		"currency":     profile.Currency,
-		"canonicalUoM": profile.CanonicalUoM,
-		"themeQDeep":   profile.ThemeQDeep,
-		"themeQAccent": profile.ThemeQAccent,
-		"themeQSoft":   profile.ThemeQSoft,
-		"themeQInk":    profile.ThemeQInk,
-		"themePDeep":   profile.ThemePDeep,
-		"themePAccent": profile.ThemePAccent,
-		"themePSoft":   profile.ThemePSoft,
-		"themePInk":    profile.ThemePInk,
+		"legalName":        profile.LegalName,
+		"address":          profile.Address,
+		"phone":            profile.Phone,
+		"email":            profile.Email,
+		"taxId":            profile.TaxID,
+		"hasLogo":          profile.HasLogo,
+		"currency":         profile.Currency,
+		"canonicalUoM":     profile.CanonicalUoM,
+		"themeQDeep":       profile.ThemeQDeep,
+		"themeQAccent":     profile.ThemeQAccent,
+		"themeQSoft":       profile.ThemeQSoft,
+		"themeQInk":        profile.ThemeQInk,
+		"themePDeep":       profile.ThemePDeep,
+		"themePAccent":     profile.ThemePAccent,
+		"themePSoft":       profile.ThemePSoft,
+		"themePInk":        profile.ThemePInk,
+		"approvalRequired": profile.ApprovalRequired,
 	}
 }
 
@@ -150,41 +151,43 @@ func themeAuditDetail(deep, accent, soft, ink string) string {
 
 func (s *Server) updateCompanyProfile(context echo.Context) error {
 	var request struct {
-		LegalName    string `json:"legalName"`
-		Address      string `json:"address"`
-		Phone        string `json:"phone"`
-		Email        string `json:"email"`
-		TaxID        string `json:"taxId"`
-		Currency     string `json:"currency"`
-		CanonicalUoM string `json:"canonicalUoM"`
-		ThemeQDeep   string `json:"themeQDeep"`
-		ThemeQAccent string `json:"themeQAccent"`
-		ThemeQSoft   string `json:"themeQSoft"`
-		ThemeQInk    string `json:"themeQInk"`
-		ThemePDeep   string `json:"themePDeep"`
-		ThemePAccent string `json:"themePAccent"`
-		ThemePSoft   string `json:"themePSoft"`
-		ThemePInk    string `json:"themePInk"`
+		LegalName        string `json:"legalName"`
+		Address          string `json:"address"`
+		Phone            string `json:"phone"`
+		Email            string `json:"email"`
+		TaxID            string `json:"taxId"`
+		Currency         string `json:"currency"`
+		CanonicalUoM     string `json:"canonicalUoM"`
+		ThemeQDeep       string `json:"themeQDeep"`
+		ThemeQAccent     string `json:"themeQAccent"`
+		ThemeQSoft       string `json:"themeQSoft"`
+		ThemeQInk        string `json:"themeQInk"`
+		ThemePDeep       string `json:"themePDeep"`
+		ThemePAccent     string `json:"themePAccent"`
+		ThemePSoft       string `json:"themePSoft"`
+		ThemePInk        string `json:"themePInk"`
+		ApprovalRequired bool   `json:"approvalRequired"`
 	}
 	if err := context.Bind(&request); err != nil {
 		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 	}
 	updated, err := s.database.UpdateCompanyProfile(context.Request().Context(), store.CompanyProfile{
-		LegalName:    request.LegalName,
-		Address:      request.Address,
-		Phone:        request.Phone,
-		Email:        request.Email,
-		TaxID:        request.TaxID,
-		Currency:     request.Currency,
-		CanonicalUoM: request.CanonicalUoM,
-		ThemeQDeep:   request.ThemeQDeep,
-		ThemeQAccent: request.ThemeQAccent,
-		ThemeQSoft:   request.ThemeQSoft,
-		ThemeQInk:    request.ThemeQInk,
-		ThemePDeep:   request.ThemePDeep,
-		ThemePAccent: request.ThemePAccent,
-		ThemePSoft:   request.ThemePSoft,
-		ThemePInk:    request.ThemePInk,
+		LegalName:        request.LegalName,
+		Address:          request.Address,
+		Phone:            request.Phone,
+		Email:            request.Email,
+		TaxID:            request.TaxID,
+		Currency:         request.Currency,
+		CanonicalUoM:     request.CanonicalUoM,
+		ThemeQDeep:       request.ThemeQDeep,
+		ThemeQAccent:     request.ThemeQAccent,
+		ThemeQSoft:       request.ThemeQSoft,
+		ThemeQInk:        request.ThemeQInk,
+		ThemePDeep:       request.ThemePDeep,
+		ThemePAccent:     request.ThemePAccent,
+		ThemePSoft:       request.ThemePSoft,
+		ThemePInk:        request.ThemePInk,
+		ApprovalRequired: request.ApprovalRequired,
 	})
 	if err != nil {
 		switch {
@@ -203,6 +206,27 @@ func (s *Server) updateCompanyProfile(context echo.Context) error {
 	me := sessionUser(context)
 	actorID := me.ID
 	_ = s.database.Audit(context.Request().Context(), &actorID, "company.update", nil, updated.LegalName)
+	return context.JSON(http.StatusOK, companyDTO(updated))
+}
+
+func (s *Server) updateCompanyApprovals(context echo.Context) error {
+	var request struct {
+		ApprovalRequired *bool `json:"approvalRequired"`
+	}
+	if err := context.Bind(&request); err != nil {
+		return context.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+	if request.ApprovalRequired == nil {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "approvalRequired must be true or false"})
+	}
+	updated, err := s.database.SetCompanyApprovalRequired(context.Request().Context(), *request.ApprovalRequired)
+	if err != nil {
+		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "update company approvals"})
+	}
+	me := sessionUser(context)
+	actorID := me.ID
+	_ = s.database.Audit(context.Request().Context(), &actorID, "company.approvals.update", nil,
+		fmt.Sprintf("%t", *request.ApprovalRequired))
 	return context.JSON(http.StatusOK, companyDTO(updated))
 }
 

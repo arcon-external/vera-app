@@ -31,6 +31,7 @@ func main() {
 	backend.ConfigureAPI(client)
 	authAPI := backend.NewAuthAPI()
 	adminAPI := backend.NewAdminAPI()
+	approvalAPI := backend.NewApprovalAPI()
 	updateAPI := backend.NewUpdateAPI()
 	recoveryAPI := backend.NewRecoveryAPI()
 
@@ -51,6 +52,7 @@ func main() {
 			quotationApp,
 			authAPI,
 			adminAPI,
+			approvalAPI,
 			updateAPI,
 			recoveryAPI,
 		},

@@ -17,6 +17,128 @@ export namespace auth {
 
 export namespace backend {
 
+	export class ApprovalReviewDTO {
+	    id: number;
+	    requestId: number;
+	    reviewerId: number;
+	    reviewerName: string;
+	    reviewerEmail: string;
+	    decision: string;
+	    feedback: string;
+	    reviewedAt: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ApprovalReviewDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.requestId = source["requestId"];
+	        this.reviewerId = source["reviewerId"];
+	        this.reviewerName = source["reviewerName"];
+	        this.reviewerEmail = source["reviewerEmail"];
+	        this.decision = source["decision"];
+	        this.feedback = source["feedback"];
+	        this.reviewedAt = source["reviewedAt"];
+	    }
+	}
+	export class ApprovalRequestDTO {
+	    id: number;
+	    teamId?: number;
+	    teamName: string;
+	    documentType: string;
+	    documentId: number;
+	    documentLabel: string;
+	    contentHash: string;
+	    submittedBy: number;
+	    submitterName: string;
+	    submitterEmail: string;
+	    submittedAt: string;
+	    status: string;
+	    decidedAt: string;
+	    decidedBy?: number;
+	    deciderName: string;
+	    decisionFeedback: string;
+	    reviews: ApprovalReviewDTO[];
+
+	    static createFrom(source: any = {}) {
+	        return new ApprovalRequestDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.teamId = source["teamId"];
+	        this.teamName = source["teamName"];
+	        this.documentType = source["documentType"];
+	        this.documentId = source["documentId"];
+	        this.documentLabel = source["documentLabel"];
+	        this.contentHash = source["contentHash"];
+	        this.submittedBy = source["submittedBy"];
+	        this.submitterName = source["submitterName"];
+	        this.submitterEmail = source["submitterEmail"];
+	        this.submittedAt = source["submittedAt"];
+	        this.status = source["status"];
+	        this.decidedAt = source["decidedAt"];
+	        this.decidedBy = source["decidedBy"];
+	        this.deciderName = source["deciderName"];
+	        this.decisionFeedback = source["decisionFeedback"];
+	        this.reviews = this.convertValues(source["reviews"], ApprovalReviewDTO);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ApprovalQueueDTO {
+	    requests: ApprovalRequestDTO[];
+	    pendingCount: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ApprovalQueueDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.requests = this.convertValues(source["requests"], ApprovalRequestDTO);
+	        this.pendingCount = source["pendingCount"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+
 	export class ArchivedQuotationSubItem {
 	    DisplayMarginAmount: string;
 	    Description: string;
@@ -423,6 +545,7 @@ export namespace backend {
 	    ThemeQAccent: string;
 	    Currency: string;
 	    CanonicalUoM: string;
+	    approvalRequired: boolean;
 	    HasLogo: boolean;
 
 	    static createFrom(source: any = {}) {
@@ -446,6 +569,7 @@ export namespace backend {
 	        this.ThemeQAccent = source["ThemeQAccent"];
 	        this.Currency = source["Currency"];
 	        this.CanonicalUoM = source["CanonicalUoM"];
+	        this.approvalRequired = source["approvalRequired"];
 	        this.HasLogo = source["HasLogo"];
 	    }
 	}
@@ -990,6 +1114,42 @@ export namespace backend {
 	    }
 	}
 
+	export class DocumentApprovalStatusDTO {
+	    approvalRequired: boolean;
+	    effectiveStatus: string;
+	    currentContentHash: string;
+	    latest?: ApprovalRequestDTO;
+
+	    static createFrom(source: any = {}) {
+	        return new DocumentApprovalStatusDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.approvalRequired = source["approvalRequired"];
+	        this.effectiveStatus = source["effectiveStatus"];
+	        this.currentContentHash = source["currentContentHash"];
+	        this.latest = this.convertValues(source["latest"], ApprovalRequestDTO);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class DraftDTO {
 	    Payload: string;
 	    Subject: string;

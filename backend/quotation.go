@@ -227,16 +227,17 @@ type Quotation struct {
 }
 
 type CompanyIdentity struct {
-	Name         string
-	Address      string
-	Currency     string
-	CanonicalUoM string
-	Units        map[string]string
-	ThemeQDeep   string
-	ThemeQAccent string
-	ThemeQSoft   string
-	ThemeQInk    string
-	Labels       labels.DocumentLabels
+	Name             string
+	Address          string
+	Currency         string
+	CanonicalUoM     string
+	ApprovalRequired bool `json:"approvalRequired"`
+	Units            map[string]string
+	ThemeQDeep       string
+	ThemeQAccent     string
+	ThemeQSoft       string
+	ThemeQInk        string
+	Labels           labels.DocumentLabels
 }
 
 func defaultUnitsMap() map[string]string {
@@ -312,16 +313,17 @@ func (q *Quotation) RefreshCompanyIdentity() error {
 		effective = labels.ResolveOverrides(overrides)
 	}
 	q.companyIdentity = &CompanyIdentity{
-		Name:         profile.LegalName,
-		Address:      profile.Address,
-		Currency:     profile.Currency,
-		CanonicalUoM: profile.CanonicalUoM,
-		Units:        unitMap,
-		ThemeQDeep:   profile.ThemeQDeep,
-		ThemeQAccent: profile.ThemeQAccent,
-		ThemeQSoft:   profile.ThemeQSoft,
-		ThemeQInk:    profile.ThemeQInk,
-		Labels:       effective,
+		Name:             profile.LegalName,
+		Address:          profile.Address,
+		Currency:         profile.Currency,
+		CanonicalUoM:     profile.CanonicalUoM,
+		ApprovalRequired: profile.ApprovalRequired,
+		Units:            unitMap,
+		ThemeQDeep:       profile.ThemeQDeep,
+		ThemeQAccent:     profile.ThemeQAccent,
+		ThemeQSoft:       profile.ThemeQSoft,
+		ThemeQInk:        profile.ThemeQInk,
+		Labels:           effective,
 	}
 	if profile.HasLogo {
 		var artwork struct {
@@ -358,16 +360,17 @@ func (q *Quotation) resolveCompanyIdentity() (CompanyIdentity, error) {
 			return CompanyIdentity{}, err
 		}
 		return completeIdentity(CompanyIdentity{
-			Name:         profile.LegalName,
-			Address:      profile.Address,
-			Currency:     profile.Currency,
-			CanonicalUoM: profile.CanonicalUoM,
-			Units:        unitMap,
-			ThemeQDeep:   profile.ThemeQDeep,
-			ThemeQAccent: profile.ThemeQAccent,
-			ThemeQSoft:   profile.ThemeQSoft,
-			ThemeQInk:    profile.ThemeQInk,
-			Labels:       effective,
+			Name:             profile.LegalName,
+			Address:          profile.Address,
+			Currency:         profile.Currency,
+			CanonicalUoM:     profile.CanonicalUoM,
+			ApprovalRequired: profile.ApprovalRequired,
+			Units:            unitMap,
+			ThemeQDeep:       profile.ThemeQDeep,
+			ThemeQAccent:     profile.ThemeQAccent,
+			ThemeQSoft:       profile.ThemeQSoft,
+			ThemeQInk:        profile.ThemeQInk,
+			Labels:           effective,
 		}), nil
 	}
 	if q.companyIdentity == nil {

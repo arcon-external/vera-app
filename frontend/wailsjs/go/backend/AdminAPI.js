@@ -102,6 +102,10 @@ export function RenameTeam(arg1, arg2) {
   return window['go']['backend']['AdminAPI']['RenameTeam'](arg1, arg2);
 }
 
+export function SetCompanyApprovalRequired(arg1) {
+  return window['go']['backend']['AdminAPI']['SetCompanyApprovalRequired'](arg1);
+}
+
 export function SetCompanyLogo(arg1, arg2) {
   return window['go']['backend']['AdminAPI']['SetCompanyLogo'](arg1, arg2);
 }

@@ -54,6 +54,8 @@ export function RemoveTeamMember(arg1:number,arg2:number):Promise<void>;
 
 export function RenameTeam(arg1:number,arg2:string):Promise<backend.ManagedTeam>;
 
+export function SetCompanyApprovalRequired(arg1:boolean):Promise<backend.CompanyProfile>;
+
 export function SetCompanyLogo(arg1:string,arg2:string):Promise<void>;
 
 export function SetContext(arg1:context.Context):Promise<void>;

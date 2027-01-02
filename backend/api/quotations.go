@@ -94,6 +94,305 @@ func draftExportCurrencyBlock(draft store.Draft, profile store.CompanyProfile) s
 		name, stored, live, stored)
 }
 
+type quotationDraftSnapshot struct {
+	CustomerID *int64                        `json:"customerId"`
+	Items      []quotationDraftSnapshotItem  `json:"items"`
+	Details    quotationDraftSnapshotDetails `json:"details"`
+}
+
+type quotationDraftSnapshotItem struct {
+	Description     *string                         `json:"description"`
+	Bullets         []string                        `json:"bullets"`
+	Qty             *string                         `json:"qty"`
+	UoM             *string                         `json:"uom"`
+	UnitPrice       *string                         `json:"unitPrice"`
+	MarginEnabled   bool                            `json:"marginEnabled"`
+	MarginPercent   *string                         `json:"marginPercent"`
+	DiscountEnabled bool                            `json:"discountEnabled"`
+	DiscountPercent *string                         `json:"discountPercent"`
+	SubItems        []quotationDraftSnapshotSubItem `json:"subItems"`
+	ShowSubPrices   bool                            `json:"showSubPrices"`
+}
+
+type quotationDraftSnapshotSubItem struct {
+	Description     *string  `json:"description"`
+	Qty             *string  `json:"qty"`
+	UoM             *string  `json:"uom"`
+	UnitCost        *string  `json:"unitCost"`
+	MarginEnabled   bool     `json:"marginEnabled"`
+	MarginPercent   *string  `json:"marginPercent"`
+	DiscountEnabled bool     `json:"discountEnabled"`
+	DiscountPercent *string  `json:"discountPercent"`
+	Bullets         []string `json:"bullets"`
+}
+
+type quotationDraftSnapshotDetails struct {
+	Subject         *string `json:"subject"`
+	RecipientName   *string `json:"recipientName"`
+	Validity        *int    `json:"validity"`
+	PaymentTerm     *int    `json:"paymentTerm"`
+	LeadTimeYears   *int    `json:"leadTimeYears"`
+	LeadTimeMonths  *int    `json:"leadTimeMonths"`
+	LeadTimeWeeks   *int    `json:"leadTimeWeeks"`
+	LeadTimeDays    *int    `json:"leadTimeDays"`
+	LeadTime        *int    `json:"leadTime"`
+	DiscountPercent *int    `json:"discountPercent"`
+	Incoterm        *string `json:"incoterm"`
+	TaxZone         *string `json:"taxZone"`
+	TaxType         *string `json:"taxType"`
+	ServiceCategory *string `json:"serviceCategory"`
+	TaxCategory     *string `json:"taxCategory"`
+	Note            *string `json:"note"`
+}
+
+func quotationDraftString(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
+func quotationDraftInt(value *int, fallback int) int {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}
+
+func quotationDraftParseInt(value string) int64 {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return 0
+	}
+	negative := false
+	if text[0] == '+' || text[0] == '-' {
+		negative = text[0] == '-'
+		text = text[1:]
+	}
+	end := 0
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	parsed, err := strconv.ParseInt(text[:end], 10, 64)
+	if err != nil {
+		return 0
+	}
+	if negative {
+		return -parsed
+	}
+	return parsed
+}
+
+func quotationDraftDescription(description string, bullets []string) string {
+	parts := make([]string, 0, len(bullets)+1)
+	parts = append(parts, description)
+	for _, line := range bullets {
+		parts = append(parts, "- "+line)
+	}
+	return strings.Join(parts, "\n")
+}
+
+func quotationDraftItemHasContent(item quotationDraftSnapshotItem) bool {
+	if strings.TrimSpace(quotationDraftString(item.Description, "")) != "" {
+		return true
+	}
+	for _, line := range item.Bullets {
+		if strings.TrimSpace(line) != "" {
+			return true
+		}
+	}
+	for _, sub := range item.SubItems {
+		if strings.TrimSpace(quotationDraftString(sub.Description, "")) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func draftPayloadMatchesQuotationInput(payload json.RawMessage, input backend.QuotationInput) bool {
+	var snapshot quotationDraftSnapshot
+	if err := json.Unmarshal(payload, &snapshot); err != nil {
+		return false
+	}
+	customerID := int64(0)
+	if snapshot.CustomerID != nil {
+		customerID = *snapshot.CustomerID
+	}
+	if customerID != int64(input.CustomerID) {
+		return false
+	}
+	details := snapshot.Details
+	if input.Subject != quotationDraftString(details.Subject, "") {
+		return false
+	}
+	if input.RecipientName != quotationDraftString(details.RecipientName, "") {
+		return false
+	}
+	if input.Note != quotationDraftString(details.Note, "") {
+		return false
+	}
+	if int64(input.Validity) != int64(quotationDraftInt(details.Validity, 30)) {
+		return false
+	}
+	if int64(input.PaymentTerm) != int64(quotationDraftInt(details.PaymentTerm, 90)) {
+		return false
+	}
+	if int64(input.LeadTimeYears) != int64(quotationDraftInt(details.LeadTimeYears, 0)) {
+		return false
+	}
+	if int64(input.LeadTimeMonths) != int64(quotationDraftInt(details.LeadTimeMonths, 0)) {
+		return false
+	}
+	if int64(input.LeadTimeWeeks) != int64(quotationDraftInt(details.LeadTimeWeeks, 0)) {
+		return false
+	}
+	if int64(input.LeadTimeDays) != int64(quotationDraftInt(details.LeadTimeDays,
+		quotationDraftInt(details.LeadTime, 0))) {
+		return false
+	}
+	if int64(input.DiscountPercent) != int64(quotationDraftInt(details.DiscountPercent, 0)) {
+		return false
+	}
+	if input.Incoterm != quotationDraftString(details.Incoterm, "EXW") {
+		return false
+	}
+	zone := quotationDraftString(details.TaxZone, "FTZ")
+	if zone == "" {
+		zone = "FTZ"
+	}
+	inputZone := input.TaxZone
+	if inputZone == "" {
+		inputZone = "FTZ"
+	}
+	if zone != inputZone {
+		return false
+	}
+	rawTaxType := quotationDraftString(details.TaxType, "Goods")
+	expectedService := ""
+	if rawTaxType == "Services" {
+		expectedService = quotationDraftString(details.ServiceCategory, "")
+	}
+	if input.ServiceCategory != expectedService {
+		return false
+	}
+	taxType := rawTaxType
+	if taxType == "" && zone == "FTZ" {
+		taxType = "Goods"
+	}
+	inputTaxType := input.TaxType
+	if inputTaxType == "" && inputZone == "FTZ" {
+		inputTaxType = "Goods"
+	}
+	if taxType != inputTaxType {
+		return false
+	}
+	if input.TaxCategory != quotationDraftString(details.TaxCategory, "") {
+		return false
+	}
+	items := make([]quotationDraftSnapshotItem, 0, len(snapshot.Items))
+	for _, item := range snapshot.Items {
+		if quotationDraftItemHasContent(item) {
+			items = append(items, item)
+		}
+	}
+	if len(items) != len(input.Items) {
+		return false
+	}
+	for index, raw := range items {
+		expected := input.Items[index]
+		if len(raw.SubItems) == 0 {
+			if expected.Description != quotationDraftDescription(
+				quotationDraftString(raw.Description, ""), raw.Bullets) {
+				return false
+			}
+			if int64(expected.Qty) != quotationDraftParseInt(quotationDraftString(raw.Qty, "1")) {
+				return false
+			}
+			if expected.UoM != quotationDraftString(raw.UoM, "Lot") {
+				return false
+			}
+			if int64(expected.UnitPrice) != quotationDraftParseInt(quotationDraftString(raw.UnitPrice, "")) {
+				return false
+			}
+			if expected.MarginEnabled != raw.MarginEnabled {
+				return false
+			}
+			if int64(expected.MarginPercent) != quotationDraftParseInt(quotationDraftString(raw.MarginPercent, "0")) {
+				return false
+			}
+			if expected.DiscountEnabled != raw.DiscountEnabled {
+				return false
+			}
+			if int64(expected.DiscountPercent) != quotationDraftParseInt(quotationDraftString(raw.DiscountPercent, "0")) {
+				return false
+			}
+			if expected.ShowSubPrices || len(expected.SubItems) != 0 {
+				return false
+			}
+			continue
+		}
+		if expected.Description != quotationDraftString(raw.Description, "") {
+			return false
+		}
+		if expected.Qty != 1 || expected.UnitPrice != 0 ||
+			expected.MarginEnabled || expected.MarginPercent != 0 ||
+			expected.DiscountEnabled || expected.DiscountPercent != 0 {
+			return false
+		}
+		if expected.ShowSubPrices != raw.ShowSubPrices {
+			return false
+		}
+		if len(expected.SubItems) != len(raw.SubItems) {
+			return false
+		}
+		for subIndex, rawSub := range raw.SubItems {
+			expectedSub := expected.SubItems[subIndex]
+			if expectedSub.Description != quotationDraftString(rawSub.Description, "") {
+				return false
+			}
+			if int64(expectedSub.Qty) != quotationDraftParseInt(quotationDraftString(rawSub.Qty, "1")) {
+				return false
+			}
+			if expectedSub.UoM != quotationDraftString(rawSub.UoM, "Lot") {
+				return false
+			}
+			if int64(expectedSub.UnitCost) != quotationDraftParseInt(quotationDraftString(rawSub.UnitCost, "")) {
+				return false
+			}
+			if expectedSub.MarginEnabled != rawSub.MarginEnabled {
+				return false
+			}
+			if int64(expectedSub.MarginPercent) != quotationDraftParseInt(quotationDraftString(rawSub.MarginPercent, "0")) {
+				return false
+			}
+			if expectedSub.DiscountEnabled != rawSub.DiscountEnabled {
+				return false
+			}
+			if int64(expectedSub.DiscountPercent) != quotationDraftParseInt(quotationDraftString(rawSub.DiscountPercent, "0")) {
+				return false
+			}
+			lines := make([]string, 0, len(rawSub.Bullets))
+			for _, line := range rawSub.Bullets {
+				if strings.TrimSpace(line) != "" {
+					lines = append(lines, line)
+				}
+			}
+			if len(expectedSub.SubSubItems) != len(lines) {
+				return false
+			}
+			for lineIndex, line := range lines {
+				if expectedSub.SubSubItems[lineIndex].Description != line {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 func (s *Server) exportEndpoint(context echo.Context) error {
 	var envelope map[string]any
 	if err := context.Bind(&envelope); err != nil {
@@ -124,18 +423,23 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 		return s.exportCorrection(context, rawInput, quoteNumber, revision, revisionValue,
 			revisionPresent, hasNestedInput, reason)
 	}
+	profile, err := s.database.GetCompanyProfile(context.Request().Context())
+	if err != nil {
+		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "load company profile"})
+	}
+	user := requestUser(context)
+	var sourceDraft store.Draft
+	draftFound := false
 	if sourceDraftID > 0 {
-		draft, err := s.database.GetDraft(context.Request().Context(), sourceDraftID, requestUser(context).ID)
+		loaded, err := s.database.GetDraft(context.Request().Context(), sourceDraftID, user.ID)
 		switch {
 		case errors.Is(err, store.ErrDraftNotFound):
 		case err != nil:
 			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "load draft"})
 		default:
-			profile, err := s.database.GetCompanyProfile(context.Request().Context())
-			if err != nil {
-				return context.JSON(http.StatusInternalServerError, map[string]string{"error": "load company profile"})
-			}
-			if blocked := draftExportCurrencyBlock(draft, profile); blocked != "" {
+			sourceDraft = loaded
+			draftFound = true
+			if blocked := draftExportCurrencyBlock(sourceDraft, profile); blocked != "" {
 				return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": blocked})
 			}
 		}
@@ -144,7 +448,23 @@ func (s *Server) exportEndpoint(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	}
-	quotation, err := s.prepareQuotation(context.Request().Context(), requestUser(context), input)
+	if profile.ApprovalRequired && user.Role == "staff" {
+		if sourceDraftID <= 0 || !draftFound {
+			return approvalGateError(context, store.ErrApprovalRequired)
+		}
+		draftHash, err := store.HashCanonicalJSON(sourceDraft.Payload)
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "hash draft"})
+		}
+		if !draftPayloadMatchesQuotationInput(sourceDraft.Payload, input) {
+			return approvalGateError(context, store.ErrApprovalStale)
+		}
+		if err := s.database.CheckQuotationDraftApproval(
+			context.Request().Context(), user.ID, sourceDraftID, draftHash); err != nil {
+			return approvalGateError(context, err)
+		}
+	}
+	quotation, err := s.prepareQuotation(context.Request().Context(), user, input)
 	if err != nil {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
 	}
@@ -249,6 +569,16 @@ func (s *Server) exportCorrection(
 	hasInput bool,
 	reason string,
 ) error {
+	requestContext := context.Request().Context()
+	if requestUser(context).Role == "staff" {
+		profile, err := s.database.GetCompanyProfile(requestContext)
+		if err != nil {
+			return context.JSON(http.StatusInternalServerError, map[string]string{"error": "load company profile"})
+		}
+		if profile.ApprovalRequired {
+			return approvalGateError(context, store.ErrApprovalRequired)
+		}
+	}
 	trimmedNumber := strings.TrimSpace(quoteNumber)
 	if !hasInput || trimmedNumber == "" || !revisionPresent ||
 		revisionValue < 0 || revisionValue > 32767 ||
@@ -264,7 +594,6 @@ func (s *Server) exportCorrection(
 			"code":  "signing_unavailable",
 		})
 	}
-	requestContext := context.Request().Context()
 	input, err := decodeInput(rawInput)
 	if err != nil {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
