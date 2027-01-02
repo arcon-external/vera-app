@@ -21,6 +21,7 @@ func (a *app) tree() *command {
 			usersCommands(),
 			requestsCommands(),
 			backupCommands(),
+			platformCommands(),
 		},
 		netCommands(),
 	)

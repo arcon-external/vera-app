@@ -142,11 +142,11 @@ func (s *Store) OrgForLoginEmail(ctx context.Context, email string) (string, boo
 }
 
 func (s *Store) OrgForLoginEmailWithError(ctx context.Context, email string) (string, bool, error) {
-	return s.orgForLookup(ctx, `SELECT %s.org_id_for_login_email($1)::text`, email)
+	return s.orgForLookup(ctx, `SELECT COALESCE(`+s.configSchema()+`.org_id_for_login_email($1)::text, '')`, email)
 }
 
 func (s *Store) orgForSessionToken(ctx context.Context, tokenHash string) (string, bool, error) {
-	return s.orgForLookup(ctx, `SELECT %s.org_id_for_session_token($1)::text`, tokenHash)
+	return s.orgForLookup(ctx, `SELECT COALESCE(`+s.configSchema()+`.org_id_for_session_token($1)::text, '')`, tokenHash)
 }
 
 func (s *Store) OrgForSessionToken(ctx context.Context, tokenHash string) (string, bool) {
@@ -164,7 +164,7 @@ func (s *Store) OrgForInviteToken(ctx context.Context, tokenHash string) (string
 }
 
 func (s *Store) OrgForInviteTokenWithError(ctx context.Context, tokenHash string) (string, bool, error) {
-	return s.orgForLookup(ctx, `SELECT %s.org_id_for_invite_token($1)::text`, tokenHash)
+	return s.orgForLookup(ctx, `SELECT COALESCE(`+s.configSchema()+`.org_id_for_invite_token($1)::text, '')`, tokenHash)
 }
 
 func (s *Store) OrgForVerificationShortID(ctx context.Context, shortID string) (string, bool) {
@@ -177,33 +177,23 @@ func (s *Store) OrgForVerificationShortIDWithError(ctx context.Context, shortID 
 	if normalized == "" {
 		return "", false, nil
 	}
-	return s.orgForLookup(ctx, `SELECT %s.org_id_for_verification_short_id($1)::text`, normalized)
+	return s.orgForLookup(ctx, `SELECT COALESCE(`+s.configSchema()+`.org_id_for_verification_short_id($1)::text, '')`, normalized)
 }
 
-func (s *Store) orgForLookup(ctx context.Context, query string, args ...any) (string, bool, error) {
+func (s *Store) orgForLookup(ctx context.Context, query string, arg any) (string, bool, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", false, err
 	}
-	schema := s.configSchema()
-	count := strings.Count(query, "%s")
-	formatted := query
-	if count > 0 {
-		values := make([]any, count)
-		for index := range values {
-			values[index] = schema
-		}
-		formatted = fmt.Sprintf(query, values...)
-	}
-	var orgID *string
-	if err := pool.QueryRow(ctx, formatted, args...).Scan(&orgID); err != nil {
+	var orgID string
+	if err := pool.QueryRow(ctx, query, arg).Scan(&orgID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", false, nil
 		}
 		return "", false, err
 	}
-	if orgID == nil {
+	if orgID == "" {
 		return "", false, nil
 	}
-	return *orgID, true, nil
+	return orgID, true, nil
 }

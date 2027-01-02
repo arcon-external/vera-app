@@ -158,11 +158,22 @@ func grantRuntimePrivileges(ctx context.Context, conn *pgx.Conn, schema, role st
 			return fmt.Errorf("grant runtime role privileges: %w", err)
 		}
 	}
+	orgCreationKeysExists, err := runtimeTableExists(ctx, conn, schema, "org_creation_keys")
+	if err != nil {
+		return err
+	}
+	if orgCreationKeysExists {
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"REVOKE ALL ON TABLE %s.%s FROM %s",
+			quotedSchema, quoteIdentifier("org_creation_keys"), quotedRole)); err != nil {
+			return fmt.Errorf("revoke runtime privileges on org_creation_keys: %w", err)
+		}
+	}
 	rows, err := conn.Query(ctx, `
 		SELECT tablename
 		FROM pg_tables
 		WHERE schemaname = $1
-		  AND tablename NOT IN ('schema_migrations', 'organizations', 'tax_rates', 'signing_keys')
+		  AND tablename NOT IN ('schema_migrations', 'organizations', 'tax_rates', 'signing_keys', 'org_creation_keys')
 		ORDER BY tablename`, schema)
 	if err != nil {
 		return fmt.Errorf("list runtime tables in schema %s: %w", schema, err)
@@ -195,6 +206,17 @@ func grantRuntimePrivileges(ctx context.Context, conn *pgx.Conn, schema, role st
 	if _, err := conn.Exec(ctx, fmt.Sprintf(
 		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %s TO %s", quotedSchema, quotedRole)); err != nil {
 		return fmt.Errorf("grant runtime sequence privileges: %w", err)
+	}
+	orgCreationKeysSeqExists, err := runtimeTableExists(ctx, conn, schema, "org_creation_keys_id_seq")
+	if err != nil {
+		return err
+	}
+	if orgCreationKeysSeqExists {
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"REVOKE ALL ON SEQUENCE %s.%s FROM %s",
+			quotedSchema, quoteIdentifier("org_creation_keys_id_seq"), quotedRole)); err != nil {
+			return fmt.Errorf("revoke runtime privileges on org_creation_keys_id_seq: %w", err)
+		}
 	}
 	if _, err := conn.Exec(ctx, fmt.Sprintf(
 		"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %s FROM %s", quotedSchema, quotedRole)); err != nil {
@@ -241,6 +263,16 @@ func runtimeFunctionExists(ctx context.Context, conn *pgx.Conn, schema, signatur
 		"SELECT to_regprocedure(format('%I.%s', $1::text, $2::text)) IS NOT NULL",
 		schema, signature).Scan(&exists); err != nil {
 		return false, fmt.Errorf("check runtime function %s: %w", signature, err)
+	}
+	return exists, nil
+}
+
+func runtimeTableExists(ctx context.Context, conn *pgx.Conn, schema, table string) (bool, error) {
+	var exists bool
+	if err := conn.QueryRow(ctx,
+		"SELECT to_regclass(format('%I.%I', $1::text, $2::text)) IS NOT NULL",
+		schema, table).Scan(&exists); err != nil {
+		return false, fmt.Errorf("check runtime table %s: %w", table, err)
 	}
 	return exists, nil
 }

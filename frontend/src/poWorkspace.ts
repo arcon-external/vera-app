@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { GetPurchaseOrder } from "@backend/backend/Quotation";
-import { isSavedPurchaseOrder, type PurchaseOrderReviewDTO } from "./poFinalize";
+import type { PurchaseOrderReviewDTO } from "./poFinalize";
 import type { AppPage } from "./poLeaveGuard";
 import type { PurchaseOrderDTO } from "./purchaseOrder";
 
@@ -146,7 +146,7 @@ export function usePurchaseOrderWorkspace(
         ? "refreshing"
         : repairing !== null
           ? "repair"
-          : isSavedPurchaseOrder(draft) && !correcting
+          : draft.State === "saved" && !correcting
             ? "saved"
             : "editor";
 

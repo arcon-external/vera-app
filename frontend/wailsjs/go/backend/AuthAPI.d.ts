@@ -6,6 +6,8 @@ export function ChangePassword(arg1:string,arg2:string):Promise<void>;
 
 export function CheckSession():Promise<backend.SessionStatus>;
 
+export function CreateCompany(arg1:backend.CreateCompanyInput):Promise<backend.AuthUserDTO>;
+
 export function CurrentUser():Promise<backend.AuthUserDTO>;
 
 export function Environment():Promise<string>;

@@ -10,6 +10,10 @@ export function CheckSession() {
   return window['go']['backend']['AuthAPI']['CheckSession']();
 }
 
+export function CreateCompany(arg1) {
+  return window['go']['backend']['AuthAPI']['CreateCompany'](arg1);
+}
+
 export function CurrentUser() {
   return window['go']['backend']['AuthAPI']['CurrentUser']();
 }

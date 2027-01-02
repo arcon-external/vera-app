@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Login, RedeemInvite } from "@backend/backend/AuthAPI";
 import { CheckForUpdates } from "@backend/backend/UpdateAPI";
 import type { backend } from "@backend/models";
@@ -55,64 +55,35 @@ export async function submitSignIn(
 const inputClass =
   "w-full rounded-md border border-rule bg-white px-3 py-2.5 text-body text-ink-900 outline-hidden transition placeholder:text-ink-300 hover:border-ink-300 focus:border-accent-400 focus:ring-2 focus:ring-accent-500/20";
 
-function ShieldIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" />
-      <path d="M9.5 12l2 2 3.5-4" />
-    </svg>
-  );
-}
+export type LoginMode = "signin" | "join" | "create";
 
-function DocumentIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M6 3h8l4 4v14H6V3z" />
-      <path d="M14 3v4h4" />
-      <path d="M9 12h6M9 15.5h6" />
-    </svg>
-  );
-}
+export const LOGIN_MODES = [
+  { id: "signin", label: "Sign in" },
+  { id: "join", label: "Join" },
+  { id: "create", label: "Create" },
+] as const;
 
-function ArchiveIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="4" width="18" height="5" rx="1" />
-      <path d="M5 9v10h14V9" />
-      <path d="M10 13h4" />
-    </svg>
-  );
-}
+const ONBOARDING_FEATURES = [
+  {
+    title: "Create a company",
+    detail:
+      "with a platform-issued creation key to set up an isolated workspace and its first admin.",
+  },
+  {
+    title: "Join a company",
+    detail: "using a single-use invite code from your company admin.",
+  },
+  {
+    title: "Sign in",
+    detail: "with your existing company email and password.",
+  },
+] as const;
+
+const CreateCompanyForm = lazy(() =>
+  import("./CreateCompanyForm").then((module) => ({
+    default: module.CreateCompanyForm,
+  }))
+);
 
 function EyeIcon({ off }: { off: boolean }) {
   return (
@@ -232,7 +203,7 @@ export function LoginPage({
   sessionEnded?: boolean;
   environment?: AppEnvironment;
 }) {
-  const [mode, setMode] = useState<"signin" | "setup">("signin");
+  const [mode, setMode] = useState<LoginMode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -273,7 +244,7 @@ export function LoginPage({
     );
   };
 
-  const switchMode = (next: "signin" | "setup") => {
+  const switchMode = (next: LoginMode) => {
     setMode(next);
     setError("");
     setActivatedEmail(null);
@@ -334,32 +305,90 @@ export function LoginPage({
 
   return (
     <div className="flex min-h-full items-center justify-center px-5 py-12">
-      <div className="w-full max-w-[420px]">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <VeraLogo className="h-16 w-auto" />
-          {environment === "staging" ? (
-            <div className="mt-3">
-              <StagingBadge subtle />
+      <div className="grid w-full max-w-[960px] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-12">
+        <div className="flex flex-col items-start">
+          <div className="flex items-center gap-3">
+            <VeraLogo className="h-12 w-auto" />
+            <div>
+              <div className="flex items-center gap-2">
+                <p className="text-display font-semibold tracking-[-0.03em] text-ink-950">
+                  Vera
+                </p>
+                {environment === "staging" ? <StagingBadge subtle /> : null}
+              </div>
+              <p className="text-caption text-ink-500">
+                Quotation Generator · PT Arcon Penta Persada
+              </p>
             </div>
-          ) : null}
-          <p className="mt-3 text-display font-semibold tracking-[-0.03em] text-ink-950">
-            Vera
+          </div>
+          <p className="mt-5 max-w-[360px] text-lead text-ink-700">
+            One isolated workspace per company — quotations, purchase orders,
+            teams, and approvals kept strictly private.
           </p>
-          <p className="mt-1 text-body text-ink-500">
-            Quotation Generator · PT Arcon Penta Persada
+          <ul className="mt-6 flex w-full max-w-[400px] flex-col gap-3">
+            {ONBOARDING_FEATURES.map((feature) => (
+              <li
+                key={feature.title}
+                className="flex items-start gap-2.5 text-caption leading-relaxed text-ink-500"
+              >
+                <span
+                  className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-accent-800"
+                  aria-hidden="true"
+                />
+                <span>
+                  <strong className="font-semibold text-ink-800">
+                    {feature.title}
+                  </strong>{" "}
+                  {feature.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-5 text-caption leading-relaxed text-ink-400">
+            Contact your administrator if you cannot sign in.
           </p>
         </div>
-        {mode === "signin" && environment !== "staging" && updateNotice !== null ? (
-          <LoginUpdateNotice {...updateNotice} />
-        ) : null}
-        {mode === "signin" && sessionEnded ? (
-          <div className="mb-4" role="status">
-            <StatusBanner tone="info">
-              Your session ended. Sign in to continue where you left off.
-            </StatusBanner>
-          </div>
-        ) : null}
-        <Card className="p-6">
+        <div className="w-full">
+          {mode === "signin" && environment !== "staging" && updateNotice !== null ? (
+            <LoginUpdateNotice {...updateNotice} />
+          ) : null}
+          {mode === "signin" && sessionEnded ? (
+            <div className="mb-4" role="status">
+              <StatusBanner tone="info">
+                Your session ended. Sign in to continue where you left off.
+              </StatusBanner>
+            </div>
+          ) : null}
+          <Card className="p-6">
+            <div
+              className="mb-5 grid grid-cols-3 gap-1 rounded-lg bg-paper-subtle p-1"
+              role="tablist"
+              aria-label="Vera access"
+            >
+              {LOGIN_MODES.map((item) => {
+                const active = mode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-label={item.label}
+                    aria-selected={active}
+                    onClick={() => switchMode(item.id)}
+                    className={`min-w-0 whitespace-nowrap rounded-md px-2 py-1.5 text-caption transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+                      active
+                        ? "bg-white font-semibold text-accent-900 shadow-sm"
+                        : "font-medium text-ink-500 hover:text-ink-800"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    {item.id === "signin" ? (
+                      <span className="sr-only"> to continue</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
           {mode === "signin" ? (
           <form onSubmit={submit} className="flex flex-col gap-4">
             {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
@@ -430,14 +459,14 @@ export function LoginPage({
               First time here?{" "}
               <button
                 type="button"
-                onClick={() => switchMode("setup")}
+                onClick={() => switchMode("join")}
                 className="font-medium text-ink-900 underline underline-offset-2 hover:text-ink-700"
               >
                 Activate with an invite code
               </button>
             </p>
           </form>
-          ) : activatedEmail !== null ? (
+          ) : mode === "join" && activatedEmail !== null ? (
           <div className="flex flex-col gap-4">
             <StatusBanner tone="info">
               Your account is activated. Sign in with your new password.
@@ -458,7 +487,7 @@ export function LoginPage({
               Finish and return to sign in
             </Button>
           </div>
-          ) : (
+          ) : mode === "join" ? (
           <form onSubmit={activate} className="flex flex-col gap-4">
             {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
             <label className="flex flex-col gap-1.5">
@@ -529,25 +558,19 @@ export function LoginPage({
               </button>
             </p>
           </form>
+          ) : (
+            <Suspense
+              fallback={
+                <p role="status" className="py-8 text-center text-caption text-ink-500">
+                  Loading company setup…
+                </p>
+              }
+            >
+              <CreateCompanyForm onSignedIn={onSignedIn} />
+            </Suspense>
           )}
-        </Card>
-        <ul className="mt-6 flex flex-col gap-2.5 border-t border-rule pt-5">
-          <li className="flex items-center justify-center gap-2 text-caption text-ink-500">
-            <ShieldIcon />
-            Admin-managed accounts, one person per device
-          </li>
-          <li className="flex items-center justify-center gap-2 text-caption text-ink-500">
-            <DocumentIcon />
-            Margins with FTZ and non-FTZ tax computed inside
-          </li>
-          <li className="flex items-center justify-center gap-2 text-caption text-ink-500">
-            <ArchiveIcon />
-            Every export kept as a numbered revision
-          </li>
-        </ul>
-        <p className="mt-4 text-center text-caption leading-relaxed text-ink-400">
-          Contact your administrator if you cannot sign in.
-        </p>
+          </Card>
+        </div>
       </div>
     </div>
   );

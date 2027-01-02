@@ -45,7 +45,6 @@ import type { DetailsState } from "./components/DetailsPanel";
 import type { EditorItem, EditorSubItem } from "./components/ItemEditor";
 import type { CompanyUnitOption } from "./companyUnits";
 import { Button, Card, SectionHeading, StatusBanner } from "./components/ui";
-import { FinalSaveButton } from "./components/FinalSaveButton";
 import { MAX_MARGIN_PERCENT, parseMoneyInput } from "./format";
 import type { CurrencyInfo } from "./format";
 import type { CustomerPreview, InternalBreakdown } from "./preview";
@@ -77,10 +76,7 @@ import {
   normalizeTaxType,
   normalizeTaxZone,
 } from "./tax";
-import { LoginPage } from "./components/LoginPage";
 import type { SignedInUser } from "./components/LoginPage";
-import { HomeDashboard } from "./components/home/HomePage";
-import { createHomeSource } from "./homeSource";
 import type { NextUpAction } from "./home";
 import type {
   POSourceAvailability,
@@ -121,7 +117,7 @@ import {
   pushHistory,
 } from "./pageHistory";
 import { usePurchaseOrderWorkspace } from "./poWorkspace";
-import { blankPurchaseOrderDraft } from "./purchaseOrder";
+import { blankPurchaseOrderDraft } from "./purchaseOrderBlank";
 import type { PurchaseOrderLinkTaxPrompt } from "./poDraftLink";
 import { UpdateBanner, useUpdateState } from "./components/UpdateBanner";
 import {
@@ -143,7 +139,6 @@ import { GetCompanyUnits, GetCurrencyCatalogue } from "@backend/backend/AdminAPI
 import { loadBindings, matchShortcut } from "./shortcuts";
 import { useQuotationLineSelection } from "./useQuotationLineSelection";
 import { lineRowKey, planBlockMove } from "./selectionTree";
-import { ShortcutsHelp } from "./components/ShortcutsHelp";
 import { WhatsNewModal, useWhatsNew } from "./components/WhatsNew";
 import { errorMessage } from "./errors";
 import {
@@ -170,6 +165,26 @@ import { CurrencyUnknownCard } from "./components/CurrencyUnknownCard";
 import { normalizeAppEnvironment, type AppEnvironment } from "./environment";
 import { canReviewApprovals } from "./approvals";
 
+const LoginPage = lazy(() =>
+  import("./components/LoginPage").then((module) => ({
+    default: module.LoginPage,
+  }))
+);
+const FinalSaveButton = lazy(() =>
+  import("./components/FinalSaveButton").then((module) => ({
+    default: module.FinalSaveButton,
+  }))
+);
+const ShortcutsHelp = lazy(() =>
+  import("./components/ShortcutsHelp").then((module) => ({
+    default: module.ShortcutsHelp,
+  }))
+);
+const HomeDashboard = lazy(() =>
+  import("./components/home/HomePage").then((module) => ({
+    default: module.HomeDashboard,
+  }))
+);
 const QuotationCreateWorkspace = lazy(() =>
   import("./components/QuotationCreateWorkspace").then((module) => ({
     default: module.QuotationCreateWorkspace,
@@ -1679,7 +1694,6 @@ function App() {
     [clearPreview, companyCurrency, pushToast]
   );
 
-  const homeSource = useMemo(() => createHomeSource(), []);
   const pendingHomeFinalSave = useRef<{ poId: number; at: number } | null>(null);
   useEffect(() => {
     const pending = pendingHomeFinalSave.current;
@@ -2618,7 +2632,9 @@ function App() {
   return (
     <>
       {showHelp && user !== null ? (
-        <ShortcutsHelp onClose={() => setShowHelp(false)} />
+        <Suspense fallback={null}>
+          <ShortcutsHelp onClose={() => setShowHelp(false)} />
+        </Suspense>
       ) : null}
       {user !== null ? (
         <WhatsNewModal notes={whatsNew} onDismiss={dismissWhatsNew} />
@@ -2712,11 +2728,13 @@ function App() {
           <div className="h-8 w-48 animate-pulse rounded-md bg-paper-muted" aria-label="Checking session" />
         </div>
       ) : user === null ? (
-        <LoginPage
-          onSignedIn={handleSignedIn}
-          sessionEnded={sessionEnded}
-          environment={environment}
-        />
+        <Suspense fallback={<RouteLoading />}>
+          <LoginPage
+            onSignedIn={handleSignedIn}
+            sessionEnded={sessionEnded}
+            environment={environment}
+          />
+        </Suspense>
       ) : (
     <>
       {recoveryPending !== null ? (
@@ -2961,14 +2979,16 @@ function App() {
                     : "Save draft"}
               </Button>
               {poShellActions.mode === "correction" ? null : (
-                <FinalSaveButton
-                  data-tutorial="po-final-save"
-                  blockers={poShellActions.finalSaveBlockers ?? []}
-                  busy={poShellActions.reviewLoading}
-                  busyLabel="Loading review…"
-                  disabled={poShellActions.saving}
-                  onFinalSave={() => poShellActions?.onFinalSave()}
-                />
+                <Suspense fallback={null}>
+                  <FinalSaveButton
+                    data-tutorial="po-final-save"
+                    blockers={poShellActions.finalSaveBlockers ?? []}
+                    busy={poShellActions.reviewLoading}
+                    busyLabel="Loading review…"
+                    disabled={poShellActions.saving}
+                    onFinalSave={() => poShellActions?.onFinalSave()}
+                  />
+                </Suspense>
               )}
             </div>
           </>
@@ -2979,7 +2999,6 @@ function App() {
       {visiblePage === "home" ? (
         <HomeDashboard
           key={user?.ID ?? 0}
-          source={homeSource}
           displayName={user?.DisplayName ?? ""}
           isAdmin={isAdmin}
           currency={liveEntry}

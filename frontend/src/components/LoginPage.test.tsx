@@ -2,6 +2,7 @@ import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Login } from "@backend/backend/AuthAPI";
 import {
+  LOGIN_MODES,
   LoginPage,
   LoginUpdateNotice,
   fetchLoginUpdateNotice,
@@ -196,6 +197,39 @@ function signInSpies() {
     setError: vi.fn(),
   };
 }
+
+describe("the onboarding mode tabs", () => {
+  it("offers Sign in, Join, and Create as concise single-line tabs", () => {
+    expect(LOGIN_MODES.map((mode) => mode.label)).toEqual([
+      "Sign in",
+      "Join",
+      "Create",
+    ]);
+    const html = renderToString(<LoginPage onSignedIn={() => undefined} />);
+    expect(html).toContain('role="tablist"');
+    expect(html.match(/role="tab"/g)?.length).toBe(3);
+    expect(html).toContain("whitespace-nowrap");
+    expect(html).toContain(">Join</span>");
+    expect(html).toContain(">Create</span>");
+  });
+
+  it("keeps Sign in selected by default and leaves the create form unmounted", () => {
+    const html = renderToString(<LoginPage onSignedIn={() => undefined} />);
+    expect(html).toMatch(/aria-selected="true"[^>]*><span>Sign in<\/span>/);
+    expect(html.match(/aria-selected="true"/g)?.length).toBe(1);
+    expect(html).toContain("Activate with an invite code");
+    expect(html).not.toContain("Company creation key");
+    expect(html).not.toContain("Create company &amp; sign in");
+  });
+
+  it("names all three onboarding paths in the left-side copy", () => {
+    const html = renderToString(<LoginPage onSignedIn={() => undefined} />);
+    expect(html).toContain("Create a company");
+    expect(html).toContain("Join a company");
+    expect(html).toContain("Sign in");
+    expect(html).toContain("One isolated workspace per company");
+  });
+});
 
 describe("the keep-me-signed-in checkbox", () => {
   it("sits between the password field and the submit button, and defaults to unchecked", () => {

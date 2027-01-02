@@ -5,7 +5,7 @@ import {
   GetPurchaseOrderDocumentState,
   RemovePurchaseOrderDocument,
 } from "@backend/backend/Quotation";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -400,13 +400,11 @@ export function PurchaseOrderDocumentPanel({
     }
     try {
       const buffer = await file.arrayBuffer();
-      await AttachPurchaseOrderDocument(
-        new backend.PurchaseOrderDocumentUploadInput({
-          PurchaseOrderID: id,
-          DataBase64: bytesToBase64(new Uint8Array(buffer)),
-          Filename: file.name,
-        })
-      );
+      await AttachPurchaseOrderDocument({
+        PurchaseOrderID: id,
+        DataBase64: bytesToBase64(new Uint8Array(buffer)),
+        Filename: file.name,
+      } as backend.PurchaseOrderDocumentUploadInput);
       await refresh(id);
       setPendingRemoval(false);
     } catch (uploadError) {
