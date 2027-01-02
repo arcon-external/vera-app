@@ -51,8 +51,7 @@ func isUniqueViolation(err error) bool {
 }
 
 func (s *Store) ListTeams(ctx context.Context) ([]Team, error) {
-	org, err := s.RequireOrg(ctx)
-	if err != nil {
+	if _, err := OrgIDFromContext(ctx); err != nil {
 		return nil, err
 	}
 	pool, err := s.poolOrError()
@@ -60,7 +59,16 @@ func (s *Store) ListTeams(ctx context.Context) ([]Team, error) {
 		return nil, err
 	}
 	schema := s.configSchema()
-	rows, err := pool.Query(ctx, fmt.Sprintf(`
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire teams connection: %w", err)
+	}
+	defer conn.Release()
+	org, err := s.requireOrgOn(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := conn.Query(ctx, fmt.Sprintf(`
 		SELECT id, name, created_at, updated_at
 		FROM %s.teams
 		WHERE org_id = $1
@@ -85,7 +93,7 @@ func (s *Store) ListTeams(ctx context.Context) ([]Team, error) {
 		return nil, fmt.Errorf("iterate teams: %w", err)
 	}
 	rows.Close()
-	memberRows, err := pool.Query(ctx, fmt.Sprintf(`
+	memberRows, err := conn.Query(ctx, fmt.Sprintf(`
 		SELECT tm.team_id, tm.user_id, u.email, u.display_name, u.role, u.is_active,
 		       tm.team_role, tm.assigned_at
 		FROM %s.team_members tm

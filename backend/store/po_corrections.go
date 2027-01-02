@@ -325,6 +325,15 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
+
+	approvalRequired, role, err := loadApprovalSettingAndRole(
+		ctx, tx, schema, org.ID, input.UpdatedBy)
+	if err != nil {
+		return PurchaseOrder{}, err
+	}
+	if approvalRequired && role == "staff" {
+		return PurchaseOrder{}, ErrApprovalRequired
+	}
 	if lock.LiveQuotationID != peekedQuotationID {
 		return PurchaseOrder{}, ErrPurchaseOrderVersionConflict
 	}

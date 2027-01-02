@@ -9,6 +9,7 @@ export type StoredCompanyExtras = {
   taxId: string;
   currency: string;
   canonicalUoM: string;
+  approvalRequired?: boolean;
 };
 
 export type CompanyTheme = {
@@ -68,6 +69,7 @@ export type CompanyProfileLike = {
   ThemeQSoft?: string | null; ThemeQInk?: string | null;
   ThemePDeep?: string | null; ThemePAccent?: string | null;
   ThemePSoft?: string | null; ThemePInk?: string | null;
+  approvalRequired?: boolean | null;
 };
 
 export function formFromProfile(profile: CompanyProfileLike): CompanyForm {
@@ -78,12 +80,16 @@ export function formFromProfile(profile: CompanyProfileLike): CompanyForm {
 }
 
 export function extrasFromProfile(profile: CompanyProfileLike): StoredCompanyExtras {
+  const approvalRequired = profile.approvalRequired;
   return {
     phone: profile.Phone ?? "",
     email: profile.Email ?? "",
     taxId: profile.TaxID ?? "",
     currency: profile.Currency ?? "",
     canonicalUoM: profile.CanonicalUoM ?? "",
+    ...(approvalRequired !== undefined && approvalRequired !== null
+      ? { approvalRequired }
+      : {}),
   };
 }
 

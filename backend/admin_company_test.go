@@ -54,7 +54,8 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 		ThemeQSoft: "sentinel:ThemeQSoft", ThemeQInk: "sentinel:ThemeQInk",
 		ThemePDeep: "sentinel:ThemePDeep", ThemePAccent: "sentinel:ThemePAccent",
 		ThemePSoft: "sentinel:ThemePSoft", ThemePInk: "sentinel:ThemePInk",
-		HasLogo: true,
+		ApprovalRequired: true,
+		HasLogo:          true,
 	}
 	api := NewAdminAPI()
 	updated, err := api.UpdateCompanyProfile(input)
@@ -108,6 +109,13 @@ func TestUpdateCompanyProfileSendsEveryField(t *testing.T) {
 	for wire, field := range expected {
 		raw, present := gotBody[wire]
 		if !present {
+			continue
+		}
+		if field == "ApprovalRequired" {
+			if raw != true {
+				t.Errorf("wire key %s carried %v; want the CompanyProfile.%s value",
+					quote(wire), raw, field)
+			}
 			continue
 		}
 		if raw != "sentinel:"+field {

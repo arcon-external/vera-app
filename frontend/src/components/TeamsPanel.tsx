@@ -8,9 +8,10 @@ import {
 } from "@backend/backend/AdminAPI";
 import { errorMessage } from "../errors";
 import {
-  availableUsersForTeam,
+  availableUsersForTeamFromSorted,
   canHoldSupervisorSeat,
   formatUserRole,
+  sortedActiveUsers,
   teamNeedsSupervisor,
   teamRoleCounts,
   unassignedActiveStaff,
@@ -44,6 +45,7 @@ export function TeamsPanel({
     () => unassignedActiveStaff(users, teams),
     [users, teams]
   );
+  const activeUsers = useMemo(() => sortedActiveUsers(users), [users]);
 
   useEffect(() => {
     if (!createOpen) setNewName("");
@@ -136,7 +138,7 @@ export function TeamsPanel({
       ) : (
         <div className="grid gap-4">
           {teams.map((team) => (
-            <TeamCard key={team.id} team={team} users={users} onRefresh={onRefresh} />
+            <TeamCard key={team.id} team={team} users={activeUsers} onRefresh={onRefresh} />
           ))}
         </div>
       )}
@@ -165,7 +167,7 @@ function TeamCard({
   const [addBusy, setAddBusy] = useState(false);
   const counts = teamRoleCounts(team);
   const available = useMemo(
-    () => availableUsersForTeam(users, team),
+    () => availableUsersForTeamFromSorted(users, team),
     [users, team]
   );
   const selectedUser = useMemo(

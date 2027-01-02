@@ -31,14 +31,14 @@ func openTestSchema(t *testing.T, identity string) *Store {
 	return openTestDatabase(t, identity).Store
 }
 
-func openTestDatabase(t *testing.T, identity string) *testDatabase {
-	t.Helper()
-	return openTestDatabaseWithTracer(t, identity, nil)
+func openTestDatabase(tb testing.TB, identity string) *testDatabase {
+	tb.Helper()
+	return openTestDatabaseWithTracer(tb, identity, nil)
 }
 
-func openTestDatabaseWithTracer(t *testing.T, identity string, tracer pgx.QueryTracer) *testDatabase {
-	t.Helper()
-	clone := testdb.Acquire(t, testDSN(t), identity, migrateTestDatabase)
+func openTestDatabaseWithTracer(tb testing.TB, identity string, tracer pgx.QueryTracer) *testDatabase {
+	tb.Helper()
+	clone := testdb.Acquire(tb, testDSN(tb), identity, migrateTestDatabase)
 
 	database, err := Open(context.Background(), Config{
 		DSN:    clone.DSN,
@@ -47,9 +47,9 @@ func openTestDatabaseWithTracer(t *testing.T, identity string, tracer pgx.QueryT
 		Tracer: tracer,
 	})
 	if err != nil {
-		t.Fatalf("open test database %s: %v", clone.Name, err)
+		tb.Fatalf("open test database %s: %v", clone.Name, err)
 	}
-	t.Cleanup(database.Close)
+	tb.Cleanup(database.Close)
 
 	return &testDatabase{
 		Store:    database,
@@ -124,11 +124,11 @@ func openTracedSchema(t *testing.T, schema string) (*Store, *recordingTracer) {
 	return openTestDatabaseWithTracer(t, schema, tracer).Store, tracer
 }
 
-func testDSN(t *testing.T) string {
-	t.Helper()
+func testDSN(tb testing.TB) string {
+	tb.Helper()
 	dsn := strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN"))
 	if dsn == "" {
-		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
+		tb.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 	return dsn
 }

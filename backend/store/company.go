@@ -11,31 +11,33 @@ import (
 )
 
 type CompanyProfile struct {
-	ThemeQInk    string
-	ThemeQDeep   string
-	Phone        string
-	Email        string
-	TaxID        string
-	LogoPath     string
-	ThemePInk    string
-	LogoMime     string
-	Address      string
-	ThemeQAccent string
-	ThemePSoft   string
-	ThemeQSoft   string
-	LegalName    string
-	ThemePDeep   string
-	ThemePAccent string
-	Currency     string
-	LogoBytes    []byte
-	HasLogo      bool
-	CanonicalUoM string
+	ThemeQInk        string
+	ThemeQDeep       string
+	Phone            string
+	Email            string
+	TaxID            string
+	LogoPath         string
+	ThemePInk        string
+	LogoMime         string
+	Address          string
+	ThemeQAccent     string
+	ThemePSoft       string
+	ThemeQSoft       string
+	LegalName        string
+	ThemePDeep       string
+	ThemePAccent     string
+	Currency         string
+	LogoBytes        []byte
+	HasLogo          bool
+	ApprovalRequired bool
+	CanonicalUoM     string
 }
 
 const companyProfileColumns = `legal_name, address, phone, email, tax_id, logo_path,
 		logo_bytes, logo_mime, currency, canonical_uom,
 		theme_q_deep, theme_q_accent, theme_q_soft, theme_q_ink,
-		theme_p_deep, theme_p_accent, theme_p_soft, theme_p_ink`
+		theme_p_deep, theme_p_accent, theme_p_soft, theme_p_ink,
+		approval_required`
 
 func scanCompanyProfile(row pgx.Row) (CompanyProfile, error) {
 	var profile CompanyProfile
@@ -44,7 +46,8 @@ func scanCompanyProfile(row pgx.Row) (CompanyProfile, error) {
 		&profile.Email, &profile.TaxID, &profile.LogoPath,
 		&profile.LogoBytes, &profile.LogoMime, &profile.Currency, &profile.CanonicalUoM,
 		&profile.ThemeQDeep, &profile.ThemeQAccent, &profile.ThemeQSoft, &profile.ThemeQInk,
-		&profile.ThemePDeep, &profile.ThemePAccent, &profile.ThemePSoft, &profile.ThemePInk)
+		&profile.ThemePDeep, &profile.ThemePAccent, &profile.ThemePSoft, &profile.ThemePInk,
+		&profile.ApprovalRequired)
 	if err != nil {
 		return CompanyProfile{}, err
 	}
@@ -238,6 +241,27 @@ func (s *Store) UpdateCompanyGeneral(ctx context.Context, profile CompanyProfile
 		profile.TaxID, profile.Currency, org.ID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("update company profile: %w", err)
+	}
+	return updated, nil
+}
+
+func (s *Store) SetCompanyApprovalRequired(ctx context.Context, required bool) (CompanyProfile, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
+	pool, err := s.poolOrError()
+	if err != nil {
+		return CompanyProfile{}, err
+	}
+	updated, err := scanCompanyProfile(pool.QueryRow(ctx, fmt.Sprintf(`
+		UPDATE %s.company_profile
+		SET approval_required = $1, updated_at = NOW()
+		WHERE org_id = $2
+		RETURNING %s`, s.configSchema(), companyProfileColumns),
+		required, org.ID))
+	if err != nil {
+		return CompanyProfile{}, fmt.Errorf("set company approval required: %w", err)
 	}
 	return updated, nil
 }

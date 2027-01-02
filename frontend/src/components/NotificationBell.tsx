@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ListDeletionRequests } from "@backend/backend/AdminAPI";
 import { ListEmailChangeRequests } from "@backend/backend/AdminAPI";
+import { ListQueue } from "@backend/backend/ApprovalAPI";
 import {
   MyDeletionRequests,
   MyEmailChangeRequests,
 } from "@backend/backend/AuthAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
+import { canReviewApprovals } from "../approvals";
+import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { Badge, Button } from "./ui";
 import type { SignedInUser } from "./LoginPage";
@@ -62,17 +65,22 @@ function saveSeen(kind: string, userID: number, seen: Set<number>) {
 export function NotificationBell({
   user,
   onOpenTeam,
+  onOpenApprovals,
 }: {
   user: SignedInUser;
   onOpenTeam?: () => void;
+  onOpenApprovals?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<PendingItem[]>([]);
   const [mine, setMine] = useState<OwnRequest[]>([]);
+  const [approvalCount, setApprovalCount] = useState(0);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const seenDeletionRef = useRef<Set<number>>(loadSeen("deletion", user.ID));
   const seenEmailRef = useRef<Set<number>>(loadSeen("email", user.ID));
   const { pushToast } = useToast();
   const isAdmin = user.Role === "admin";
+  const isReviewer = canReviewApprovals(user.Role);
 
   const refresh = useCallback(async () => {
     try {
@@ -150,12 +158,31 @@ export function NotificationBell({
         saveSeen("deletion", user.ID, seenDeletionRef.current);
         saveSeen("email", user.ID, seenEmailRef.current);
       }
+      if (isReviewer) {
+        try {
+          const queue = (await ListQueue(false)) as backend.ApprovalQueueDTO;
+          const count =
+            typeof queue?.pendingCount === "number"
+              ? queue.pendingCount
+              : (queue?.requests ?? []).filter((row) => row.status === "pending")
+                  .length;
+          setApprovalCount(count);
+          setApprovalError(null);
+        } catch (error) {
+          setApprovalError(
+            errorMessage(error, "Could not load the approval queue.")
+          );
+        }
+      } else {
+        setApprovalCount(0);
+        setApprovalError(null);
+      }
     } catch {
     } finally {
       saveSeen("deletion", user.ID, seenDeletionRef.current);
       saveSeen("email", user.ID, seenEmailRef.current);
     }
-  }, [isAdmin, pushToast, user.ID]);
+  }, [isAdmin, isReviewer, pushToast, user.ID]);
 
   useEffect(() => {
     void refresh();
@@ -168,9 +195,16 @@ export function NotificationBell({
     onOpenTeam?.();
   };
 
-  const badgeCount = isAdmin
-    ? pending.length
-    : mine.filter((request) => request.Status === "pending").length;
+  const openApprovals = () => {
+    setOpen(false);
+    onOpenApprovals?.();
+  };
+
+  const ownPending = mine.filter(
+    (request) => request.Status === "pending"
+  ).length;
+  const badgeCount =
+    (isAdmin ? pending.length : ownPending) + (isReviewer ? approvalCount : 0);
 
   return (
     <div className="relative">
@@ -220,6 +254,23 @@ export function NotificationBell({
           aria-label="Notifications"
           className="absolute right-0 top-full z-40 mt-2 w-[min(360px,calc(100vw-2rem))] rounded-xl border border-rule bg-white p-2 shadow-pop"
         >
+          {isReviewer ? (
+            <div className="px-3 pb-1 pt-2">
+              <button
+                type="button"
+                onClick={openApprovals}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-small font-medium text-accent-700 transition-colors duration-150 hover:bg-accent-50 hover:text-accent-800 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40"
+              >
+                <span>Review approvals ({approvalCount})</span>
+                <span aria-hidden="true">›</span>
+              </button>
+              {approvalError !== null ? (
+                <p role="status" className="px-2 pt-1 text-caption text-danger-600">
+                  Approval queue unavailable: {approvalError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {isAdmin ? (
             <div className="px-3 pb-1 pt-2">
               <p className="text-caption font-medium uppercase tracking-[0.14em] text-ink-500">

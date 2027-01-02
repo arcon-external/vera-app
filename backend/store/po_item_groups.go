@@ -278,6 +278,38 @@ func loadPurchaseOrderItemGroups(
 	return groups, nil
 }
 
+func loadPurchaseOrderItemGroupsForApproval(
+	ctx context.Context,
+	q purchaseOrderQuerier,
+	schema, orgID string,
+	orderID int64,
+) ([]PurchaseOrderAggregateGroup, error) {
+	rows, err := q.Query(ctx, fmt.Sprintf(`
+		SELECT g.id, g.display_order, g.title, g.ordered_quantity_scaled,
+		       g.ordered_uom, g.show_children_to_customer
+		FROM %s.purchase_order_item_groups g
+		WHERE g.purchase_order_id = $1 AND g.org_id = $2
+		ORDER BY g.display_order`, schema), orderID, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("load purchase order %d aggregate groups: %w", orderID, err)
+	}
+	defer rows.Close()
+	var groups []PurchaseOrderAggregateGroup
+	for rows.Next() {
+		var group PurchaseOrderAggregateGroup
+		if err := rows.Scan(&group.ID, &group.DisplayOrder, &group.Title,
+			&group.OrderedQuantityScaled, &group.OrderedUoM,
+			&group.ShowChildrenToCustomer); err != nil {
+			return nil, fmt.Errorf("scan purchase order %d aggregate group: %w", orderID, err)
+		}
+		groups = append(groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate purchase order %d aggregate groups: %w", orderID, err)
+	}
+	return groups, nil
+}
+
 func aggregateDisplayUnitPriceMinor(totalMinor, quantityScaled int64) *int64 {
 	value, err := poMulDiv(totalMinor, QuantityScale, quantityScaled, true)
 	if err != nil {

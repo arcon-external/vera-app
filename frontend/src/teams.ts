@@ -47,23 +47,34 @@ export function teamNeedsSupervisor(team: ManagedTeam): boolean {
   );
 }
 
-export function availableUsersForTeam(
-  users: ManagedUser[],
+function compareManagedUsers(a: ManagedUser, b: ManagedUser): number {
+  const byName = a.DisplayName.toLowerCase().localeCompare(
+    b.DisplayName.toLowerCase()
+  );
+  if (byName !== 0) return byName;
+  return a.Email.localeCompare(b.Email);
+}
+
+export function sortedActiveUsers(users: ManagedUser[]): ManagedUser[] {
+  return users.filter((user) => user.IsActive).sort(compareManagedUsers);
+}
+
+export function availableUsersForTeamFromSorted(
+  sortedUsers: ManagedUser[],
   team: ManagedTeam
 ): ManagedUser[] {
   const memberIds = new Set<number>();
   for (const member of team.members ?? []) {
     memberIds.add(member.userId);
   }
-  return users
-    .filter((user) => user.IsActive && !memberIds.has(user.ID))
-    .sort((a, b) => {
-      const byName = a.DisplayName.toLowerCase().localeCompare(
-        b.DisplayName.toLowerCase()
-      );
-      if (byName !== 0) return byName;
-      return a.Email.localeCompare(b.Email);
-    });
+  return sortedUsers.filter((user) => !memberIds.has(user.ID));
+}
+
+export function availableUsersForTeam(
+  users: ManagedUser[],
+  team: ManagedTeam
+): ManagedUser[] {
+  return availableUsersForTeamFromSorted(sortedActiveUsers(users), team);
 }
 
 export function memberTeamCounts(teams: ManagedTeam[]): Map<number, number> {

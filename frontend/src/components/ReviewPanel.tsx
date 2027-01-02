@@ -5,6 +5,7 @@ import {
   formatMoney,
   type CurrencyInfo,
 } from "../format";
+import { ApprovalStatusBar } from "./ApprovalStatusBar";
 import { Badge, Card, SectionHeading } from "./ui";
 
 const IDR_ENTRY: CurrencyInfo = {
@@ -22,6 +23,11 @@ interface ReviewPanelProps {
   internal: InternalBreakdown;
   quotationHTML: string;
   currency?: CurrencyInfo;
+  approvalRequired?: boolean;
+  userRole?: string;
+  sourceDraftId?: number | null;
+  draftRevisionKey?: string;
+  onOpenApprovals?: () => void;
 }
 
 function Amount({
@@ -104,7 +110,17 @@ function TableFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function ReviewPanel({ customer, internal, quotationHTML, currency = IDR_ENTRY }: ReviewPanelProps) {
+export function ReviewPanel({
+  customer,
+  internal,
+  quotationHTML,
+  currency = IDR_ENTRY,
+  approvalRequired = false,
+  userRole = "",
+  sourceDraftId = null,
+  draftRevisionKey,
+  onOpenApprovals,
+}: ReviewPanelProps) {
   return (
     <section aria-labelledby="review-heading" className="space-y-6">
       <SectionHeading
@@ -115,6 +131,17 @@ export function ReviewPanel({ customer, internal, quotationHTML, currency = IDR_
           </span>
         }
       />
+
+      {approvalRequired && userRole === "staff" ? (
+        <ApprovalStatusBar
+          documentType="quotation_draft"
+          documentId={sourceDraftId}
+          approvalRequired={approvalRequired}
+          userRole={userRole}
+          revisionKey={draftRevisionKey}
+          onOpenApprovals={onOpenApprovals}
+        />
+      ) : null}
 
       <Card className="overflow-hidden">
         <StageHeader

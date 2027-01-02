@@ -101,18 +101,29 @@ func (s *Store) CountOrganizations(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+type queryRower interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func (s *Store) RequireOrg(ctx context.Context) (Organization, error) {
-	orgID, err := OrgIDFromContext(ctx)
-	if err != nil {
+	if _, err := OrgIDFromContext(ctx); err != nil {
 		return Organization{}, err
 	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return Organization{}, err
 	}
+	return s.requireOrgOn(ctx, pool)
+}
+
+func (s *Store) requireOrgOn(ctx context.Context, q queryRower) (Organization, error) {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return Organization{}, err
+	}
 	var org Organization
 	var suspended bool
-	err = pool.QueryRow(ctx, fmt.Sprintf(
+	err = q.QueryRow(ctx, fmt.Sprintf(
 		`SELECT id, name, suspended_at IS NOT NULL FROM %s.organizations WHERE id = $1`,
 		s.configSchema()), orgID).Scan(&org.ID, &org.Name, &suspended)
 	if err != nil {

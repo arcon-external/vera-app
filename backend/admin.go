@@ -280,22 +280,23 @@ func (a *AdminAPI) DecideEmailChange(id int64, approve bool) error {
 }
 
 type CompanyProfile struct {
-	ThemeQDeep   string
-	ThemePSoft   string
-	Phone        string
-	Email        string
-	TaxID        string
-	ThemePInk    string
-	ThemeQSoft   string
-	LegalName    string
-	Address      string
-	ThemeQInk    string
-	ThemePDeep   string
-	ThemePAccent string
-	ThemeQAccent string
-	Currency     string
-	CanonicalUoM string
-	HasLogo      bool
+	ThemeQDeep       string
+	ThemePSoft       string
+	Phone            string
+	Email            string
+	TaxID            string
+	ThemePInk        string
+	ThemeQSoft       string
+	LegalName        string
+	Address          string
+	ThemeQInk        string
+	ThemePDeep       string
+	ThemePAccent     string
+	ThemeQAccent     string
+	Currency         string
+	CanonicalUoM     string
+	ApprovalRequired bool `json:"approvalRequired"`
+	HasLogo          bool
 }
 
 type CompanyUnit struct {
@@ -385,22 +386,37 @@ func (a *AdminAPI) UpdateCompanyProfile(profile CompanyProfile) (CompanyProfile,
 		return CompanyProfile{}, err
 	}
 	var updated CompanyProfile
-	if err := client.Put("/v1/admin/company", map[string]string{
-		"legalName":    profile.LegalName,
-		"address":      profile.Address,
-		"phone":        profile.Phone,
-		"email":        profile.Email,
-		"taxId":        profile.TaxID,
-		"currency":     profile.Currency,
-		"canonicalUoM": profile.CanonicalUoM,
-		"themeQDeep":   profile.ThemeQDeep,
-		"themeQAccent": profile.ThemeQAccent,
-		"themeQSoft":   profile.ThemeQSoft,
-		"themeQInk":    profile.ThemeQInk,
-		"themePDeep":   profile.ThemePDeep,
-		"themePAccent": profile.ThemePAccent,
-		"themePSoft":   profile.ThemePSoft,
-		"themePInk":    profile.ThemePInk,
+	if err := client.Put("/v1/admin/company", map[string]any{
+		"legalName":        profile.LegalName,
+		"address":          profile.Address,
+		"phone":            profile.Phone,
+		"email":            profile.Email,
+		"taxId":            profile.TaxID,
+		"currency":         profile.Currency,
+		"canonicalUoM":     profile.CanonicalUoM,
+		"approvalRequired": profile.ApprovalRequired,
+		"themeQDeep":       profile.ThemeQDeep,
+		"themeQAccent":     profile.ThemeQAccent,
+		"themeQSoft":       profile.ThemeQSoft,
+		"themeQInk":        profile.ThemeQInk,
+		"themePDeep":       profile.ThemePDeep,
+		"themePAccent":     profile.ThemePAccent,
+		"themePSoft":       profile.ThemePSoft,
+		"themePInk":        profile.ThemePInk,
+	}, &updated); err != nil {
+		return CompanyProfile{}, err
+	}
+	return updated, nil
+}
+
+func (a *AdminAPI) SetCompanyApprovalRequired(required bool) (CompanyProfile, error) {
+	client, err := api()
+	if err != nil {
+		return CompanyProfile{}, err
+	}
+	var updated CompanyProfile
+	if err := client.Put("/v1/admin/company/approvals", map[string]bool{
+		"approvalRequired": required,
 	}, &updated); err != nil {
 		return CompanyProfile{}, err
 	}

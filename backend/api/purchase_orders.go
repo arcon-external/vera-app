@@ -407,6 +407,26 @@ func purchaseOrderError(context echo.Context, err error) error {
 		})
 	}
 	switch {
+	case errors.Is(err, store.ErrApprovalRequired):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "approval_required",
+		})
+	case errors.Is(err, store.ErrApprovalPending):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "approval_pending",
+		})
+	case errors.Is(err, store.ErrApprovalRejected):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "approval_rejected",
+		})
+	case errors.Is(err, store.ErrApprovalStale):
+		return context.JSON(http.StatusConflict, map[string]string{
+			"error": err.Error(),
+			"code":  "approval_stale",
+		})
 	case errors.Is(err, store.ErrPurchaseOrderNotFound):
 		return context.JSON(http.StatusNotFound, map[string]string{"error": "purchase order not found"})
 	case errors.Is(err, store.ErrPurchaseOrderAggregateInvalid):

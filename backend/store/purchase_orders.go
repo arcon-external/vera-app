@@ -932,6 +932,10 @@ func (s *Store) UpdatePurchaseOrderDraft(ctx context.Context, input PurchaseOrde
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
+	if err := markStaleApprovalsTx(ctx, tx, schema, org.ID,
+		ApprovalDocPurchaseOrder, updated.ID, HashPurchaseOrder(updated)); err != nil {
+		return PurchaseOrder{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return PurchaseOrder{}, fmt.Errorf("commit purchase order draft: %w", err)
 	}
@@ -1784,6 +1788,14 @@ func refuseLegacyAggregateOverwrite(
 }
 
 func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, id int64) (PurchaseOrder, error) {
+	return loadPurchaseOrder(ctx, q, schema, orgID, id, true)
+}
+
+func getPurchaseOrderForApproval(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, id int64) (PurchaseOrder, error) {
+	return loadPurchaseOrder(ctx, q, schema, orgID, id, false)
+}
+
+func loadPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, id int64, includeBaselines bool) (PurchaseOrder, error) {
 	var order PurchaseOrder
 	var poDate, requestedDelivery pgtype.Date
 	var savedAt pgtype.Timestamptz
@@ -1968,20 +1980,37 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 		order.LateValidityValidUntil = &value
 	}
 
-	rows, err := q.Query(ctx, fmt.Sprintf(`
-		SELECT poi.id, poi.line_number, poi.description, poi.quotation_item_no,
-		       poi.quotation_sub_no, poi.quantity_scaled, poi.uom,
-		       poi.unit_price_minor, poi.discount_enabled, poi.discount_percent,
-		       poi.gross_minor, poi.discount_minor, poi.net_minor, poi.client_key,
-		       poi.group_key, poi.parent_description, poi.description_lines,
-		       poi.aggregate_group_id, poi.line_kind,
-		       (a.id IS NOT NULL) AS has_allocation,
-		       COALESCE(a.quoted_unit_price_minor, 0) AS quoted_unit_price_minor
-		FROM %s.purchase_order_items poi
-		LEFT JOIN %s.purchase_order_allocations a
-		  ON a.purchase_order_item_id = poi.id AND a.org_id = poi.org_id
-		WHERE poi.purchase_order_id = $1 AND poi.org_id = $2
-		ORDER BY poi.line_number`, schema, schema), id, orgID)
+	var itemsQuery string
+	if includeBaselines {
+		itemsQuery = fmt.Sprintf(`
+			SELECT poi.id, poi.line_number, poi.description, poi.quotation_item_no,
+			       poi.quotation_sub_no, poi.quantity_scaled, poi.uom,
+			       poi.unit_price_minor, poi.discount_enabled, poi.discount_percent,
+			       poi.gross_minor, poi.discount_minor, poi.net_minor, poi.client_key,
+			       poi.group_key, poi.parent_description, poi.description_lines,
+			       poi.aggregate_group_id, poi.line_kind,
+			       (a.id IS NOT NULL) AS has_allocation,
+			       COALESCE(a.quoted_unit_price_minor, 0) AS quoted_unit_price_minor
+			FROM %s.purchase_order_items poi
+			LEFT JOIN %s.purchase_order_allocations a
+			  ON a.purchase_order_item_id = poi.id AND a.org_id = poi.org_id
+			WHERE poi.purchase_order_id = $1 AND poi.org_id = $2
+			ORDER BY poi.line_number`, schema, schema)
+	} else {
+		itemsQuery = fmt.Sprintf(`
+			SELECT poi.id, poi.line_number, poi.description, poi.quotation_item_no,
+			       poi.quotation_sub_no, poi.quantity_scaled, poi.uom,
+			       poi.unit_price_minor, poi.discount_enabled, poi.discount_percent,
+			       poi.gross_minor, poi.discount_minor, poi.net_minor, poi.client_key,
+			       poi.group_key, poi.parent_description, poi.description_lines,
+			       poi.aggregate_group_id, poi.line_kind,
+			       FALSE AS has_allocation,
+			       0::bigint AS quoted_unit_price_minor
+			FROM %s.purchase_order_items poi
+			WHERE poi.purchase_order_id = $1 AND poi.org_id = $2
+			ORDER BY poi.line_number`, schema)
+	}
+	rows, err := q.Query(ctx, itemsQuery, id, orgID)
 	if err != nil {
 		return PurchaseOrder{}, fmt.Errorf("load purchase order lines: %w", err)
 	}
@@ -2019,10 +2048,19 @@ func getPurchaseOrder(ctx context.Context, q purchaseOrderQuerier, schema, orgID
 	if err := rows.Err(); err != nil {
 		return PurchaseOrder{}, fmt.Errorf("iterate purchase order lines: %w", err)
 	}
-	if err := attachPurchaseOrderLineBaselines(ctx, q, schema, orgID, &order); err != nil {
-		return PurchaseOrder{}, err
+	rows.Close()
+	if includeBaselines {
+		if err := attachPurchaseOrderLineBaselines(ctx, q, schema, orgID, &order); err != nil {
+			return PurchaseOrder{}, err
+		}
+		groups, err := loadPurchaseOrderItemGroups(ctx, q, schema, orgID, order.ID)
+		if err != nil {
+			return PurchaseOrder{}, err
+		}
+		order.AggregateGroups = groups
+		return order, nil
 	}
-	groups, err := loadPurchaseOrderItemGroups(ctx, q, schema, orgID, order.ID)
+	groups, err := loadPurchaseOrderItemGroupsForApproval(ctx, q, schema, orgID, order.ID)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}

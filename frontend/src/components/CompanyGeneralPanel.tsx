@@ -4,7 +4,7 @@ import type { CompanyForm } from "../company";
 import { normalizeCurrencyCode } from "../drafts";
 import type { CurrencyInfo } from "../format";
 import { COMPANY_TAB_SAVES } from "../companySaves";
-import { Button, Card, SaveRow, SectionHeading, fieldClass } from "./ui";
+import { Button, Card, SaveRow, SectionHeading, StatusBanner, fieldClass } from "./ui";
 import type { SaveState } from "./ui";
 
 const currencyChevronStyle = {
@@ -29,11 +29,16 @@ export function CompanyGeneralPanel(props: {
   error: string | null;
   disabled?: boolean;
   onSave: () => void;
+  approvalRequired?: boolean;
+  approvalBusy?: boolean;
+  approvalError?: string | null;
+  onApprovalRequiredChange?: (required: boolean) => void;
 }): JSX.Element {
-  const { form, onFieldChange, logoPreview, hasLogo, logoBusy, logoMeta, onPickLogo, onRemoveLogo, currency, catalogue, onCurrencyChange, status, busy, error, disabled, onSave } = props;
+  const { form, onFieldChange, logoPreview, hasLogo, logoBusy, logoMeta, onPickLogo, onRemoveLogo, currency, catalogue, onCurrencyChange, status, busy, error, disabled, onSave, approvalRequired = false, approvalBusy = false, approvalError = null, onApprovalRequiredChange } = props;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const displayCode = normalizeCurrencyCode(currency);
   const nameRefusal = form.legalName.trim() === "" ? "The legal name is required." : null;
+  const approvalOn = approvalRequired === true;
   return (
     <div className="grid items-stretch gap-6 lg:grid-cols-2">
       <Card className="p-5">
@@ -158,6 +163,51 @@ export function CompanyGeneralPanel(props: {
         <p className="mt-3 text-caption leading-relaxed text-ink-400">
           PNG, JPEG, GIF, or WebP under 512KB. Past revisions keep whatever printed.
         </p>
+      </Card>
+      <Card className="p-5 lg:col-span-2">
+        <SectionHeading title="Approvals" />
+        <div className="flex flex-col gap-4 sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <p
+              id="company-approval-label"
+              className="text-body font-medium text-ink-900"
+            >
+              Require supervisor approval
+            </p>
+            <p className="mt-1 max-w-2xl text-caption leading-relaxed text-ink-500">
+              When enabled, staff must obtain team supervisor approval before
+              exporting quotations or finalizing purchase orders. Any edit
+              invalidates prior approval. Off by default.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={approvalOn}
+            aria-labelledby="company-approval-label"
+            disabled={approvalBusy || disabled}
+            onClick={() => onApprovalRequiredChange?.(!approvalOn)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500/40 ${
+              approvalBusy || disabled ? "opacity-50" : ""
+            } ${
+              approvalOn
+                ? "border-accent-700 bg-accent-700"
+                : "border-rule-strong bg-paper-muted"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                approvalOn ? "translate-x-5" : "translate-x-1"
+              }`}
+            />
+          </button>
+        </div>
+        {approvalError ? (
+          <div className="mt-3">
+            <StatusBanner tone="danger">{approvalError}</StatusBanner>
+          </div>
+        ) : null}
       </Card>
     </div>
   );
