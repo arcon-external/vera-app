@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Login, RedeemInvite } from "@backend/backend/AuthAPI";
 import { CheckForUpdates } from "@backend/backend/UpdateAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { BrowserOpenURL } from "../../wailsjs/runtime";
 import { errorMessage } from "../errors";
 import { displayVersion } from "../version";

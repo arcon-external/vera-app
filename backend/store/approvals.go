@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -92,129 +94,278 @@ func HashCanonicalJSON(raw json.RawMessage) (string, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return "", fmt.Errorf("decode canonical json: %w", err)
 	}
-	payload, err := canonicalJSONBytes(value)
-	if err != nil {
+	encoder := canonicalEncoder{buf: make([]byte, 0, len(raw)+len(raw)/4+32)}
+	if err := encoder.writeValue(value, 0); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(payload)
+	sum := sha256.Sum256(encoder.buf)
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func canonicalJSONBytes(value any) ([]byte, error) {
-	var buffer bytes.Buffer
-	if err := writeCanonicalJSON(&buffer, value); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+type canonicalEncoder struct {
+	buf      []byte
+	keyStack [][]string
 }
 
-func writeCanonicalJSON(buffer *bytes.Buffer, value any) error {
+func appendJSONString(dst []byte, src string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := 0; i < len(src); {
+		if b := src[i]; b < utf8.RuneSelf {
+			if b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
+				i++
+				continue
+			}
+			dst = append(dst, src[start:i]...)
+			switch b {
+			case '\\', '"':
+				dst = append(dst, '\\', b)
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				const hexDigits = "0123456789abcdef"
+				dst = append(dst, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&0xF])
+			}
+			i++
+			start = i
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(src[i:])
+		if c == utf8.RuneError && size == 1 {
+			dst = append(dst, src[start:i]...)
+			dst = append(dst, `\ufffd`...)
+			i += size
+			start = i
+			continue
+		}
+		if c == '\u2028' || c == '\u2029' {
+			const hexDigits = "0123456789abcdef"
+			dst = append(dst, src[start:i]...)
+			dst = append(dst, '\\', 'u', '2', '0', '2', hexDigits[c&0xF])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	dst = append(dst, src[start:]...)
+	dst = append(dst, '"')
+	return dst
+}
+
+func appendJSONBool(dst []byte, value bool) []byte {
+	if value {
+		return append(dst, "true"...)
+	}
+	return append(dst, "false"...)
+}
+
+func appendJSONInt(dst []byte, value int64) []byte {
+	return strconv.AppendInt(dst, value, 10)
+}
+
+func appendJSONDate(dst []byte, value time.Time) []byte {
+	dst = append(dst, '"')
+	dst = normalizeDate(&value).AppendFormat(dst, "2006-01-02")
+	return append(dst, '"')
+}
+
+func appendJSONNullableDate(dst []byte, value *time.Time) []byte {
+	if value == nil {
+		return append(dst, "null"...)
+	}
+	dst = append(dst, '"')
+	dst = normalizeDate(value).AppendFormat(dst, "2006-01-02")
+	return append(dst, '"')
+}
+
+func appendJSONNullableInt(dst []byte, value *int) []byte {
+	if value == nil {
+		return append(dst, "null"...)
+	}
+	return strconv.AppendInt(dst, int64(*value), 10)
+}
+
+func appendJSONOptionalInt(dst []byte, value *int) []byte {
+	if value == nil {
+		return append(dst, "null"...)
+	}
+	return strconv.AppendInt(dst, int64(*value), 10)
+}
+
+func (e *canonicalEncoder) writeValue(value any, depth int) error {
 	switch typed := value.(type) {
 	case nil:
-		buffer.WriteString("null")
+		e.buf = append(e.buf, "null"...)
 	case bool:
-		if typed {
-			buffer.WriteString("true")
-		} else {
-			buffer.WriteString("false")
-		}
+		e.buf = appendJSONBool(e.buf, typed)
 	case string:
-		encoded, err := json.Marshal(typed)
-		if err != nil {
-			return err
-		}
-		buffer.Write(encoded)
+		e.buf = appendJSONString(e.buf, typed)
 	case json.Number:
-		buffer.WriteString(typed.String())
+		e.buf = append(e.buf, typed...)
 	case []any:
-		buffer.WriteByte('[')
+		e.buf = append(e.buf, '[')
 		for index, element := range typed {
 			if index > 0 {
-				buffer.WriteByte(',')
+				e.buf = append(e.buf, ',')
 			}
-			if err := writeCanonicalJSON(buffer, element); err != nil {
+			if err := e.writeValue(element, depth); err != nil {
 				return err
 			}
 		}
-		buffer.WriteByte(']')
+		e.buf = append(e.buf, ']')
 	case map[string]any:
-		keys := make([]string, 0, len(typed))
+		for depth >= len(e.keyStack) {
+			e.keyStack = append(e.keyStack, make([]string, 0, len(typed)))
+		}
+		keys := e.keyStack[depth][:0]
 		for key := range typed {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		buffer.WriteByte('{')
+		e.keyStack[depth] = keys
+		e.buf = append(e.buf, '{')
 		for index, key := range keys {
 			if index > 0 {
-				buffer.WriteByte(',')
+				e.buf = append(e.buf, ',')
 			}
-			encodedKey, err := json.Marshal(key)
-			if err != nil {
-				return err
-			}
-			buffer.Write(encodedKey)
-			buffer.WriteByte(':')
-			if err := writeCanonicalJSON(buffer, typed[key]); err != nil {
+			e.buf = appendJSONString(e.buf, key)
+			e.buf = append(e.buf, ':')
+			if err := e.writeValue(typed[key], depth+1); err != nil {
 				return err
 			}
 		}
-		buffer.WriteByte('}')
+		e.buf = append(e.buf, '}')
 	default:
 		encoded, err := json.Marshal(typed)
 		if err != nil {
 			return err
 		}
-		buffer.Write(encoded)
+		e.buf = append(e.buf, encoded...)
 	}
 	return nil
 }
 
-func hashCanonicalValue(value any) string {
-	payload, err := canonicalJSONBytes(value)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])
+func (e *canonicalEncoder) writeKeyPrefix(key string) {
+	e.buf = append(e.buf, '"')
+	e.buf = append(e.buf, key...)
+	e.buf = append(e.buf, '"', ':')
 }
 
-func approvalDatePointer(value *time.Time) any {
-	if value == nil {
-		return nil
-	}
-	return normalizeDate(value).Format("2006-01-02")
+func (e *canonicalEncoder) writeStringEntry(key, value string) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONString(e.buf, value)
+	e.buf = append(e.buf, ',')
 }
 
-func approvalDateValue(value time.Time) any {
-	if value.IsZero() {
-		return nil
-	}
-	return normalizeDate(&value).Format("2006-01-02")
+func (e *canonicalEncoder) writeIntEntry(key string, value int64) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONInt(e.buf, value)
+	e.buf = append(e.buf, ',')
 }
 
-func approvalOptionalInt(value *int) any {
-	if value == nil {
-		return nil
-	}
-	return int64(*value)
+func (e *canonicalEncoder) writeBoolEntry(key string, value bool) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONBool(e.buf, value)
+	e.buf = append(e.buf, ',')
+}
+
+func (e *canonicalEncoder) writeDateEntry(key string, value time.Time) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONDate(e.buf, value)
+	e.buf = append(e.buf, ',')
+}
+
+func (e *canonicalEncoder) writeNullableDateEntry(key string, value *time.Time) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONNullableDate(e.buf, value)
+	e.buf = append(e.buf, ',')
+}
+
+func (e *canonicalEncoder) writeNullableIntEntry(key string, value *int) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONNullableInt(e.buf, value)
+	e.buf = append(e.buf, ',')
+}
+
+func (e *canonicalEncoder) writeOptionalIntEntry(key string, value *int) {
+	e.writeKeyPrefix(key)
+	e.buf = appendJSONOptionalInt(e.buf, value)
+	e.buf = append(e.buf, ',')
+}
+
+func (e *canonicalEncoder) finishObject() {
+	e.buf[len(e.buf)-1] = '}'
 }
 
 func HashPurchaseOrder(order PurchaseOrder) string {
-	groupIndexByID := make(map[int64]int, len(order.AggregateGroups))
-	groups := make([]any, 0, len(order.AggregateGroups))
+	sum := sha256.Sum256(purchaseOrderCanonicalBytes(order))
+	return hex.EncodeToString(sum[:])
+}
+
+func purchaseOrderCanonicalBytes(order PurchaseOrder) []byte {
+	var groupIndexByID map[int64]int
 	for index, group := range order.AggregateGroups {
 		if group.ID != 0 {
+			if groupIndexByID == nil {
+				groupIndexByID = make(map[int64]int, len(order.AggregateGroups))
+			}
 			groupIndexByID[group.ID] = index + 1
 		}
-		groups = append(groups, map[string]any{
-			"title":                     group.Title,
-			"ordered_quantity_scaled":   group.OrderedQuantityScaled,
-			"ordered_uom":               group.OrderedUoM,
-			"show_children_to_customer": group.ShowChildrenToCustomer,
-		})
 	}
-	items := make([]any, 0, len(order.Items))
+	businessCategory := strings.TrimSpace(order.BusinessCategory)
+	if businessCategory == "" {
+		businessCategory = PurchaseOrderBusinessCategoryOthers
+	}
+	capacity := 1024 + len(order.AggregateGroups)*160
+	for _, item := range order.Items {
+		capacity += 384 + len(item.Description) + len(item.UoM) + len(item.GroupKey) +
+			len(item.ParentDescription) + len(item.DescriptionLines)*24
+	}
+	e := canonicalEncoder{buf: make([]byte, 0, capacity)}
+	e.buf = append(e.buf, '{')
+	e.writeIntEntry("adjustment_minor", order.AdjustmentMinor)
+	e.writeStringEntry("adjustment_reason", order.AdjustmentReason)
+	e.writeStringEntry("billing_address", order.BillingAddress)
+	e.writeStringEntry("business_category", businessCategory)
+	e.writeStringEntry("contact_email", order.ContactEmail)
+	e.writeStringEntry("contact_phone", order.ContactPhone)
+	e.writeStringEntry("currency", order.Currency)
+	e.writeIntEntry("customer_id", order.CustomerID)
+	e.writeStringEntry("customer_name", order.CustomerName)
+	e.writeStringEntry("delivery_address", order.DeliveryAddress)
+	e.writeIntEntry("discount_minor", order.DiscountMinor)
+	e.writeIntEntry("discount_percent", int64(order.DiscountPercent))
+	e.writeIntEntry("grand_total_minor", order.GrandTotalMinor)
+	e.writeKeyPrefix("groups")
+	e.buf = append(e.buf, '[')
+	for index, group := range order.AggregateGroups {
+		if index > 0 {
+			e.buf = append(e.buf, ',')
+		}
+		e.buf = append(e.buf, '{')
+		e.writeIntEntry("ordered_quantity_scaled", group.OrderedQuantityScaled)
+		e.writeStringEntry("ordered_uom", group.OrderedUoM)
+		e.writeBoolEntry("show_children_to_customer", group.ShowChildrenToCustomer)
+		e.writeStringEntry("title", group.Title)
+		e.finishObject()
+	}
+	e.buf = append(e.buf, ']', ',')
+	e.writeStringEntry("incoterms", strings.TrimSpace(order.Incoterms))
+	e.writeKeyPrefix("items")
+	e.buf = append(e.buf, '[')
 	for index, item := range order.Items {
+		if index > 0 {
+			e.buf = append(e.buf, ',')
+		}
 		lineNumber := item.LineNumber
 		if lineNumber < 1 {
 			lineNumber = index + 1
@@ -227,80 +378,68 @@ func HashPurchaseOrder(order PurchaseOrder) string {
 		if groupIndex == 0 && item.AggregateGroupID != 0 {
 			groupIndex = groupIndexByID[item.AggregateGroupID]
 		}
-		descriptionLines := make([]string, len(item.DescriptionLines))
-		copy(descriptionLines, item.DescriptionLines)
-		items = append(items, map[string]any{
-			"line_number":           lineNumber,
-			"quotation_item_no":     approvalOptionalInt(item.QuotationItemNo),
-			"quotation_sub_no":      approvalOptionalInt(item.QuotationSubNo),
-			"line_kind":             lineKind,
-			"description":           item.Description,
-			"quantity_scaled":       item.QuantityScaled,
-			"uom":                   item.UoM,
-			"unit_price_minor":      item.UnitPriceMinor,
-			"discount_enabled":      item.DiscountEnabled,
-			"discount_percent":      int64(item.DiscountPercent),
-			"gross_minor":           item.GrossMinor,
-			"discount_minor":        item.DiscountMinor,
-			"net_minor":             item.NetMinor,
-			"group_key":             item.GroupKey,
-			"parent_description":    item.ParentDescription,
-			"description_lines":     descriptionLines,
-			"aggregate_group_index": groupIndex,
-		})
+		e.buf = append(e.buf, '{')
+		e.writeIntEntry("aggregate_group_index", int64(groupIndex))
+		e.writeStringEntry("description", item.Description)
+		e.writeKeyPrefix("description_lines")
+		e.buf = append(e.buf, '[')
+		for lineIndex, line := range item.DescriptionLines {
+			if lineIndex > 0 {
+				e.buf = append(e.buf, ',')
+			}
+			e.buf = appendJSONString(e.buf, line)
+		}
+		e.buf = append(e.buf, ']', ',')
+		e.writeBoolEntry("discount_enabled", item.DiscountEnabled)
+		e.writeIntEntry("discount_minor", item.DiscountMinor)
+		e.writeIntEntry("discount_percent", int64(item.DiscountPercent))
+		e.writeIntEntry("gross_minor", item.GrossMinor)
+		e.writeStringEntry("group_key", item.GroupKey)
+		e.writeStringEntry("line_kind", lineKind)
+		e.writeIntEntry("line_number", int64(lineNumber))
+		e.writeIntEntry("net_minor", item.NetMinor)
+		e.writeStringEntry("parent_description", item.ParentDescription)
+		e.writeIntEntry("quantity_scaled", item.QuantityScaled)
+		e.writeOptionalIntEntry("quotation_item_no", item.QuotationItemNo)
+		e.writeOptionalIntEntry("quotation_sub_no", item.QuotationSubNo)
+		e.writeIntEntry("unit_price_minor", item.UnitPriceMinor)
+		e.writeStringEntry("uom", item.UoM)
+		e.finishObject()
 	}
-	var lateDaysPast any
-	if order.LateValidityDaysPast != nil {
-		lateDaysPast = int64(*order.LateValidityDaysPast)
+	e.buf = append(e.buf, ']', ',')
+	e.writeBoolEntry("late_validity_accepted", order.LateValidityAcceptedAt != nil)
+	e.writeNullableIntEntry("late_validity_days_past", order.LateValidityDaysPast)
+	e.writeStringEntry("late_validity_note", order.LateValidityNote)
+	e.writeNullableDateEntry("late_validity_received_date", order.LateValidityReceivedDate)
+	e.writeNullableDateEntry("late_validity_valid_until", order.LateValidityValidUntil)
+	e.writeStringEntry("payment_terms", order.PaymentTerms)
+	e.writeNullableDateEntry("po_date", order.PODate)
+	e.writeStringEntry("po_number", order.PONumber)
+	e.writeIntEntry("ppn_bps", int64(order.PpnBps))
+	e.writeIntEntry("ppn_minor", order.PpnMinor)
+	e.writeIntEntry("printed_discount_minor", order.PrintedDiscountMinor)
+	e.writeIntEntry("printed_grand_total_minor", order.PrintedGrandTotalMinor)
+	e.writeIntEntry("printed_ppn_minor", order.PrintedPpnMinor)
+	e.writeIntEntry("printed_subtotal_minor", order.PrintedSubtotalMinor)
+	e.writeIntEntry("quotation_id", order.QuotationID)
+	e.writeStringEntry("quote_number", order.QuoteNumber)
+	e.writeKeyPrefix("received_date")
+	if order.ReceivedDate.IsZero() {
+		e.buf = append(e.buf, "null"...)
+	} else {
+		e.buf = appendJSONDate(e.buf, order.ReceivedDate)
 	}
-	businessCategory := strings.TrimSpace(order.BusinessCategory)
-	if businessCategory == "" {
-		businessCategory = PurchaseOrderBusinessCategoryOthers
-	}
-	payload := map[string]any{
-		"quote_number":                order.QuoteNumber,
-		"quotation_id":                order.QuotationID,
-		"source_revision":             int64(order.SourceRevision),
-		"customer_id":                 order.CustomerID,
-		"customer_name":               order.CustomerName,
-		"billing_address":             order.BillingAddress,
-		"delivery_address":            order.DeliveryAddress,
-		"ship_to_code":                order.ShipToCode,
-		"contact_email":               order.ContactEmail,
-		"contact_phone":               order.ContactPhone,
-		"po_number":                   order.PONumber,
-		"incoterms":                   strings.TrimSpace(order.Incoterms),
-		"payment_terms":               order.PaymentTerms,
-		"currency":                    order.Currency,
-		"tax_zone":                    order.TaxZone,
-		"tax_type":                    order.TaxType,
-		"service_category":            order.ServiceCategory,
-		"tax_category":                order.TaxCategory,
-		"business_category":           businessCategory,
-		"po_date":                     approvalDatePointer(order.PODate),
-		"received_date":               approvalDateValue(order.ReceivedDate),
-		"requested_delivery_date":     approvalDatePointer(order.RequestedDeliveryDate),
-		"discount_percent":            int64(order.DiscountPercent),
-		"ppn_bps":                     int64(order.PpnBps),
-		"subtotal_minor":              order.SubtotalMinor,
-		"discount_minor":              order.DiscountMinor,
-		"ppn_minor":                   order.PpnMinor,
-		"adjustment_minor":            order.AdjustmentMinor,
-		"adjustment_reason":           order.AdjustmentReason,
-		"grand_total_minor":           order.GrandTotalMinor,
-		"printed_subtotal_minor":      order.PrintedSubtotalMinor,
-		"printed_discount_minor":      order.PrintedDiscountMinor,
-		"printed_ppn_minor":           order.PrintedPpnMinor,
-		"printed_grand_total_minor":   order.PrintedGrandTotalMinor,
-		"late_validity_accepted":      order.LateValidityAcceptedAt != nil,
-		"late_validity_days_past":     lateDaysPast,
-		"late_validity_note":          order.LateValidityNote,
-		"late_validity_received_date": approvalDatePointer(order.LateValidityReceivedDate),
-		"late_validity_valid_until":   approvalDatePointer(order.LateValidityValidUntil),
-		"groups":                      groups,
-		"items":                       items,
-	}
-	return hashCanonicalValue(payload)
+	e.buf = append(e.buf, ',')
+	e.writeNullableDateEntry("requested_delivery_date", order.RequestedDeliveryDate)
+	e.writeStringEntry("service_category", order.ServiceCategory)
+	e.writeStringEntry("ship_to_code", order.ShipToCode)
+	e.writeIntEntry("source_revision", int64(order.SourceRevision))
+	e.writeIntEntry("subtotal_minor", order.SubtotalMinor)
+	e.writeStringEntry("tax_category", order.TaxCategory)
+	e.writeStringEntry("tax_type", order.TaxType)
+	e.writeStringEntry("tax_zone", order.TaxZone)
+	e.finishObject()
+	return e.buf
 }
 
 func purchaseOrderForFinalApproval(
@@ -375,13 +514,13 @@ func quotationDraftApprovalHash(
 	ownerID *int64,
 ) (string, error) {
 	query := fmt.Sprintf(
-		`SELECT payload FROM %s.quotation_drafts WHERE id = $1 AND org_id = $2`, schema)
+		`SELECT payload::text FROM %s.quotation_drafts WHERE id = $1 AND org_id = $2`, schema)
 	args := []any{draftID, orgID}
 	if ownerID != nil {
 		query += ` AND user_id = $3`
 		args = append(args, *ownerID)
 	}
-	var payload json.RawMessage
+	var payload []byte
 	err := q.QueryRow(ctx, query, args...).Scan(&payload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrApprovalNotFound
@@ -389,7 +528,7 @@ func quotationDraftApprovalHash(
 	if err != nil {
 		return "", fmt.Errorf("load quotation draft %d for approval: %w", draftID, err)
 	}
-	hash, err := HashCanonicalJSON(payload)
+	hash, err := HashCanonicalJSON(json.RawMessage(payload))
 	if err != nil {
 		return "", fmt.Errorf("hash quotation draft %d: %w", draftID, err)
 	}
@@ -468,9 +607,9 @@ func (s *Store) SubmitApprovalRequest(
 	switch docType {
 	case ApprovalDocQuotationDraft:
 		var label, subject, customerName string
-		var payload json.RawMessage
+		var payload []byte
 		err := pool.QueryRow(ctx, fmt.Sprintf(`
-			SELECT label, subject, customer_name, payload
+			SELECT label, subject, customer_name, payload::text
 			FROM %s.quotation_drafts
 			WHERE id = $1 AND org_id = $2 AND user_id = $3`, schema),
 			docID, org.ID, submitterID).Scan(&label, &subject, &customerName, &payload)
@@ -480,13 +619,13 @@ func (s *Store) SubmitApprovalRequest(
 		if err != nil {
 			return ApprovalRequest{}, fmt.Errorf("load quotation draft %d: %w", docID, err)
 		}
-		contentHash, err = HashCanonicalJSON(payload)
+		contentHash, err = HashCanonicalJSON(json.RawMessage(payload))
 		if err != nil {
 			return ApprovalRequest{}, fmt.Errorf("hash quotation draft %d: %w", docID, err)
 		}
 		documentLabel = DraftDisplayName(label, subject, customerName)
 	case ApprovalDocPurchaseOrder:
-		order, err := getPurchaseOrder(ctx, pool, schema, org.ID, docID)
+		order, err := getPurchaseOrderForApproval(ctx, pool, schema, org.ID, docID)
 		if errors.Is(err, ErrPurchaseOrderNotFound) {
 			return ApprovalRequest{}, ErrApprovalNotFound
 		}
@@ -534,7 +673,12 @@ func (s *Store) SubmitApprovalRequest(
 	if err := tx.Commit(ctx); err != nil {
 		return ApprovalRequest{}, fmt.Errorf("commit approval request: %w", err)
 	}
-	return loadApprovalRequestByID(ctx, pool, schema, org.ID, requestID)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return ApprovalRequest{}, fmt.Errorf("acquire approval request connection: %w", err)
+	}
+	defer conn.Release()
+	return loadApprovalRequestByID(ctx, conn, schema, org.ID, requestID)
 }
 
 func (s *Store) DecideApprovalRequest(
@@ -617,7 +761,7 @@ func (s *Store) DecideApprovalRequest(
 			liveHash = hash
 		}
 	case ApprovalDocPurchaseOrder:
-		order, err := getPurchaseOrder(ctx, tx, schema, org.ID, documentID)
+		order, err := getPurchaseOrderForApproval(ctx, tx, schema, org.ID, documentID)
 		if errors.Is(err, ErrPurchaseOrderNotFound) {
 			liveHash = ""
 		} else if err != nil {
@@ -677,7 +821,7 @@ func (s *Store) GetDocumentApprovalStatus(
 	docType string,
 	docID int64,
 ) (DocumentApprovalStatus, error) {
-	org, err := s.RequireOrg(ctx)
+	orgID, err := OrgIDFromContext(ctx)
 	if err != nil {
 		return DocumentApprovalStatus{}, err
 	}
@@ -689,21 +833,66 @@ func (s *Store) GetDocumentApprovalStatus(
 	if docType != ApprovalDocQuotationDraft && docType != ApprovalDocPurchaseOrder {
 		return DocumentApprovalStatus{}, ErrApprovalInvalidDocument
 	}
-	var approvalRequired bool
-	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT approval_required FROM %s.company_profile WHERE org_id = $1`, schema),
-		org.ID).Scan(&approvalRequired); err != nil {
-		return DocumentApprovalStatus{}, fmt.Errorf("read approval requirement: %w", err)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return DocumentApprovalStatus{}, fmt.Errorf("acquire approval status connection: %w", err)
 	}
+	defer conn.Release()
+	var org Organization
+	var approvalRequired bool
 	var liveHash string
 	switch docType {
 	case ApprovalDocQuotationDraft:
-		liveHash, err = quotationDraftApprovalHash(ctx, pool, schema, org.ID, docID, &userID)
+		var suspended, profileFound, draftFound bool
+		var payload []byte
+		if err := conn.QueryRow(ctx, fmt.Sprintf(`
+			SELECT o.id, o.name, o.suspended_at IS NOT NULL,
+			       cp.org_id IS NOT NULL,
+			       COALESCE(cp.approval_required, FALSE),
+			       qd.id IS NOT NULL,
+			       qd.payload::text
+			FROM %s.organizations o
+			LEFT JOIN %s.company_profile cp ON cp.org_id = o.id
+			LEFT JOIN %s.quotation_drafts qd
+			  ON qd.org_id = o.id
+			 AND qd.id = $2
+			 AND qd.user_id = $3
+			WHERE o.id = $1`, schema, schema, schema),
+			orgID, docID, userID).Scan(&org.ID, &org.Name, &suspended, &profileFound, &approvalRequired, &draftFound, &payload); err != nil {
+			return DocumentApprovalStatus{}, fmt.Errorf("unknown organization: %w", err)
+		}
+		if suspended {
+			return DocumentApprovalStatus{}, ErrOrganizationSuspended
+		}
+		if !profileFound {
+			return DocumentApprovalStatus{}, fmt.Errorf("read approval requirement: %w", pgx.ErrNoRows)
+		}
+		if !draftFound {
+			return DocumentApprovalStatus{}, ErrApprovalNotFound
+		}
+		liveHash, err = HashCanonicalJSON(json.RawMessage(payload))
 		if err != nil {
-			return DocumentApprovalStatus{}, err
+			return DocumentApprovalStatus{}, fmt.Errorf("hash quotation draft %d: %w", docID, err)
 		}
 	case ApprovalDocPurchaseOrder:
-		order, loadErr := getPurchaseOrder(ctx, pool, schema, org.ID, docID)
+		var suspended, profileFound bool
+		if err := conn.QueryRow(ctx, fmt.Sprintf(`
+			SELECT o.id, o.name, o.suspended_at IS NOT NULL,
+			       cp.org_id IS NOT NULL,
+			       COALESCE(cp.approval_required, FALSE)
+			FROM %s.organizations o
+			LEFT JOIN %s.company_profile cp ON cp.org_id = o.id
+			WHERE o.id = $1`, schema, schema),
+			orgID).Scan(&org.ID, &org.Name, &suspended, &profileFound, &approvalRequired); err != nil {
+			return DocumentApprovalStatus{}, fmt.Errorf("unknown organization: %w", err)
+		}
+		if suspended {
+			return DocumentApprovalStatus{}, ErrOrganizationSuspended
+		}
+		if !profileFound {
+			return DocumentApprovalStatus{}, fmt.Errorf("read approval requirement: %w", pgx.ErrNoRows)
+		}
+		order, loadErr := getPurchaseOrderForApproval(ctx, conn, schema, org.ID, docID)
 		if errors.Is(loadErr, ErrPurchaseOrderNotFound) {
 			return DocumentApprovalStatus{}, ErrApprovalNotFound
 		}
@@ -712,7 +901,7 @@ func (s *Store) GetDocumentApprovalStatus(
 		}
 		liveHash = HashPurchaseOrder(order)
 	}
-	requests, err := queryApprovalRequests(ctx, pool, schema, org.ID, `
+	requests, err := queryApprovalRequests(ctx, conn, schema, org.ID, `
 		WHERE ar.org_id = $1 AND ar.document_type = $2 AND ar.document_id = $3
 		ORDER BY ar.submitted_at DESC, ar.id DESC
 		LIMIT 1`, org.ID, docType, docID)
@@ -742,8 +931,7 @@ func (s *Store) ListApprovalQueue(
 	reviewerID int64,
 	includeDecided bool,
 ) ([]ApprovalRequest, error) {
-	org, err := s.RequireOrg(ctx)
-	if err != nil {
+	if _, err := OrgIDFromContext(ctx); err != nil {
 		return nil, err
 	}
 	pool, err := s.poolOrError()
@@ -751,19 +939,30 @@ func (s *Store) ListApprovalQueue(
 		return nil, err
 	}
 	schema := s.configSchema()
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire approval queue connection: %w", err)
+	}
+	defer conn.Release()
+	org, err := s.requireOrgOn(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
 	clause := fmt.Sprintf(`
 		WHERE ar.org_id = $1
 		  AND ar.submitted_by <> $2
-		  AND ar.team_id IS NOT NULL
-		  AND EXISTS (
-			SELECT 1
+		  AND ar.team_id IN (
+			SELECT tm.team_id
 			FROM %s.team_members tm
-			JOIN %s.users ru
-			  ON ru.id = tm.user_id AND ru.org_id = tm.org_id
-			WHERE tm.org_id = ar.org_id
-			  AND tm.team_id = ar.team_id
+			WHERE tm.org_id = $1
 			  AND tm.user_id = $2
 			  AND tm.team_role = 'supervisor'
+		  )
+		  AND EXISTS (
+			SELECT 1
+			FROM %s.users ru
+			WHERE ru.id = $2
+			  AND ru.org_id = $1
 			  AND ru.is_active = TRUE
 			  AND ru.role IN ('supervisor', 'admin')
 		  )`, schema, schema)
@@ -771,7 +970,10 @@ func (s *Store) ListApprovalQueue(
 		clause += ` AND ar.status = 'pending'`
 	}
 	clause += ` ORDER BY ar.submitted_at DESC, ar.id DESC`
-	return queryApprovalRequests(ctx, pool, schema, org.ID, clause, org.ID, reviewerID)
+	if !includeDecided {
+		return queryApprovalRequestRows(ctx, conn, schema, clause, org.ID, reviewerID)
+	}
+	return queryApprovalRequests(ctx, conn, schema, org.ID, clause, org.ID, reviewerID)
 }
 
 func (s *Store) ListMyApprovalRequests(
@@ -779,8 +981,7 @@ func (s *Store) ListMyApprovalRequests(
 	userID int64,
 	limit int,
 ) ([]ApprovalRequest, error) {
-	org, err := s.RequireOrg(ctx)
-	if err != nil {
+	if _, err := OrgIDFromContext(ctx); err != nil {
 		return nil, err
 	}
 	pool, err := s.poolOrError()
@@ -793,7 +994,16 @@ func (s *Store) ListMyApprovalRequests(
 	if limit > 200 {
 		limit = 200
 	}
-	return queryApprovalRequests(ctx, pool, s.configSchema(), org.ID, `
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire approval requests connection: %w", err)
+	}
+	defer conn.Release()
+	org, err := s.requireOrgOn(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	return queryApprovalRequests(ctx, conn, s.configSchema(), org.ID, `
 		WHERE ar.org_id = $1 AND ar.submitted_by = $2
 		ORDER BY ar.submitted_at DESC, ar.id DESC
 		LIMIT $3`, org.ID, userID, limit)
@@ -982,6 +1192,22 @@ func queryApprovalRequests(
 	schema, orgID, clause string,
 	args ...any,
 ) ([]ApprovalRequest, error) {
+	requests, err := queryApprovalRequestRows(ctx, q, schema, clause, args...)
+	if err != nil {
+		return nil, err
+	}
+	if err := attachApprovalReviews(ctx, q, schema, orgID, requests); err != nil {
+		return nil, err
+	}
+	return requests, nil
+}
+
+func queryApprovalRequestRows(
+	ctx context.Context,
+	q approvalQuerier,
+	schema, clause string,
+	args ...any,
+) ([]ApprovalRequest, error) {
 	query := fmt.Sprintf(approvalRequestSelect, schema, schema, schema, schema) + " " + clause
 	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
@@ -998,9 +1224,6 @@ func queryApprovalRequests(
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate approval requests: %w", err)
-	}
-	if err := attachApprovalReviews(ctx, q, schema, orgID, requests); err != nil {
-		return nil, err
 	}
 	return requests, nil
 }

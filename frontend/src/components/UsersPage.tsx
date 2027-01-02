@@ -13,7 +13,7 @@ import {
   SetUserEmail,
   SetUserRole,
 } from "@backend/backend/AdminAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { errorMessage } from "../errors";
 import { memberTeamCounts } from "../teams";
 import { useToast } from "../toast";

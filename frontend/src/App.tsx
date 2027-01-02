@@ -26,7 +26,7 @@ import {
   ReopenQuotation,
   GetQuotation,
 } from "@backend/backend/Quotation";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import {
   AppShell,
   profileMenuContext,
@@ -1383,17 +1383,15 @@ function App() {
     }
     setSavingDraft(true);
     try {
-      const id = await SaveDraft(
-        new backend.SavedDraft({
-          Label: details.subject.trim(),
-          Subject: details.subject.trim(),
-          CustomerName: selectedCustomerName,
-          Payload: JSON.stringify({ items, details, customerId }),
-          ID: activeDraftId,
-          ItemCount: countDraftItems(items),
-          CustomerID: customerId,
-        })
-      );
+      const id = await SaveDraft({
+        Label: details.subject.trim(),
+        Subject: details.subject.trim(),
+        CustomerName: selectedCustomerName,
+        Payload: JSON.stringify({ items, details, customerId }),
+        ID: activeDraftId,
+        ItemCount: countDraftItems(items),
+        CustomerID: customerId,
+      });
       setActiveDraftId(id);
       setDraftSavedAt(new Date().toISOString());
       void SetDraftContext(id).catch(() => undefined);
@@ -2106,7 +2104,7 @@ function App() {
 
     const lineItems = buildQuotationItemInputs(items, canonicalUnit);
 
-    const input = new backend.QuotationInput({
+    const input = {
       Subject: details.subject,
       RecipientName: details.recipientName,
       DiscountPercent: details.discountPercent,
@@ -2124,8 +2122,8 @@ function App() {
       CustomerID: customerId,
       Incoterm: details.incoterm,
       Note: details.note,
-    });
-    input.Items = lineItems;
+      Items: lineItems,
+    } as unknown as backend.QuotationInput;
 
     try {
       await Prepare(input);

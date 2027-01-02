@@ -80,18 +80,15 @@ function LoadingCards({ label }: { label: string }) {
 function QueueCard({
   request,
   now,
-  feedback,
   decidingId,
-  onFeedbackChange,
   onDecide,
 }: {
   request: backend.ApprovalRequestDTO;
   now: string;
-  feedback: string;
   decidingId: number | null;
-  onFeedbackChange: (value: string) => void;
-  onDecide: (decision: "approved" | "rejected") => void;
+  onDecide: (decision: "approved" | "rejected", feedback: string) => void;
 }) {
+  const [feedback, setFeedback] = useState("");
   const pending = request.status === "pending";
   const busy = decidingId === request.id;
   const locked = decidingId !== null && !busy;
@@ -114,7 +111,7 @@ function QueueCard({
           <input
             type="text"
             value={feedback}
-            onChange={(event) => onFeedbackChange(event.target.value)}
+            onChange={(event) => setFeedback(event.target.value)}
             placeholder={`Optional feedback for ${request.submitterName || "the submitter"}…`}
             aria-label={`Feedback for ${request.submitterName || "the submitter"}`}
             disabled={busy}
@@ -126,7 +123,7 @@ function QueueCard({
               size="sm"
               busy={busy}
               disabled={locked}
-              onClick={() => onDecide("approved")}
+              onClick={() => onDecide("approved", feedback)}
             >
               Approve
             </Button>
@@ -135,7 +132,7 @@ function QueueCard({
               size="sm"
               busy={busy}
               disabled={locked}
-              onClick={() => onDecide("rejected")}
+              onClick={() => onDecide("rejected", feedback)}
             >
               Request changes
             </Button>
@@ -217,7 +214,6 @@ export function ApprovalsPage({ user }: { user: SignedInUser }) {
   const [mine, setMine] = useState<backend.ApprovalRequestDTO[] | null>(null);
   const [mineLoading, setMineLoading] = useState(true);
   const [mineError, setMineError] = useState("");
-  const [feedback, setFeedback] = useState<Record<number, string>>({});
   const [decidingId, setDecidingId] = useState<number | null>(null);
   const [actionError, setActionError] = useState("");
   const [now] = useState(() => new Date().toISOString());
@@ -277,19 +273,15 @@ export function ApprovalsPage({ user }: { user: SignedInUser }) {
 
   const decide = async (
     request: backend.ApprovalRequestDTO,
-    decision: "approved" | "rejected"
+    decision: "approved" | "rejected",
+    feedback: string
   ) => {
     if (decidingId !== null) return;
     setDecidingId(request.id);
     setActionError("");
     const label = request.documentLabel || approvalDocLabel(request.documentType);
     try {
-      await Decide(request.id, decision, feedback[request.id] ?? "");
-      setFeedback((current) => {
-        const next = { ...current };
-        delete next[request.id];
-        return next;
-      });
+      await Decide(request.id, decision, feedback);
       pushToast(
         "success",
         decision === "approved"
@@ -395,15 +387,10 @@ export function ApprovalsPage({ user }: { user: SignedInUser }) {
                     key={request.id}
                     request={request}
                     now={now}
-                    feedback={feedback[request.id] ?? ""}
                     decidingId={decidingId}
-                    onFeedbackChange={(value) =>
-                      setFeedback((current) => ({
-                        ...current,
-                        [request.id]: value,
-                      }))
+                    onDecide={(decision, feedback) =>
+                      void decide(request, decision, feedback)
                     }
-                    onDecide={(decision) => void decide(request, decision)}
                   />
                 ))}
               </div>

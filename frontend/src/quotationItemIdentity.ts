@@ -1,4 +1,4 @@
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import type { EditorItem } from "./components/ItemEditor";
 
 export const UNNUMBERED = 0;
@@ -114,7 +114,7 @@ export function buildQuotationItemInputs(
   return items.filter(hasContent).map((item) => {
     const input =
       item.subItems.length === 0
-        ? new backend.QuotationItemInput({
+        ? {
             Description: buildDescription(item.description, item.bullets),
             Qty: Number.parseInt(item.qty, 10) || 0,
             UoM: item.uom,
@@ -125,9 +125,9 @@ export function buildQuotationItemInputs(
             DiscountPercent: Number.parseInt(item.discountPercent, 10) || 0,
             SubItems: [],
             ShowSubPrices: false,
-          })
-        :
-          new backend.QuotationItemInput({
+            No: item.no,
+          }
+        : {
             Description: item.description,
             Qty: 1,
             UoM: canonicalUnit,
@@ -137,32 +137,22 @@ export function buildQuotationItemInputs(
             DiscountEnabled: false,
             DiscountPercent: 0,
             ShowSubPrices: item.showSubPrices,
-            SubItems: item.subItems.map(
-              (sub) =>
-                new backend.QuotationSubItemInput({
-                  Description: sub.description,
-                  Qty: Number.parseInt(sub.qty, 10) || 0,
-                  UoM: sub.uom,
-                  UnitCost: Number.parseInt(sub.unitCost, 10) || 0,
-                  MarginEnabled: sub.marginEnabled,
-                  MarginPercent: Number.parseInt(sub.marginPercent, 10) || 0,
-                  DiscountEnabled: sub.discountEnabled,
-                  DiscountPercent: Number.parseInt(sub.discountPercent, 10) || 0,
-                  SubSubItems: sub.bullets
-                    .filter((line) => line.trim() !== "")
-                    .map(
-                      (line) =>
-                        new backend.QuotationSubSubItemInput({
-                          Description: line,
-                        })
-                    ),
-                })
-            ),
-          });
-    (input as unknown as { No: number }).No = item.no;
-    input.SubItems.forEach((sub, index) => {
-      (sub as unknown as { No: number }).No = item.subItems[index].no;
-    });
+            SubItems: item.subItems.map((sub) => ({
+              Description: sub.description,
+              Qty: Number.parseInt(sub.qty, 10) || 0,
+              UoM: sub.uom,
+              UnitCost: Number.parseInt(sub.unitCost, 10) || 0,
+              MarginEnabled: sub.marginEnabled,
+              MarginPercent: Number.parseInt(sub.marginPercent, 10) || 0,
+              DiscountEnabled: sub.discountEnabled,
+              DiscountPercent: Number.parseInt(sub.discountPercent, 10) || 0,
+              No: sub.no,
+              SubSubItems: sub.bullets
+                .filter((line) => line.trim() !== "")
+                .map((line) => ({ Description: line })),
+            })),
+            No: item.no,
+          };
     return input as unknown as NumberedQuotationItemInput;
   });
 }

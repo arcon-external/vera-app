@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckForUpdates } from "@backend/backend/UpdateAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { BrowserOpenURL } from "../../wailsjs/runtime";
 import { errorMessage } from "../errors";
 import { useToast } from "../toast";

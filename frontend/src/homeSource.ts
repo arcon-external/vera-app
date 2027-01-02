@@ -6,7 +6,7 @@ import {
   ListPurchaseOrders,
   ListQuotationsPage,
 } from "@backend/backend/Quotation";
-import { backend, poreport } from "@backend/models";
+import type { backend, poreport } from "@backend/models";
 import type {
   HomeAwaiting,
   HomeDraft,
@@ -61,7 +61,7 @@ export function createHomeSource(): HomeSource {
   return {
     async drafts() {
       const page = await ListDraftsPage(
-        new backend.ListPageQuery({ Page: 1, PageSize: HOME_QUEUE_PAGE_SIZE, Search: "" })
+        { Page: 1, PageSize: HOME_QUEUE_PAGE_SIZE, Search: "" }
       );
       return {
         rows: (page.Drafts ?? []).map((row) => ({
@@ -76,19 +76,17 @@ export function createHomeSource(): HomeSource {
       };
     },
     async poDrafts() {
-      const page = await ListPurchaseOrders(
-        new backend.PurchaseOrderListQuery({
-          Search: "",
-          State: "draft",
-          CustomerIDs: [],
-          ReceivedFrom: "",
-          ReceivedTo: "",
-          SourceMissing: "any",
-          Category: "",
-          Page: 1,
-          PageSize: HOME_QUEUE_PAGE_SIZE,
-        })
-      );
+      const page = await ListPurchaseOrders({
+        Search: "",
+        State: "draft",
+        CustomerIDs: [],
+        ReceivedFrom: "",
+        ReceivedTo: "",
+        SourceMissing: "any",
+        Category: "",
+        Page: 1,
+        PageSize: HOME_QUEUE_PAGE_SIZE,
+      });
       return {
         rows: (page.PurchaseOrders ?? []).map((row) => ({
           id: row.ID,
@@ -104,7 +102,7 @@ export function createHomeSource(): HomeSource {
     },
     async awaiting() {
       const page = await ListPOSourceQuotations(
-        new backend.POSourceQuery({ Search: "", Page: 1, HideUsed: false, Queue: "awaiting", ExcludePOID: 0 })
+        { Search: "", Page: 1, HideUsed: false, Queue: "awaiting", ExcludePOID: 0 }
       );
       return {
         rows: (page.Quotations ?? []).map((row) => ({
@@ -126,7 +124,7 @@ export function createHomeSource(): HomeSource {
     },
     async recent() {
       const page = await ListQuotationsPage(
-        new backend.ListPageQuery({ Page: 1, PageSize: HOME_RECENT_PAGE_SIZE, Search: "" })
+        { Page: 1, PageSize: HOME_RECENT_PAGE_SIZE, Search: "" }
       );
       return {
         rows: (page.Quotations ?? []).map((row) => ({
@@ -144,15 +142,13 @@ export function createHomeSource(): HomeSource {
       return GetHomeSummary(month);
     },
     async monthReport(range, currency) {
-      const raw = await GetPurchaseOrderReport(
-        new poreport.Query({
-          from: range.from,
-          to: range.to,
-          bucket: "day",
-          category: "all",
-          currency,
-        })
-      );
+      const raw = await GetPurchaseOrderReport({
+        from: range.from,
+        to: range.to,
+        bucket: "day",
+        category: "all",
+        currency,
+      });
       return monthPulseFromReport(raw, range);
     },
   };

@@ -5,7 +5,7 @@ import {
   ListClients,
   UpdateClient,
 } from "@backend/backend/AdminAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { Badge, Button, Card, SectionHeading, StatusBanner } from "./ui";
