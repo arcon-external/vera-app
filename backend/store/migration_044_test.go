@@ -757,6 +757,11 @@ func TestMigration044Genuine043Upgrade(t *testing.T) {
 	schema := database.configSchema()
 	seedRecipientCompanyColumnOnLegacySchema(t, pool, database.config.Schema)
 	seedQuotationNoteColumnOnLegacySchema(t, pool, database.config.Schema)
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		`ALTER TABLE %s.company_profile ADD COLUMN IF NOT EXISTS approval_required BOOLEAN NOT NULL DEFAULT FALSE`,
+		schema)); err != nil {
+		t.Fatalf("seed approval_required on legacy schema: %v", err)
+	}
 	if po518HasColumn(t, pool, database.config.Schema,
 		"purchase_order_reconciliation_sessions", "repair_correction_id") {
 		t.Fatalf("the pre-044 schema already has 044's column")
