@@ -587,6 +587,36 @@ export namespace backend {
 	        this.Label = source["Label"];
 	    }
 	}
+	export class CreateCompanyInput {
+	    creationKey: string;
+	    companyName: string;
+	    address: string;
+	    currency: string;
+	    logoBase64: string;
+	    logoMime: string;
+	    adminEmail: string;
+	    adminDisplayName: string;
+	    password: string;
+	    remember: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new CreateCompanyInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.creationKey = source["creationKey"];
+	        this.companyName = source["companyName"];
+	        this.address = source["address"];
+	        this.currency = source["currency"];
+	        this.logoBase64 = source["logoBase64"];
+	        this.logoMime = source["logoMime"];
+	        this.adminEmail = source["adminEmail"];
+	        this.adminDisplayName = source["adminDisplayName"];
+	        this.password = source["password"];
+	        this.remember = source["remember"];
+	    }
+	}
 	export class CustomerPreviewItem {
 	    Description: string;
 	    DisplayDesc: string;

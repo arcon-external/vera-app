@@ -20,6 +20,21 @@ type AuthUserDTO struct {
 	MustChangePassword bool
 }
 
+type SignedInUser = AuthUserDTO
+
+type CreateCompanyInput struct {
+	CreationKey      string `json:"creationKey"`
+	CompanyName      string `json:"companyName"`
+	Address          string `json:"address"`
+	Currency         string `json:"currency"`
+	LogoBase64       string `json:"logoBase64"`
+	LogoMime         string `json:"logoMime"`
+	AdminEmail       string `json:"adminEmail"`
+	AdminDisplayName string `json:"adminDisplayName"`
+	Password         string `json:"password"`
+	Remember         bool   `json:"remember"`
+}
+
 type serverUser struct {
 	Email              string `json:"email"`
 	DisplayName        string `json:"displayName"`
@@ -99,14 +114,40 @@ func (a *AuthAPI) Login(email, password string, remember bool) (AuthUserDTO, err
 	if response.Token == "" {
 		return AuthUserDTO{}, fmt.Errorf("sign in failed")
 	}
-	if remember {
-		if err := SetSessionToken(response.Token); err != nil {
-			return AuthUserDTO{}, err
-		}
-		return toAuthUserDTO(response.User), nil
+	if err := adoptSessionToken(response.Token, remember); err != nil {
+		return AuthUserDTO{}, err
 	}
-	setSessionTokenMemory(response.Token)
-	if err := forgetKeyringToken(); err != nil {
+	return toAuthUserDTO(response.User), nil
+}
+
+func adoptSessionToken(token string, remember bool) error {
+	if remember {
+		return SetSessionToken(token)
+	}
+	setSessionTokenMemory(token)
+	return forgetKeyringToken()
+}
+
+func (a *AuthAPI) CreateCompany(input CreateCompanyInput) (SignedInUser, error) {
+	client, err := api()
+	if err != nil {
+		return AuthUserDTO{}, err
+	}
+	var response struct {
+		Token        string     `json:"token"`
+		User         serverUser `json:"user"`
+		Organization struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"organization"`
+	}
+	if err := client.Post("/v1/auth/create-company", input, &response); err != nil {
+		return AuthUserDTO{}, err
+	}
+	if response.Token == "" {
+		return AuthUserDTO{}, fmt.Errorf("company creation failed")
+	}
+	if err := adoptSessionToken(response.Token, input.Remember); err != nil {
 		return AuthUserDTO{}, err
 	}
 	return toAuthUserDTO(response.User), nil
