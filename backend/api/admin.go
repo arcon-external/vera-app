@@ -95,8 +95,8 @@ func (s *Server) createUser(context echo.Context) error {
 	if !validLoginEmail(request.Email) {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "invalid email address"})
 	}
-	if request.Role != "staff" && request.Role != "admin" {
-		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "role must be staff or admin"})
+	if !store.ValidUserRole(request.Role) {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "role must be staff, supervisor, or admin"})
 	}
 
 	raw := make([]byte, 32)
@@ -125,8 +125,8 @@ func (s *Server) setUserRole(context echo.Context) error {
 	var request struct {
 		Role string `json:"role"`
 	}
-	if err := context.Bind(&request); err != nil || (request.Role != "staff" && request.Role != "admin") {
-		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "role must be staff or admin"})
+	if err := context.Bind(&request); err != nil || !store.ValidUserRole(request.Role) {
+		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "role must be staff, supervisor, or admin"})
 	}
 	if !s.lastAdminGuard(context, id) {
 		return nil

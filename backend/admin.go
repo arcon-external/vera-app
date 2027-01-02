@@ -21,6 +21,25 @@ type ManagedUser struct {
 	MustChangePassword bool
 }
 
+type ManagedTeamMember struct {
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName"`
+	UserRole    string `json:"userRole"`
+	TeamRole    string `json:"teamRole"`
+	AssignedAt  string `json:"assignedAt"`
+	TeamID      int64  `json:"teamId"`
+	UserID      int64  `json:"userId"`
+	IsActive    bool   `json:"isActive"`
+}
+
+type ManagedTeam struct {
+	Name      string              `json:"name"`
+	CreatedAt string              `json:"createdAt"`
+	UpdatedAt string              `json:"updatedAt"`
+	Members   []ManagedTeamMember `json:"members"`
+	ID        int64               `json:"id"`
+}
+
 type ManagedClient struct {
 	Name           string
 	PrimaryAddress string
@@ -72,6 +91,83 @@ func (a *AdminAPI) CreateUser(email, displayName, role string) (ManagedUser, err
 		return ManagedUser{}, err
 	}
 	return user, nil
+}
+
+func normalizeManagedTeam(team ManagedTeam) ManagedTeam {
+	team.Members = NonNilList(team.Members)
+	return team
+}
+
+func (a *AdminAPI) ListTeams() ([]ManagedTeam, error) {
+	client, err := api()
+	if err != nil {
+		return nil, err
+	}
+	var response struct {
+		Teams []ManagedTeam `json:"teams"`
+	}
+	if err := client.Get("/v1/admin/teams", &response); err != nil {
+		return nil, err
+	}
+	teams := make([]ManagedTeam, 0, len(response.Teams))
+	for _, team := range response.Teams {
+		teams = append(teams, normalizeManagedTeam(team))
+	}
+	return teams, nil
+}
+
+func (a *AdminAPI) CreateTeam(name string) (ManagedTeam, error) {
+	client, err := api()
+	if err != nil {
+		return ManagedTeam{}, err
+	}
+	var team ManagedTeam
+	if err := client.Post("/v1/admin/teams", map[string]string{"name": name}, &team); err != nil {
+		return ManagedTeam{}, err
+	}
+	return normalizeManagedTeam(team), nil
+}
+
+func (a *AdminAPI) RenameTeam(id int64, name string) (ManagedTeam, error) {
+	client, err := api()
+	if err != nil {
+		return ManagedTeam{}, err
+	}
+	var team ManagedTeam
+	if err := client.Patch("/v1/admin/teams/"+itoa(id), map[string]string{"name": name}, &team); err != nil {
+		return ManagedTeam{}, err
+	}
+	return normalizeManagedTeam(team), nil
+}
+
+func (a *AdminAPI) DeleteTeam(id int64) error {
+	client, err := api()
+	if err != nil {
+		return err
+	}
+	return client.Delete("/v1/admin/teams/"+itoa(id), nil)
+}
+
+func (a *AdminAPI) SetTeamMember(teamID, userID int64, teamRole string) (ManagedTeamMember, error) {
+	client, err := api()
+	if err != nil {
+		return ManagedTeamMember{}, err
+	}
+	var member ManagedTeamMember
+	if err := client.Put("/v1/admin/teams/"+itoa(teamID)+"/members/"+itoa(userID), map[string]string{
+		"teamRole": teamRole,
+	}, &member); err != nil {
+		return ManagedTeamMember{}, err
+	}
+	return member, nil
+}
+
+func (a *AdminAPI) RemoveTeamMember(teamID, userID int64) error {
+	client, err := api()
+	if err != nil {
+		return err
+	}
+	return client.Delete("/v1/admin/teams/"+itoa(teamID)+"/members/"+itoa(userID), nil)
 }
 
 func (a *AdminAPI) SetUserRole(id int64, role string) error {

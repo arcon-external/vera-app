@@ -10,6 +10,10 @@ export function CreateClient(arg1, arg2, arg3) {
   return window['go']['backend']['AdminAPI']['CreateClient'](arg1, arg2, arg3);
 }
 
+export function CreateTeam(arg1) {
+  return window['go']['backend']['AdminAPI']['CreateTeam'](arg1);
+}
+
 export function CreateUser(arg1, arg2, arg3) {
   return window['go']['backend']['AdminAPI']['CreateUser'](arg1, arg2, arg3);
 }
@@ -28,6 +32,10 @@ export function DeleteClient(arg1) {
 
 export function DeleteCompany(arg1, arg2) {
   return window['go']['backend']['AdminAPI']['DeleteCompany'](arg1, arg2);
+}
+
+export function DeleteTeam(arg1) {
+  return window['go']['backend']['AdminAPI']['DeleteTeam'](arg1);
 }
 
 export function DeleteUser(arg1) {
@@ -78,8 +86,20 @@ export function ListEmailChangeRequests() {
   return window['go']['backend']['AdminAPI']['ListEmailChangeRequests']();
 }
 
+export function ListTeams() {
+  return window['go']['backend']['AdminAPI']['ListTeams']();
+}
+
 export function ListUsers() {
   return window['go']['backend']['AdminAPI']['ListUsers']();
+}
+
+export function RemoveTeamMember(arg1, arg2) {
+  return window['go']['backend']['AdminAPI']['RemoveTeamMember'](arg1, arg2);
+}
+
+export function RenameTeam(arg1, arg2) {
+  return window['go']['backend']['AdminAPI']['RenameTeam'](arg1, arg2);
 }
 
 export function SetCompanyLogo(arg1, arg2) {
@@ -88,6 +108,10 @@ export function SetCompanyLogo(arg1, arg2) {
 
 export function SetContext(arg1) {
   return window['go']['backend']['AdminAPI']['SetContext'](arg1);
+}
+
+export function SetTeamMember(arg1, arg2, arg3) {
+  return window['go']['backend']['AdminAPI']['SetTeamMember'](arg1, arg2, arg3);
 }
 
 export function SetUserActive(arg1, arg2) {

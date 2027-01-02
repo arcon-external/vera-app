@@ -1445,6 +1445,71 @@ export namespace backend {
 	        this.Code = source["Code"];
 	    }
 	}
+	export class ManagedTeamMember {
+	    email: string;
+	    displayName: string;
+	    userRole: string;
+	    teamRole: string;
+	    assignedAt: string;
+	    teamId: number;
+	    userId: number;
+	    isActive: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new ManagedTeamMember(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.email = source["email"];
+	        this.displayName = source["displayName"];
+	        this.userRole = source["userRole"];
+	        this.teamRole = source["teamRole"];
+	        this.assignedAt = source["assignedAt"];
+	        this.teamId = source["teamId"];
+	        this.userId = source["userId"];
+	        this.isActive = source["isActive"];
+	    }
+	}
+	export class ManagedTeam {
+	    name: string;
+	    createdAt: string;
+	    updatedAt: string;
+	    members: ManagedTeamMember[];
+	    id: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ManagedTeam(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	        this.members = this.convertValues(source["members"], ManagedTeamMember);
+	        this.id = source["id"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
 	export class ManagedUser {
 	    Email: string;
 	    DisplayName: string;
