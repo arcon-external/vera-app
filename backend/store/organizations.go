@@ -60,6 +60,20 @@ func (s *Store) DefaultOrganization(ctx context.Context) (Organization, error) {
 	return org, nil
 }
 
+func (s *Store) FirstOrganization(ctx context.Context) (Organization, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return Organization{}, err
+	}
+	org, err := scanOrganization(pool.QueryRow(ctx, fmt.Sprintf(
+		`SELECT id, name FROM %s.organizations ORDER BY created_at ASC, id ASC LIMIT 1`,
+		s.configSchema())))
+	if err != nil {
+		return Organization{}, fmt.Errorf("first organization: %w", err)
+	}
+	return org, nil
+}
+
 func (s *Store) IsLegacyOrganization(ctx context.Context, orgID string) (bool, error) {
 	pool, err := s.poolOrError()
 	if err != nil {

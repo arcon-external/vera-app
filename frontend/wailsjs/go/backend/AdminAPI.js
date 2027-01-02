@@ -26,12 +26,16 @@ export function DeleteClient(arg1) {
   return window['go']['backend']['AdminAPI']['DeleteClient'](arg1);
 }
 
+export function DeleteCompany(arg1, arg2) {
+  return window['go']['backend']['AdminAPI']['DeleteCompany'](arg1, arg2);
+}
+
 export function DeleteUser(arg1) {
   return window['go']['backend']['AdminAPI']['DeleteUser'](arg1);
 }
 
-export function DownloadBackup() {
-  return window['go']['backend']['AdminAPI']['DownloadBackup']();
+export function ExportCompanyData() {
+  return window['go']['backend']['AdminAPI']['ExportCompanyData']();
 }
 
 export function GetCompanyLabels() {
@@ -76,10 +80,6 @@ export function ListEmailChangeRequests() {
 
 export function ListUsers() {
   return window['go']['backend']['AdminAPI']['ListUsers']();
-}
-
-export function RestoreBackup() {
-  return window['go']['backend']['AdminAPI']['RestoreBackup']();
 }
 
 export function SetCompanyLogo(arg1, arg2) {

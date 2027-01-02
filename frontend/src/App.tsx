@@ -3265,11 +3265,13 @@ function App() {
       isAdmin ? (
         <AdminDashboard
           tab={adminTabForPage(visiblePage)}
+          companyName={companyName}
           onCompanyDirtyChange={setCompanyDirty}
           onCompanyChanged={() => {
             void loadCompany();
             void loadUnits();
           }}
+          onDeleted={() => void handleSignOut()}
         />
       ) : null}
 

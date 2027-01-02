@@ -13,14 +13,14 @@ import (
 	"vera-app/backend/apiclient"
 )
 
-func TestDownloadBackupWritesServerBytes(t *testing.T) {
+func TestExportCompanyDataWritesServerBytes(t *testing.T) {
 	t.Setenv("VERA_NO_KEYRING", "1")
-	payload := []byte("fake-dump-bytes")
+	payload := []byte("fake-zip-bytes")
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/v1/admin/backup/latest" {
-			t.Errorf("path = %s; want /v1/admin/backup/latest", request.URL.Path)
+		if request.URL.Path != "/v1/admin/company/export" {
+			t.Errorf("path = %s; want /v1/admin/company/export", request.URL.Path)
 		}
-		writer.Header().Set("Content-Disposition", `attachment; filename="vera-test.dump"`)
+		writer.Header().Set("Content-Disposition", `attachment; filename="vera-company-test.zip"`)
 		_, _ = writer.Write(payload)
 	}))
 	t.Cleanup(server.Close)
@@ -33,19 +33,29 @@ func TestDownloadBackupWritesServerBytes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ClearSessionToken() })
 
-	target := filepath.Join(t.TempDir(), "saved.dump")
+	target := filepath.Join(t.TempDir(), "saved.zip")
 	previousDialog := saveFileDialog
-	saveFileDialog = func(context.Context, runtime.SaveDialogOptions) (string, error) {
+	var sawFilename string
+	var sawFilters []runtime.FileFilter
+	saveFileDialog = func(_ context.Context, options runtime.SaveDialogOptions) (string, error) {
+		sawFilename = options.DefaultFilename
+		sawFilters = options.Filters
 		return target, nil
 	}
 	t.Cleanup(func() { saveFileDialog = previousDialog })
 
-	written, err := NewAdminAPI().DownloadBackup()
+	written, err := NewAdminAPI().ExportCompanyData()
 	if err != nil {
-		t.Fatalf("DownloadBackup failed: %v", err)
+		t.Fatalf("ExportCompanyData failed: %v", err)
 	}
 	if written != target {
 		t.Errorf("written path = %q; want %q", written, target)
+	}
+	if sawFilename != "vera-company-test.zip" {
+		t.Errorf("default filename = %q; want vera-company-test.zip", sawFilename)
+	}
+	if len(sawFilters) != 1 || sawFilters[0].Pattern != "*.zip" {
+		t.Errorf("filters = %+v; want *.zip", sawFilters)
 	}
 	content, err := os.ReadFile(target)
 	if err != nil {

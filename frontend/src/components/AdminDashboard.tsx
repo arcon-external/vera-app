@@ -1,6 +1,10 @@
 import { ADMIN_TABS, adminTabForPage, type AdminTabId } from "../adminTabs";
 import { ClientsPage } from "./ClientsPage";
-import { BackupCard, CompanyProfileCard, RestoreCard } from "./SettingsPage";
+import {
+  CompanyExportCard,
+  CompanyProfileCard,
+  DeleteCompanyCard,
+} from "./SettingsPage";
 import { UsersPage } from "./UsersPage";
 
 export { ADMIN_TABS, adminTabForPage, type AdminTabId };
@@ -10,17 +14,21 @@ const DESCRIPTIONS: Record<AdminTabId, string> = {
   team: "People who can sign in, their roles, and pending account requests.",
   company:
     "How the company appears, its currency and units, the quotation wording and the portal theme.",
-  backups: "Download or restore the nightly database backup.",
+  backups: "Export or permanently delete company data.",
 };
 
 export function AdminDashboard({
   tab,
+  companyName,
   onCompanyChanged,
   onCompanyDirtyChange,
+  onDeleted,
 }: {
   tab: AdminTabId;
+  companyName?: string;
   onCompanyChanged?: () => void;
   onCompanyDirtyChange?: (dirty: boolean) => void;
+  onDeleted?: () => void;
 }) {
   const label = ADMIN_TABS.find((item) => item.id === tab)?.label ?? "Admin";
   return (
@@ -37,8 +45,8 @@ export function AdminDashboard({
       ) : null}
       {tab === "backups" ? (
         <div className="grid gap-6">
-          <BackupCard />
-          <RestoreCard />
+          <CompanyExportCard />
+          <DeleteCompanyCard companyName={companyName} onDeleted={onDeleted} />
         </div>
       ) : null}
     </section>

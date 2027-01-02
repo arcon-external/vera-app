@@ -215,25 +215,22 @@ func (s *Server) restoreBackup(context echo.Context) error {
 			"error": fmt.Sprintf("migrate after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
 		})
 	}
-	org, err := s.database.DefaultOrganization(requestCtx)
-	if err != nil {
-		return context.JSON(http.StatusInternalServerError, map[string]string{
-			"error": fmt.Sprintf("resolve organization after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
-		})
+	var sessionWarning string
+	if err := s.revokeRestoredSessions(requestCtx); err != nil {
+		sessionWarning = fmt.Sprintf("restore succeeded but sessions could not all be revoked: %v", err)
 	}
-	auditCtx := store.ContextWithOrg(requestCtx, org.ID)
 	quotations, revisions, err := s.database.RestoreRowCounts(requestCtx)
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{
 			"error": fmt.Sprintf("verify after restore: %v (safety snapshot: %s; restore output: %s)", err, snapshotRef, restoreWarnings),
 		})
 	}
-	var sessionWarning string
-	if err := s.revokeRestoredSessions(requestCtx); err != nil {
-		sessionWarning = fmt.Sprintf("restore succeeded but sessions could not all be revoked: %v", err)
-	}
 
-	actorID := me.ID
+	var actorID *int64
+	if me.ID > 0 {
+		id := me.ID
+		actorID = &id
+	}
 	details := fmt.Sprintf("safety snapshot %s; quotations=%d revisions=%d", snapshotRef, quotations, revisions)
 	if restoreWarnings != "" {
 		details += "; restore warnings: " + restoreWarnings
@@ -242,7 +239,9 @@ func (s *Server) restoreBackup(context echo.Context) error {
 		details += "; " + sessionWarning
 	}
 	auditWarning := ""
-	if err := s.database.Audit(auditCtx, &actorID, "backup.restore", nil, details); err != nil {
+	if org, orgErr := s.database.FirstOrganization(requestCtx); orgErr != nil {
+		auditWarning = "restore succeeded but the audit entry could not be written"
+	} else if err := s.database.Audit(store.ContextWithOrg(requestCtx, org.ID), actorID, "backup.restore", nil, details); err != nil {
 		auditWarning = "restore succeeded but the audit entry could not be written"
 	}
 	response := map[string]any{
