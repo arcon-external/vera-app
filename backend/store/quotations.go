@@ -180,22 +180,40 @@ type QuotationRecord struct {
 }
 
 func (s *Store) ListQuotations(ctx context.Context) ([]QuotationSummary, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
 	}
 	schema := s.configSchema()
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
+		WITH qs AS MATERIALIZED (
+			SELECT q.id, q.quote_number, q.customer_id, q.closed_at
+			FROM %[1]s.quotations q WHERE q.org_id = $1
+		), cs AS MATERIALIZED (
+			SELECT c.id, c.legal_name
+			FROM %[1]s.customers c WHERE c.org_id = $1
+		), rs AS MATERIALIZED (
+			SELECT r.id, r.quotation_id, r.revision_number, r.recipient_company,
+			       r.subject, r.created_at, r.currency
+			FROM %[1]s.quotation_revisions r WHERE r.org_id = $1
+		), ts AS MATERIALIZED (
+			SELECT t.revision_id, t.customer_grand_total
+			FROM %[1]s.quotation_revision_totals t WHERE t.org_id = $1
+		)
 		SELECT DISTINCT ON (q.id)
 		       q.id, q.quote_number, r.revision_number,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name),
 		       r.subject, r.created_at, t.customer_grand_total, r.currency,
 		       (q.closed_at IS NOT NULL)
-		FROM %s.quotations q
-		JOIN %s.customers c ON c.id = q.customer_id
-		JOIN %s.quotation_revisions r ON r.quotation_id = q.id
-		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		ORDER BY q.id DESC, r.revision_number DESC`, schema, schema, schema, schema))
+		FROM qs q
+		JOIN cs c ON c.id = q.customer_id
+		JOIN rs r ON r.quotation_id = q.id
+		JOIN ts t ON t.revision_id = r.id
+		ORDER BY q.id DESC, r.revision_number DESC`, schema), org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list quotations: %w", err)
 	}
@@ -234,6 +252,10 @@ type QuotationListPage struct {
 }
 
 func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (QuotationListPage, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return QuotationListPage{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return QuotationListPage{}, err
@@ -242,7 +264,8 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 	if err != nil {
 		return QuotationListPage{}, err
 	}
-	args := make([]any, 0, apicontract.ListSearchMaxTokens+2)
+	args := make([]any, 0, apicontract.ListSearchMaxTokens+3)
+	args = append(args, org.ID)
 	searchClause, err := listSearchClause(query.Search,
 		[]string{"quote_number", "customer_name", "subject"}, &args)
 	if err != nil {
@@ -251,15 +274,29 @@ func (s *Store) ListQuotationsPage(ctx context.Context, query ListQuery) (Quotat
 
 	schema := s.configSchema()
 	latest := fmt.Sprintf(`
+		WITH qs AS MATERIALIZED (
+			SELECT q.id, q.quote_number, q.customer_id, q.closed_at
+			FROM %[1]s.quotations q WHERE q.org_id = $1
+		), cs AS MATERIALIZED (
+			SELECT c.id, c.legal_name
+			FROM %[1]s.customers c WHERE c.org_id = $1
+		), rs AS MATERIALIZED (
+			SELECT r.id, r.quotation_id, r.revision_number, r.recipient_company,
+			       r.subject, r.created_at, r.currency
+			FROM %[1]s.quotation_revisions r WHERE r.org_id = $1
+		), ts AS MATERIALIZED (
+			SELECT t.revision_id, t.customer_grand_total
+			FROM %[1]s.quotation_revision_totals t WHERE t.org_id = $1
+		)
 		SELECT DISTINCT ON (q.id)
 		       q.id, q.quote_number, r.revision_number,
 		       COALESCE(NULLIF(r.recipient_company, ''), c.legal_name) AS customer_name,
 		       r.subject, r.created_at, t.customer_grand_total, r.currency,
 		       (q.closed_at IS NOT NULL) AS closed
-		FROM %[1]s.quotations q
-		JOIN %[1]s.customers c ON c.id = q.customer_id
-		JOIN %[1]s.quotation_revisions r ON r.quotation_id = q.id
-		JOIN %[1]s.quotation_revision_totals t ON t.revision_id = r.id
+		FROM qs q
+		JOIN cs c ON c.id = q.customer_id
+		JOIN rs r ON r.quotation_id = q.id
+		JOIN ts t ON t.revision_id = r.id
 		ORDER BY q.id DESC, r.revision_number DESC`, schema)
 	where := " WHERE TRUE" + searchClause
 
@@ -377,6 +414,10 @@ func listTotalPages(total, pageSize int) int {
 }
 
 func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *int16) (QuotationRecord, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return QuotationRecord{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return QuotationRecord{}, err
@@ -404,28 +445,28 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		       q.closed_at, q.closed_reason, COALESCE(cb.display_name, ''),
 		       latest.revision_number, latest.created_at, latest.validity_days
 		FROM %s.quotations q
-		JOIN %s.customers c ON c.id = q.customer_id
-		LEFT JOIN %s.users cb ON cb.id = q.closed_by
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = q.org_id
+		LEFT JOIN %s.users cb ON cb.id = q.closed_by AND cb.org_id = q.org_id
 		LEFT JOIN LATERAL (
 			SELECT lr.revision_number, lr.created_at, lr.validity_days
 			FROM %s.quotation_revisions lr
-			WHERE lr.quotation_id = q.id
+			WHERE lr.quotation_id = q.id AND lr.org_id = q.org_id
 			ORDER BY lr.revision_number DESC
 			LIMIT 1
 		) latest ON TRUE
 		LEFT JOIN LATERAL (
 			SELECT address FROM %s.customer_addresses
-			WHERE customer_id = c.id AND is_primary = TRUE LIMIT 1
+			WHERE customer_id = c.id AND org_id = c.org_id AND is_primary = TRUE LIMIT 1
 		) ca ON TRUE
-		JOIN %s.quotation_revisions r ON r.quotation_id = q.id
-		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id
-		JOIN %s.quotation_documents d ON d.revision_id = r.id
-		WHERE q.id = $1`, schema, schema, schema, schema, schema, schema, schema, schema)
-	args := []any{quotationID}
+		JOIN %s.quotation_revisions r ON r.quotation_id = q.id AND r.org_id = q.org_id
+		JOIN %s.quotation_revision_totals t ON t.revision_id = r.id AND t.org_id = r.org_id
+		JOIN %s.quotation_documents d ON d.revision_id = r.id AND d.org_id = r.org_id
+		WHERE q.id = $1 AND q.org_id = $2`, schema, schema, schema, schema, schema, schema, schema, schema)
+	args := []any{quotationID, org.ID}
 	if revision == nil {
 		filter += " ORDER BY r.revision_number DESC LIMIT 1"
 	} else {
-		filter += " AND r.revision_number = $2"
+		filter += " AND r.revision_number = $3"
 		args = append(args, *revision)
 	}
 
@@ -502,7 +543,7 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		record.SameRevisionCorrectionBlockedReason = "revision_not_latest"
 	default:
 		hasPurchaseOrders, err := quotationRevisionHasPurchaseOrders(
-			ctx, pool, schema, quotationID, record.RevisionNumber, revisionID)
+			ctx, pool, schema, org.ID, quotationID, record.RevisionNumber, revisionID)
 		if err != nil {
 			return QuotationRecord{}, err
 		}
@@ -521,12 +562,13 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		       marginalized_unit_price, marginalized_total, show_sub_prices,
 		       discount_enabled, discount_percent, list_unit_price
 		FROM %s.quotation_revision_items
-		WHERE revision_id = (
+		WHERE org_id = $3 AND revision_id = (
 			SELECT r.id FROM %s.quotation_revisions r
-			WHERE r.quotation_id = $1 AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
+			WHERE r.quotation_id = $1 AND r.org_id = $3
+			  AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
 			ORDER BY r.revision_number DESC LIMIT 1
 		)
-		ORDER BY item_no`, schema, schema), quotationID, revision)
+		ORDER BY item_no`, schema, schema), quotationID, revision, org.ID)
 	if err != nil {
 		return QuotationRecord{}, fmt.Errorf("get quotation items: %w", err)
 	}
@@ -565,13 +607,14 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 		       s.margin_enabled, s.margin_percent, s.unit_price, s.margin_amount, s.total,
 		       s.discount_enabled, s.discount_percent, s.list_unit_price
 		FROM %s.quotation_revision_sub_items s
-		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
-		WHERE ri.revision_id = (
+		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id AND ri.org_id = s.org_id
+		WHERE s.org_id = $3 AND ri.revision_id = (
 			SELECT r.id FROM %s.quotation_revisions r
-			WHERE r.quotation_id = $1 AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
+			WHERE r.quotation_id = $1 AND r.org_id = $3
+			  AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
 			ORDER BY r.revision_number DESC LIMIT 1
 		)
-		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema), quotationID, revision)
+		ORDER BY ri.item_no, s.sub_no`, schema, schema, schema), quotationID, revision, org.ID)
 	if err != nil {
 		return QuotationRecord{}, fmt.Errorf("get quotation sub-items: %w", err)
 	}
@@ -620,14 +663,15 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 	detailRows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT ri.item_no, s.sub_no, ss.sub_sub_no, ss.description
 		FROM %s.quotation_revision_sub_sub_items ss
-		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id
-		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id
-		WHERE ri.revision_id = (
+		JOIN %s.quotation_revision_sub_items s ON s.id = ss.revision_sub_item_id AND s.org_id = ss.org_id
+		JOIN %s.quotation_revision_items ri ON ri.id = s.revision_item_id AND ri.org_id = s.org_id
+		WHERE ss.org_id = $3 AND ri.revision_id = (
 			SELECT r.id FROM %s.quotation_revisions r
-			WHERE r.quotation_id = $1 AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
+			WHERE r.quotation_id = $1 AND r.org_id = $3
+			  AND ($2::SMALLINT IS NULL OR r.revision_number = $2)
 			ORDER BY r.revision_number DESC LIMIT 1
 		)
-		ORDER BY ri.item_no, s.sub_no, ss.sub_sub_no`, schema, schema, schema, schema), quotationID, revision)
+		ORDER BY ri.item_no, s.sub_no, ss.sub_sub_no`, schema, schema, schema, schema), quotationID, revision, org.ID)
 	if err != nil {
 		return QuotationRecord{}, fmt.Errorf("get quotation sub-item details: %w", err)
 	}
@@ -677,14 +721,18 @@ func (s *Store) GetQuotation(ctx context.Context, quotationID int64, revision *i
 }
 
 func (s *Store) ListRevisionNumbers(ctx context.Context, quotationID int64) ([]int16, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
 	}
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT revision_number FROM %s.quotation_revisions
-		WHERE quotation_id = $1
-		ORDER BY revision_number DESC`, s.configSchema()), quotationID)
+		WHERE quotation_id = $1 AND org_id = $2
+		ORDER BY revision_number DESC`, s.configSchema()), quotationID, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list quotation revisions: %w", err)
 	}
@@ -705,13 +753,17 @@ func (s *Store) ListRevisionNumbers(ctx context.Context, quotationID int64) ([]i
 }
 
 func (s *Store) DeleteQuotation(ctx context.Context, quotationID int64) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(
-		"DELETE FROM %s.quotations WHERE id = $1", s.configSchema(),
-	), quotationID)
+		"DELETE FROM %s.quotations WHERE id = $1 AND org_id = $2", s.configSchema(),
+	), quotationID, org.ID)
 	if err != nil {
 		return fmt.Errorf("delete quotation %d: %w", quotationID, err)
 	}
@@ -722,6 +774,10 @@ func (s *Store) DeleteQuotation(ctx context.Context, quotationID int64) error {
 }
 
 func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (QuotationRecord, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return QuotationRecord{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return QuotationRecord{}, err
@@ -737,19 +793,19 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	schema := s.configSchema()
-	customerID, err := upsertCustomer(ctx, tx, schema, draft)
+	customerID, err := upsertCustomer(ctx, tx, schema, org.ID, draft)
 	if err != nil {
 		return QuotationRecord{}, err
 	}
 
-	quoteID, quoteUUID, quoteNumber, revisionNumber, err := ensureQuotation(ctx, tx, schema, draft, customerID)
+	quoteID, quoteUUID, quoteNumber, revisionNumber, err := ensureQuotation(ctx, tx, schema, org.ID, draft, customerID)
 	if err != nil {
 		return QuotationRecord{}, err
 	}
 	if draft.QuoteNumber != "" {
 		var closedAt *time.Time
 		if err := tx.QueryRow(ctx, fmt.Sprintf(
-			`SELECT closed_at FROM %s.quotations WHERE id = $1`, schema), quoteID).Scan(&closedAt); err != nil {
+			`SELECT closed_at FROM %s.quotations WHERE id = $1 AND org_id = $2`, schema), quoteID, org.ID).Scan(&closedAt); err != nil {
 			return QuotationRecord{}, fmt.Errorf("read quotation %d closure: %w", quoteID, err)
 		}
 		if closedAt != nil {
@@ -757,7 +813,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 		}
 	}
 
-	if err := refuseReusedIdentities(ctx, tx, schema, quoteID, draft.Items); err != nil {
+	if err := refuseReusedIdentities(ctx, tx, schema, org.ID, quoteID, draft.Items); err != nil {
 		return QuotationRecord{}, err
 	}
 
@@ -771,8 +827,8 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 			discount_percent, tax_zone, tax_category, tax_rate_bps,
 			tax_type, service_category,
 			short_id, signature, sig_key_id, canonical_sha256, issuer_name, currency,
-			recipient_company, note
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+			recipient_company, note, org_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 		RETURNING id`, schema),
 		quoteID,
 		revisionNumber,
@@ -800,6 +856,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 		currencyCode,
 		draft.CustomerName,
 		draft.Note,
+		org.ID,
 	).Scan(&revisionID)
 	if err != nil {
 		return QuotationRecord{}, fmt.Errorf("insert quotation revision %d: %w", revisionNumber, err)
@@ -812,8 +869,8 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 				revision_id, item_no, description, qty, uom, unit_price,
 				margin_enabled, margin_percent, margin_amount, original_total,
 				marginalized_unit_price, marginalized_total, show_sub_prices,
-				discount_enabled, discount_percent, list_unit_price
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, schema),
+				discount_enabled, discount_percent, list_unit_price, org_id
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, schema),
 			revisionID,
 			item.ItemNo,
 			item.Description,
@@ -830,6 +887,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 			item.DiscountEnabled,
 			item.DiscountPercent,
 			item.ListUnitPrice,
+			org.ID,
 		).Scan(&itemID); err != nil {
 			return QuotationRecord{}, fmt.Errorf("insert quotation revision item %d: %w", item.ItemNo, err)
 		}
@@ -840,8 +898,8 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 				INSERT INTO %s.quotation_revision_sub_items (
 					revision_item_id, sub_no, description, qty, uom, unit_cost,
 					margin_enabled, margin_percent, unit_price, margin_amount, total,
-					discount_enabled, discount_percent, list_unit_price
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, schema),
+					discount_enabled, discount_percent, list_unit_price, org_id
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, schema),
 				itemID,
 				sub.SubNo,
 				sub.Description,
@@ -856,6 +914,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 				sub.DiscountEnabled,
 				sub.DiscountPercent,
 				sub.ListUnitPrice,
+				org.ID,
 			).Scan(&subID); err != nil {
 				return QuotationRecord{}, fmt.Errorf("insert quotation revision item %d sub-item %d: %w", item.ItemNo, sub.SubNo, err)
 			}
@@ -863,11 +922,12 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 			for _, low := range sub.SubSubItems {
 				if _, err := tx.Exec(ctx, fmt.Sprintf(`
 					INSERT INTO %s.quotation_revision_sub_sub_items (
-						revision_sub_item_id, sub_sub_no, description
-					) VALUES ($1,$2,$3)`, schema),
+						revision_sub_item_id, sub_sub_no, description, org_id
+					) VALUES ($1,$2,$3,$4)`, schema),
 					subID,
 					low.SubSubNo,
 					low.Description,
+					org.ID,
 				); err != nil {
 					return QuotationRecord{}, fmt.Errorf("insert quotation revision item %d sub-item %d detail %d: %w", item.ItemNo, sub.SubNo, low.SubSubNo, err)
 				}
@@ -880,8 +940,8 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 			revision_id, original_subtotal, original_discount, original_grand_total,
 			marginalized_subtotal, marginalized_discount, marginalized_grand_total,
 			tax_amount, marginalized_grand_after_tax, profit_amount, nett_profit,
-			ppn_amount, customer_grand_total
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, schema),
+			ppn_amount, customer_grand_total, org_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, schema),
 		revisionID,
 		draft.Totals.OriginalSubtotal,
 		draft.Totals.OriginalDiscount,
@@ -895,6 +955,7 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 		draft.Totals.NettProfit,
 		draft.Totals.PpnAmount,
 		draft.Totals.CustomerGrandTotal,
+		org.ID,
 	); err != nil {
 		return QuotationRecord{}, fmt.Errorf("insert quotation revision totals: %w", err)
 	}
@@ -906,21 +967,22 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_documents (
-			revision_id, html_snapshot, pdf_data, pdf_path, sha256
-		) VALUES ($1,$2,$3,$4,$5)`, schema),
+			revision_id, html_snapshot, pdf_data, pdf_path, sha256, org_id
+		) VALUES ($1,$2,$3,$4,$5,$6)`, schema),
 		revisionID,
 		draft.HTMLSnapshot,
 		nilIfEmptyBytes(draft.PDFData),
 		nilIfEmptyString(draft.PDFPath),
 		documentHash,
+		org.ID,
 	); err != nil {
 		return QuotationRecord{}, fmt.Errorf("insert quotation document: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.quotations SET updated_at = NOW() WHERE id = $1",
+		"UPDATE %s.quotations SET updated_at = NOW() WHERE id = $1 AND org_id = $2",
 		schema,
-	), quoteID); err != nil {
+	), quoteID, org.ID); err != nil {
 		return QuotationRecord{}, fmt.Errorf("update quotation timestamp: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -962,18 +1024,18 @@ func (s *Store) SaveRevision(ctx context.Context, draft RevisionDraft) (Quotatio
 	}, nil
 }
 
-func refuseReusedIdentities(ctx context.Context, tx pgx.Tx, schema string, quotationID int64, items []RevisionItem) error {
+func refuseReusedIdentities(ctx context.Context, tx pgx.Tx, schema, orgID string, quotationID int64, items []RevisionItem) error {
 	previous := make(map[int]map[int]struct{}, len(items))
 	var previousTop int
 	rows, err := tx.Query(ctx, fmt.Sprintf(`
 		SELECT ri.item_no, s.sub_no
 		FROM %s.quotation_revision_items ri
-		LEFT JOIN %s.quotation_revision_sub_items s ON s.revision_item_id = ri.id
-		WHERE ri.revision_id = (
+		LEFT JOIN %s.quotation_revision_sub_items s ON s.revision_item_id = ri.id AND s.org_id = ri.org_id
+		WHERE ri.org_id = $2 AND ri.revision_id = (
 			SELECT id FROM %s.quotation_revisions
-			WHERE quotation_id = $1
+			WHERE quotation_id = $1 AND org_id = $2
 			ORDER BY revision_number DESC LIMIT 1
-		)`, schema, schema, schema), quotationID)
+		)`, schema, schema, schema), quotationID, orgID)
 	if err != nil {
 		return fmt.Errorf("read previous revision identity: %w", err)
 	}
@@ -1053,34 +1115,34 @@ func validateRevisionDraft(draft RevisionDraft) error {
 	return nil
 }
 
-func upsertCustomer(ctx context.Context, tx pgx.Tx, schema string, draft RevisionDraft) (int64, error) {
+func upsertCustomer(ctx context.Context, tx pgx.Tx, schema, orgID string, draft RevisionDraft) (int64, error) {
 	var customerID int64
 	err := tx.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.customers (customer_code, legal_name)
-		VALUES ($1, $2)
-		ON CONFLICT (customer_code) DO UPDATE SET legal_name = EXCLUDED.legal_name, updated_at = NOW()
-		RETURNING id`, schema), draft.CustomerCode, draft.CustomerName).Scan(&customerID)
+		INSERT INTO %s.customers (org_id, customer_code, legal_name)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (org_id, customer_code) DO UPDATE SET legal_name = EXCLUDED.legal_name, updated_at = NOW()
+		RETURNING id`, schema), orgID, draft.CustomerCode, draft.CustomerName).Scan(&customerID)
 	if err != nil {
 		return 0, fmt.Errorf("upsert customer: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.customer_addresses (customer_id, address, is_primary)
-		SELECT $1, $2, TRUE
+		INSERT INTO %s.customer_addresses (org_id, customer_id, address, is_primary)
+		SELECT $3, $1, $2, TRUE
 		WHERE NOT EXISTS (
-			SELECT 1 FROM %s.customer_addresses WHERE customer_id = $1 AND is_primary = TRUE
-		)`, schema, schema), customerID, draft.CustomerAddress); err != nil {
+			SELECT 1 FROM %s.customer_addresses WHERE customer_id = $1 AND org_id = $3 AND is_primary = TRUE
+		)`, schema, schema), customerID, draft.CustomerAddress, orgID); err != nil {
 		return 0, fmt.Errorf("upsert customer address: %w", err)
 	}
 	return customerID, nil
 }
 
-func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft RevisionDraft, customerID int64) (int64, string, string, int16, error) {
+func ensureQuotation(ctx context.Context, tx pgx.Tx, schema, orgID string, draft RevisionDraft, customerID int64) (int64, string, string, int16, error) {
 	if draft.QuoteNumber == "" {
 		if draft.RevisionNumber != 0 {
 			return 0, "", "", 0, fmt.Errorf("new quotation must start at revision 0")
 		}
 		yy := CurrentYY()
-		sequence, err := nextQuoteSequenceTx(ctx, tx, schema, int(draft.CustomerCode), yy)
+		sequence, err := nextQuoteSequenceTx(ctx, tx, schema, orgID, int(draft.CustomerCode), yy)
 		if err != nil {
 			return 0, "", "", 0, err
 		}
@@ -1089,16 +1151,16 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 		var quoteUUID string
 		if draft.QuotationUUID != "" {
 			if err := tx.QueryRow(ctx, fmt.Sprintf(`
-				INSERT INTO %s.quotations (quote_number, customer_id, uuid)
-				VALUES ($1, $2, $3) RETURNING id, uuid::text`, schema),
-				quoteNumber, customerID, draft.QuotationUUID).Scan(&quoteID, &quoteUUID); err != nil {
+				INSERT INTO %s.quotations (org_id, quote_number, customer_id, uuid)
+				VALUES ($1, $2, $3, $4) RETURNING id, uuid::text`, schema),
+				orgID, quoteNumber, customerID, draft.QuotationUUID).Scan(&quoteID, &quoteUUID); err != nil {
 				return 0, "", "", 0, fmt.Errorf("insert quotation: %w", err)
 			}
 			return quoteID, quoteUUID, quoteNumber, 0, nil
 		}
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
-			INSERT INTO %s.quotations (quote_number, customer_id)
-			VALUES ($1, $2) RETURNING id, uuid::text`, schema), quoteNumber, customerID).Scan(&quoteID, &quoteUUID); err != nil {
+			INSERT INTO %s.quotations (org_id, quote_number, customer_id)
+			VALUES ($1, $2, $3) RETURNING id, uuid::text`, schema), orgID, quoteNumber, customerID).Scan(&quoteID, &quoteUUID); err != nil {
 			return 0, "", "", 0, fmt.Errorf("insert quotation: %w", err)
 		}
 		return quoteID, quoteUUID, quoteNumber, 0, nil
@@ -1107,8 +1169,8 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 	var quoteID int64
 	var quoteUUID string
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		"SELECT id, uuid::text FROM %s.quotations WHERE quote_number = $1 FOR UPDATE", schema,
-	), draft.QuoteNumber).Scan(&quoteID, &quoteUUID); err != nil {
+		"SELECT id, uuid::text FROM %s.quotations WHERE quote_number = $1 AND org_id = $2 FOR UPDATE", schema,
+	), draft.QuoteNumber, orgID).Scan(&quoteID, &quoteUUID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) && draft.RevisionNumber == 0 {
 			newUUID := draft.QuotationUUID
 			if newUUID == "" {
@@ -1119,8 +1181,8 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 				}
 			}
 			if err := tx.QueryRow(ctx, fmt.Sprintf(`
-				INSERT INTO %s.quotations (quote_number, customer_id, uuid)
-				VALUES ($1, $2, $3) RETURNING id, uuid::text`, schema), draft.QuoteNumber, customerID, newUUID).Scan(&quoteID, &quoteUUID); err != nil {
+				INSERT INTO %s.quotations (org_id, quote_number, customer_id, uuid)
+				VALUES ($1, $2, $3, $4) RETURNING id, uuid::text`, schema), orgID, draft.QuoteNumber, customerID, newUUID).Scan(&quoteID, &quoteUUID); err != nil {
 				return 0, "", "", 0, fmt.Errorf("insert quotation %q: %w", draft.QuoteNumber, err)
 			}
 			return quoteID, quoteUUID, draft.QuoteNumber, 0, nil
@@ -1130,7 +1192,7 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 	var expectedRevision int16
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT COALESCE(MAX(revision_number), -1) + 1
-		FROM %s.quotation_revisions WHERE quotation_id = $1`, schema), quoteID).Scan(&expectedRevision); err != nil {
+		FROM %s.quotation_revisions WHERE quotation_id = $1 AND org_id = $2`, schema), quoteID, orgID).Scan(&expectedRevision); err != nil {
 		return 0, "", "", 0, fmt.Errorf("find next revision for quotation %q: %w", draft.QuoteNumber, err)
 	}
 	if draft.RevisionNumber != expectedRevision {
@@ -1139,20 +1201,20 @@ func ensureQuotation(ctx context.Context, tx pgx.Tx, schema string, draft Revisi
 	return quoteID, quoteUUID, draft.QuoteNumber, draft.RevisionNumber, nil
 }
 
-func nextQuoteSequenceTx(ctx context.Context, tx pgx.Tx, schema string, customerCode, yy int) (int64, error) {
+func nextQuoteSequenceTx(ctx context.Context, tx pgx.Tx, schema, orgID string, customerCode, yy int) (int64, error) {
 	key := SequenceKey(customerCode, yy)
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.sequence_counters (name, next_value)
-		VALUES ($1, 1)
-		ON CONFLICT (name) DO NOTHING`, schema), key); err != nil {
+		INSERT INTO %s.sequence_counters (org_id, name, next_value)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (org_id, name) DO NOTHING`, schema), orgID, key); err != nil {
 		return 0, fmt.Errorf("initialize quote sequence: %w", err)
 	}
 	var sequence int64
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.sequence_counters
 		SET next_value = next_value + 1
-		WHERE name = $1 AND next_value <= $2
-		RETURNING next_value - 1`, schema), key, SequenceMax).Scan(&sequence); err != nil {
+		WHERE org_id = $1 AND name = $2 AND next_value <= $3
+		RETURNING next_value - 1`, schema), orgID, key, SequenceMax).Scan(&sequence); err != nil {
 		return 0, fmt.Errorf("allocate quote sequence: %w", err)
 	}
 	return sequence, nil
@@ -1180,6 +1242,10 @@ func nilIfEmptyString(value string) *string {
 }
 
 func (s *Store) AttachDocument(ctx context.Context, quotationID int64, revision int16, pdfData []byte, pdfPath string) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
@@ -1192,8 +1258,9 @@ func (s *Store) AttachDocument(ctx context.Context, quotationID int64, revision 
 		SET pdf_data = $1, pdf_path = $2
 		FROM %s.quotation_revisions r
 		WHERE d.revision_id = r.id
-		  AND r.quotation_id = $3 AND r.revision_number = $4`, s.configSchema(), s.configSchema()),
-		nilIfEmptyBytes(pdfData), nilIfEmptyString(pdfPath), quotationID, revision)
+		  AND d.org_id = $3 AND r.org_id = $3
+		  AND r.quotation_id = $4 AND r.revision_number = $5`, s.configSchema(), s.configSchema()),
+		nilIfEmptyBytes(pdfData), nilIfEmptyString(pdfPath), org.ID, quotationID, revision)
 	if err != nil {
 		return fmt.Errorf("attach quotation document: %w", err)
 	}

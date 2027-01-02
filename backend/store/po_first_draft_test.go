@@ -436,7 +436,8 @@ func TestSourceLessDraftIsIsolatedToItsOrganization(t *testing.T) {
 		VALUES ('Other Tenant') RETURNING id::text`).Scan(&otherOrg); err != nil {
 		t.Fatalf("seed second organization: %v", err)
 	}
-	other := ContextWithOrg(context.Background(), otherOrg)
+	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
+	seedOrgProfile(t, database, otherOrg, "Other Tenant")
 
 	if _, err := database.GetPurchaseOrder(other, mine.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("read another organization's source-less draft = %v; want ErrPurchaseOrderNotFound", err)

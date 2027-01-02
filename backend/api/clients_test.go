@@ -124,8 +124,8 @@ func TestClientsAdminCRUD(t *testing.T) {
 	}
 	defer pool.Close()
 	if _, err := pool.Exec(context.Background(),
-		`INSERT INTO `+testSchemaIdent()+`.quotations (quote_number, customer_id) VALUES ('1580260001', $1)`,
-		customerID); err != nil {
+		`INSERT INTO `+testSchemaIdent()+`.quotations (org_id, quote_number, customer_id) VALUES ($1, '1580260001', $2)`,
+		testOrgID(t, database), customerID); err != nil {
 		t.Fatalf("seed quotation: %v", err)
 	}
 	if code, body := doAdminRequest(t, server, token, http.MethodDelete, path, ""); code != http.StatusConflict {
@@ -134,7 +134,7 @@ func TestClientsAdminCRUD(t *testing.T) {
 		t.Errorf("error = %q; want count-naming refusal", message)
 	}
 
-	if count, err := database.AuditCount(context.Background(), "client.create"); err != nil || count != 2 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "client.create"); err != nil || count != 2 {
 		t.Errorf("audit client.create = %d, %v; want 2, nil", count, err)
 	}
 }
@@ -151,7 +151,7 @@ func listClientsHelper(t *testing.T, server *Server, token string) []any {
 
 func seedQuotationClient(t *testing.T, database *store.Store, code int, name string) {
 	t.Helper()
-	if _, err := database.CreateClient(context.Background(), code, name, "Test Address"); err != nil {
+	if _, err := database.CreateClient(testOrgCtx(t, database), code, name, "Test Address"); err != nil {
 		if !strings.Contains(err.Error(), "already in use") {
 			t.Fatalf("seed client %d: %v", code, err)
 		}

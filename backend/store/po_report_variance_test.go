@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"testing"
 
 	"vera-app/backend/poreport"
@@ -217,7 +216,7 @@ func TestPurchaseOrderReportPriceExtraIncome(t *testing.T) {
 
 func addFreeLeafRevision(t *testing.T, database *Store, quotation QuotationRecord) {
 	t.Helper()
-	_, err := database.SaveRevision(context.Background(), RevisionDraft{
+	_, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		QuoteNumber:      quotation.QuoteNumber,
 		RevisionNumber:   quotation.RevisionNumber + 1,
 		CustomerCode:     quotation.CustomerCode,

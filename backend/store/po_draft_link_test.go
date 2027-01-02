@@ -66,8 +66,8 @@ func linkReviewSource(t *testing.T, database *Store, quotation QuotationRecord) 
 	if err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	source, err := loadPurchaseOrderSourceDetail(context.Background(), pool,
-		database.configSchema(), quotation.ID, quotation.RevisionNumber)
+	source, err := loadPurchaseOrderSourceDetail(testOrgCtx(t, database), pool,
+		database.configSchema(), testOrgID(t, database), quotation.ID, quotation.RevisionNumber)
 	if err != nil {
 		t.Fatalf("load source: %v", err)
 	}
@@ -882,14 +882,15 @@ func TestDraftLinkIsIsolatedToItsOrganization(t *testing.T) {
 		VALUES ('Other Link Tenant') RETURNING id::text`).Scan(&otherOrg); err != nil {
 		t.Fatalf("seed second organization: %v", err)
 	}
-	other := ContextWithOrg(context.Background(), otherOrg)
+	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
 
 	if _, err := database.PreviewPurchaseOrderDraftLink(other, mine.ID, quotation.ID, quotation.RevisionNumber); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("cross-org preview = %v; want ErrPurchaseOrderNotFound", err)
 	}
 	if _, err := database.LinkPurchaseOrderDraftSource(other, draftLinkInput(
-		mine, quotation, staff, nil, nil, nil, "")); !errors.Is(err, ErrPurchaseOrderNotFound) {
-		t.Errorf("cross-org link = %v; want ErrPurchaseOrderNotFound", err)
+		mine, quotation, staff, nil, nil, nil, "")); !errors.Is(err, ErrPurchaseOrderNotFound) &&
+		!errors.Is(err, ErrPurchaseOrderSourceNotFound) {
+		t.Errorf("cross-org link = %v; want not found", err)
 	}
 	unchanged, err := database.GetPurchaseOrder(ctx, mine.ID)
 	if err != nil {

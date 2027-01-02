@@ -92,7 +92,7 @@ func seedReportQuotation(
 		items = append(items, item)
 	}
 
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     int16(customerCode),
 		CustomerName:     customerName,
 		CustomerAddress:  "Jl. Report Billing 1",
@@ -301,7 +301,7 @@ func TestPurchaseOrderReportPinsTheSourceRevisionAndCurrency(t *testing.T) {
 	saved := finalizeReportPO(t, database, ctx, user, rev0, "PO-REPORT-PIN", "2026-03-10",
 		PurchaseOrderBusinessCategoryFm, nil)
 
-	if _, err := database.SaveRevision(context.Background(), RevisionDraft{
+	if _, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Buyer",
 		CustomerAddress:  "Jl. Report Billing 1",
@@ -796,10 +796,9 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 		database.configSchema())).Scan(&otherOrg); err != nil {
 		t.Fatalf("create second organization: %v", err)
 	}
-	otherQuotation := seedReportQuotation(t, database, 3, "PT. Other Tenant", "Other tenant source",
-		"IDR", "FTZ", []reportQuotationLine{{
-			Description: "Tenant line", UoM: "Pc", Qty: 1, Cost: 100, Sell: 200,
-		}})
+	otherCtx := ContextWithOrg(ctx, otherOrg)
+	otherQuotation := seedQuotationInOrg(t, database, otherCtx, 3, "PT. Other Tenant",
+		"Other tenant source", 100, 200)
 	var otherPO int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_orders (
@@ -822,10 +821,10 @@ func TestPurchaseOrderReportIsOrganizationScoped(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %[1]s.purchase_order_items (
-			purchase_order_id, line_number, description, quotation_item_no,
+			org_id, purchase_order_id, line_number, description, quotation_item_no,
 			quantity_scaled, uom, unit_price_minor, gross_minor, discount_minor, net_minor
-		) VALUES ($1, 1, 'Tenant line', 1, 10000, 'Pc', 200, 200, 0, 200)`,
-		database.configSchema()), otherPO); err != nil {
+		) VALUES ($2, $1, 1, 'Tenant line', 1, 10000, 'Pc', 200, 200, 0, 200)`,
+		database.configSchema()), otherPO, otherOrg); err != nil {
 		t.Fatalf("insert the other tenant's PO line: %v", err)
 	}
 
@@ -961,7 +960,7 @@ func TestPurchaseOrderReportMigrationCreatesThePartialIndex(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	var definition string
-	if err := pool.QueryRow(context.Background(), `
+	if err := pool.QueryRow(testOrgCtx(t, database), `
 		SELECT indexdef FROM pg_indexes
 		WHERE schemaname = $1 AND tablename = 'purchase_orders'
 		  AND indexname = 'purchase_orders_report_idx'`,
@@ -974,7 +973,7 @@ func TestPurchaseOrderReportMigrationCreatesThePartialIndex(t *testing.T) {
 		}
 	}
 	var applied bool
-	if err := pool.QueryRow(context.Background(), `
+	if err := pool.QueryRow(testOrgCtx(t, database), `
 		SELECT EXISTS (
 			SELECT 1 FROM `+database.configSchema()+`.schema_migrations WHERE version = 51
 		)`).Scan(&applied); err != nil {

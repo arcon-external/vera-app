@@ -108,7 +108,7 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	if order.SourceState == PurchaseOrderSourceStateLive {
 		return PurchaseOrderDraftLinkReview{}, ErrPurchaseOrderDraftLinkNotEligible
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, quotationID, revision)
+	source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, org.ID, quotationID, revision)
 	if err != nil {
 		return PurchaseOrderDraftLinkReview{}, err
 	}
@@ -125,7 +125,7 @@ func (s *Store) PreviewPurchaseOrderDraftLink(
 	}
 	pastValidity, validUntil, daysPastValidity :=
 		lateValidityWarning(order.ReceivedDate, availability)
-	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, order.ID)
+	documentState, err := purchaseOrderDocumentState(ctx, pool, schema, org.ID, order.ID)
 	if err != nil {
 		return PurchaseOrderDraftLinkReview{}, err
 	}
@@ -177,7 +177,7 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := lockQuotationForAllocation(ctx, tx, schema, input.QuotationID); err != nil {
+	if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, input.QuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
 	peekedQuotationID, err := peekPurchaseOrderQuotationID(ctx, tx, schema, org.ID, input.ID)
@@ -199,7 +199,7 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema,
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, org.ID,
 		input.QuotationID, input.RevisionNumber)
 	if err != nil {
 		return PurchaseOrder{}, err
@@ -252,7 +252,7 @@ func (s *Store) LinkPurchaseOrderDraftSource(ctx context.Context, input Purchase
 		return PurchaseOrder{}, err
 	}
 
-	if err := validatePurchaseOrderReferences(ctx, tx, schema,
+	if err := validatePurchaseOrderReferences(ctx, tx, schema, org.ID,
 		source.QuotationID, source.RevisionNumber, stored.Items); err != nil {
 		return PurchaseOrder{}, err
 	}

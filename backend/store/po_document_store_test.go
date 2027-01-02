@@ -40,7 +40,7 @@ func documentTableCount(t *testing.T, database *Store, purchaseOrderID int64) in
 		t.Fatalf("pool: %v", err)
 	}
 	var count int
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s.purchase_order_documents WHERE purchase_order_id = $1",
 		database.configSchema()), purchaseOrderID).Scan(&count); err != nil {
 		t.Fatalf("count documents: %v", err)
@@ -305,7 +305,6 @@ func TestRemovingThePurchaseOrderDocumentRetainsHistoryAndNeedsConfirmation(t *t
 func TestPurchaseOrderDocumentsAreScopedToTheirOrganization(t *testing.T) {
 	database := openTestSchema(t, "vera_po_document_org")
 	firstQuotation := seedFinalizeQuotation(t, database, 2, "PT. Buyer A", "Org A")
-	secondQuotation := seedFinalizeQuotation(t, database, 3, "PT. Buyer B", "Org B")
 	user := poTestUser(t, database)
 	ctxA := poContext(t, database)
 	draftA := createFinalizeDraft(t, database, ctxA, user, firstQuotation)
@@ -316,12 +315,13 @@ func TestPurchaseOrderDocumentsAreScopedToTheirOrganization(t *testing.T) {
 		t.Fatalf("pool: %v", err)
 	}
 	var orgB string
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
 		"INSERT INTO %s.organizations (name) VALUES ('Second Org') RETURNING id::text",
 		database.configSchema())).Scan(&orgB); err != nil {
 		t.Fatalf("create second org: %v", err)
 	}
-	ctxB := ContextWithOrg(context.Background(), orgB)
+	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
+	secondQuotation := seedQuotationInOrg(t, database, ctxB, 3, "PT. Buyer B", "Org B", 100, 150)
 	draftB, err := database.CreatePurchaseOrderDraft(ctxB, PurchaseOrderCreate{
 		QuotationID:    secondQuotation.ID,
 		RevisionNumber: secondQuotation.RevisionNumber,

@@ -188,7 +188,7 @@ func TestStaffLinksAFormerlyLinkedDraftOverHTTP(t *testing.T) {
 	}
 	draft := decodePurchaseOrder(t, body)
 
-	users, err := server.database.ListUsers(context.Background())
+	users, err := server.database.ListUsers(testOrgCtx(t, server.database))
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestStaffLinksAFormerlyLinkedDraftOverHTTP(t *testing.T) {
 	if adminID < 1 {
 		t.Fatal("no admin user to delete the source")
 	}
-	org, err := server.database.DefaultOrganization(context.Background())
+	org, err := server.database.DefaultOrganization(testOrgCtx(t, server.database))
 	if err != nil {
 		t.Fatalf("default organization: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestDraftLinkRefusesASavedRecordAndLinksToAnOccupiedTargetOverHTTP(t *testi
 
 func TestDraftLinkStaleVersionAndCurrencyMismatchOverHTTP(t *testing.T) {
 	server, adminToken := testQuotationServer(t, "vera_api_po_497_stale_currency")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, server.database)
 	profile, err := server.database.GetCompanyProfile(ctx)
 	if err != nil {
 		t.Fatalf("read company profile: %v", err)

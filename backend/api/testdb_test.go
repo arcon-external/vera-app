@@ -55,6 +55,27 @@ func openTestStore(t *testing.T, identity string) *store.Store {
 	return openTestDatabaseStore(t, identity)
 }
 
+func testOrgID(tb testing.TB, database *store.Store) string {
+	tb.Helper()
+	pool, err := pgxpool.New(context.Background(), database.DSN())
+	if err != nil {
+		tb.Fatalf("open org lookup pool: %v", err)
+	}
+	defer pool.Close()
+	var orgID string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT id::text FROM `+testSchemaIdent()+`.organizations ORDER BY created_at ASC, id ASC LIMIT 1`).
+		Scan(&orgID); err != nil {
+		tb.Fatalf("read test organization: %v", err)
+	}
+	return orgID
+}
+
+func testOrgCtx(tb testing.TB, database *store.Store) context.Context {
+	tb.Helper()
+	return store.ContextWithOrg(context.Background(), testOrgID(tb, database))
+}
+
 func testSchemaIdent() string {
 	return quoteIdentForTest(testdb.Schema)
 }
@@ -78,7 +99,7 @@ func TestAPITestHelpersShareOneClone(t *testing.T) {
 			opened.ConnConfig.Database, clone.Name)
 	}
 
-	ctx := context.Background()
+	ctx := testOrgCtx(t, direct)
 	if _, err := direct.CreateUser(ctx, "probe-shared@example.com", "Probe", "test-hash", "staff"); err != nil {
 		t.Fatalf("write through the direct store: %v", err)
 	}

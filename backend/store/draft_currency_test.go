@@ -1,15 +1,14 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func TestDraftCurrencyTravelsWithTheDraft(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	draft, err := database.CreateDraft(ctx, owner.ID, "USD draft", "Subject", "Client",
@@ -40,8 +39,8 @@ func TestDraftCurrencyTravelsWithTheDraft(t *testing.T) {
 }
 
 func TestDraftCurrencyDefaultsToIDR(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	for _, code := range []string{"", "  ", "idr", "Idr "} {
@@ -64,8 +63,8 @@ func TestDraftCurrencyDefaultsToIDR(t *testing.T) {
 }
 
 func TestDraftCurrencyRejectsUnknownCodes(t *testing.T) {
-	ctx := context.Background()
 	database := draftTestStore(t)
+	ctx := testOrgCtx(t, database)
 	owner := draftTestUser(t, database, "draft-a@example.com")
 
 	if _, err := database.CreateDraft(ctx, owner.ID, "", "", "", nil, 0,

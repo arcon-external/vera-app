@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -19,7 +18,7 @@ func deactivateUser(t *testing.T, server *Server, token string, id int64) {
 func TestDeleteUserRemovesRowAndSessions(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_delete_happy")
 	seedStaff(t, database, "gone-staff@example.com", "staff-password")
-	staff, err := database.GetUserByEmail(context.Background(), "gone-staff@example.com")
+	staff, err := database.GetUserByEmail(testOrgCtx(t, database), "gone-staff@example.com")
 	if err != nil {
 		t.Fatalf("find staff: %v", err)
 	}
@@ -35,13 +34,13 @@ func TestDeleteUserRemovesRowAndSessions(t *testing.T) {
 		t.Errorf("response email = %q; want the deleted address", email)
 	}
 
-	if _, err := database.GetUserByEmail(context.Background(), "gone-staff@example.com"); err == nil {
+	if _, err := database.GetUserByEmail(testOrgCtx(t, database), "gone-staff@example.com"); err == nil {
 		t.Error("deleted user still resolvable by email")
 	}
 	if code, _ := doAdminRequest(t, server, staffToken, http.MethodGet, "/v1/auth/me", ""); code != http.StatusUnauthorized {
 		t.Errorf("old session = %d; want 401 after hard delete", code)
 	}
-	count, err := database.AuditCount(context.Background(), "user.delete")
+	count, err := database.AuditCount(testOrgCtx(t, database), "user.delete")
 	if err != nil {
 		t.Fatalf("audit count: %v", err)
 	}
@@ -53,7 +52,7 @@ func TestDeleteUserRemovesRowAndSessions(t *testing.T) {
 func TestDeleteUserRejectsActiveTarget(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_delete_active")
 	seedStaff(t, database, "busy-staff@example.com", "staff-password")
-	staff, err := database.GetUserByEmail(context.Background(), "busy-staff@example.com")
+	staff, err := database.GetUserByEmail(testOrgCtx(t, database), "busy-staff@example.com")
 	if err != nil {
 		t.Fatalf("find staff: %v", err)
 	}
@@ -63,14 +62,14 @@ func TestDeleteUserRejectsActiveTarget(t *testing.T) {
 	if code != http.StatusUnprocessableEntity {
 		t.Fatalf("delete active user = %d; want 422", code)
 	}
-	if _, err := database.GetUserByEmail(context.Background(), "busy-staff@example.com"); err != nil {
+	if _, err := database.GetUserByEmail(testOrgCtx(t, database), "busy-staff@example.com"); err != nil {
 		t.Error("active user vanished after rejected delete")
 	}
 }
 
 func TestDeleteUserRejectsSelf(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_delete_self")
-	admin, err := database.GetUserByEmail(context.Background(), "api-admin@example.com")
+	admin, err := database.GetUserByEmail(testOrgCtx(t, database), "api-admin@example.com")
 	if err != nil {
 		t.Fatalf("find admin: %v", err)
 	}
@@ -85,7 +84,7 @@ func TestDeleteUserRejectsSelf(t *testing.T) {
 func TestDeleteUserRequiresAdmin(t *testing.T) {
 	server, database, adminToken := adminTestSetup(t, "vera_api_delete_auth")
 	seedStaff(t, database, "doomed-staff@example.com", "staff-password")
-	staff, err := database.GetUserByEmail(context.Background(), "doomed-staff@example.com")
+	staff, err := database.GetUserByEmail(testOrgCtx(t, database), "doomed-staff@example.com")
 	if err != nil {
 		t.Fatalf("find staff: %v", err)
 	}
@@ -100,7 +99,7 @@ func TestDeleteUserRequiresAdmin(t *testing.T) {
 	if code, _ := doAdminRequest(t, server, "", http.MethodDelete, path, ""); code != http.StatusUnauthorized {
 		t.Fatalf("anonymous delete = %d; want 401", code)
 	}
-	if _, err := database.GetUserByEmail(context.Background(), "doomed-staff@example.com"); err != nil {
+	if _, err := database.GetUserByEmail(testOrgCtx(t, database), "doomed-staff@example.com"); err != nil {
 		t.Error("user vanished after rejected deletes")
 	}
 }

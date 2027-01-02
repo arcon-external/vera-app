@@ -67,6 +67,15 @@ func databaseName(t *testing.T, dsn string) string {
 	return parsed.Database
 }
 
+func testOrgCtx(t *testing.T, database *store.Store) context.Context {
+	t.Helper()
+	org, err := database.DefaultOrganization(context.Background())
+	if err != nil {
+		t.Fatalf("resolve the seeded organization: %v", err)
+	}
+	return store.ContextWithOrg(context.Background(), org.ID)
+}
+
 func seedAdmin(t *testing.T, config store.Config) store.AuthUser {
 	t.Helper()
 	database, err := store.Open(context.Background(), config)
@@ -74,7 +83,7 @@ func seedAdmin(t *testing.T, config store.Config) store.AuthUser {
 		t.Fatalf("open the seed schema: %v", err)
 	}
 	defer database.Close()
-	admin, err := database.CreateUser(context.Background(),
+	admin, err := database.CreateUser(testOrgCtx(t, database),
 		"seed-admin@example.invalid", "Seed Admin", "not-a-real-password-hash", "admin")
 	if err != nil {
 		t.Fatalf("create the seed admin: %v", err)
@@ -587,7 +596,7 @@ func TestSeedRefusesToRenameAnExistingClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the seed schema: %v", err)
 	}
-	if _, err := database.CreateClient(context.Background(), 90, "PT Klien Nyata (MOCK-CODE COLLISION)", "Jalan Nyata No. 1"); err != nil {
+	if _, err := database.CreateClient(testOrgCtx(t, database), 90, "PT Klien Nyata (MOCK-CODE COLLISION)", "Jalan Nyata No. 1"); err != nil {
 		t.Fatalf("create the occupying client: %v", err)
 	}
 	database.Close()
@@ -603,14 +612,14 @@ func TestSeedRefusesToRenameAnExistingClient(t *testing.T) {
 		t.Fatalf("reopen after the refusal: %v", err)
 	}
 	defer database.Close()
-	quotations, err := database.ListQuotations(context.Background())
+	quotations, err := database.ListQuotations(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("list quotations after the refusal: %v", err)
 	}
 	if len(quotations) != 0 {
 		t.Fatalf("the refused seed wrote %d quotations", len(quotations))
 	}
-	client, err := database.GetCustomerByCode(context.Background(), 90)
+	client, err := database.GetCustomerByCode(testOrgCtx(t, database), 90)
 	if err != nil {
 		t.Fatalf("read the occupying client: %v", err)
 	}

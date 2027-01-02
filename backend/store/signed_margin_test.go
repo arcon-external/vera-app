@@ -1,14 +1,14 @@
 package store
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
 
 func TestMarginAmountAcceptsALoss(t *testing.T) {
 	database := openTestSchema(t, "vera_test_signed_margin")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
+	orgID := testOrgID(t, database)
 	schema := database.configSchema()
 
 	var customerID int64
@@ -18,18 +18,18 @@ func TestMarginAmountAcceptsALoss(t *testing.T) {
 	}
 	var quotationID int64
 	if err := database.pool.QueryRow(ctx, `
-		INSERT INTO `+schema+`.quotations (quote_number, customer_id)
-		VALUES ('9999000001', $1) RETURNING id`, customerID).Scan(&quotationID); err != nil {
+		INSERT INTO `+schema+`.quotations (org_id, quote_number, customer_id)
+		VALUES ($1, '9999000001', $2) RETURNING id`, orgID, customerID).Scan(&quotationID); err != nil {
 		t.Fatalf("insert quotation: %v", err)
 	}
 	var revisionID int64
 	if err := database.pool.QueryRow(ctx, `
 		INSERT INTO `+schema+`.quotation_revisions
-			(quotation_id, revision_number, recipient_name, recipient_address, subject,
+			(org_id, quotation_id, revision_number, recipient_name, recipient_address, subject,
 			 incoterm, validity_days, payment_term_days, lead_time_days,
 			 discount_percent, tax_zone, tax_category, tax_rate_bps)
-		VALUES ($1, 0, 'r', 'a', 's', 'EXW', 30, 30, 30, 0, 'FTZ', '', 0)
-		RETURNING id`, quotationID).Scan(&revisionID); err != nil {
+		VALUES ($1, $2, 0, 'r', 'a', 's', 'EXW', 30, 30, 30, 0, 'FTZ', '', 0)
+		RETURNING id`, orgID, quotationID).Scan(&revisionID); err != nil {
 		t.Fatalf("insert revision: %v", err)
 	}
 
@@ -39,11 +39,11 @@ func TestMarginAmountAcceptsALoss(t *testing.T) {
 		nextItemNo++
 		_, err := database.pool.Exec(ctx, `
 			INSERT INTO `+schema+`.quotation_revision_items
-				(revision_id, item_no, description, qty, uom, unit_price, margin_enabled,
+				(org_id, revision_id, item_no, description, qty, uom, unit_price, margin_enabled,
 				 margin_percent, margin_amount, original_total, marginalized_unit_price,
 				 marginalized_total, show_sub_prices)
-			VALUES ($1, $2, 'probe', 1, 'Lot', 10000, TRUE, 0, $3, 10000, 7500, 7500, FALSE)`,
-			revisionID, itemNo, margin)
+			VALUES ($1, $2, $3, 'probe', 1, 'Lot', 10000, TRUE, 0, $4, 10000, 7500, 7500, FALSE)`,
+			orgID, revisionID, itemNo, margin)
 		return err
 	}
 
@@ -68,10 +68,10 @@ func TestMarginAmountAcceptsALoss(t *testing.T) {
 	insertSub := func(margin int64) error {
 		_, err := database.pool.Exec(ctx, `
 			INSERT INTO `+schema+`.quotation_revision_sub_items
-				(revision_item_id, sub_no, description, qty, uom, unit_cost, margin_enabled,
+				(org_id, revision_item_id, sub_no, description, qty, uom, unit_cost, margin_enabled,
 				 margin_percent, unit_price, margin_amount, total)
-			VALUES ($1, 1, 'probe part', 1, 'Pc', 10000, TRUE, 0, 7500, $2, 7500)`,
-			itemID, margin)
+			VALUES ($1, $2, 1, 'probe part', 1, 'Pc', 10000, TRUE, 0, 7500, $3, 7500)`,
+			orgID, itemID, margin)
 		return err
 	}
 	if err := insertSub(-2500); err != nil {

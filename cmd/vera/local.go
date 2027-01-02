@@ -38,7 +38,7 @@ func (a *app) localQuotation() (*backend.Quotation, error) {
 		return nil, fmt.Errorf("load the embedded templates: %w", err)
 	}
 
-	quotation := backend.NewQuotationForRequest(nil, user, templates)
+	quotation := backend.NewQuotationForRequest(context.Background(), nil, user, templates)
 
 	if _, err := quotation.ListCustomers(); err != nil {
 		return nil, err

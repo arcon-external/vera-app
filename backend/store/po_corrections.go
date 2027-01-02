@@ -241,7 +241,7 @@ func lockPurchaseOrderWrite(
 		name := ""
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
 			SELECT COALESCE(NULLIF(btrim(display_name), ''), email)
-			FROM %s.users WHERE id = $1`, schema), lock.UpdatedBy).Scan(&name); err != nil {
+			FROM %s.users WHERE id = $1 AND org_id = $2`, schema), lock.UpdatedBy, orgID).Scan(&name); err != nil {
 			return purchaseOrderWriteLock{}, fmt.Errorf(
 				"read the writer of purchase order %d: %w", id, err)
 		}
@@ -317,7 +317,7 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := lockQuotationForAllocation(ctx, tx, schema, peekedQuotationID); err != nil {
+	if err := lockQuotationForAllocation(ctx, tx, schema, org.ID, peekedQuotationID); err != nil {
 		return PurchaseOrder{}, err
 	}
 	lock, err := lockPurchaseOrderWrite(ctx, tx, schema, org.ID, input.ID,
@@ -343,7 +343,7 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 	if err := s.enforceStrictPurchaseOrderSave(ctx, tx, org.ID, input.ID, input.PurchaseOrderUpdate); err != nil {
 		return PurchaseOrder{}, err
 	}
-	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, lock.QuotationID, lock.SourceRevision)
+	source, err := loadPurchaseOrderSourceDetail(ctx, tx, schema, org.ID, lock.QuotationID, lock.SourceRevision)
 	if err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -368,10 +368,10 @@ func (s *Store) CorrectPurchaseOrder(ctx context.Context, input PurchaseOrderCor
 		return PurchaseOrder{}, err
 	}
 	if err := snapshotPurchaseOrderCorrectionAllocations(
-		ctx, tx, schema, correctionID, input.ID); err != nil {
+		ctx, tx, schema, org.ID, correctionID, input.ID); err != nil {
 		return PurchaseOrder{}, err
 	}
-	if err := validatePurchaseOrderReferences(ctx, tx, schema,
+	if err := validatePurchaseOrderReferences(ctx, tx, schema, org.ID,
 		lock.QuotationID, lock.SourceRevision, input.Items); err != nil {
 		return PurchaseOrder{}, err
 	}
@@ -601,7 +601,7 @@ func insertPurchaseOrderCorrection(
 	if actor < 1 {
 		return 0, fmt.Errorf("%w: the actor is required", ErrPurchaseOrderInvalid)
 	}
-	attachment, err := loadActivePurchaseOrderAttachment(ctx, q, schema, order.ID)
+	attachment, err := loadActivePurchaseOrderAttachment(ctx, q, schema, orgID, order.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -661,10 +661,10 @@ func insertPurchaseOrderCorrection(
 	for _, group := range order.AggregateGroups {
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_correction_item_groups (
-				correction_id, display_order, title, ordered_quantity_scaled,
+				org_id, correction_id, display_order, title, ordered_quantity_scaled,
 				ordered_uom, show_children_to_customer
-			) VALUES ($1,$2,$3,$4,$5,$6)`, schema),
-			correctionID, group.DisplayOrder, group.Title,
+			) VALUES ($1,$2,$3,$4,$5,$6,$7)`, schema),
+			orgID, correctionID, group.DisplayOrder, group.Title,
 			group.OrderedQuantityScaled, group.OrderedUoM,
 			group.ShowChildrenToCustomer,
 		); err != nil {
@@ -686,13 +686,13 @@ func insertPurchaseOrderCorrection(
 		}
 		if _, err := q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO %s.purchase_order_correction_items (
-				correction_id, line_number, description, quotation_item_no,
+				org_id, correction_id, line_number, description, quotation_item_no,
 				quotation_sub_no, quantity_scaled, uom, unit_price_minor,
 				discount_enabled, discount_percent, gross_minor, discount_minor,
 				net_minor, group_key, parent_description, description_lines,
 				aggregate_group_order, line_kind
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, schema),
-			correctionID, lineNumber, item.Description, item.QuotationItemNo,
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, schema),
+			orgID, correctionID, lineNumber, item.Description, item.QuotationItemNo,
 			item.QuotationSubNo, item.QuantityScaled, item.UoM,
 			item.UnitPriceMinor, item.DiscountEnabled, item.DiscountPercent,
 			item.GrossMinor, item.DiscountMinor, item.NetMinor,
@@ -707,12 +707,12 @@ func insertPurchaseOrderCorrection(
 	return correctionID, nil
 }
 
-func loadActivePurchaseOrderAttachment(ctx context.Context, q purchaseOrderQuerier, schema string, purchaseOrderID int64) (*PurchaseOrderCorrectionAttachment, error) {
+func loadActivePurchaseOrderAttachment(ctx context.Context, q purchaseOrderQuerier, schema, orgID string, purchaseOrderID int64) (*PurchaseOrderCorrectionAttachment, error) {
 	var attachment PurchaseOrderCorrectionAttachment
 	err := q.QueryRow(ctx, fmt.Sprintf(`
 		SELECT version, sha256, original_filename
 		FROM %s.purchase_order_documents
-		WHERE purchase_order_id = $1 AND active`, schema), purchaseOrderID).Scan(
+		WHERE purchase_order_id = $1 AND org_id = $2 AND active`, schema), purchaseOrderID, orgID).Scan(
 		&attachment.Version, &attachment.SHA256, &attachment.Filename)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -754,7 +754,7 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		       c.attachment_version, COALESCE(c.attachment_sha256, ''),
 		       COALESCE(c.attachment_filename, '')
 		FROM %s.purchase_order_corrections c
-		JOIN %s.users u ON u.id = c.actor
+		JOIN %s.users u ON u.id = c.actor AND u.org_id = c.org_id
 		WHERE c.purchase_order_id = $1 AND c.org_id = $2
 		ORDER BY c.previous_version DESC`, schema, schema), id, org.ID)
 	if err != nil {
@@ -835,8 +835,8 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		       net_minor, group_key, parent_description, description_lines,
 		       aggregate_group_order, line_kind
 		FROM %s.purchase_order_correction_items
-		WHERE correction_id = ANY($1)
-		ORDER BY correction_id, line_number`, schema), ids)
+		WHERE correction_id = ANY($1) AND org_id = $2
+		ORDER BY correction_id, line_number`, schema), ids, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order %d correction lines: %w", id, err)
 	}
@@ -883,8 +883,8 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		SELECT correction_id, display_order, title, ordered_quantity_scaled,
 		       ordered_uom, show_children_to_customer
 		FROM %s.purchase_order_correction_item_groups
-		WHERE correction_id = ANY($1)
-		ORDER BY correction_id, display_order`, schema), ids)
+		WHERE correction_id = ANY($1) AND org_id = $2
+		ORDER BY correction_id, display_order`, schema), ids, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order %d correction groups: %w", id, err)
 	}
@@ -913,7 +913,7 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		       new_quotation_id, new_source_revision, new_quote_number,
 		       new_customer_id, new_customer_name
 		FROM %s.purchase_order_source_repairs
-		WHERE correction_id = ANY($1)`, schema), ids)
+		WHERE correction_id = ANY($1) AND org_id = $2`, schema), ids, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load purchase order %d repair links: %w", id, err)
 	}
@@ -942,8 +942,8 @@ func (s *Store) GetPurchaseOrderHistory(ctx context.Context, id int64) ([]Purcha
 		decisionRows, err := pool.Query(ctx, fmt.Sprintf(`
 			SELECT correction_id, key, choice
 			FROM %s.purchase_order_source_repair_decisions
-			WHERE correction_id = ANY($1)
-			ORDER BY correction_id, key`, schema), ids)
+			WHERE correction_id = ANY($1) AND org_id = $2
+			ORDER BY correction_id, key`, schema), ids, org.ID)
 		if err != nil {
 			return nil, fmt.Errorf("load purchase order %d repair choices: %w", id, err)
 		}

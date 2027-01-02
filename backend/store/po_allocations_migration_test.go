@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -9,23 +8,8 @@ import (
 
 func seedBackfillQuotation(t *testing.T, database *Store) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
-		CustomerCode:     2,
-		CustomerName:     "PT. Backfill Buyer",
-		CustomerAddress:  "Jl. Backfill 1",
-		RecipientName:    "Budi Santoso",
-		RecipientAddress: "Jl. Backfill Recipient 9",
-		Subject:          "Backfill source",
-		Incoterm:         "CIF",
-		ValidityDays:     30,
-		PaymentTermDays:  45,
-		LeadTimeDays:     10,
-		DiscountPercent:  0,
-		TaxZone:          "FTZ",
-		TaxType:          "Goods",
-		Currency:         "IDR",
-		HTMLSnapshot:     "<html>backfill fixture</html>",
-		Items: []RevisionItem{{
+	return seedLegacyQuotation(t, database, 2, "PT. Backfill Buyer", "Backfill source",
+		[]RevisionItem{{
 			ItemNo:                1,
 			Description:           "Discounted line",
 			UoM:                   "Pc",
@@ -41,28 +25,23 @@ func seedBackfillQuotation(t *testing.T, database *Store) QuotationRecord {
 			DiscountEnabled:       true,
 			DiscountPercent:       20,
 		}},
-		Totals: RevisionTotals{
+		RevisionTotals{
 			OriginalSubtotal:          300,
 			OriginalGrand:             300,
 			MarginalizedSubtotal:      600,
 			MarginalizedGrand:         600,
 			MarginalizedGrandAfterTax: 600,
 			CustomerGrandTotal:        600,
-		},
-	})
-	if err != nil {
-		t.Fatalf("seed backfill quotation: %v", err)
-	}
-	return record
+		})
 }
 
 func TestAllocationBackfillFromMigration052(t *testing.T) {
 	database := po518Unmigrated(t, "vera_po_052_backfill")
 	po518ApplyThrough(t, database, 51)
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	quotation := seedBackfillQuotation(t, database)
-	user := poTestUser(t, database)
+	user := seedLegacyUser(t, database)
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		t.Fatalf("default organization: %v", err)

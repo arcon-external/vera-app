@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -10,7 +9,7 @@ import (
 
 func emailTestUsers(t *testing.T, database *Store) (userA, userB AuthUser) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -36,8 +35,8 @@ func TestSetUserEmailFlipsLoginIdentity(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_email_set")
+	ctx := testOrgCtx(t, database)
 	userA, userB := emailTestUsers(t, database)
 
 	old, fresh, err := database.SetUserEmail(ctx, userA.ID, " email-new@example.com ")
@@ -74,8 +73,8 @@ func TestEmailChangeRequestFlow(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_email_flow")
+	ctx := testOrgCtx(t, database)
 	userA, userB := emailTestUsers(t, database)
 
 	first, err := database.RequestEmailChange(ctx, userA.ID, "email-new@example.com")
@@ -140,8 +139,8 @@ func TestEmailChangeRejectLeavesIdentity(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_email_reject")
+	ctx := testOrgCtx(t, database)
 	userA, userB := emailTestUsers(t, database)
 
 	request, err := database.RequestEmailChange(ctx, userA.ID, "email-new@example.com")
@@ -168,8 +167,8 @@ func TestEmailChangeRejectLeavesIdentity(t *testing.T) {
 }
 
 func TestEmailWritesNormalizeAndLegacyMigration(t *testing.T) {
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_email_normalize")
+	ctx := testOrgCtx(t, database)
 	created, err := database.CreateUser(ctx, "  MiXeD@Example.COM  ", "Mixed", "test-hash", "staff")
 	if err != nil || created.Email != "mixed@example.com" {
 		t.Fatalf("create email = %q, %v; want normalized", created.Email, err)
@@ -212,8 +211,8 @@ func TestEmailWritesNormalizeAndLegacyMigration(t *testing.T) {
 }
 
 func TestMigration028SkipsCollidingEmails(t *testing.T) {
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_email_collision")
+	ctx := testOrgCtx(t, database)
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatal(err)
@@ -227,9 +226,10 @@ func TestMigration028SkipsCollidingEmails(t *testing.T) {
 		{" MiXeD@y.com ", "mixed@y.com"},
 	}
 	ids := make([]int64, len(legacy))
+	orgID := testOrgID(t, database)
 	for i, row := range legacy {
-		if err := pool.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s.users (email, display_name, password_hash, role)
-			VALUES ($1, $2, 'test-hash', 'staff') RETURNING id`, database.configSchema()), row.email, fmt.Sprintf("Legacy %d", i)).Scan(&ids[i]); err != nil {
+		if err := pool.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s.users (org_id, email, display_name, password_hash, role)
+			VALUES ($1, $2, $3, 'test-hash', 'staff') RETURNING id`, database.configSchema()), orgID, row.email, fmt.Sprintf("Legacy %d", i)).Scan(&ids[i]); err != nil {
 			t.Fatalf("seed %q: %v", row.email, err)
 		}
 	}

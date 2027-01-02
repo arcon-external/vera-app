@@ -228,7 +228,7 @@ func TestListPOReconciliationSessionsLegacyAndTenant(t *testing.T) {
 		Scan(&otherOrgID); err != nil {
 		t.Fatalf("seed other organization: %v", err)
 	}
-	otherCtx := ContextWithOrg(context.Background(), otherOrgID)
+	otherCtx := ContextWithOrg(testOrgCtx(t, database), otherOrgID)
 	if _, err := database.ListPOReconciliationSessions(otherCtx, saved.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("foreign history = %v; want ErrPurchaseOrderNotFound", err)
 	}
@@ -250,7 +250,7 @@ func po518ReadWithCommit(t *testing.T, database *Store, ctx context.Context,
 	defer func() { testOnlyAfterVersionRead = nil }()
 
 	repairErr := make(chan error, 1)
-	repairContext := ContextWithOrg(context.Background(), orgID)
+	repairContext := ContextWithOrg(testOrgCtx(t, database), orgID)
 	go func() {
 		<-paused
 		_, err := database.RepairPurchaseOrderSource(repairContext, input)

@@ -200,8 +200,8 @@ func replacePurchaseOrderItemGroups(
 		UPDATE %s.purchase_order_items poi
 		SET aggregate_group_id = v.group_id
 		FROM unnest($2::bigint[], $3::bigint[]) AS v(item_id, group_id)
-		WHERE poi.purchase_order_id = $1 AND poi.id = v.item_id`, schema),
-		orderID, itemIDs, childGroupIDs); err != nil {
+		WHERE poi.purchase_order_id = $1 AND poi.id = v.item_id AND poi.org_id = $4`, schema),
+		orderID, itemIDs, childGroupIDs, orgID); err != nil {
 		return fmt.Errorf("attach purchase order %d aggregate children: %w", orderID, err)
 	}
 
@@ -211,6 +211,7 @@ func replacePurchaseOrderItemGroups(
 		LEFT JOIN %s.purchase_order_items poi
 		       ON poi.purchase_order_id = g.purchase_order_id
 		      AND poi.aggregate_group_id = g.id
+		      AND poi.org_id = g.org_id
 		WHERE g.purchase_order_id = $1 AND g.org_id = $2
 		GROUP BY g.id`, schema, schema), orderID, orgID)
 	if err != nil {
@@ -251,6 +252,7 @@ func loadPurchaseOrderItemGroups(
 		LEFT JOIN %s.purchase_order_items poi
 		       ON poi.purchase_order_id = g.purchase_order_id
 		      AND poi.aggregate_group_id = g.id
+		      AND poi.org_id = g.org_id
 		WHERE g.purchase_order_id = $1 AND g.org_id = $2
 		GROUP BY g.id
 		ORDER BY g.display_order`, schema, schema), orderID, orgID)

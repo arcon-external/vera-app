@@ -140,13 +140,29 @@ func normalizeCompanyGeneral(profile CompanyProfile) (CompanyProfile, error) {
 }
 
 func (s *Store) GetCompanyProfile(ctx context.Context) (CompanyProfile, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
+	return s.companyProfileForOrg(ctx, org.ID)
+}
+
+func (s *Store) GetCompanyProfileForVerification(ctx context.Context) (CompanyProfile, error) {
+	orgID, err := OrgIDFromContext(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
+	return s.companyProfileForOrg(ctx, orgID)
+}
+
+func (s *Store) companyProfileForOrg(ctx context.Context, orgID string) (CompanyProfile, error) {
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
 	}
 	profile, err := scanCompanyProfile(pool.QueryRow(ctx, fmt.Sprintf(`
-		SELECT %s FROM %s.company_profile WHERE id = 1`,
-		companyProfileColumns, s.configSchema())))
+		SELECT %s FROM %s.company_profile WHERE org_id = $1`,
+		companyProfileColumns, s.configSchema()), orgID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("get company profile: %w", err)
 	}
@@ -154,6 +170,10 @@ func (s *Store) GetCompanyProfile(ctx context.Context) (CompanyProfile, error) {
 }
 
 func (s *Store) UpdateCompanyProfile(ctx context.Context, profile CompanyProfile) (CompanyProfile, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
@@ -183,12 +203,12 @@ func (s *Store) UpdateCompanyProfile(ctx context.Context, profile CompanyProfile
 		    currency = $14,
 		    canonical_uom = COALESCE(NULLIF($15, ''), canonical_uom),
 		    updated_at = NOW()
-		WHERE id = 1
+		WHERE org_id = $16
 		RETURNING %s`, s.configSchema(), companyProfileColumns),
 		profile.LegalName, profile.Address, profile.Phone, profile.Email, profile.TaxID,
 		profile.ThemeQDeep, profile.ThemeQAccent, profile.ThemeQSoft, profile.ThemeQInk,
 		profile.ThemePDeep, profile.ThemePAccent, profile.ThemePSoft, profile.ThemePInk,
-		profile.Currency, profile.CanonicalUoM))
+		profile.Currency, profile.CanonicalUoM, org.ID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("update company profile: %w", err)
 	}
@@ -196,6 +216,10 @@ func (s *Store) UpdateCompanyProfile(ctx context.Context, profile CompanyProfile
 }
 
 func (s *Store) UpdateCompanyGeneral(ctx context.Context, profile CompanyProfile) (CompanyProfile, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
@@ -208,10 +232,10 @@ func (s *Store) UpdateCompanyGeneral(ctx context.Context, profile CompanyProfile
 		UPDATE %s.company_profile
 		SET legal_name = $1, address = $2, phone = $3, email = $4, tax_id = $5,
 		    currency = $6, updated_at = NOW()
-		WHERE id = 1
+		WHERE org_id = $7
 		RETURNING %s`, s.configSchema(), companyProfileColumns),
 		profile.LegalName, profile.Address, profile.Phone, profile.Email,
-		profile.TaxID, profile.Currency))
+		profile.TaxID, profile.Currency, org.ID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("update company profile: %w", err)
 	}
@@ -225,6 +249,10 @@ func (s *Store) UpdateQuotationTheme(ctx context.Context, deep, accent, soft, in
 	}); err != nil {
 		return CompanyProfile{}, err
 	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
@@ -233,9 +261,9 @@ func (s *Store) UpdateQuotationTheme(ctx context.Context, deep, accent, soft, in
 		UPDATE %s.company_profile
 		SET theme_q_deep = $1, theme_q_accent = $2, theme_q_soft = $3, theme_q_ink = $4,
 		    updated_at = NOW()
-		WHERE id = 1
+		WHERE org_id = $5
 		RETURNING %s`, s.configSchema(), companyProfileColumns),
-		deep, accent, soft, ink))
+		deep, accent, soft, ink, org.ID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("update company quotation theme: %w", err)
 	}
@@ -249,6 +277,10 @@ func (s *Store) UpdatePortalTheme(ctx context.Context, deep, accent, soft, ink s
 	}); err != nil {
 		return CompanyProfile{}, err
 	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
@@ -257,9 +289,9 @@ func (s *Store) UpdatePortalTheme(ctx context.Context, deep, accent, soft, ink s
 		UPDATE %s.company_profile
 		SET theme_p_deep = $1, theme_p_accent = $2, theme_p_soft = $3, theme_p_ink = $4,
 		    updated_at = NOW()
-		WHERE id = 1
+		WHERE org_id = $5
 		RETURNING %s`, s.configSchema(), companyProfileColumns),
-		deep, accent, soft, ink))
+		deep, accent, soft, ink, org.ID))
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("update company portal theme: %w", err)
 	}
@@ -267,6 +299,10 @@ func (s *Store) UpdatePortalTheme(ctx context.Context, deep, accent, soft, ink s
 }
 
 func (s *Store) SetCompanyLogo(ctx context.Context, data []byte, mime string) (CompanyProfile, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return CompanyProfile{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return CompanyProfile{}, err
@@ -285,10 +321,10 @@ func (s *Store) SetCompanyLogo(ctx context.Context, data []byte, mime string) (C
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.company_profile
 		SET logo_bytes = $1, logo_mime = $2, updated_at = NOW()
-		WHERE id = 1
+		WHERE org_id = $3
 		RETURNING legal_name, address, phone, email, tax_id, logo_path,
 		    logo_bytes, logo_mime, canonical_uom`, s.configSchema()),
-		nilIfEmptyBytes(data), &mime).Scan(
+		nilIfEmptyBytes(data), &mime, org.ID).Scan(
 		&profile.LegalName, &profile.Address, &profile.Phone,
 		&profile.Email, &profile.TaxID, &profile.LogoPath,
 		&profile.LogoBytes, &profile.LogoMime, &profile.CanonicalUoM)

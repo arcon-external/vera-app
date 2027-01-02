@@ -1,13 +1,12 @@
 package store
 
 import (
-	"context"
 	"testing"
 )
 
 func TestMigration040DropsExtractionTableAndKeepsThePODocumentPath(t *testing.T) {
 	database := openTestSchema(t, "vera_po_migration_040")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	pool, err := database.poolOrError()
 	if err != nil {

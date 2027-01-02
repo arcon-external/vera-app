@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Server) organizationContext(requestContext context.Context) (context.Context, error) {
-	org, err := s.database.DefaultOrganization(requestContext)
+	org, err := s.database.RequireOrg(requestContext)
 	if err != nil {
 		return requestContext, err
 	}

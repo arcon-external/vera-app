@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +14,12 @@ import (
 func TestMustChangePasswordBlocksOtherRoutes(t *testing.T) {
 	server, database, _ := adminTestSetup(t, "vera_api_must_change")
 	seedStaff(t, database, "flagged@example.com", "staff-password")
-	user, err := database.GetUserByEmail(context.Background(), "flagged@example.com")
+	user, err := database.GetUserByEmail(testOrgCtx(t, database), "flagged@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	token := doLogin(t, server, user.Email, "staff-password")
-	if err := database.SetMustChangePassword(context.Background(), user.ID, true); err != nil {
+	if err := database.SetMustChangePassword(testOrgCtx(t, database), user.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	code, body := doAdminRequest(t, server, token, http.MethodGet, "/v1/clients", "")
@@ -37,14 +36,14 @@ func TestMustChangePasswordBlocksOtherRoutes(t *testing.T) {
 			t.Errorf("allowed %s %s = %d", tc.method, tc.path, code)
 		}
 	}
-	if err := database.SetMustChangePassword(context.Background(), user.ID, false); err != nil {
+	if err := database.SetMustChangePassword(testOrgCtx(t, database), user.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	fresh := doLogin(t, server, user.Email, "staff-password")
 	if code, _ := doAdminRequest(t, server, fresh, http.MethodGet, "/v1/clients", ""); code != http.StatusOK {
 		t.Fatalf("after flag clears = %d; want 200", code)
 	}
-	if err := database.SetMustChangePassword(context.Background(), user.ID, true); err != nil {
+	if err := database.SetMustChangePassword(testOrgCtx(t, database), user.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := doAdminRequest(t, server, fresh, http.MethodPost, "/v1/auth/logout", ""); code != http.StatusNoContent {
@@ -94,7 +93,7 @@ func TestChangePasswordRequiresCurrent(t *testing.T) {
 
 func TestSessionMiddlewareReturnsStableCodes(t *testing.T) {
 	server, database, _ := adminTestSetup(t, "vera_531_session_codes")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	code, body := doAdminRequest(t, server, "", http.MethodGet, "/v1/auth/me", "")
 	if code != http.StatusUnauthorized || body["code"] != "session_missing" {

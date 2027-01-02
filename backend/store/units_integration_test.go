@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -19,8 +18,8 @@ func TestCompanyUnitsSeededInOrder(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_seeds")
+	ctx := testOrgCtx(t, database)
 
 	units, err := database.GetCompanyUnits(ctx)
 	if err != nil {
@@ -57,8 +56,8 @@ func TestCompanyUnitsRoundTripPreservesOrder(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_roundtrip")
+	ctx := testOrgCtx(t, database)
 
 	want := []CompanyUnit{
 		{Value: "EA", Label: "each"},
@@ -96,8 +95,8 @@ func TestCompanyUnitsRejectsInvalidInput(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_rejects")
+	ctx := testOrgCtx(t, database)
 
 	cases := []struct {
 		name  string
@@ -131,8 +130,8 @@ func TestCanonicalUnitMustSurviveListReplacement(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_canonical_survives")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:    "PT Arcon Penta Persada",
@@ -158,8 +157,8 @@ func TestCanonicalUnitUpdateAndEmptyKeepsStored(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_canonical_update")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateCompanyProfile(ctx, CompanyProfile{
 		LegalName:    "PT Arcon Penta Persada",
@@ -193,8 +192,8 @@ func TestCompanyUnitsForeignKeyRefusesCanonicalRemoval(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_fk")
+	ctx := testOrgCtx(t, database)
 
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -232,8 +231,8 @@ func TestCanonicalUnitMovesWithTheListInOneTransaction(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_canonical_together")
+	ctx := testOrgCtx(t, database)
 
 	if _, err := database.UpdateCompanyUnits(ctx, []CompanyUnit{
 		{Value: "Pc", Label: "piece"},
@@ -299,8 +298,8 @@ func TestRemovedUnitRevisionStillReadsBack(t *testing.T) {
 	if dsn == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_units_removed_revision")
+	ctx := testOrgCtx(t, database)
 	resetTestSequences(t, database)
 
 	draft := leadTimeDraft("", 0, 0, 0, 0)

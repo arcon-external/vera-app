@@ -121,18 +121,19 @@ func getQuotationAvailabilityAt(
 		JOIN LATERAL (
 			SELECT revision_number
 			FROM %[1]s.quotation_revisions
-			WHERE quotation_id = q.id
+			WHERE quotation_id = q.id AND org_id = $3
 			ORDER BY revision_number DESC
 			LIMIT 1
 		) latest ON TRUE
 		LEFT JOIN %[1]s.quotation_revisions r
 		  ON r.quotation_id = q.id
+		 AND r.org_id = $3
 		 AND r.revision_number = CASE
 		     WHEN $2::smallint < 0 THEN latest.revision_number
 		     ELSE $2::smallint
 		 END
-		LEFT JOIN %[1]s.users cb ON cb.id = q.closed_by
-		WHERE q.id = $1`, schema), quotationID, revision, orgID).Scan(
+		LEFT JOIN %[1]s.users cb ON cb.id = q.closed_by AND cb.org_id = $3
+		WHERE q.id = $1 AND q.org_id = $3`, schema), quotationID, revision, orgID).Scan(
 		&latestRevision,
 		&revisionID,
 		&revisionNumber,
@@ -291,7 +292,7 @@ func loadQuotationAvailabilityLeaves(
 		WITH revision AS (
 			SELECT id
 			FROM %[1]s.quotation_revisions
-			WHERE quotation_id = $1 AND revision_number = $2
+			WHERE quotation_id = $1 AND revision_number = $2 AND org_id = $3
 		),
 		leaves AS (
 			SELECT i.item_no, NULL::integer AS sub_no, FALSE AS is_sub,
@@ -300,10 +301,10 @@ func loadQuotationAvailabilityLeaves(
 			       i.marginalized_unit_price AS quoted_price,
 			       i.unit_price AS cost_price
 			FROM revision r
-			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id AND i.org_id = $3
 			WHERE NOT (i.show_sub_prices AND EXISTS (
 				SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-				WHERE s.revision_item_id = i.id
+				WHERE s.revision_item_id = i.id AND s.org_id = $3
 			))
 			UNION ALL
 			SELECT i.item_no, s.sub_no, TRUE,
@@ -311,8 +312,8 @@ func loadQuotationAvailabilityLeaves(
 			       s.qty, s.uom, s.list_unit_price,
 			       s.unit_price, s.unit_cost
 			FROM revision r
-			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
-			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id AND i.org_id = $3
+			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id AND s.org_id = $3
 			WHERE i.show_sub_prices
 		),
 		details AS (
@@ -320,10 +321,10 @@ func loadQuotationAvailabilityLeaves(
 			       array_agg(ss.description ORDER BY ss.sub_sub_no)
 			           FILTER (WHERE ss.description IS NOT NULL) AS details
 			FROM revision r
-			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id
-			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+			JOIN %[1]s.quotation_revision_items i ON i.revision_id = r.id AND i.org_id = $3
+			JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id AND s.org_id = $3
 			JOIN %[1]s.quotation_revision_sub_sub_items ss
-			  ON ss.revision_sub_item_id = s.id
+			  ON ss.revision_sub_item_id = s.id AND ss.org_id = $3
 			WHERE i.show_sub_prices
 			GROUP BY i.item_no, s.sub_no
 		),
@@ -335,8 +336,8 @@ func loadQuotationAvailabilityLeaves(
 			       COALESCE(SUM(a.quantity_scaled)
 			           FILTER (WHERE po.state = 'draft'), 0)::bigint AS draft
 			FROM %[1]s.purchase_order_allocations a
-			JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-			WHERE a.org_id = $3 AND a.quotation_id = $1
+			JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
+			WHERE a.org_id = $3 AND po.org_id = $3 AND a.quotation_id = $1
 			GROUP BY a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)
 		)
 		SELECT EXISTS (SELECT 1 FROM revision) AS has_revision,

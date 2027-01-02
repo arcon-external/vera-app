@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -9,8 +8,8 @@ import (
 )
 
 func TestCompanyLabelsRoundTrip(t *testing.T) {
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_labels")
+	ctx := testOrgCtx(t, database)
 
 	fresh, err := database.GetCompanyLabels(ctx)
 	if err != nil {
@@ -79,8 +78,8 @@ func TestCompanyLabelsRoundTrip(t *testing.T) {
 }
 
 func TestUpdateCompanyLabelsRefusesBadInput(t *testing.T) {
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_company_labels_refuse")
+	ctx := testOrgCtx(t, database)
 
 	for name, rows := range map[string][]labels.CompanyLabel{
 		"unknown key":     {{Key: "notALabel", Value: "x"}},

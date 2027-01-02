@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -11,7 +10,7 @@ import (
 
 func poRepairAdmin(t *testing.T, database *Store) AuthUser {
 	t.Helper()
-	user, err := database.CreateUser(context.Background(),
+	user, err := database.CreateUser(testOrgCtx(t, database),
 		fmt.Sprintf("po-repair-admin-%d@example.com", time.Now().UnixNano()),
 		"PO Repair Admin", "hash", "admin")
 	if err != nil {
@@ -27,7 +26,7 @@ func customerIDByCode(t *testing.T, database *Store, code int) int64 {
 		t.Fatalf("pool: %v", err)
 	}
 	var id int64
-	if err := pool.QueryRow(context.Background(), fmt.Sprintf(
+	if err := pool.QueryRow(testOrgCtx(t, database), fmt.Sprintf(
 		`SELECT id FROM %s.customers WHERE customer_code = $1`, database.configSchema()),
 		code).Scan(&id); err != nil {
 		t.Fatalf("customer code %d: %v", code, err)
@@ -114,7 +113,7 @@ func seedRepairQuotationWith(t *testing.T, database *Store, opts repairQuotation
 			ListUnitPrice:         opts.ExtraItemPrice,
 		})
 	}
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     int16(opts.CustomerCode),
 		CustomerName:     opts.CustomerName,
 		CustomerAddress:  opts.Address,

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"testing"
 )
@@ -67,7 +66,7 @@ func TestCompanyProfileAdminRoundTrip(t *testing.T) {
 		t.Errorf("anon get = %d; want 401", code)
 	}
 
-	if count, err := database.AuditCount(context.Background(), "company.update"); err != nil || count != 1 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "company.update"); err != nil || count != 1 {
 		t.Errorf("audit company.update = %d, %v; want 1, nil", count, err)
 	}
 }

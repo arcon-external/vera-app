@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"testing"
 )
 
@@ -32,7 +31,7 @@ func recipientCompanyDraft(customerName, quoteNumber string, revision int16) Rev
 
 func renameTestCustomer(t *testing.T, database *Store, name string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	clients, err := database.ListClients(ctx)
 	if err != nil {
 		t.Fatalf("list clients: %v", err)
@@ -51,7 +50,7 @@ func renameTestCustomer(t *testing.T, database *Store, name string) {
 
 func TestCustomerRenameKeepsTheIssuedRecipientCompany(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	saved, err := database.SaveRevision(ctx, recipientCompanyDraft("PT Issued Name", "", 0))
 	if err != nil {
@@ -90,7 +89,7 @@ func TestCustomerRenameKeepsTheIssuedRecipientCompany(t *testing.T) {
 
 func TestNewRevisionAfterRenameSnapshotsTheNewCompany(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company_revision")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, recipientCompanyDraft("PT Old Name", "", 0))
 	if err != nil {
@@ -145,7 +144,7 @@ func TestNewRevisionAfterRenameSnapshotsTheNewCompany(t *testing.T) {
 
 func TestEmptyRecipientCompanySnapshotFallsBackToLiveCustomer(t *testing.T) {
 	database := openTestSchema(t, "vera_test_recipient_company_legacy")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	saved, err := database.SaveRevision(ctx, recipientCompanyDraft("PT Legacy Name", "", 0))
 	if err != nil {

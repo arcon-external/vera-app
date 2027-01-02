@@ -37,8 +37,8 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 		}
 
 		if _, err := first.Store.pool.Exec(ctx,
-			`INSERT INTO `+quoteIdentifier(first.Schema)+`.customers (customer_code, legal_name)
-			VALUES (99, 'PT. First Test')`); err != nil {
+			`INSERT INTO `+quoteIdentifier(first.Schema)+`.customers (org_id, customer_code, legal_name)
+			VALUES ($1, 99, 'PT. First Test')`, testOrgID(t, first.Store)); err != nil {
 			t.Fatalf("write the first test's row: %v", err)
 		}
 
@@ -56,8 +56,8 @@ func TestEachTestGetsItsOwnMigratedClone(t *testing.T) {
 			t.Errorf("the second test sees %d row(s) the first test wrote; the clones share data", leaked)
 		}
 		if _, err := second.Store.pool.Exec(ctx,
-			`INSERT INTO `+quoteIdentifier(second.Schema)+`.customers (customer_code, legal_name)
-			VALUES (98, 'PT. Second Test')`); err != nil {
+			`INSERT INTO `+quoteIdentifier(second.Schema)+`.customers (org_id, customer_code, legal_name)
+			VALUES ($1, 98, 'PT. Second Test')`, testOrgID(t, second.Store)); err != nil {
 			t.Fatalf("write the second test's row: %v", err)
 		}
 		var back int
@@ -210,8 +210,8 @@ func TestTheCloneDSNIsUsable(t *testing.T) {
 	}
 	defer pool.Close()
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO `+quoteIdentifier(handle.Schema)+`.customers (customer_code, legal_name)
-		VALUES (97, 'PT. Raw Connection')`); err != nil {
+		`INSERT INTO `+quoteIdentifier(handle.Schema)+`.customers (org_id, customer_code, legal_name)
+		VALUES ($1, 97, 'PT. Raw Connection')`, testOrgID(t, handle.Store)); err != nil {
 		t.Fatalf("write through the clone DSN: %v", err)
 	}
 	var seen int

@@ -14,7 +14,7 @@ import (
 
 func deletionUser(t *testing.T, database *Store, role string) AuthUser {
 	t.Helper()
-	user, err := database.CreateUser(context.Background(),
+	user, err := database.CreateUser(testOrgCtx(t, database),
 		fmt.Sprintf("delete-%s-%d@example.com", role, time.Now().UnixNano()),
 		"Deletion "+role, "hash", role)
 	if err != nil {
@@ -43,7 +43,7 @@ func countRows(t *testing.T, database *Store, table, where string, args ...any) 
 	if where != "" {
 		query += " WHERE " + where
 	}
-	if err := database.pool.QueryRow(context.Background(), query, args...).Scan(&count); err != nil {
+	if err := database.pool.QueryRow(testOrgCtx(t, database), query, args...).Scan(&count); err != nil {
 		t.Fatalf("count %s: %v", table, err)
 	}
 	return count
@@ -51,7 +51,7 @@ func countRows(t *testing.T, database *Store, table, where string, args ...any) 
 
 func counterValues(t *testing.T, database *Store) map[string]int64 {
 	t.Helper()
-	rows, err := database.pool.Query(context.Background(), fmt.Sprintf(
+	rows, err := database.pool.Query(testOrgCtx(t, database), fmt.Sprintf(
 		"SELECT name, next_value FROM %s.sequence_counters", database.configSchema()))
 	if err != nil {
 		t.Fatalf("read sequence counters: %v", err)
@@ -493,7 +493,7 @@ func TestSourceMissingDeletionFingerprintCoversHistoryAddedAfterPreview(t *testi
 func insertDeletionHistoryRow(t *testing.T, database *Store, id int64) {
 	t.Helper()
 	schema := database.configSchema()
-	if _, err := database.pool.Exec(context.Background(), fmt.Sprintf(`
+	if _, err := database.pool.Exec(testOrgCtx(t, database), fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_corrections (
 			org_id, purchase_order_id, previous_version, resulting_version,
 			kind, state, reason, actor, quotation_id, source_revision,
@@ -866,7 +866,7 @@ func TestDeletionChallengesExpire(t *testing.T) {
 
 func expireDeletionChallenge(t *testing.T, database *Store, id string) {
 	t.Helper()
-	if _, err := database.pool.Exec(context.Background(), fmt.Sprintf(
+	if _, err := database.pool.Exec(testOrgCtx(t, database), fmt.Sprintf(
 		"UPDATE %s.deletion_challenges SET created_at = NOW() - INTERVAL '20 minutes', expires_at = NOW() - INTERVAL '5 minutes' WHERE id = $1",
 		database.configSchema()), id); err != nil {
 		t.Fatalf("expire challenge: %v", err)
@@ -875,7 +875,7 @@ func expireDeletionChallenge(t *testing.T, database *Store, id string) {
 
 func assertNoChallengeFingerprintNames(t *testing.T, database *Store, values ...string) {
 	t.Helper()
-	rows, err := database.pool.Query(context.Background(), fmt.Sprintf(
+	rows, err := database.pool.Query(testOrgCtx(t, database), fmt.Sprintf(
 		"SELECT id::text, target_type, target_id, fingerprint FROM %s.deletion_challenges",
 		database.configSchema()))
 	if err != nil {
@@ -1281,7 +1281,7 @@ func waitForBackendBlockedBy(t *testing.T, database *Store, holderPID int) {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiters int
-		if err := database.pool.QueryRow(context.Background(), `
+		if err := database.pool.QueryRow(testOrgCtx(t, database), `
 			SELECT COUNT(*) FROM pg_stat_activity
 			WHERE pid <> $1 AND $1 = ANY(pg_blocking_pids(pid))`, holderPID).Scan(&waiters); err != nil {
 			t.Fatalf("read lock waiters: %v", err)
@@ -1336,7 +1336,7 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect the deletion: %v", err)
 	}
-	defer func() { _ = conn.Close(context.Background()) }()
+	defer func() { _ = conn.Close(testOrgCtx(t, database)) }()
 	var holderPID int
 	if err := conn.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
 		t.Fatalf("read the deletion backend: %v", err)
@@ -1345,7 +1345,7 @@ func TestPausedIssuanceFindsTheChainGoneAndStoresNoFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin the deletion: %v", err)
 	}
-	defer func() { _ = deletion.Rollback(context.Background()) }()
+	defer func() { _ = deletion.Rollback(testOrgCtx(t, database)) }()
 	if _, err := deletion.Exec(ctx, "SELECT pg_advisory_xact_lock(480, 2)"); err != nil {
 		t.Fatalf("hold the challenge insert pause: %v", err)
 	}
@@ -1423,7 +1423,7 @@ func TestExpiryDuringTheChainLockWaitLeavesNoChallenge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect the chain lock: %v", err)
 	}
-	defer func() { _ = conn.Close(context.Background()) }()
+	defer func() { _ = conn.Close(testOrgCtx(t, database)) }()
 	var holderPID int
 	if err := conn.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
 		t.Fatalf("read the lock backend: %v", err)
@@ -1432,7 +1432,7 @@ func TestExpiryDuringTheChainLockWaitLeavesNoChallenge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin the chain lock: %v", err)
 	}
-	defer func() { _ = holder.Rollback(context.Background()) }()
+	defer func() { _ = holder.Rollback(testOrgCtx(t, database)) }()
 	if err := lockDeletionChain(ctx, holder, schema, org.ID, DeletionTargetQuotation, quotation.ID); err != nil {
 		t.Fatalf("hold the chain lock: %v", err)
 	}

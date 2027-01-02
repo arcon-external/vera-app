@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -66,7 +65,7 @@ func identityDraft(quoteNumber string, revision int16, items []RevisionItem) Rev
 
 func identityNumbers(t *testing.T, database *Store, quotationID int64) []int {
 	t.Helper()
-	record, err := database.GetQuotation(context.Background(), quotationID, nil)
+	record, err := database.GetQuotation(testOrgCtx(t, database), quotationID, nil)
 	if err != nil {
 		t.Fatalf("GetQuotation: %v", err)
 	}
@@ -79,7 +78,7 @@ func identityNumbers(t *testing.T, database *Store, quotationID int64) []int {
 
 func TestSaveRevisionRefusesAReusedItemNumber(t *testing.T) {
 	database := openTestSchema(t, "vera_identity_reused_item")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, identityDraft("", 0, []RevisionItem{
 		identityItem(1, "Line one"),
@@ -114,7 +113,7 @@ func TestSaveRevisionRefusesAReusedItemNumber(t *testing.T) {
 
 func TestSaveRevisionAcceptsANewItemAboveTheMaximum(t *testing.T) {
 	database := openTestSchema(t, "vera_identity_new_item_above")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, identityDraft("", 0, []RevisionItem{
 		identityItem(1, "Line one"),
@@ -139,7 +138,7 @@ func TestSaveRevisionAcceptsANewItemAboveTheMaximum(t *testing.T) {
 
 func TestSaveRevisionRefusesAReusedSubItemNumber(t *testing.T) {
 	database := openTestSchema(t, "vera_identity_reused_sub")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, identityDraft("", 0, []RevisionItem{
 		identityPackage(1, "Package line",
@@ -167,7 +166,7 @@ func TestSaveRevisionRefusesAReusedSubItemNumber(t *testing.T) {
 
 func TestSaveRevisionAcceptsANewSubItemAboveTheMaximum(t *testing.T) {
 	database := openTestSchema(t, "vera_identity_new_sub_above")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, identityDraft("", 0, []RevisionItem{
 		identityPackage(1, "Package line",
@@ -206,7 +205,7 @@ func TestSaveRevisionAcceptsANewSubItemAboveTheMaximum(t *testing.T) {
 
 func TestSaveRevisionAllowsEditsToExistingNumbersAndRemovals(t *testing.T) {
 	database := openTestSchema(t, "vera_identity_existing_edit")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	first, err := database.SaveRevision(ctx, identityDraft("", 0, []RevisionItem{
 		identityItem(1, "Line one"),

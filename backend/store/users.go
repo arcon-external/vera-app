@@ -30,6 +30,7 @@ const (
 type AuthUser struct {
 	LastLoginAt        time.Time
 	Email              string
+	OrgID              string
 	DisplayName        string
 	PasswordHash       string
 	Role               string
@@ -40,7 +41,16 @@ type AuthUser struct {
 	MustChangePassword bool
 }
 
+func HashInviteToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash, role string) (AuthUser, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return AuthUser{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return AuthUser{}, err
@@ -54,13 +64,13 @@ func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash
 	email = strings.ToLower(strings.TrimSpace(email))
 	var user AuthUser
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.users (email, display_name, password_hash, role)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, email, display_name, password_hash,
+		INSERT INTO %s.users (org_id, email, display_name, password_hash, role)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, org_id::text, email, display_name, password_hash,
 		          role, is_active, must_change_password`,
 		s.configSchema()),
-		email, displayName, passwordHash, role).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
+		org.ID, email, displayName, passwordHash, role).Scan(
+		&user.ID, &user.OrgID, &user.Email, &user.DisplayName, &user.PasswordHash,
 		&user.Role, &user.IsActive, &user.MustChangePassword)
 	if err != nil {
 		return AuthUser{}, fmt.Errorf("create user: %w", err)
@@ -69,6 +79,10 @@ func (s *Store) CreateUser(ctx context.Context, email, displayName, passwordHash
 }
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (AuthUser, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return AuthUser{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return AuthUser{}, err
@@ -76,11 +90,11 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (AuthUser, err
 	var user AuthUser
 	var lastLogin *time.Time
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		SELECT id, email, display_name, password_hash,
+		SELECT id, org_id::text, email, display_name, password_hash,
 		       role, is_active, must_change_password, last_login_at, avatar, avatar_mime
-		FROM %s.users WHERE LOWER(email) = LOWER($1)`, s.configSchema()),
-		email).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
+		FROM %s.users WHERE LOWER(email) = LOWER($1) AND org_id = $2`, s.configSchema()),
+		email, org.ID).Scan(
+		&user.ID, &user.OrgID, &user.Email, &user.DisplayName, &user.PasswordHash,
 		&user.Role, &user.IsActive, &user.MustChangePassword,
 		&lastLogin, &user.Avatar, &user.AvatarMime)
 	if err != nil {
@@ -93,6 +107,10 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (AuthUser, err
 }
 
 func (s *Store) GetUserByID(ctx context.Context, userID int64) (AuthUser, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return AuthUser{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return AuthUser{}, err
@@ -100,11 +118,11 @@ func (s *Store) GetUserByID(ctx context.Context, userID int64) (AuthUser, error)
 	var user AuthUser
 	var lastLogin *time.Time
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		SELECT id, email, display_name, password_hash,
+		SELECT id, org_id::text, email, display_name, password_hash,
 		       role, is_active, must_change_password, last_login_at, avatar, avatar_mime
-		FROM %s.users WHERE id = $1`, s.configSchema()),
-		userID).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
+		FROM %s.users WHERE id = $1 AND org_id = $2`, s.configSchema()),
+		userID, org.ID).Scan(
+		&user.ID, &user.OrgID, &user.Email, &user.DisplayName, &user.PasswordHash,
 		&user.Role, &user.IsActive, &user.MustChangePassword,
 		&lastLogin, &user.Avatar, &user.AvatarMime)
 	if err != nil {
@@ -117,13 +135,17 @@ func (s *Store) GetUserByID(ctx context.Context, userID int64) (AuthUser, error)
 }
 
 func (s *Store) SetMustChangePassword(ctx context.Context, userID int64, mustChange bool) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.users SET must_change_password = $2 WHERE id = $1", s.configSchema()),
-		userID, mustChange)
+		"UPDATE %s.users SET must_change_password = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
+		userID, mustChange, org.ID)
 	if err != nil {
 		return fmt.Errorf("set must-change flag: %w", err)
 	}
@@ -158,14 +180,18 @@ func (i SessionInfo) CanRenew(now time.Time) bool {
 }
 
 func (s *Store) CreateSession(ctx context.Context, userID int64, tokenHash string, idleExpiresAt, absoluteExpiresAt time.Time, remembered bool) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.sessions (user_id, token_hash, expires_at, absolute_expires_at, last_seen_at, remembered)
-		VALUES ($1, $2, $3, $4, NOW(), $5)`, s.configSchema()),
-		userID, tokenHash, idleExpiresAt, absoluteExpiresAt, remembered); err != nil {
+		INSERT INTO %s.sessions (org_id, user_id, token_hash, expires_at, absolute_expires_at, last_seen_at, remembered)
+		VALUES ($1, $2, $3, $4, $5, NOW(), $6)`, s.configSchema()),
+		org.ID, userID, tokenHash, idleExpiresAt, absoluteExpiresAt, remembered); err != nil {
 		return fmt.Errorf("create session: %w", err)
 	}
 	return nil
@@ -190,6 +216,10 @@ func (s *Store) GetSessionUser(ctx context.Context, tokenHash string, now time.T
 }
 
 func (s *Store) GetSession(ctx context.Context, tokenHash string, now time.Time) (AuthUser, SessionInfo, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return AuthUser{}, SessionInfo{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return AuthUser{}, SessionInfo{}, err
@@ -198,14 +228,14 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string, now time.Time)
 	var lastLogin, revokedAt *time.Time
 	var info SessionInfo
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		SELECT u.id, u.email, u.display_name, u.password_hash,
+		SELECT u.id, u.org_id::text, u.email, u.display_name, u.password_hash,
 		       u.role, u.is_active, u.must_change_password, u.last_login_at, u.avatar, u.avatar_mime,
 		       s.revoked_at, s.expires_at, s.absolute_expires_at, s.last_seen_at, s.remembered
 		FROM %s.sessions s
-		JOIN %s.users u ON u.id = s.user_id
-		WHERE s.token_hash = $1`, s.configSchema(), s.configSchema()),
-		tokenHash).Scan(
-		&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
+		JOIN %s.users u ON u.id = s.user_id AND u.org_id = s.org_id
+		WHERE s.token_hash = $1 AND s.org_id = $2`, s.configSchema(), s.configSchema()),
+		tokenHash, org.ID).Scan(
+		&user.ID, &user.OrgID, &user.Email, &user.DisplayName, &user.PasswordHash,
 		&user.Role, &user.IsActive, &user.MustChangePassword,
 		&lastLogin, &user.Avatar, &user.AvatarMime,
 		&revokedAt, &info.ExpiresAt, &info.AbsoluteExpiresAt, &info.LastSeenAt, &info.Remembered)
@@ -230,6 +260,10 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string, now time.Time)
 }
 
 func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Time, idle time.Duration) (SessionInfo, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return SessionInfo{}, err
+	}
 	_, info, err := s.GetSession(ctx, tokenHash, now)
 	if err != nil {
 		return SessionInfo{}, err
@@ -245,11 +279,11 @@ func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Tim
 	command, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions
 		SET expires_at = $2, last_seen_at = $3
-		WHERE token_hash = $1
+		WHERE token_hash = $1 AND org_id = $4
 		  AND revoked_at IS NULL
 		  AND expires_at > $3
 		  AND absolute_expires_at > $3`, s.configSchema()),
-		tokenHash, deadline, now)
+		tokenHash, deadline, now, org.ID)
 	if err != nil {
 		return SessionInfo{}, fmt.Errorf("renew session: %w", err)
 	}
@@ -265,56 +299,83 @@ func (s *Store) RenewSession(ctx context.Context, tokenHash string, now time.Tim
 }
 
 func (s *Store) RevokeSession(ctx context.Context, tokenHash string) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
-		WHERE token_hash = $1 AND revoked_at IS NULL`, s.configSchema()),
-		tokenHash); err != nil {
+		WHERE token_hash = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()),
+		tokenHash, org.ID); err != nil {
 		return fmt.Errorf("revoke session: %w", err)
 	}
 	return nil
 }
 
+func (s *Store) RevokeAllSessions(ctx context.Context) error {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s.sessions", s.configSchema())); err != nil {
+		return fmt.Errorf("revoke all sessions: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) RevokeUserSessions(ctx context.Context, userID int64) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
-		WHERE user_id = $1 AND revoked_at IS NULL`, s.configSchema()),
-		userID); err != nil {
+		WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()),
+		userID, org.ID); err != nil {
 		return fmt.Errorf("revoke user sessions: %w", err)
 	}
 	return nil
 }
 
 func (s *Store) RevokeOtherUserSessions(ctx context.Context, userID int64, keepTokenHash string) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
-		WHERE user_id = $1 AND revoked_at IS NULL AND token_hash <> $2`, s.configSchema()),
-		userID, keepTokenHash); err != nil {
+		WHERE user_id = $1 AND org_id = $3 AND revoked_at IS NULL AND token_hash <> $2`, s.configSchema()),
+		userID, keepTokenHash, org.ID); err != nil {
 		return fmt.Errorf("revoke other user sessions: %w", err)
 	}
 	return nil
 }
 
 func (s *Store) ListUsers(ctx context.Context) ([]AuthUser, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
 	}
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
-		SELECT id, email, display_name, password_hash,
+		SELECT id, org_id::text, email, display_name, password_hash,
 		       role, is_active, must_change_password, last_login_at, avatar, avatar_mime
-		FROM %s.users ORDER BY id`, s.configSchema()))
+		FROM %s.users WHERE org_id = $1 ORDER BY id`, s.configSchema()), org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
@@ -325,7 +386,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]AuthUser, error) {
 		var user AuthUser
 		var lastLogin *time.Time
 		if err := rows.Scan(
-			&user.ID, &user.Email, &user.DisplayName, &user.PasswordHash,
+			&user.ID, &user.OrgID, &user.Email, &user.DisplayName, &user.PasswordHash,
 			&user.Role, &user.IsActive, &user.MustChangePassword,
 			&lastLogin, &user.Avatar, &user.AvatarMime); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
@@ -342,6 +403,10 @@ func (s *Store) ListUsers(ctx context.Context) ([]AuthUser, error) {
 }
 
 func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
@@ -350,8 +415,8 @@ func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) erro
 		return fmt.Errorf("invalid role %q", role)
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.users SET role = $2 WHERE id = $1", s.configSchema()),
-		userID, role)
+		"UPDATE %s.users SET role = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
+		userID, role, org.ID)
 	if err != nil {
 		return fmt.Errorf("set user role: %w", err)
 	}
@@ -362,13 +427,17 @@ func (s *Store) SetUserRole(ctx context.Context, userID int64, role string) erro
 }
 
 func (s *Store) SetUserActive(ctx context.Context, userID int64, active bool) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.users SET is_active = $2 WHERE id = $1", s.configSchema()),
-		userID, active)
+		"UPDATE %s.users SET is_active = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
+		userID, active, org.ID)
 	if err != nil {
 		return fmt.Errorf("set user active: %w", err)
 	}
@@ -379,6 +448,10 @@ func (s *Store) SetUserActive(ctx context.Context, userID int64, active bool) er
 }
 
 func (s *Store) DeleteUser(ctx context.Context, userID int64) (string, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", err
@@ -386,8 +459,8 @@ func (s *Store) DeleteUser(ctx context.Context, userID int64) (string, error) {
 	var email string
 	var active bool
 	err = pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT email, is_active FROM %s.users WHERE id = $1",
-		s.configSchema()), userID).Scan(&email, &active)
+		"SELECT email, is_active FROM %s.users WHERE id = $1 AND org_id = $2",
+		s.configSchema()), userID, org.ID).Scan(&email, &active)
 	if err != nil {
 		return "", fmt.Errorf("user %d not found", userID)
 	}
@@ -395,27 +468,35 @@ func (s *Store) DeleteUser(ctx context.Context, userID int64) (string, error) {
 		return "", fmt.Errorf("user %d is still active: deactivate first", userID)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		"DELETE FROM %s.users WHERE id = $1", s.configSchema()), userID); err != nil {
+		"DELETE FROM %s.users WHERE id = $1 AND org_id = $2", s.configSchema()), userID, org.ID); err != nil {
 		return "", fmt.Errorf("delete user: %w", err)
 	}
 	return email, nil
 }
 
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return 0, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return 0, err
 	}
 	var count int
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT COUNT(*) FROM %s.users WHERE role = 'admin' AND is_active = TRUE",
-		s.configSchema())).Scan(&count); err != nil {
+		"SELECT COUNT(*) FROM %s.users WHERE role = 'admin' AND is_active = TRUE AND org_id = $1",
+		s.configSchema()), org.ID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count active admins: %w", err)
 	}
 	return count, nil
 }
 
 func (s *Store) SetProfile(ctx context.Context, userID int64, displayName string, avatar []byte, mime string, clearAvatar bool) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
@@ -428,21 +509,21 @@ func (s *Store) SetProfile(ctx context.Context, userID int64, displayName string
 
 	if displayName != "" {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s.users SET display_name = $2 WHERE id = $1", s.configSchema()),
-			userID, displayName); err != nil {
+			"UPDATE %s.users SET display_name = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
+			userID, displayName, org.ID); err != nil {
 			return fmt.Errorf("update display name: %w", err)
 		}
 	}
 	if clearAvatar {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s.users SET avatar = NULL, avatar_mime = '' WHERE id = $1", s.configSchema()),
-			userID); err != nil {
+			"UPDATE %s.users SET avatar = NULL, avatar_mime = '' WHERE id = $1 AND org_id = $2", s.configSchema()),
+			userID, org.ID); err != nil {
 			return fmt.Errorf("clear avatar: %w", err)
 		}
 	} else if avatar != nil {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(
-			"UPDATE %s.users SET avatar = $2, avatar_mime = $3 WHERE id = $1", s.configSchema()),
-			userID, avatar, mime); err != nil {
+			"UPDATE %s.users SET avatar = $2, avatar_mime = $3 WHERE id = $1 AND org_id = $4", s.configSchema()),
+			userID, avatar, mime, org.ID); err != nil {
 			return fmt.Errorf("update avatar: %w", err)
 		}
 	}
@@ -453,27 +534,35 @@ func (s *Store) SetProfile(ctx context.Context, userID int64, displayName string
 }
 
 func (s *Store) TouchLogin(ctx context.Context, userID int64, now time.Time) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(`
-		UPDATE %s.users SET last_login_at = $2 WHERE id = $1`, s.configSchema()),
-		userID, now); err != nil {
+		UPDATE %s.users SET last_login_at = $2 WHERE id = $1 AND org_id = $3`, s.configSchema()),
+		userID, now, org.ID); err != nil {
 		return fmt.Errorf("touch login: %w", err)
 	}
 	return nil
 }
 
 func (s *Store) IssueInviteToken(ctx context.Context, userID int64, expiresAt time.Time) (string, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", err
 	}
 	var exists bool
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT EXISTS (SELECT 1 FROM %s.users WHERE id = $1)", s.configSchema()),
-		userID).Scan(&exists); err != nil {
+		"SELECT EXISTS (SELECT 1 FROM %s.users WHERE id = $1 AND org_id = $2)", s.configSchema()),
+		userID, org.ID).Scan(&exists); err != nil {
 		return "", fmt.Errorf("check user: %w", err)
 	}
 	if !exists {
@@ -485,8 +574,7 @@ func (s *Store) IssueInviteToken(ctx context.Context, userID int64, expiresAt ti
 		return "", fmt.Errorf("generate invite token: %w", err)
 	}
 	token := hex.EncodeToString(raw)
-	sum := sha256.Sum256([]byte(token))
-	tokenHash := hex.EncodeToString(sum[:])
+	tokenHash := HashInviteToken(token)
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -495,14 +583,14 @@ func (s *Store) IssueInviteToken(ctx context.Context, userID int64, expiresAt ti
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		"DELETE FROM %s.invite_tokens WHERE user_id = $1", s.configSchema()),
-		userID); err != nil {
+		"DELETE FROM %s.invite_tokens WHERE user_id = $1 AND org_id = $2", s.configSchema()),
+		userID, org.ID); err != nil {
 		return "", fmt.Errorf("clear old invite tokens: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %s.invite_tokens (user_id, token_hash, expires_at)
-		VALUES ($1, $2, $3)`, s.configSchema()),
-		userID, tokenHash, expiresAt); err != nil {
+		INSERT INTO %s.invite_tokens (org_id, user_id, token_hash, expires_at)
+		VALUES ($1, $2, $3, $4)`, s.configSchema()),
+		org.ID, userID, tokenHash, expiresAt); err != nil {
 		return "", fmt.Errorf("insert invite token: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -516,12 +604,25 @@ func (s *Store) InviteTokenIsLive(ctx context.Context, token string, now time.Ti
 	if err != nil {
 		return false, err
 	}
-	sum := sha256.Sum256([]byte(token))
+	if strings.TrimSpace(token) == "" {
+		return false, nil
+	}
+	tokenHash := HashInviteToken(token)
+	orgID, found, err := s.OrgForInviteTokenWithError(ctx, tokenHash)
+	if err != nil {
+		return false, fmt.Errorf("find invite organization: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	if _, err := s.RequireOrg(ContextWithOrg(ctx, orgID)); err != nil {
+		return false, err
+	}
 	var live bool
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT EXISTS (SELECT 1 FROM %s.invite_tokens
-		WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2)`, s.configSchema()),
-		hex.EncodeToString(sum[:]), now).Scan(&live)
+		WHERE org_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > $3)`, s.configSchema()),
+		orgID, tokenHash, now).Scan(&live)
 	if err != nil {
 		return false, fmt.Errorf("check invite token: %w", err)
 	}
@@ -536,8 +637,17 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 	if strings.TrimSpace(passwordHash) == "" {
 		return 0, fmt.Errorf("password hash is required")
 	}
-	sum := sha256.Sum256([]byte(token))
-	tokenHash := hex.EncodeToString(sum[:])
+	tokenHash := HashInviteToken(token)
+	orgID, found, err := s.OrgForInviteTokenWithError(ctx, tokenHash)
+	if err != nil {
+		return 0, fmt.Errorf("find invite organization: %w", err)
+	}
+	if !found {
+		return 0, fmt.Errorf("invalid or expired invite token")
+	}
+	if _, err := s.RequireOrg(ContextWithOrg(ctx, orgID)); err != nil {
+		return 0, err
+	}
 
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -548,19 +658,19 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 	var userID int64
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		UPDATE %s.invite_tokens SET used_at = $1
-		WHERE token_hash = $2 AND used_at IS NULL AND expires_at > $1
-		RETURNING user_id`, s.configSchema()), now, tokenHash).Scan(&userID)
+		WHERE org_id = $3 AND token_hash = $2 AND used_at IS NULL AND expires_at > $1
+		RETURNING user_id`, s.configSchema()), now, tokenHash, orgID).Scan(&userID)
 	if err != nil {
 		return 0, fmt.Errorf("invalid or expired invite token")
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
-		UPDATE %s.users SET password_hash = $2, must_change_password = FALSE
-		WHERE id = $1`, s.configSchema()), userID, passwordHash); err != nil {
+		UPDATE %s.users SET password_hash = $3, must_change_password = FALSE
+		WHERE id = $1 AND org_id = $2`, s.configSchema()), userID, orgID, passwordHash); err != nil {
 		return 0, fmt.Errorf("set redeemed password: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
-		WHERE user_id = $1 AND revoked_at IS NULL`, s.configSchema()), userID); err != nil {
+		WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()), userID, orgID); err != nil {
 		return 0, fmt.Errorf("revoke sessions on redeem: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -570,6 +680,10 @@ func (s *Store) RedeemInviteToken(ctx context.Context, token, passwordHash strin
 }
 
 func (s *Store) SetPassword(ctx context.Context, userID int64, passwordHash string) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
@@ -579,7 +693,7 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, passwordHash stri
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.users SET password_hash = $2, must_change_password = TRUE
-		WHERE id = $1`, s.configSchema()), userID, passwordHash)
+		WHERE id = $1 AND org_id = $3`, s.configSchema()), userID, passwordHash, org.ID)
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
@@ -590,6 +704,10 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, passwordHash stri
 }
 
 func (s *Store) RehashPassword(ctx context.Context, userID int64, oldHash, newHash string) (bool, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return false, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return false, err
@@ -599,7 +717,7 @@ func (s *Store) RehashPassword(ctx context.Context, userID int64, oldHash, newHa
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.users SET password_hash = $3
-		WHERE id = $1 AND password_hash = $2`, s.configSchema()), userID, oldHash, newHash)
+		WHERE id = $1 AND password_hash = $2 AND org_id = $4`, s.configSchema()), userID, oldHash, newHash, org.ID)
 	if err != nil {
 		return false, fmt.Errorf("rehash password: %w", err)
 	}

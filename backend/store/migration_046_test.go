@@ -44,7 +44,8 @@ func TestQuotationNoteMigration(t *testing.T) {
 	}
 
 	database := openTestSchema(t, "vera_test_quotation_note_migration")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
+	orgID := testOrgID(t, database)
 	schema := database.configSchema()
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -58,18 +59,18 @@ func TestQuotationNoteMigration(t *testing.T) {
 	}
 	var quotationID int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.quotations (quote_number, customer_id)
-		VALUES ('15029996', $1) RETURNING id`, schema), customerID).Scan(&quotationID); err != nil {
+		INSERT INTO %s.quotations (org_id, quote_number, customer_id)
+		VALUES ($1, '15029996', $2) RETURNING id`, schema), orgID, customerID).Scan(&quotationID); err != nil {
 		t.Fatalf("insert quotation: %v", err)
 	}
 	var revisionID int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_revisions
-			(quotation_id, revision_number, recipient_name, recipient_address, subject,
+			(org_id, quotation_id, revision_number, recipient_name, recipient_address, subject,
 			 incoterm, validity_days, payment_term_days, lead_time_days,
 			 discount_percent, tax_zone, tax_category, tax_rate_bps)
-		VALUES ($1, 0, 'r', 'a', 's', 'EXW', 30, 30, 30, 0, 'FTZ', '', 0)
-		RETURNING id`, schema), quotationID).Scan(&revisionID); err != nil {
+		VALUES ($1, $2, 0, 'r', 'a', 's', 'EXW', 30, 30, 30, 0, 'FTZ', '', 0)
+		RETURNING id`, schema), orgID, quotationID).Scan(&revisionID); err != nil {
 		t.Fatalf("insert revision without a note: %v", err)
 	}
 

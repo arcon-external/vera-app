@@ -18,7 +18,7 @@ import (
 
 func seedPOQuotation(t *testing.T, database *Store, customerName, subject string) QuotationRecord {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	record, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     customerName,
@@ -110,7 +110,7 @@ func seedPOQuotation(t *testing.T, database *Store, customerName, subject string
 
 func poTestUser(t *testing.T, database *Store) AuthUser {
 	t.Helper()
-	user, err := database.CreateUser(context.Background(),
+	user, err := database.CreateUser(testOrgCtx(t, database),
 		fmt.Sprintf("po-%d@example.com", time.Now().UnixNano()), "PO Staff", "hash", "staff")
 	if err != nil {
 		t.Fatalf("create PO user: %v", err)
@@ -120,12 +120,7 @@ func poTestUser(t *testing.T, database *Store) AuthUser {
 
 func poContext(t *testing.T, database *Store) context.Context {
 	t.Helper()
-	ctx := context.Background()
-	org, err := database.DefaultOrganization(ctx)
-	if err != nil {
-		t.Fatalf("default organization: %v", err)
-	}
-	return ContextWithOrg(ctx, org.ID)
+	return testOrgCtx(t, database)
 }
 
 func dateOnly(value time.Time) string { return value.Format("2006-01-02") }
@@ -487,7 +482,7 @@ func TestPurchaseOrdersAreOrganizationScoped(t *testing.T) {
 		database.configSchema())).Scan(&orgB); err != nil {
 		t.Fatalf("insert second org: %v", err)
 	}
-	ctxB := ContextWithOrg(context.Background(), orgB)
+	ctxB := ContextWithOrg(testOrgCtx(t, database), orgB)
 
 	draftA, err := database.CreatePurchaseOrderDraft(ctxA, PurchaseOrderCreate{
 		QuotationID:    poQuotation.ID,
@@ -689,7 +684,7 @@ func TestPurchaseOrderPaymentTermsBoundaryCountsCharacters(t *testing.T) {
 
 func seedPOQuotationTax(t *testing.T, database *Store, zone, category string, taxRateBps int16) QuotationRecord {
 	t.Helper()
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	record, err := database.SaveRevision(ctx, RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Buyer",
@@ -1473,10 +1468,36 @@ func TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals(t *testing.T) 
 	seedRecipientCompanyColumnOnLegacySchema(t, pool, schema)
 	seedQuotationNoteColumnOnLegacySchema(t, pool, schema)
 
-	quotation := seedPOQuotation(t, database, "PT. Buyer", "Missing printed evidence")
-	user := poTestUser(t, database)
-	ctx := poContext(t, database)
+	quotation := seedLegacyQuotation(t, database, 2, "PT. Buyer", "Missing printed evidence",
+		[]RevisionItem{{
+			ItemNo:                1,
+			Description:           "Legacy line",
+			UoM:                   "Pc",
+			Qty:                   1,
+			UnitPrice:             1000,
+			MarginalizedUnitPrice: 1000,
+			MarginalizedTotal:     1000,
+			ListUnitPrice:         1000,
+			OriginalTotal:         1000,
+		}},
+		RevisionTotals{
+			OriginalSubtotal:     1000,
+			OriginalGrand:        1000,
+			MarginalizedSubtotal: 3050,
+			MarginalizedGrand:    3050,
+			CustomerGrandTotal:   3111,
+		})
+	user := seedLegacyUser(t, database)
+	ctx := context.Background()
 	qualified := quoteIdentifier(schema)
+
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		UPDATE %s.quotation_revisions
+		SET tax_zone = 'NonFTZ', tax_category = 'SupplyInstall',
+		    tax_rate_bps = 200, tax_type = ''
+		WHERE quotation_id = $1`, qualified), quotation.ID); err != nil {
+		t.Fatalf("set the legacy tax basis: %v", err)
+	}
 
 	var customerID int64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
@@ -1573,6 +1594,7 @@ func TestPurchaseOrderMigration031RefusesToFabricatePrintedTotals(t *testing.T) 
 	if err := database.Migrate(ctx); err != nil {
 		t.Fatalf("migrate after restoring the evidence: %v", err)
 	}
+	ctx = testOrgCtx(t, database)
 	reopened, err := database.GetPurchaseOrder(ctx, draftID)
 	if err != nil {
 		t.Fatalf("reopen after backfill: %v", err)
@@ -1655,7 +1677,7 @@ func migrateThrough(t *testing.T, dsn, schema string, through int) *pgxpool.Pool
 
 func seedPOQuotationModernTax(t *testing.T, database *Store, zone, taxType, serviceCategory string) QuotationRecord {
 	t.Helper()
-	record, err := database.SaveRevision(context.Background(), RevisionDraft{
+	record, err := database.SaveRevision(testOrgCtx(t, database), RevisionDraft{
 		CustomerCode:     2,
 		CustomerName:     "PT. Buyer",
 		CustomerAddress:  "Jl. Billing 1",

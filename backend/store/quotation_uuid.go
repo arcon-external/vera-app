@@ -20,14 +20,18 @@ func NewQuotationUUID() (string, error) {
 }
 
 func (s *Store) GetQuotationUUIDByNumber(ctx context.Context, quoteNumber string) (string, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", err
 	}
 	var uuid string
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		`SELECT uuid::text FROM %s.quotations WHERE quote_number = $1`, s.configSchema()),
-		quoteNumber).Scan(&uuid); err != nil {
+		`SELECT uuid::text FROM %s.quotations WHERE quote_number = $1 AND org_id = $2`, s.configSchema()),
+		quoteNumber, org.ID).Scan(&uuid); err != nil {
 		return "", fmt.Errorf("quotation %q not found", quoteNumber)
 	}
 	return uuid, nil

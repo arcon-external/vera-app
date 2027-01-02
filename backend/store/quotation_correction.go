@@ -119,6 +119,9 @@ func generateCorrectedShortID(
 }
 
 func (s *Store) GenerateCorrectedShortID(ctx context.Context, quotationUUID string, revision int16) (string, error) {
+	if _, err := s.RequireOrg(ctx); err != nil {
+		return "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", err
@@ -127,6 +130,9 @@ func (s *Store) GenerateCorrectedShortID(ctx context.Context, quotationUUID stri
 }
 
 func (s *Store) NewCorrectedShortIDAvailable(ctx context.Context, shortID string) (bool, error) {
+	if _, err := s.RequireOrg(ctx); err != nil {
+		return false, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return false, err
@@ -139,7 +145,7 @@ func (s *Store) NewCorrectedShortIDAvailable(ctx context.Context, shortID string
 }
 
 func quotationRevisionHasPurchaseOrders(
-	ctx context.Context, q revisionEvidenceQuerier, schema string,
+	ctx context.Context, q revisionEvidenceQuerier, schema, orgID string,
 	quotationID int64, revisionNumber int16, revisionID int64,
 ) (bool, error) {
 	var exists bool
@@ -147,41 +153,48 @@ func quotationRevisionHasPurchaseOrders(
 		SELECT
 			EXISTS (
 				SELECT 1 FROM %s.purchase_orders po
-				WHERE (po.quotation_id = $1 AND po.source_revision = $2)
-				   OR (po.former_quotation_id = $1 AND po.former_source_revision = $2)
+				WHERE po.org_id = $4
+				  AND ((po.quotation_id = $1 AND po.source_revision = $2)
+				   OR (po.former_quotation_id = $1 AND po.former_source_revision = $2))
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_allocations a
-				WHERE a.source_revision_id = $3
-				   OR (a.quotation_id = $1 AND a.source_revision = $2)
+				WHERE a.org_id = $4
+				  AND (a.source_revision_id = $3
+				   OR (a.quotation_id = $1 AND a.source_revision = $2))
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_correction_allocations ca
-				WHERE ca.source_revision_id = $3
-				   OR (ca.quotation_id = $1 AND ca.source_revision = $2)
+				WHERE ca.org_id = $4
+				  AND (ca.source_revision_id = $3
+				   OR (ca.quotation_id = $1 AND ca.source_revision = $2))
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_reconciliation_sessions s
-				WHERE s.source_revision_id = $3
-				   OR (s.source_quotation_id = $1 AND s.source_revision = $2)
+				WHERE s.org_id = $4
+				  AND (s.source_revision_id = $3
+				   OR (s.source_quotation_id = $1 AND s.source_revision = $2))
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_reconciliation_items i
-				JOIN %s.purchase_order_reconciliation_sessions s ON s.id = i.session_id
-				WHERE s.source_revision_id = $3
-				   OR (s.source_quotation_id = $1 AND s.source_revision = $2)
+				JOIN %s.purchase_order_reconciliation_sessions s
+				  ON s.id = i.session_id AND s.org_id = i.org_id
+				WHERE i.org_id = $4 AND s.org_id = $4
+				  AND (s.source_revision_id = $3
+				   OR (s.source_quotation_id = $1 AND s.source_revision = $2))
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_corrections c
-				WHERE c.quotation_id = $1 AND c.source_revision = $2
+				WHERE c.org_id = $4 AND c.quotation_id = $1 AND c.source_revision = $2
 			)
 			OR EXISTS (
 				SELECT 1 FROM %s.purchase_order_source_repairs sr
-				WHERE (sr.previous_quotation_id = $1 AND sr.previous_source_revision = $2)
-				   OR (sr.new_quotation_id = $1 AND sr.new_source_revision = $2)
+				WHERE sr.org_id = $4
+				  AND ((sr.previous_quotation_id = $1 AND sr.previous_source_revision = $2)
+				   OR (sr.new_quotation_id = $1 AND sr.new_source_revision = $2))
 			)`,
 		schema, schema, schema, schema, schema, schema, schema, schema),
-		quotationID, revisionNumber, revisionID).Scan(&exists)
+		quotationID, revisionNumber, revisionID, orgID).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check purchase order references: %w", err)
 	}
@@ -191,6 +204,10 @@ func quotationRevisionHasPurchaseOrders(
 func (s *Store) GetQuotationRevisionMetaByNumber(
 	ctx context.Context, quoteNumber string, revision int16,
 ) (RevisionCorrectionMeta, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return RevisionCorrectionMeta{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return RevisionCorrectionMeta{}, err
@@ -204,7 +221,7 @@ func (s *Store) GetQuotationRevisionMetaByNumber(
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
 		SELECT q.id, q.uuid::text, q.quote_number
 		FROM %s.quotations q
-		WHERE q.quote_number = $1`, schema), normalizedNumber).Scan(
+		WHERE q.quote_number = $1 AND q.org_id = $2`, schema), normalizedNumber, org.ID).Scan(
 		&meta.QuotationID, &meta.QuotationUUID, &meta.QuoteNumber); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RevisionCorrectionMeta{}, ErrPOSourceNotFound
@@ -215,10 +232,10 @@ func (s *Store) GetQuotationRevisionMetaByNumber(
 		SELECT r.revision_number, r.id, r.created_at, r.currency,
 		       c.customer_code, COALESCE(r.short_id, '')
 		FROM %s.quotation_revisions r
-		JOIN %s.quotations q ON q.id = r.quotation_id
-		JOIN %s.customers c ON c.id = q.customer_id
-		WHERE r.quotation_id = $1 AND r.revision_number = $2`,
-		schema, schema, schema), meta.QuotationID, revision).Scan(
+		JOIN %s.quotations q ON q.id = r.quotation_id AND q.org_id = $3
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = $3
+		WHERE r.quotation_id = $1 AND r.revision_number = $2 AND r.org_id = $3`,
+		schema, schema, schema), meta.QuotationID, revision, org.ID).Scan(
 		&meta.RevisionNumber, &meta.RevisionID, &meta.CreatedAt,
 		&meta.Currency, &meta.CustomerCode, &meta.ShortID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -255,6 +272,10 @@ func (s *Store) CorrectRevision(
 	if requestedShortID != "" && !validCorrectedShortID(requestedShortID) {
 		return RevisionCorrectionResult{}, ErrQuotationCorrectionShortIDCollision
 	}
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return RevisionCorrectionResult{}, err
+	}
 
 	pool, err := s.poolOrError()
 	if err != nil {
@@ -276,8 +297,8 @@ func (s *Store) CorrectRevision(
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT id, uuid::text, quote_number, closed_at
 		FROM %s.quotations
-		WHERE id = $1
-		FOR UPDATE`, schema), input.QuotationID).Scan(
+		WHERE id = $1 AND org_id = $2
+		FOR UPDATE`, schema), input.QuotationID, org.ID).Scan(
 		&quoteID, &quoteUUID, &currentNumber, &closedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RevisionCorrectionResult{}, ErrPOSourceNotFound
@@ -294,23 +315,24 @@ func (s *Store) CorrectRevision(
 	var revisionID int64
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT id FROM %s.quotation_revisions
-		WHERE quotation_id = $1 AND revision_number = $2
-		FOR UPDATE`, schema), quoteID, input.RevisionNumber).Scan(&revisionID); err != nil {
+		WHERE quotation_id = $1 AND revision_number = $2 AND org_id = $3
+		FOR UPDATE`, schema), quoteID, input.RevisionNumber, org.ID).Scan(&revisionID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RevisionCorrectionResult{}, ErrQuotationRevisionNotFound
 		}
 		return RevisionCorrectionResult{}, fmt.Errorf("lock quotation revision %d: %w", input.RevisionNumber, err)
 	}
 
-	oldEvidence, err := loadRevisionEvidenceByRevisionID(ctx, tx, schema, revisionID)
+	oldEvidence, err := loadRevisionEvidenceByRevisionID(ctx, tx, schema, org.ID, revisionID)
 	if err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("load old revision evidence: %w", err)
 	}
 
 	var latest int16
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
-		SELECT MAX(revision_number) FROM %s.quotation_revisions WHERE quotation_id = $1`,
-		schema), quoteID).Scan(&latest); err != nil {
+		SELECT MAX(revision_number) FROM %s.quotation_revisions
+		WHERE quotation_id = $1 AND org_id = $2`,
+		schema), quoteID, org.ID).Scan(&latest); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("read latest revision: %w", err)
 	}
 	if input.RevisionNumber != latest {
@@ -318,7 +340,7 @@ func (s *Store) CorrectRevision(
 	}
 
 	hasPurchaseOrders, err := quotationRevisionHasPurchaseOrders(
-		ctx, tx, schema, quoteID, input.RevisionNumber, revisionID)
+		ctx, tx, schema, org.ID, quoteID, input.RevisionNumber, revisionID)
 	if err != nil {
 		return RevisionCorrectionResult{}, err
 	}
@@ -330,8 +352,8 @@ func (s *Store) CorrectRevision(
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT c.customer_code
 		FROM %s.quotations q
-		JOIN %s.customers c ON c.id = q.customer_id
-		WHERE q.id = $1`, schema, schema), quoteID).Scan(&existingCustomerCode); err != nil {
+		JOIN %s.customers c ON c.id = q.customer_id AND c.org_id = q.org_id
+		WHERE q.id = $1 AND q.org_id = $2`, schema, schema), quoteID, org.ID).Scan(&existingCustomerCode); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("load quotation customer: %w", err)
 	}
 	if input.Draft.CustomerCode != existingCustomerCode {
@@ -398,7 +420,7 @@ func (s *Store) CorrectRevision(
 	if err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT COALESCE(NULLIF(btrim(display_name), ''), email)
 		FROM %s.users
-		WHERE id = $1`, schema), input.ActorID).Scan(&supersededByName); err != nil {
+		WHERE id = $1 AND org_id = $2`, schema), input.ActorID, org.ID).Scan(&supersededByName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RevisionCorrectionResult{}, fmt.Errorf("correction actor %d not found", input.ActorID)
 		}
@@ -417,8 +439,8 @@ func (s *Store) CorrectRevision(
 			lead_time_months, lead_time_weeks, discount_percent, currency, note,
 			issuer_name, subtotal, discount_amount, ppn_amount, grand_total, items,
 			signature, sig_key_id, canonical_sha256, issued_at, superseded_by,
-			superseded_by_name, replaced_by_short_id, reason
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
+			superseded_by_name, replaced_by_short_id, reason, org_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
 		schema),
 		oldEvidence.ShortID, quoteID, oldEvidence.RevisionNumber, oldEvidence.QuoteNumber,
 		oldEvidence.RecipientName, oldEvidence.RecipientCompany, oldEvidence.RecipientAddress,
@@ -428,7 +450,7 @@ func (s *Store) CorrectRevision(
 		oldEvidence.IssuerName, oldEvidence.Subtotal, oldEvidence.DiscountAmount, oldEvidence.PpnAmount,
 		oldEvidence.GrandTotal, itemsJSON, oldEvidence.Signature, oldEvidence.SigKeyID,
 		oldEvidence.CanonicalSHA256, oldEvidence.CreatedAt, input.ActorID,
-		supersededByName, newShortID, reason,
+		supersededByName, newShortID, reason, org.ID,
 	); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("archive superseded verification: %w", err)
 	}
@@ -459,7 +481,7 @@ func (s *Store) CorrectRevision(
 		    currency = $23,
 		    recipient_company = $24,
 		    note = $25
-		WHERE id = $1`, schema),
+		WHERE id = $1 AND org_id = $26`, schema),
 		revisionID,
 		input.Draft.RecipientName,
 		input.Draft.RecipientAddress,
@@ -485,6 +507,7 @@ func (s *Store) CorrectRevision(
 		draftCurrency,
 		input.Draft.CustomerName,
 		input.Draft.Note,
+		org.ID,
 	)
 	if err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("update quotation revision: %w", err)
@@ -494,8 +517,8 @@ func (s *Store) CorrectRevision(
 	}
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		`DELETE FROM %s.quotation_revision_items WHERE revision_id = $1`, schema),
-		revisionID); err != nil {
+		`DELETE FROM %s.quotation_revision_items WHERE revision_id = $1 AND org_id = $2`, schema),
+		revisionID, org.ID); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("delete quotation revision items: %w", err)
 	}
 	for _, item := range input.Draft.Items {
@@ -505,8 +528,8 @@ func (s *Store) CorrectRevision(
 				revision_id, item_no, description, qty, uom, unit_price,
 				margin_enabled, margin_percent, margin_amount, original_total,
 				marginalized_unit_price, marginalized_total, show_sub_prices,
-				discount_enabled, discount_percent, list_unit_price
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`, schema),
+				discount_enabled, discount_percent, list_unit_price, org_id
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, schema),
 			revisionID,
 			item.ItemNo,
 			item.Description,
@@ -523,6 +546,7 @@ func (s *Store) CorrectRevision(
 			item.DiscountEnabled,
 			item.DiscountPercent,
 			item.ListUnitPrice,
+			org.ID,
 		).Scan(&itemID); err != nil {
 			return RevisionCorrectionResult{}, fmt.Errorf("insert corrected revision item %d: %w", item.ItemNo, err)
 		}
@@ -532,8 +556,8 @@ func (s *Store) CorrectRevision(
 				INSERT INTO %s.quotation_revision_sub_items (
 					revision_item_id, sub_no, description, qty, uom, unit_cost,
 					margin_enabled, margin_percent, unit_price, margin_amount, total,
-					discount_enabled, discount_percent, list_unit_price
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, schema),
+					discount_enabled, discount_percent, list_unit_price, org_id
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, schema),
 				itemID,
 				sub.SubNo,
 				sub.Description,
@@ -548,6 +572,7 @@ func (s *Store) CorrectRevision(
 				sub.DiscountEnabled,
 				sub.DiscountPercent,
 				sub.ListUnitPrice,
+				org.ID,
 			).Scan(&subID); err != nil {
 				return RevisionCorrectionResult{}, fmt.Errorf(
 					"insert corrected revision item %d sub-item %d: %w", item.ItemNo, sub.SubNo, err)
@@ -555,11 +580,12 @@ func (s *Store) CorrectRevision(
 			for _, low := range sub.SubSubItems {
 				if _, err := tx.Exec(ctx, fmt.Sprintf(`
 					INSERT INTO %s.quotation_revision_sub_sub_items (
-						revision_sub_item_id, sub_sub_no, description
-					) VALUES ($1,$2,$3)`, schema),
+						revision_sub_item_id, sub_sub_no, description, org_id
+					) VALUES ($1,$2,$3,$4)`, schema),
 					subID,
 					low.SubSubNo,
 					low.Description,
+					org.ID,
 				); err != nil {
 					return RevisionCorrectionResult{}, fmt.Errorf(
 						"insert corrected revision item %d sub-item %d detail %d: %w",
@@ -583,7 +609,7 @@ func (s *Store) CorrectRevision(
 		    nett_profit = $11,
 		    ppn_amount = $12,
 		    customer_grand_total = $13
-		WHERE revision_id = $1`, schema),
+		WHERE revision_id = $1 AND org_id = $14`, schema),
 		revisionID,
 		input.Draft.Totals.OriginalSubtotal,
 		input.Draft.Totals.OriginalDiscount,
@@ -597,6 +623,7 @@ func (s *Store) CorrectRevision(
 		input.Draft.Totals.NettProfit,
 		input.Draft.Totals.PpnAmount,
 		input.Draft.Totals.CustomerGrandTotal,
+		org.ID,
 	); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("update corrected revision totals: %w", err)
 	} else if command.RowsAffected() != 1 {
@@ -611,15 +638,15 @@ func (s *Store) CorrectRevision(
 	if command, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.quotation_documents
 		SET html_snapshot = $2, sha256 = $3, pdf_data = NULL, pdf_path = NULL
-		WHERE revision_id = $1`, schema),
-		revisionID, input.Draft.HTMLSnapshot, documentHash); err != nil {
+		WHERE revision_id = $1 AND org_id = $4`, schema),
+		revisionID, input.Draft.HTMLSnapshot, documentHash, org.ID); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("update corrected revision document: %w", err)
 	} else if command.RowsAffected() != 1 {
 		return RevisionCorrectionResult{}, fmt.Errorf("update corrected revision document: stored document missing")
 	}
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.quotations SET updated_at = NOW() WHERE id = $1", schema), quoteID); err != nil {
+		"UPDATE %s.quotations SET updated_at = NOW() WHERE id = $1 AND org_id = $2", schema), quoteID, org.ID); err != nil {
 		return RevisionCorrectionResult{}, fmt.Errorf("update quotation timestamp: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

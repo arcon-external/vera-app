@@ -5,14 +5,16 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestOrganizationsSeedExactlyOneMatchingProfile(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("VERA_POSTGRES_TEST_DSN")) == "" {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
-	ctx := context.Background()
 	database := openTestSchema(t, "vera_test_orgs")
+	ctx := testOrgCtx(t, database)
 
 	profile, err := database.GetCompanyProfile(ctx)
 	if err != nil {
@@ -108,19 +110,29 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		t.Skip("set VERA_POSTGRES_TEST_DSN to run Postgres integration tests")
 	}
 	ctx := context.Background()
-	database := openTestSchema(t, "vera_test_orgs_seed")
-	pool, err := database.poolOrError()
+	schema := "vera_test_orgs_seed"
+	resetTestSchema(t, testDSN(t), schema)
+	pool, err := pgxpool.New(ctx, testDSN(t))
 	if err != nil {
-		t.Fatalf("pool: %v", err)
+		t.Fatalf("connect for organization seed test: %v", err)
 	}
-	schema := database.configSchema()
+	defer pool.Close()
+	quoted := quoteIdentifier(schema)
+	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+quoted); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
 
-	migrations, err := loadMigrations(database.config.Schema)
+	migrations, err := loadMigrations(schema)
 	if err != nil {
 		t.Fatalf("loadMigrations: %v", err)
 	}
 	var seed string
 	for _, migration := range migrations {
+		if migration.version < 29 {
+			if _, err := pool.Exec(ctx, migration.sql); err != nil {
+				t.Fatalf("apply migration %d: %v", migration.version, err)
+			}
+		}
 		if migration.version == 29 {
 			seed = migration.sql
 		}
@@ -139,7 +151,7 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		t.Helper()
 		var name string
 		var count int
-		if err := pool.QueryRow(ctx, "SELECT COUNT(*), MIN(name) FROM "+schema+".organizations").Scan(&count, &name); err != nil {
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*), MIN(name) FROM "+quoted+".organizations").Scan(&count, &name); err != nil {
 			t.Fatalf("read organizations: %v", err)
 		}
 		return name, count
@@ -150,10 +162,10 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		t.Fatalf("organization count after replay = %d; want 1", count)
 	}
 
-	if _, err := database.UpdateCompanyGeneral(ctx, CompanyProfile{LegalName: "Custom Tenant Co"}); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE "+quoted+".company_profile SET legal_name = $1 WHERE id = 1", "Custom Tenant Co"); err != nil {
 		t.Fatalf("customize profile: %v", err)
 	}
-	if _, err := pool.Exec(ctx, "DELETE FROM "+schema+".organizations"); err != nil {
+	if _, err := pool.Exec(ctx, "DELETE FROM "+quoted+".organizations"); err != nil {
 		t.Fatalf("clear organizations: %v", err)
 	}
 	execSeed()
@@ -161,10 +173,10 @@ func TestOrganizationSeedFollowsProfileAndFallsBack(t *testing.T) {
 		t.Errorf("reseeded organization = %q (count %d); want %q (count 1)", name, count, "Custom Tenant Co")
 	}
 
-	if _, err := pool.Exec(ctx, "DELETE FROM "+schema+".organizations"); err != nil {
+	if _, err := pool.Exec(ctx, "DELETE FROM "+quoted+".organizations"); err != nil {
 		t.Fatalf("clear organizations: %v", err)
 	}
-	if _, err := pool.Exec(ctx, "DELETE FROM "+schema+".company_profile"); err != nil {
+	if _, err := pool.Exec(ctx, "DELETE FROM "+quoted+".company_profile"); err != nil {
 		t.Fatalf("clear profile: %v", err)
 	}
 	execSeed()

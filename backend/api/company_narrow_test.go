@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,7 +10,7 @@ import (
 
 func storedProfile(t *testing.T, database *store.Store) store.CompanyProfile {
 	t.Helper()
-	profile, err := database.GetCompanyProfile(context.Background())
+	profile, err := database.GetCompanyProfile(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("get company profile: %v", err)
 	}
@@ -20,7 +19,7 @@ func storedProfile(t *testing.T, database *store.Store) store.CompanyProfile {
 
 func databaseCompanyUnits(t *testing.T, database *store.Store) []store.CompanyUnit {
 	t.Helper()
-	units, err := database.GetCompanyUnits(context.Background())
+	units, err := database.GetCompanyUnits(testOrgCtx(t, database))
 	if err != nil {
 		t.Fatalf("get company units: %v", err)
 	}
@@ -76,7 +75,7 @@ func TestCompanyGeneralEndpointRoundTrip(t *testing.T) {
 		t.Errorf("anon put general = %d; want 401", code)
 	}
 
-	if count, err := database.AuditCount(context.Background(), "company.update"); err != nil || count != 1 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "company.update"); err != nil || count != 1 {
 		t.Errorf("audit company.update = %d, %v; want 1, nil", count, err)
 	}
 }
@@ -137,7 +136,7 @@ func TestCompanyThemeEndpointsWriteOnlyTheirColumns(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"company.quotation-theme.update", "company.portal-theme.update"} {
-		if count, err := database.AuditCount(context.Background(), action); err != nil || count != 2 {
+		if count, err := database.AuditCount(testOrgCtx(t, database), action); err != nil || count != 2 {
 			t.Errorf("audit %s = %d, %v; want 2, nil", action, count, err)
 		}
 	}

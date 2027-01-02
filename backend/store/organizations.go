@@ -2,15 +2,19 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
+var ErrOrganizationSuspended = errors.New("organization is suspended")
+
 type Organization struct {
-	ID   string
-	Name string
+	ID    string
+	OrgID string
+	Name  string
 }
 
 type orgContextKey struct{}
@@ -32,6 +36,7 @@ func scanOrganization(row pgx.Row) (Organization, error) {
 	if err := row.Scan(&org.ID, &org.Name); err != nil {
 		return Organization{}, err
 	}
+	org.OrgID = org.ID
 	return org, nil
 }
 
@@ -51,7 +56,35 @@ func (s *Store) DefaultOrganization(ctx context.Context) (Organization, error) {
 	if count != 1 {
 		return Organization{}, fmt.Errorf("want exactly 1 organization, found %d", count)
 	}
+	org.OrgID = org.ID
 	return org, nil
+}
+
+func (s *Store) IsLegacyOrganization(ctx context.Context, orgID string) (bool, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return false, err
+	}
+	var legacy bool
+	if err := pool.QueryRow(ctx, fmt.Sprintf(
+		`SELECT legacy_unprefixed_objects FROM %s.organizations WHERE id = $1`,
+		s.configSchema()), orgID).Scan(&legacy); err != nil {
+		return false, fmt.Errorf("check legacy organization: %w", err)
+	}
+	return legacy, nil
+}
+
+func (s *Store) CountOrganizations(ctx context.Context) (int, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return 0, err
+	}
+	var count int
+	if err := pool.QueryRow(ctx, fmt.Sprintf(
+		"SELECT COUNT(*) FROM %s.organizations", s.configSchema())).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count organizations: %w", err)
+	}
+	return count, nil
 }
 
 func (s *Store) RequireOrg(ctx context.Context) (Organization, error) {
@@ -72,7 +105,102 @@ func (s *Store) RequireOrg(ctx context.Context) (Organization, error) {
 		return Organization{}, fmt.Errorf("unknown organization: %w", err)
 	}
 	if suspended {
-		return Organization{}, fmt.Errorf("organization is suspended")
+		return Organization{}, ErrOrganizationSuspended
 	}
+	org.OrgID = org.ID
 	return org, nil
+}
+
+func (s *Store) OrgForLoginEmail(ctx context.Context, email string) (string, bool) {
+	orgID, found, _ := s.OrgForLoginEmailWithError(ctx, email)
+	return orgID, found
+}
+
+func (s *Store) OrgForLoginEmailWithError(ctx context.Context, email string) (string, bool, error) {
+	return s.orgForLookup(ctx, `
+		SELECT org_id::text
+		FROM %s.users
+		WHERE LOWER(email) = LOWER($1)
+		LIMIT 1`, email)
+}
+
+func (s *Store) orgForSessionToken(ctx context.Context, tokenHash string) (string, bool, error) {
+	return s.orgForLookup(ctx, `
+		SELECT org_id::text
+		FROM %s.sessions
+		WHERE token_hash = $1
+		LIMIT 1`, tokenHash)
+}
+
+func (s *Store) OrgForSessionToken(ctx context.Context, tokenHash string) (string, bool) {
+	orgID, found, _ := s.orgForSessionToken(ctx, tokenHash)
+	return orgID, found
+}
+
+func (s *Store) OrgForSessionTokenWithError(ctx context.Context, tokenHash string) (string, bool, error) {
+	return s.orgForSessionToken(ctx, tokenHash)
+}
+
+func (s *Store) OrgForInviteToken(ctx context.Context, tokenHash string) (string, bool) {
+	orgID, found, _ := s.OrgForInviteTokenWithError(ctx, tokenHash)
+	return orgID, found
+}
+
+func (s *Store) OrgForInviteTokenWithError(ctx context.Context, tokenHash string) (string, bool, error) {
+	return s.orgForLookup(ctx, `
+		SELECT org_id::text
+		FROM %s.invite_tokens
+		WHERE token_hash = $1
+		LIMIT 1`, tokenHash)
+}
+
+func (s *Store) OrgForVerificationShortID(ctx context.Context, shortID string) (string, bool) {
+	orgID, found, _ := s.OrgForVerificationShortIDWithError(ctx, shortID)
+	return orgID, found
+}
+
+func (s *Store) OrgForVerificationShortIDWithError(ctx context.Context, shortID string) (string, bool, error) {
+	normalized := strings.ToLower(strings.TrimSpace(shortID))
+	if normalized == "" {
+		return "", false, nil
+	}
+	return s.orgForLookup(ctx, `
+		SELECT org_id::text
+		FROM (
+			SELECT q.org_id AS org_id
+			FROM %s.quotation_revisions r
+			JOIN %s.quotations q ON q.id = r.quotation_id
+			WHERE r.short_id = $1
+			UNION ALL
+			SELECT q.org_id AS org_id
+			FROM %s.quotation_superseded_verifications s
+			JOIN %s.quotations q ON q.id = s.quotation_id
+			WHERE s.short_id = $1
+		) matches
+		LIMIT 1`, normalized)
+}
+
+func (s *Store) orgForLookup(ctx context.Context, query string, args ...any) (string, bool, error) {
+	pool, err := s.poolOrError()
+	if err != nil {
+		return "", false, err
+	}
+	schema := s.configSchema()
+	count := strings.Count(query, "%s")
+	formatted := query
+	if count > 0 {
+		values := make([]any, count)
+		for index := range values {
+			values[index] = schema
+		}
+		formatted = fmt.Sprintf(query, values...)
+	}
+	var orgID string
+	if err := pool.QueryRow(ctx, formatted, args...).Scan(&orgID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return orgID, true, nil
 }

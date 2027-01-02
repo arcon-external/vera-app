@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -22,7 +21,7 @@ func strPointer(value string) *string { return &value }
 
 func TestPOReconciliationMigration041Schema(t *testing.T) {
 	database := openTestSchema(t, "vera_po_recon_schema")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	pool, err := database.poolOrError()
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -155,7 +154,7 @@ func TestPOReconciliationSessionCreatedOnDraftCreation(t *testing.T) {
 		VALUES ('Recon Other') RETURNING id::text`).Scan(&otherOrg); err != nil {
 		t.Fatalf("seed second organization: %v", err)
 	}
-	other := ContextWithOrg(context.Background(), otherOrg)
+	other := ContextWithOrg(testOrgCtx(t, database), otherOrg)
 	if _, err := database.GetPOReconciliation(other, draft.ID); !errors.Is(err, ErrPurchaseOrderNotFound) {
 		t.Errorf("cross-org read = %v; want ErrPurchaseOrderNotFound", err)
 	}

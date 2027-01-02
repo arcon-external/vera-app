@@ -511,7 +511,8 @@ WITH latest_revision AS (
            COALESCE(NULLIF(r.recipient_company, ''), c.legal_name) AS customer_name
     FROM %[1]s.quotation_revisions r
     JOIN %[1]s.quotations q ON q.id = r.quotation_id
-    JOIN %[1]s.customers c ON c.id = q.customer_id
+    JOIN %[1]s.customers c ON c.id = q.customer_id AND c.org_id = q.org_id
+    WHERE q.org_id = $1 AND r.org_id = $1
     ORDER BY r.quotation_id, r.revision_number DESC
 ),
 candidates AS (
@@ -527,22 +528,22 @@ candidates AS (
               OR EXISTS (
                   SELECT 1
                   FROM %[1]s.quotation_revision_items i
-                  WHERE i.revision_id = latest_revision.revision_id
+                  WHERE i.revision_id = latest_revision.revision_id AND i.org_id = $1
                     AND NOT (i.show_sub_prices AND EXISTS (
                         SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-                        WHERE s.revision_item_id = i.id
+                        WHERE s.revision_item_id = i.id AND s.org_id = $1
                     ))
                     AND i.description ILIKE '%%' || t.token || '%%' ESCAPE '\'
               )
               OR EXISTS (
                   SELECT 1
                   FROM %[1]s.quotation_revision_items i
-                  WHERE i.revision_id = latest_revision.revision_id
+                  WHERE i.revision_id = latest_revision.revision_id AND i.org_id = $1
                     AND i.show_sub_prices
                     AND EXISTS (
                         SELECT 1
                         FROM %[1]s.quotation_revision_sub_items s
-                        WHERE s.revision_item_id = i.id
+                        WHERE s.revision_item_id = i.id AND s.org_id = $1
                           AND s.description ILIKE '%%' || t.token || '%%' ESCAPE '\'
                     )
               )
@@ -570,17 +571,17 @@ leaves AS (
     SELECT c.quotation_id, i.item_no, NULL::integer AS sub_no,
            i.qty::numeric * 10000 AS quoted_qty_scaled
     FROM candidates c
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = c.revision_id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = c.revision_id AND i.org_id = $1
     WHERE NOT (i.show_sub_prices AND EXISTS (
         SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-        WHERE s.revision_item_id = i.id
+        WHERE s.revision_item_id = i.id AND s.org_id = $1
     ))
     UNION ALL
     SELECT c.quotation_id, i.item_no, s.sub_no,
            s.qty::numeric * 10000
     FROM candidates c
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = c.revision_id
-    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = c.revision_id AND i.org_id = $1
+    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id AND s.org_id = $1
     WHERE i.show_sub_prices
 ),
 bought AS (
@@ -588,7 +589,7 @@ bought AS (
            COALESCE(a.quotation_sub_no, 0) AS sub_no,
            SUM(a.quantity_scaled::numeric) AS bought_qty_scaled
     FROM %[1]s.purchase_order_allocations a
-    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
+    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
     JOIN candidates c ON c.quotation_id = a.quotation_id
     WHERE a.org_id = $1
       AND po.org_id = $1
@@ -638,7 +639,8 @@ WITH latest_revision AS (
     SELECT DISTINCT ON (r.quotation_id)
            r.id AS revision_id, r.quotation_id, r.currency
     FROM %[1]s.quotation_revisions r
-    WHERE r.quotation_id = ANY($3)
+    JOIN %[1]s.quotations q ON q.id = r.quotation_id AND q.org_id = $1
+    WHERE r.org_id = $1 AND r.quotation_id = ANY($3)
     ORDER BY r.quotation_id, r.revision_number DESC
 ),
 leaves AS (
@@ -648,11 +650,11 @@ leaves AS (
            i.unit_price::numeric AS cost_unit_minor,
            i.description
     FROM latest_revision lr
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id AND i.org_id = $1
     WHERE lr.currency = $2
       AND NOT (i.show_sub_prices AND EXISTS (
           SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-          WHERE s.revision_item_id = i.id
+          WHERE s.revision_item_id = i.id AND s.org_id = $1
       ))
     UNION ALL
     SELECT lr.quotation_id, i.item_no, s.sub_no,
@@ -661,8 +663,8 @@ leaves AS (
            s.unit_cost::numeric,
            s.description
     FROM latest_revision lr
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
-    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id AND i.org_id = $1
+    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id AND s.org_id = $1
     WHERE lr.currency = $2 AND i.show_sub_prices
 ),
 bought AS (
@@ -679,8 +681,8 @@ bought AS (
                               * a.quoted_unit_price_minor / 10000)), 0)
                AS bought_at_quoted_minor
     FROM %[1]s.purchase_order_allocations a
-    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-    WHERE po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
+    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
+    WHERE a.org_id = $1 AND po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
       AND a.quotation_id = ANY($3)
     GROUP BY a.quotation_id, a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)
 )
@@ -713,10 +715,10 @@ SELECT a.quotation_id, a.quotation_item_no,
        COALESCE(g.title, ''),
        poi.description
 FROM %[1]s.purchase_order_allocations a
-JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-JOIN %[1]s.purchase_order_items poi ON poi.id = a.purchase_order_item_id
-LEFT JOIN %[1]s.purchase_order_item_groups g ON g.id = poi.aggregate_group_id
-WHERE po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
+JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
+JOIN %[1]s.purchase_order_items poi ON poi.id = a.purchase_order_item_id AND poi.org_id = po.org_id
+LEFT JOIN %[1]s.purchase_order_item_groups g ON g.id = poi.aggregate_group_id AND g.org_id = po.org_id
+WHERE a.org_id = $1 AND po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
   AND a.quotation_id = ANY($3)
 ORDER BY po.received_date, po.id, poi.line_number
 `, schema)
@@ -728,9 +730,9 @@ SELECT po.quotation_id, po.id, po.po_number, poi.line_number,
        poi.description, poi.quantity_scaled, poi.uom, poi.net_minor,
        COALESCE(g.title, '')
 FROM %[1]s.purchase_order_items poi
-JOIN %[1]s.purchase_orders po ON po.id = poi.purchase_order_id
-LEFT JOIN %[1]s.purchase_order_item_groups g ON g.id = poi.aggregate_group_id
-WHERE po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
+JOIN %[1]s.purchase_orders po ON po.id = poi.purchase_order_id AND po.org_id = poi.org_id
+LEFT JOIN %[1]s.purchase_order_item_groups g ON g.id = poi.aggregate_group_id AND g.org_id = po.org_id
+WHERE poi.org_id = $1 AND po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
   AND poi.line_kind = 'extra'
   AND po.quotation_id = ANY($3)
 ORDER BY po.received_date, po.id, poi.line_number

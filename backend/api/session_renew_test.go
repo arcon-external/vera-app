@@ -160,12 +160,12 @@ func TestRenewEndedSessionsAreCoded401s(t *testing.T) {
 	}
 
 	seedStaff(t, database, "idle-expired@example.com", "staff-password")
-	expiredUser, err := database.GetUserByEmail(context.Background(), "idle-expired@example.com")
+	expiredUser, err := database.GetUserByEmail(testOrgCtx(t, database), "idle-expired@example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := database.CreateSession(context.Background(), expiredUser.ID,
+	if err := database.CreateSession(testOrgCtx(t, database), expiredUser.ID,
 		auth.HashSessionToken("idle-expired-token"), now.Add(-time.Minute), now.Add(24*time.Hour), false); err != nil {
 		t.Fatal(err)
 	}

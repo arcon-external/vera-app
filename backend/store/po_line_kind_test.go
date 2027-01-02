@@ -263,7 +263,7 @@ func TestExtraLineRefusesAnAllocationBeforeItClearsTheOrder(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	source, err := loadPurchaseOrderSourceDetail(
-		ctx, tx, database.configSchema(), quotation.ID, quotation.RevisionNumber)
+		ctx, tx, database.configSchema(), org.ID, quotation.ID, quotation.RevisionNumber)
 	if err != nil {
 		t.Fatalf("load defensive source: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestExtraLineRefusesAnAllocationRow(t *testing.T) {
 	po518ApplyThrough(t, database, 54)
 	ctx := context.Background()
 	quotation := seedBackfillQuotation(t, database)
-	user := poTestUser(t, database)
+	user := seedLegacyUser(t, database)
 	org, err := database.DefaultOrganization(ctx)
 	if err != nil {
 		t.Fatalf("default organization: %v", err)

@@ -60,6 +60,10 @@ func (s *Store) CreateDraft(
 	currencyCode string,
 	payload json.RawMessage,
 ) (Draft, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return Draft{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return Draft{}, err
@@ -83,11 +87,11 @@ func (s *Store) CreateDraft(
 	var draft Draft
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s.quotation_drafts
-		       (user_id, label, subject, customer_name, customer_id, item_count, currency, payload)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		       (org_id, user_id, label, subject, customer_name, customer_id, item_count, currency, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, label, subject, customer_name, customer_id, item_count,
 		          currency, payload, created_at, updated_at`, s.configSchema()),
-		userID, label, subject, customerName, customerID, itemCount, code, payload).
+		org.ID, userID, label, subject, customerName, customerID, itemCount, code, payload).
 		Scan(&draft.ID, &draft.Label, &draft.Subject, &draft.CustomerName,
 			&draft.CustomerID, &draft.ItemCount, &draft.Currency, &draft.Payload,
 			&draft.CreatedAt, &draft.UpdatedAt)
@@ -105,6 +109,10 @@ func (s *Store) UpdateDraft(
 	itemCount int,
 	payload json.RawMessage,
 ) (Draft, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return Draft{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return Draft{}, err
@@ -126,10 +134,10 @@ func (s *Store) UpdateDraft(
 		UPDATE %s.quotation_drafts
 		SET label = $3, subject = $4, customer_name = $5, customer_id = $6,
 		    item_count = $7, payload = $8, updated_at = NOW()
-		WHERE id = $1 AND user_id = $2
+		WHERE id = $1 AND user_id = $2 AND org_id = $9
 		RETURNING id, label, subject, customer_name, customer_id, item_count,
 		          currency, payload, created_at, updated_at`, s.configSchema()),
-		draftID, userID, label, subject, customerName, customerID, itemCount, payload).
+		draftID, userID, label, subject, customerName, customerID, itemCount, payload, org.ID).
 		Scan(&draft.ID, &draft.Label, &draft.Subject, &draft.CustomerName,
 			&draft.CustomerID, &draft.ItemCount, &draft.Currency, &draft.Payload,
 			&draft.CreatedAt, &draft.UpdatedAt)
@@ -143,6 +151,10 @@ func (s *Store) UpdateDraft(
 }
 
 func (s *Store) ListDrafts(ctx context.Context, userID int64) ([]DraftSummary, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
@@ -150,8 +162,8 @@ func (s *Store) ListDrafts(ctx context.Context, userID int64) ([]DraftSummary, e
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, label, subject, customer_name, item_count, updated_at
 		FROM %s.quotation_drafts
-		WHERE user_id = $1
-		ORDER BY updated_at DESC, id DESC`, s.configSchema()), userID)
+		WHERE user_id = $1 AND org_id = $2
+		ORDER BY updated_at DESC, id DESC`, s.configSchema()), userID, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list drafts: %w", err)
 	}
@@ -181,6 +193,10 @@ type DraftListPage struct {
 }
 
 func (s *Store) ListDraftsPage(ctx context.Context, userID int64, query ListQuery) (DraftListPage, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return DraftListPage{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return DraftListPage{}, err
@@ -189,14 +205,14 @@ func (s *Store) ListDraftsPage(ctx context.Context, userID int64, query ListQuer
 	if err != nil {
 		return DraftListPage{}, err
 	}
-	args := make([]any, 0, 1+5+2)
-	args = append(args, userID)
+	args := make([]any, 0, 2+5+2)
+	args = append(args, userID, org.ID)
 	searchClause, err := listSearchClause(query.Search,
 		[]string{"label", "customer_name", "subject"}, &args)
 	if err != nil {
 		return DraftListPage{}, err
 	}
-	where := " WHERE user_id = $1" + searchClause
+	where := " WHERE user_id = $1 AND org_id = $2" + searchClause
 	schema := s.configSchema()
 
 	pageArgs := append(append([]any(nil), args...), pageSize, offset)
@@ -244,6 +260,10 @@ func (s *Store) ListDraftsPage(ctx context.Context, userID int64, query ListQuer
 }
 
 func (s *Store) GetDraft(ctx context.Context, draftID, userID int64) (Draft, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return Draft{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return Draft{}, err
@@ -253,8 +273,8 @@ func (s *Store) GetDraft(ctx context.Context, draftID, userID int64) (Draft, err
 		SELECT id, label, subject, customer_name, customer_id, item_count,
 		       currency, payload, created_at, updated_at
 		FROM %s.quotation_drafts
-		WHERE id = $1 AND user_id = $2`, s.configSchema()),
-		draftID, userID).Scan(&draft.ID, &draft.Label, &draft.Subject,
+		WHERE id = $1 AND user_id = $2 AND org_id = $3`, s.configSchema()),
+		draftID, userID, org.ID).Scan(&draft.ID, &draft.Label, &draft.Subject,
 		&draft.CustomerName, &draft.CustomerID, &draft.ItemCount, &draft.Currency, &draft.Payload,
 		&draft.CreatedAt, &draft.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -267,13 +287,17 @@ func (s *Store) GetDraft(ctx context.Context, draftID, userID int64) (Draft, err
 }
 
 func (s *Store) DeleteDraft(ctx context.Context, draftID, userID int64) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	command, err := pool.Exec(ctx, fmt.Sprintf(`
-		DELETE FROM %s.quotation_drafts WHERE id = $1 AND user_id = $2`,
-		s.configSchema()), draftID, userID)
+		DELETE FROM %s.quotation_drafts WHERE id = $1 AND user_id = $2 AND org_id = $3`,
+		s.configSchema()), draftID, userID, org.ID)
 	if err != nil {
 		return fmt.Errorf("delete draft: %w", err)
 	}
@@ -284,27 +308,35 @@ func (s *Store) DeleteDraft(ctx context.Context, draftID, userID int64) error {
 }
 
 func (s *Store) DeleteUserDrafts(ctx context.Context, userID int64) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf(
-		`DELETE FROM %s.quotation_drafts WHERE user_id = $1`, s.configSchema()),
-		userID); err != nil {
+		`DELETE FROM %s.quotation_drafts WHERE user_id = $1 AND org_id = $2`, s.configSchema()),
+		userID, org.ID); err != nil {
 		return fmt.Errorf("delete user drafts: %w", err)
 	}
 	return nil
 }
 
 func (s *Store) requireClient(ctx context.Context, customerCode int64) error {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return err
 	}
 	var exists bool
 	if err := pool.QueryRow(ctx, fmt.Sprintf(
-		"SELECT EXISTS (SELECT 1 FROM %s.customers WHERE customer_code = $1)", s.configSchema()),
-		customerCode).Scan(&exists); err != nil {
+		"SELECT EXISTS (SELECT 1 FROM %s.customers WHERE customer_code = $1 AND org_id = $2)", s.configSchema()),
+		customerCode, org.ID).Scan(&exists); err != nil {
 		return fmt.Errorf("check client %d: %w", customerCode, err)
 	}
 	if !exists {

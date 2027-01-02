@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -220,8 +221,30 @@ func (s *Server) redeemInvite(context echo.Context) error {
 	if err := context.Bind(&request); err != nil || request.Token == "" || len(request.NewPassword) < 10 {
 		return context.JSON(http.StatusUnprocessableEntity, map[string]string{"error": "valid token and a password of at least 10 characters are required"})
 	}
-	live, err := s.database.InviteTokenIsLive(context.Request().Context(), request.Token, time.Now())
+	requestContext := context.Request().Context()
+	orgID, found, err := s.database.OrgForInviteTokenWithError(requestContext, store.HashInviteToken(request.Token))
 	if err != nil {
+		return context.JSON(http.StatusServiceUnavailable, map[string]string{"error": "redeem invite unavailable"})
+	}
+	if !found {
+		return context.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid or expired invite token"})
+	}
+	orgContext := store.ContextWithOrg(requestContext, orgID)
+	if _, err := s.database.RequireOrg(orgContext); err != nil {
+		if errors.Is(err, store.ErrOrganizationSuspended) {
+			return context.JSON(http.StatusForbidden, map[string]string{
+				"error": "organization is suspended", "code": "organization_suspended",
+			})
+		}
+		return context.JSON(http.StatusServiceUnavailable, map[string]string{"error": "redeem invite unavailable"})
+	}
+	live, err := s.database.InviteTokenIsLive(orgContext, request.Token, time.Now())
+	if err != nil {
+		if errors.Is(err, store.ErrOrganizationSuspended) {
+			return context.JSON(http.StatusForbidden, map[string]string{
+				"error": "organization is suspended", "code": "organization_suspended",
+			})
+		}
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "redeem invite"})
 	}
 	if !live {
@@ -231,12 +254,22 @@ func (s *Server) redeemInvite(context echo.Context) error {
 	if err != nil {
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "redeem invite"})
 	}
-	userID, err := s.database.RedeemInviteToken(context.Request().Context(), request.Token, hash, time.Now())
+	userID, err := s.database.RedeemInviteToken(orgContext, request.Token, hash, time.Now())
 	if err != nil {
+		if errors.Is(err, store.ErrOrganizationSuspended) {
+			return context.JSON(http.StatusForbidden, map[string]string{
+				"error": "organization is suspended", "code": "organization_suspended",
+			})
+		}
 		return context.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid or expired invite token"})
 	}
-	user, err := s.database.GetUserByID(context.Request().Context(), userID)
+	user, err := s.database.GetUserByID(orgContext, userID)
 	if err != nil {
+		if errors.Is(err, store.ErrOrganizationSuspended) {
+			return context.JSON(http.StatusForbidden, map[string]string{
+				"error": "organization is suspended", "code": "organization_suspended",
+			})
+		}
 		return context.JSON(http.StatusInternalServerError, map[string]string{"error": "redeem invite"})
 	}
 	return context.JSON(http.StatusOK, map[string]string{"status": "ok", "email": user.Email})

@@ -750,7 +750,7 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 			"line:"+keyA+":match", "line:match", POReconciliationKindDuplicateMatch,
 			"Line 1 match", strPointer(keyA), strPointer("1"), "1", nil,
 			POReconciliationStatusResolved, POReconciliationResolutionCorrected))
-		source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, quotation.ID, quotation.RevisionNumber)
+		source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, org.ID, quotation.ID, quotation.RevisionNumber)
 		if err != nil {
 			t.Fatalf("load source: %v", err)
 		}
@@ -792,7 +792,7 @@ func TestPOReconciliationFinalSaveLineBlockers(t *testing.T) {
 		lines[1].QuotationItemNo = &unknown
 		lines[1].QuotationSubNo = nil
 		lines[1].LineNumber = 2
-		source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, quotation.ID, quotation.RevisionNumber)
+		source, err := loadPurchaseOrderSourceDetail(ctx, pool, schema, org.ID, quotation.ID, quotation.RevisionNumber)
 		if err != nil {
 			t.Fatalf("load source: %v", err)
 		}
@@ -929,11 +929,11 @@ func TestPOReconciliationUnknownReferenceWithoutItemRefused(t *testing.T) {
 	schema := database.configSchema()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO `+schema+`.purchase_order_items (
-			purchase_order_id, line_number, description, quotation_item_no,
+			org_id, purchase_order_id, line_number, description, quotation_item_no,
 			quotation_sub_no, quantity_scaled, uom, unit_price_minor,
 			discount_enabled, discount_percent, gross_minor, discount_minor, net_minor
-		) VALUES ($1, 3, 'Ghost', 99, NULL, 10000, 'Pc', 100, FALSE, 0, 100, 0, 100)`,
-		draft.ID); err != nil {
+		) VALUES ($1, $2, 3, 'Ghost', 99, NULL, 10000, 'Pc', 100, FALSE, 0, 100, 0, 100)`,
+		testOrgID(t, database), draft.ID); err != nil {
 		t.Fatalf("hand-write unknown row: %v", err)
 	}
 	fresh, err := database.GetPurchaseOrder(ctx, draft.ID)

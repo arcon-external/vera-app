@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -18,8 +17,8 @@ import (
 
 func testQuotationServer(t *testing.T, identity string) (*Server, string) {
 	t.Helper()
-	ctx := context.Background()
 	database := openTestDatabaseStore(t, identity)
+	ctx := testOrgCtx(t, database)
 
 	templates := &backend.Quotation{}
 	if err := backend.Startup(templates, ctx); err != nil {
@@ -214,7 +213,7 @@ func TestExportHeaderTracksCompanyProfile(t *testing.T) {
 	server, token := testQuotationServer(t, "vera_api_quote_company")
 	database := openTestStore(t, "vera_api_quote_company")
 
-	if _, err := database.UpdateCompanyProfile(context.Background(), store.CompanyProfile{
+	if _, err := database.UpdateCompanyProfile(testOrgCtx(t, database), store.CompanyProfile{
 		LegalName: "PT Live Header",
 		Address:   "Live Street 9",
 	}); err != nil {
@@ -377,8 +376,8 @@ func TestDeleteRequiresAdmin(t *testing.T) {
 
 func staffLogin(t *testing.T, server *Server, identity string) string {
 	t.Helper()
-	ctx := context.Background()
 	database := openTestStore(t, identity)
+	ctx := testOrgCtx(t, database)
 
 	hash, err := auth.HashPassword("staff-password")
 	if err != nil {

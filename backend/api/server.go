@@ -247,6 +247,9 @@ func (s *Server) login(context echo.Context) error {
 	}
 	token, user, err := s.service.Login(context.Request().Context(), request.Email, request.Password, request.Remember)
 	if err != nil {
+		if errors.Is(err, auth.ErrAuthUnavailable) {
+			return context.JSON(http.StatusServiceUnavailable, map[string]string{"error": "sign-in temporarily unavailable"})
+		}
 		return context.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
 	return context.JSON(http.StatusOK, map[string]any{
@@ -320,6 +323,11 @@ func (s *Server) requireSession(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 		user, info, err := s.service.ValidateSession(context.Request().Context(), token)
 		if err != nil {
+			if errors.Is(err, store.ErrOrganizationSuspended) {
+				return context.JSON(http.StatusForbidden, map[string]string{
+					"error": "organization is suspended", "code": "organization_suspended",
+				})
+			}
 			var sessionErr *store.SessionError
 			if errors.As(err, &sessionErr) {
 				return context.JSON(http.StatusUnauthorized, map[string]string{
@@ -330,6 +338,23 @@ func (s *Server) requireSession(next echo.HandlerFunc) echo.HandlerFunc {
 				"error": "session check failed", "code": "session_check_failed",
 			})
 		}
+		if user.OrgID == "" {
+			return context.JSON(http.StatusUnauthorized, map[string]string{
+				"error": "invalid session", "code": store.SessionCodeInvalid,
+			})
+		}
+		orgCtx := store.ContextWithOrg(context.Request().Context(), user.OrgID)
+		if _, err := s.database.RequireOrg(orgCtx); err != nil {
+			if errors.Is(err, store.ErrOrganizationSuspended) {
+				return context.JSON(http.StatusForbidden, map[string]string{
+					"error": "organization is suspended", "code": "organization_suspended",
+				})
+			}
+			return context.JSON(http.StatusUnauthorized, map[string]string{
+				"error": "invalid session", "code": store.SessionCodeInvalid,
+			})
+		}
+		context.SetRequest(context.Request().WithContext(orgCtx))
 		context.Set("user", user)
 		context.Set("session", info)
 		if user.MustChangePassword {

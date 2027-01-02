@@ -66,8 +66,8 @@ func replacePurchaseOrderAllocations(
 		claimed[key] = lineNumber
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		`DELETE FROM %s.purchase_order_allocations WHERE purchase_order_id = $1`, schema),
-		orderID); err != nil {
+		`DELETE FROM %s.purchase_order_allocations WHERE purchase_order_id = $1 AND org_id = $2`, schema),
+		orderID, orgID); err != nil {
 		return fmt.Errorf("clear purchase order %d allocations: %w", orderID, err)
 	}
 	if source.QuotationID < 1 || len(lines) == 0 {
@@ -121,17 +121,17 @@ func replacePurchaseOrderAllocations(
 func snapshotPurchaseOrderCorrectionAllocations(
 	ctx context.Context,
 	q purchaseOrderQuerier,
-	schema string,
+	schema, orgID string,
 	correctionID, orderID int64,
 ) error {
 	if _, err := q.Exec(ctx, fmt.Sprintf(`
 		INSERT INTO %s.purchase_order_correction_allocations (
-			correction_id, line_number, quotation_id, source_revision,
+			org_id, correction_id, line_number, quotation_id, source_revision,
 			source_revision_id, quotation_item_no, quotation_sub_no,
 			quantity_scaled, source_uom, ordered_uom,
 			quoted_unit_price_minor, revenue_minor, cost_unit_minor
 		)
-		SELECT $1, poi.line_number, a.quotation_id, a.source_revision,
+		SELECT $2, $1, poi.line_number, a.quotation_id, a.source_revision,
 		       a.source_revision_id, a.quotation_item_no, a.quotation_sub_no,
 		       a.quantity_scaled, a.source_uom, a.ordered_uom,
 		       a.quoted_unit_price_minor, a.revenue_minor, a.cost_unit_minor
@@ -139,9 +139,10 @@ func snapshotPurchaseOrderCorrectionAllocations(
 		JOIN %s.purchase_order_items poi
 		  ON poi.id = a.purchase_order_item_id
 		 AND poi.purchase_order_id = a.purchase_order_id
-		WHERE a.purchase_order_id = $2
+		 AND poi.org_id = a.org_id
+		WHERE a.purchase_order_id = $3 AND a.org_id = $2
 		ORDER BY poi.line_number`, schema, schema, schema),
-		correctionID, orderID); err != nil {
+		correctionID, orgID, orderID); err != nil {
 		return fmt.Errorf("snapshot purchase order %d allocations: %w", orderID, err)
 	}
 	return nil
@@ -169,7 +170,7 @@ func peekPurchaseOrderQuotationID(
 func lockQuotationForAllocation(
 	ctx context.Context,
 	q purchaseOrderQuerier,
-	schema string,
+	schema, orgID string,
 	quotationID int64,
 ) error {
 	if quotationID < 1 {
@@ -177,8 +178,8 @@ func lockQuotationForAllocation(
 	}
 	var id int64
 	if err := q.QueryRow(ctx, fmt.Sprintf(
-		`SELECT id FROM %s.quotations WHERE id = $1 FOR UPDATE`, schema),
-		quotationID).Scan(&id); err != nil {
+		`SELECT id FROM %s.quotations WHERE id = $1 AND org_id = $2 FOR UPDATE`, schema),
+		quotationID, orgID).Scan(&id); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrPurchaseOrderSourceNotFound
 		}

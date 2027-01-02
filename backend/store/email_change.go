@@ -27,6 +27,10 @@ func validEmailFormat(email string) bool {
 }
 
 func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (oldEmail, newEmail string, err error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return "", "", err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return "", "", err
@@ -42,8 +46,8 @@ func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (o
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if err := tx.QueryRow(ctx, fmt.Sprintf(
-		"SELECT email FROM %s.users WHERE id = $1", s.configSchema()),
-		userID).Scan(&oldEmail); err != nil {
+		"SELECT email FROM %s.users WHERE id = $1 AND org_id = $2", s.configSchema()),
+		userID, org.ID).Scan(&oldEmail); err != nil {
 		return "", "", fmt.Errorf("user %d not found", userID)
 	}
 	var taken bool
@@ -56,14 +60,14 @@ func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (o
 		return "", "", fmt.Errorf("email %q is already in use", trimmed)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(
-		"UPDATE %s.users SET email = $2 WHERE id = $1", s.configSchema()),
-		userID, trimmed); err != nil {
+		"UPDATE %s.users SET email = $2 WHERE id = $1 AND org_id = $3", s.configSchema()),
+		userID, trimmed, org.ID); err != nil {
 		return "", "", fmt.Errorf("set user email: %w", err)
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.sessions SET revoked_at = NOW()
-		WHERE user_id = $1 AND revoked_at IS NULL`, s.configSchema()),
-		userID); err != nil {
+		WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()),
+		userID, org.ID); err != nil {
 		return "", "", fmt.Errorf("revoke sessions: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -73,6 +77,10 @@ func (s *Store) SetUserEmail(ctx context.Context, userID int64, email string) (o
 }
 
 func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEmail string) (EmailChangeRequest, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return EmailChangeRequest{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return EmailChangeRequest{}, err
@@ -100,18 +108,18 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEm
 
 	var request EmailChangeRequest
 	err = pool.QueryRow(ctx, fmt.Sprintf(`
-		INSERT INTO %s.email_change_requests (user_id, proposed_email)
-		VALUES ($1, $2)
+		INSERT INTO %s.email_change_requests (org_id, user_id, proposed_email)
+		VALUES ($1, $2, $3)
 		ON CONFLICT (user_id) WHERE status = 'pending'
 		DO NOTHING
 		RETURNING id, user_id, proposed_email, status, requested_at`, s.configSchema()),
-		userID, trimmed).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
+		org.ID, userID, trimmed).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
 	if err != nil {
 		err2 := pool.QueryRow(ctx, fmt.Sprintf(`
 			SELECT id, user_id, proposed_email, status, requested_at
 			FROM %s.email_change_requests
-			WHERE user_id = $1 AND status = 'pending'`, s.configSchema()),
-			userID).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
+			WHERE user_id = $1 AND org_id = $2 AND status = 'pending'`, s.configSchema()),
+			userID, org.ID).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
 		if err2 != nil {
 			return EmailChangeRequest{}, fmt.Errorf("request email change: %w", err)
 		}
@@ -122,6 +130,10 @@ func (s *Store) RequestEmailChange(ctx context.Context, userID int64, proposedEm
 }
 
 func (s *Store) ListUserEmailChangeRequests(ctx context.Context, userID int64) ([]EmailChangeRequest, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
@@ -129,9 +141,9 @@ func (s *Store) ListUserEmailChangeRequests(ctx context.Context, userID int64) (
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT id, user_id, proposed_email, status, requested_at
 		FROM %s.email_change_requests
-		WHERE user_id = $1
+		WHERE user_id = $1 AND org_id = $2
 		ORDER BY requested_at DESC`, s.configSchema()),
-		userID)
+		userID, org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list user email change requests: %w", err)
 	}
@@ -152,6 +164,10 @@ func (s *Store) ListUserEmailChangeRequests(ctx context.Context, userID int64) (
 }
 
 func (s *Store) ListEmailChangeRequests(ctx context.Context) ([]EmailChangeRequest, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return nil, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return nil, err
@@ -159,9 +175,9 @@ func (s *Store) ListEmailChangeRequests(ctx context.Context) ([]EmailChangeReque
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT r.id, r.user_id, u.email, u.display_name, r.proposed_email, r.status, r.requested_at
 		FROM %s.email_change_requests r
-		JOIN %s.users u ON u.id = r.user_id
-		WHERE r.status = 'pending'
-		ORDER BY r.requested_at DESC`, s.configSchema(), s.configSchema()))
+		JOIN %s.users u ON u.id = r.user_id AND u.org_id = r.org_id
+		WHERE r.org_id = $1 AND r.status = 'pending'
+		ORDER BY r.requested_at DESC`, s.configSchema(), s.configSchema()), org.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list email change requests: %w", err)
 	}
@@ -183,6 +199,10 @@ func (s *Store) ListEmailChangeRequests(ctx context.Context) ([]EmailChangeReque
 }
 
 func (s *Store) DecideEmailChange(ctx context.Context, requestID int64, deciderID int64, approve bool) (EmailChangeRequest, error) {
+	org, err := s.RequireOrg(ctx)
+	if err != nil {
+		return EmailChangeRequest{}, err
+	}
 	pool, err := s.poolOrError()
 	if err != nil {
 		return EmailChangeRequest{}, err
@@ -197,8 +217,8 @@ func (s *Store) DecideEmailChange(ctx context.Context, requestID int64, deciderI
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT d.id, d.user_id, d.proposed_email, d.status, d.requested_at
 		FROM %s.email_change_requests d
-		WHERE d.id = $1`, s.configSchema()),
-		requestID).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
+		WHERE d.id = $1 AND d.org_id = $2`, s.configSchema()),
+		requestID, org.ID).Scan(&request.ID, &request.UserID, &request.ProposedEmail, &request.Status, &request.RequestedAt)
 	if err != nil {
 		return EmailChangeRequest{}, fmt.Errorf("email change request %d not found", requestID)
 	}
@@ -222,21 +242,21 @@ func (s *Store) DecideEmailChange(ctx context.Context, requestID int64, deciderI
 			return EmailChangeRequest{}, fmt.Errorf("email %q is already in use", request.ProposedEmail)
 		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
-			UPDATE %s.users SET email = $2 WHERE id = $1`, s.configSchema()),
-			request.UserID, request.ProposedEmail); err != nil {
+			UPDATE %s.users SET email = $2 WHERE id = $1 AND org_id = $3`, s.configSchema()),
+			request.UserID, request.ProposedEmail, org.ID); err != nil {
 			return EmailChangeRequest{}, fmt.Errorf("flip user email: %w", err)
 		}
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
 			UPDATE %s.sessions SET revoked_at = NOW()
-			WHERE user_id = $1 AND revoked_at IS NULL`, s.configSchema()),
-			request.UserID); err != nil {
+			WHERE user_id = $1 AND org_id = $2 AND revoked_at IS NULL`, s.configSchema()),
+			request.UserID, org.ID); err != nil {
 			return EmailChangeRequest{}, fmt.Errorf("revoke sessions: %w", err)
 		}
 	}
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.email_change_requests
 		SET status = $2, decided_at = NOW(), decided_by = $3
-		WHERE id = $1`, s.configSchema()), requestID, status, deciderID); err != nil {
+		WHERE id = $1 AND org_id = $4`, s.configSchema()), requestID, status, deciderID, org.ID); err != nil {
 		return EmailChangeRequest{}, fmt.Errorf("decide email change: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

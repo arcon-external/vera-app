@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,7 +46,7 @@ func TestExportStoresSignsAndReturnsTheQuotationNote(t *testing.T) {
 	server, token := testQuotationServer(t, schema)
 	database := openTestStore(t, schema)
 	attachedTestSigner(t, server, schema)
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	const note = "Delivery is ex-works.\nInstallation by the customer."
 	input := quotationInput()

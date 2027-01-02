@@ -17,10 +17,9 @@ import (
 
 func adminTestSetup(t *testing.T, identity string) (*Server, *store.Store, string) {
 	t.Helper()
-	ctx := context.Background()
 	database := openTestDatabaseStore(t, identity)
 	service := auth.NewService(database)
-	if _, err := service.Bootstrap(ctx, "api-admin@example.com", "API Admin", "test-password"); err != nil {
+	if _, err := service.Bootstrap(context.Background(), "api-admin@example.com", "API Admin", "test-password"); err != nil {
 		t.Fatalf("bootstrap: %v", err)
 	}
 	server := NewServer(database, service, nil)
@@ -34,7 +33,7 @@ func seedStaff(t *testing.T, database *store.Store, email, password string) {
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
-	if _, err := database.CreateUser(context.Background(), email, "Staff", hash, "staff"); err != nil {
+	if _, err := database.CreateUser(testOrgCtx(t, database), email, "Staff", hash, "staff"); err != nil {
 		t.Fatalf("seed staff: %v", err)
 	}
 }
@@ -205,7 +204,7 @@ func TestInviteTokenExpiry(t *testing.T) {
 		`{"email":"expiry@example.com","displayName":"Expiry","role":"staff"}`)
 	userID := int64(created["id"].(float64))
 
-	expired, err := database.IssueInviteToken(context.Background(), userID, time.Now().Add(-time.Hour))
+	expired, err := database.IssueInviteToken(testOrgCtx(t, database), userID, time.Now().Add(-time.Hour))
 	if err != nil {
 		t.Fatalf("issue expired token: %v", err)
 	}

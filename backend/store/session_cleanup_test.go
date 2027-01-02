@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -9,7 +8,7 @@ import (
 
 func TestDeleteStaleSessions(t *testing.T) {
 	database := openTestSchema(t, "vera_test_session_cleanup")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 	user, err := database.CreateUser(ctx, "cleanup@example.com", "Cleanup", "test-hash", "staff")
 	if err != nil {
 		t.Fatal(err)
@@ -33,8 +32,8 @@ func TestDeleteStaleSessions(t *testing.T) {
 		{"revoked-1d", now.Add(-31 * 24 * time.Hour), timePtr(now.Add(-24 * time.Hour))},
 	} {
 		_, err := pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s.sessions
-			(user_id, token_hash, expires_at, absolute_expires_at, last_seen_at, revoked_at)
-			VALUES ($1, $2, $3, $3, $3, $4)`, database.configSchema()), user.ID, row.name, row.expires, row.revoked)
+			(org_id, user_id, token_hash, expires_at, absolute_expires_at, last_seen_at, revoked_at)
+			VALUES ($1, $2, $3, $4, $4, $4, $5)`, database.configSchema()), user.OrgID, user.ID, row.name, row.expires, row.revoked)
 		if err != nil {
 			t.Fatalf("insert %s: %v", row.name, err)
 		}

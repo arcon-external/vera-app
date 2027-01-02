@@ -43,7 +43,7 @@ func TestEmailChangeRequestRejectsInvalidEmailAndNormalizes(t *testing.T) {
 		"/v1/admin/email-change-requests/"+strconv.FormatInt(id, 10)+"/approve", ""); code != http.StatusOK {
 		t.Fatalf("approve = %d; want 200", code)
 	}
-	user, err := database.GetUserByID(context.Background(), staffID)
+	user, err := database.GetUserByID(testOrgCtx(t, database), staffID)
 	if err != nil || user.Email != "mixed@example.com" {
 		t.Fatalf("approved email = %q, %v; want normalized", user.Email, err)
 	}
@@ -55,7 +55,7 @@ func emailStaff(t *testing.T, server *Server, database *store.Store, email strin
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
-	user, err := database.CreateUser(context.Background(), email, "Email Staff", hash, "staff")
+	user, err := database.CreateUser(testOrgCtx(t, database), email, "Email Staff", hash, "staff")
 	if err != nil {
 		t.Fatalf("seed staff: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestAdminSetsUserEmailDirectly(t *testing.T) {
 		"/v1/admin/users/999999/email", `{"email":"ghost@example.com"}`); code != http.StatusNotFound {
 		t.Errorf("unknown user = %d; want 404", code)
 	}
-	if count, err := database.AuditCount(context.Background(), "user.email.change"); err != nil || count != 1 {
+	if count, err := database.AuditCount(testOrgCtx(t, database), "user.email.change"); err != nil || count != 1 {
 		t.Errorf("audit user.email.change = %d, %v; want 1, nil", count, err)
 	}
 }

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -11,7 +10,8 @@ import (
 
 func TestListQuotationsPageSearchPerformance(t *testing.T) {
 	database := openTestSchema(t, "vera_quotation_list_perf")
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
+	orgID := testOrgID(t, database)
 	schema := database.configSchema()
 	pool, err := database.poolOrError()
 	if err != nil {
@@ -27,21 +27,21 @@ func TestListQuotationsPageSearchPerformance(t *testing.T) {
 	}
 
 	exec("quotations", fmt.Sprintf(`
-		INSERT INTO %[1]s.quotations (quote_number, customer_id, created_at, updated_at)
-		SELECT 'PERF-' || lpad(g::text, 6, '0'),
+		INSERT INTO %[1]s.quotations (org_id, quote_number, customer_id, created_at, updated_at)
+		SELECT $2, 'PERF-' || lpad(g::text, 6, '0'),
 		       (SELECT id FROM %[1]s.customers WHERE customer_code = 2),
 		       NOW() - g * INTERVAL '1 minute',
 		       NOW() - g * INTERVAL '1 minute'
-		FROM generate_series(1, $1) AS g`, schema), quotationCount)
+		FROM generate_series(1, $1) AS g`, schema), quotationCount, orgID)
 
 	exec("revisions", fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revisions (
-			quotation_id, revision_number, recipient_name, recipient_address,
+			org_id, quotation_id, revision_number, recipient_name, recipient_address,
 			subject, incoterm, validity_days, payment_term_days, lead_time_days,
 			discount_percent, tax_zone, tax_category, tax_rate_bps,
 			tax_type, service_category, currency, recipient_company
 		)
-		SELECT q.id, 0, 'Perf Recipient', 'Jl. Perf 1',
+		SELECT q.org_id, q.id, 0, 'Perf Recipient', 'Jl. Perf 1',
 		       'Performance pump assembly ' || (q.id %% 100)
 		       || CASE WHEN q.id %% 2 = 0 THEN ' impeller' ELSE ' valve' END,
 		       'EXW', 30, 30, 10,
@@ -52,12 +52,12 @@ func TestListQuotationsPageSearchPerformance(t *testing.T) {
 
 	exec("totals", fmt.Sprintf(`
 		INSERT INTO %[1]s.quotation_revision_totals (
-			revision_id, original_subtotal, original_discount, original_grand_total,
+			org_id, revision_id, original_subtotal, original_discount, original_grand_total,
 			marginalized_subtotal, marginalized_discount, marginalized_grand_total,
 			tax_amount, marginalized_grand_after_tax, profit_amount, nett_profit,
 			ppn_amount, customer_grand_total
 		)
-		SELECT r.id, 1000, 0, 1000, 1000, 0, 1000, 0, 1000, 0, 0, 0, 1000
+		SELECT r.org_id, r.id, 1000, 0, 1000, 1000, 0, 1000, 0, 1000, 0, 0, 0, 1000
 		FROM %[1]s.quotation_revisions r
 		JOIN %[1]s.quotations q ON q.id = r.quotation_id
 		WHERE q.quote_number LIKE 'PERF-%%'`, schema))

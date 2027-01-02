@@ -841,6 +841,7 @@ WITH latest_revision AS (
            r.quotation_id, r.currency, r.created_at, r.validity_days, q.closed_at
     FROM %[1]s.quotation_revisions r
     JOIN %[1]s.quotations q ON q.id = r.quotation_id
+    WHERE q.org_id = $1 AND r.org_id = $1
     ORDER BY r.quotation_id, r.revision_number DESC
 ),
 leaves_all AS MATERIALIZED (
@@ -851,10 +852,10 @@ leaves_all AS MATERIALIZED (
            lr.closed_at,
            ((lr.created_at AT TIME ZONE 'Asia/Jakarta')::date + lr.validity_days < $3::date) AS expired
     FROM latest_revision lr
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id AND i.org_id = $1
     WHERE NOT (i.show_sub_prices AND EXISTS (
         SELECT 1 FROM %[1]s.quotation_revision_sub_items s
-        WHERE s.revision_item_id = i.id
+        WHERE s.revision_item_id = i.id AND s.org_id = $1
     ))
     UNION ALL
     SELECT lr.currency, lr.quotation_id, i.item_no, s.sub_no,
@@ -864,8 +865,8 @@ leaves_all AS MATERIALIZED (
            lr.closed_at,
            ((lr.created_at AT TIME ZONE 'Asia/Jakarta')::date + lr.validity_days < $3::date) AS expired
     FROM latest_revision lr
-    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id
-    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id
+    JOIN %[1]s.quotation_revision_items i ON i.revision_id = lr.revision_id AND i.org_id = $1
+    JOIN %[1]s.quotation_revision_sub_items s ON s.revision_item_id = i.id AND s.org_id = $1
     WHERE i.show_sub_prices
 ),
 leaves AS (
@@ -884,8 +885,8 @@ bought AS (
            SUM(ROUND(a.quantity_scaled::numeric * a.quoted_unit_price_minor / 10000))
                AS bought_at_quoted_minor
     FROM %[1]s.purchase_order_allocations a
-    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id
-    WHERE po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
+    JOIN %[1]s.purchase_orders po ON po.id = a.purchase_order_id AND po.org_id = a.org_id
+    WHERE a.org_id = $1 AND po.org_id = $1 AND po.state = 'saved' AND po.currency = $2
     GROUP BY a.quotation_id, a.quotation_item_no, COALESCE(a.quotation_sub_no, 0)
 ),
 position AS (
@@ -1048,7 +1049,9 @@ item_alloc_agg AS (
     JOIN base_population bp ON bp.id = a.purchase_order_id
     LEFT JOIN %[1]s.quotation_revisions source
       ON source.id = a.source_revision_id
-    WHERE a.quotation_id = COALESCE(bp.quotation_id, bp.former_quotation_id)
+     AND source.org_id = $1
+    WHERE a.org_id = $1
+      AND a.quotation_id = COALESCE(bp.quotation_id, bp.former_quotation_id)
       AND a.source_revision = COALESCE(bp.source_revision, bp.former_source_revision)
       AND (
           -- Only a genuinely source-missing PO may bypass the live proof: the
@@ -1090,18 +1093,22 @@ item_metrics AS (
                ELSE 0::numeric
            END AS item_extra_expense
     FROM base_population po
-    JOIN %[1]s.purchase_order_items poi ON poi.purchase_order_id = po.id
+    JOIN %[1]s.purchase_order_items poi
+      ON poi.purchase_order_id = po.id AND poi.org_id = $1
     LEFT JOIN item_alloc_agg ia ON ia.purchase_order_item_id = poi.id
     LEFT JOIN %[1]s.quotation_revisions revision
            ON ia.alloc_count IS NULL
+          AND revision.org_id = $1
           AND revision.quotation_id = po.quotation_id
           AND revision.revision_number = po.source_revision
           AND revision.currency = po.currency
     LEFT JOIN %[1]s.quotation_revision_items item
-           ON item.revision_id = revision.id
+           ON item.org_id = $1
+          AND item.revision_id = revision.id
           AND item.item_no = poi.quotation_item_no
     LEFT JOIN %[1]s.quotation_revision_sub_items sub
-           ON sub.revision_item_id = item.id
+           ON sub.org_id = $1
+          AND sub.revision_item_id = item.id
           AND sub.sub_no = poi.quotation_sub_no
     CROSS JOIN LATERAL (
         SELECT CASE
@@ -1223,7 +1230,7 @@ population_counts AS (
               AND NOT EXISTS (
                   SELECT 1
                   FROM %[1]s.purchase_order_allocations a
-                  WHERE a.purchase_order_id = po.id
+                  WHERE a.purchase_order_id = po.id AND a.org_id = $1
               )
         ) AS unallocated_po_count,
         (
@@ -1238,7 +1245,7 @@ population_counts AS (
               AND EXISTS (
                   SELECT 1
                   FROM %[1]s.purchase_order_items poi
-                  WHERE poi.purchase_order_id = po.id
+                  WHERE poi.purchase_order_id = po.id AND poi.org_id = $1
                     AND poi.quotation_item_no IS NULL
                     AND poi.line_kind <> 'extra'
               )
@@ -1255,6 +1262,7 @@ population_counts AS (
                        r.currency, r.created_at, r.validity_days, q.closed_at
                 FROM %[1]s.quotation_revisions r
                 JOIN %[1]s.quotations q ON q.id = r.quotation_id
+                WHERE q.org_id = $1 AND r.org_id = $1
                 ORDER BY r.quotation_id, r.revision_number DESC
             ) latest
             WHERE latest.currency = $2

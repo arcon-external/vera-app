@@ -50,7 +50,7 @@ func TestListRevisionNumbersDoesNotFetchTheDocument(t *testing.T) {
 	database, tracer := openTracedSchema(t, "vera_test_revision_numbers")
 
 	tracer.reset()
-	if _, err := database.ListRevisionNumbers(context.Background(), 1); err != nil {
+	if _, err := database.ListRevisionNumbers(testOrgCtx(t, database), 1); err != nil {
 		t.Fatalf("ListRevisionNumbers: %v", err)
 	}
 
@@ -69,7 +69,7 @@ func TestTheTracerSeesDocumentReads(t *testing.T) {
 	database, tracer := openTracedSchema(t, "vera_test_tracer_probe")
 
 	tracer.reset()
-	_, _ = database.GetQuotation(context.Background(), 1, nil)
+	_, _ = database.GetQuotation(testOrgCtx(t, database), 1, nil)
 
 	for _, column := range []string{"pdf_data", "html_snapshot"} {
 		if !tracer.mentions(column) {
@@ -82,7 +82,7 @@ func TestTheTracerSeesDocumentReads(t *testing.T) {
 func TestListRevisionNumbersIsNeverNil(t *testing.T) {
 	database, _ := openTracedSchema(t, "vera_test_revision_numbers_nil")
 
-	revisions, err := database.ListRevisionNumbers(context.Background(), 424242)
+	revisions, err := database.ListRevisionNumbers(testOrgCtx(t, database), 424242)
 	if err != nil {
 		t.Fatalf("ListRevisionNumbers: %v", err)
 	}

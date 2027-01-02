@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"testing"
@@ -14,7 +13,7 @@ func TestDraftCurrencyStampedFromLiveProfile(t *testing.T) {
 
 	setProfileCurrency := func(code string) {
 		t.Helper()
-		if _, err := database.UpdateCompanyProfile(context.Background(), store.CompanyProfile{
+		if _, err := database.UpdateCompanyProfile(testOrgCtx(t, database), store.CompanyProfile{
 			LegalName: "PT Arcon Penta Persada",
 			Currency:  code,
 		}); err != nil {
