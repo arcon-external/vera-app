@@ -1,4 +1,4 @@
-//go:build staging && !dev
+//go:build staging && !dev && !bindings
 
 package main
 
