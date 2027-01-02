@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 TITLE_RE = re.compile(
     r"^\[(worker|fixer|reviewer|formalizer|perf-demon|research|skill-maker)\] "
@@ -46,6 +47,15 @@ def oc_api(method, path, body=None, timeout=1800):
     return json.loads(proc.stdout)
 
 
+def extract_text_items(items):
+    texts = []
+    for item in items or []:
+        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+            if item["text"].strip():
+                texts.append(item["text"])
+    return texts
+
+
 def extract_final_tail(messages, max_chars=800):
     if not messages:
         return ""
@@ -56,16 +66,18 @@ def extract_final_tail(messages, max_chars=800):
         if not isinstance(msg, dict):
             continue
         role = msg.get("role") or (msg.get("info") or {}).get("role")
-        if role != "assistant":
+        if role not in (None, "assistant"):
             continue
-        parts = msg.get("parts") or []
-        texts = []
-        for p in parts:
-            if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str):
-                texts.append(p["text"])
-        if texts:
-            joined = "\n".join(texts).strip()
-            return joined[-max_chars:]
+        part_texts = extract_text_items(msg.get("parts"))
+        if part_texts:
+            return "\n".join(part_texts).strip()[-max_chars:]
+        content = msg.get("content")
+        if isinstance(content, list):
+            content_texts = extract_text_items(content)
+            if content_texts:
+                return "\n".join(content_texts).strip()[-max_chars:]
+        elif isinstance(content, str) and content.strip():
+            return content.strip()[-max_chars:]
         if isinstance(msg.get("text"), str) and msg["text"].strip():
             return msg["text"].strip()[-max_chars:]
     return ""
@@ -85,11 +97,38 @@ def git_diff_stat(worktree):
     return proc.stdout.strip()
 
 
+def is_wait_timeout(exc):
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return True
+    text = str(exc)
+    return "TimeoutError" in text or "timed out" in text.lower()
+
+
+def is_terminal_outcome(outcome):
+    return outcome in ("succeeded", "failed", "cancelled", "completed", "error")
+
+
 def wait_session(session_id, title="", worktree="", timeout=1800):
     status = "unknown"
     error = ""
+    deadline = time.monotonic() + timeout
     try:
-        oc_api("POST", f"/api/experimental/session/{session_id}/wait", timeout=timeout)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f"session {session_id} wait timed out after {timeout}s")
+            try:
+                oc_api("POST", f"/api/experimental/session/{session_id}/wait", timeout=max(1, int(remaining)))
+                break
+            except Exception as exc:
+                if not is_wait_timeout(exc):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"session {session_id} wait timed out after {timeout}s") from exc
+                probe = oc_api("GET", f"/api/session/{session_id}", timeout=60)
+                probe_data = probe.get("data", probe) if isinstance(probe, dict) else {}
+                if is_terminal_outcome(probe_data.get("outcome")):
+                    break
         info = oc_api("GET", f"/api/session/{session_id}", timeout=60)
         data = info.get("data", info) if isinstance(info, dict) else {}
         status = data.get("outcome") or "idle"
