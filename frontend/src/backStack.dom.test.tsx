@@ -338,6 +338,7 @@ async function renderApp(): Promise<void> {
     );
   });
   await flush();
+  await waitUntil(() => document.querySelector("[data-route-loading]") === null);
 }
 
 async function openStoredDraft(): Promise<void> {
@@ -814,7 +815,7 @@ describe("sign-out clears the stack (ticket 02)", () => {
       if (found === undefined) throw new Error("no menu item Sign out");
       found.click();
     });
-    await flush();
+    await waitUntil(() => (document.body.textContent ?? "").includes("Sign in"));
 
     expect(document.body.textContent).toContain("Sign in");
     expect(workspace()).toBeNull();

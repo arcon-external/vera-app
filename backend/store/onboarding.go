@@ -54,7 +54,9 @@ var defaultOrganizationUOMs = []CompanyUnit{
 
 func HashOrgCreationKey(raw string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(raw)))
-	return hex.EncodeToString(sum[:])
+	var encoded [sha256.Size * 2]byte
+	hex.Encode(encoded[:], sum[:])
+	return string(encoded[:])
 }
 
 type MintedOrgCreationKey struct {
@@ -284,17 +286,6 @@ func (s *Store) CreateOrganizationWithKey(ctx context.Context, input CreateOrgWi
 			return ErrOrgCreationKeyExpired
 		}
 
-		var emailTaken bool
-		if err := tx.QueryRow(ctx, fmt.Sprintf(`
-			SELECT EXISTS (
-				SELECT 1 FROM %s.users WHERE LOWER(email) = LOWER($1)
-			)`, schema), email).Scan(&emailTaken); err != nil {
-			return fmt.Errorf("check admin email uniqueness: %w", err)
-		}
-		if emailTaken {
-			return ErrEmailAlreadyInUse
-		}
-
 		var org Organization
 		if err := tx.QueryRow(ctx, fmt.Sprintf(`
 			INSERT INTO %s.organizations (name, legacy_unprefixed_objects)
@@ -304,13 +295,20 @@ func (s *Store) CreateOrganizationWithKey(ctx context.Context, input CreateOrgWi
 		}
 		org.OrgID = org.ID
 
-		for _, unit := range defaultOrganizationUOMs {
-			if _, err := tx.Exec(ctx, fmt.Sprintf(`
-				INSERT INTO %s.company_uom (org_id, value, label, sort_order)
-				VALUES ($1, $2, $3, $4)`, schema),
-				org.ID, unit.Value, unit.Label, unit.SortOrder); err != nil {
-				return fmt.Errorf("seed organization unit %s: %w", unit.Value, err)
-			}
+		unitValues := make([]string, len(defaultOrganizationUOMs))
+		unitLabels := make([]string, len(defaultOrganizationUOMs))
+		unitSortOrders := make([]int32, len(defaultOrganizationUOMs))
+		for index, unit := range defaultOrganizationUOMs {
+			unitValues[index] = unit.Value
+			unitLabels[index] = unit.Label
+			unitSortOrders[index] = int32(unit.SortOrder)
+		}
+		if _, err := tx.Exec(ctx, fmt.Sprintf(`
+			INSERT INTO %s.company_uom (org_id, value, label, sort_order)
+			SELECT $1, unit.value, unit.label, unit.sort_order
+			FROM unnest($2::text[], $3::text[], $4::int[]) AS unit(value, label, sort_order)`, schema),
+			org.ID, unitValues, unitLabels, unitSortOrders); err != nil {
+			return fmt.Errorf("seed organization units: %w", err)
 		}
 
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`

@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import { RepairPurchaseOrderSource } from "@backend/backend/Quotation";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { errorMessage } from "../errors";
 import { formatMoney, type CurrencyInfo } from "../format";
 import { writeOutcome } from "../poCorrection";
@@ -504,7 +504,7 @@ export function PurchaseOrderRepairPage({
     setError(null);
     try {
       const result = await RepairPurchaseOrderSource(
-        new backend.PurchaseOrderSourceRepairInput(built.input)
+        built.input as unknown as backend.PurchaseOrderSourceRepairInput
       );
       const outcome = writeOutcome(result);
       if (outcome.kind === "saved") {

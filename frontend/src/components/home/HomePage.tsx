@@ -17,7 +17,7 @@ import {
   type WorkspaceId,
 } from "../../home";
 import { NEXT_UP_SOURCES, arrangeForPages, pageCount, pageOf, pageRange, pageStart, rowsPerPage, selectNextUp, type NextUpListId, type NextUpRowModel } from "../../nextUp";
-import type { HomeSource } from "../../homeSource";
+import { createHomeSource, type HomeSource } from "../../homeSource";
 import { formatReportBps } from "../../poReportPage";
 import { compactChartMoney } from "../../poReportChart";
 import { useHomeData, type HomeData, type HomeSectionKey } from "../../useHomeData";
@@ -1023,7 +1023,7 @@ export function HomePage(props: HomePageProps) {
 }
 
 export interface HomeDashboardProps extends HomeNavigation {
-  source: HomeSource;
+  source?: HomeSource;
   displayName: string;
   isAdmin: boolean;
   currency: CurrencyInfo | null;
@@ -1034,7 +1034,8 @@ export interface HomeDashboardProps extends HomeNavigation {
 export function HomeDashboard({ source, displayName, isAdmin, currency, now, ...nav }: HomeDashboardProps) {
   const [asOf] = useState(() => jakartaNow(now ?? new Date()));
   const range = useMemo(() => monthRange(asOf), [asOf]);
-  const { data, retry } = useHomeData({ source, isAdmin, range, currency: currency?.code ?? "IDR" });
+  const resolvedSource = useMemo(() => source ?? createHomeSource(), [source]);
+  const { data, retry } = useHomeData({ source: resolvedSource, isAdmin, range, currency: currency?.code ?? "IDR" });
   return (
     <HomePage
       {...nav}

@@ -1,9 +1,10 @@
+import type { PurchaseOrderDTO } from "./purchaseOrder";
 import {
   MAX_PAYMENT_TERMS_LENGTH,
+  PO_LIST_MAX_PAGE_SIZE,
+  PO_LIST_MIN_PAGE_SIZE,
   validDateField,
-  type PurchaseOrderDTO,
-} from "./purchaseOrder";
-import { PO_LIST_MAX_PAGE_SIZE, PO_LIST_MIN_PAGE_SIZE } from "./poList";
+} from "./purchaseOrderLimits";
 
 export const WORKSPACE_SETTINGS_VERSION = 1;
 

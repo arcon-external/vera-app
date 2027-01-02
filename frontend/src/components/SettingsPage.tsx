@@ -3,7 +3,7 @@ export { EXPORT_DIR_KEY };
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RowActionsSettings } from "./RowActionsSettings";
 import { ChangePassword, LogoutEverywhere, MyEmailChangeRequests, RequestDeletion, RequestEmailChange, UpdateProfile } from "@backend/backend/AuthAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import {
   ClearCompanyLogo,
   DeleteCompany,
@@ -502,12 +502,15 @@ export function companySaveDeps(): CompanySaveDeps {
       ),
     updateUnits: (units, canonicalUoM) =>
       UpdateCompanyUnits(
-        units.map((unit) => new backend.CompanyUnit({ Value: unit.value, Label: unit.label })),
+        units.map((unit) => ({ Value: unit.value, Label: unit.label })),
         canonicalUoM
       ),
     updateLabels: (rows) =>
       UpdateCompanyLabels(
-        rows.map((row) => new backend.CompanyLabelEntry({ Key: row.Key, Value: row.Value }))
+        rows.map(
+          (row) =>
+            ({ Key: row.Key, Value: row.Value }) as unknown as backend.CompanyLabelEntry
+        )
       ),
     updateQuotationTheme: (deep, accent, soft, ink) =>
       UpdateQuotationTheme(deep, accent, soft, ink),

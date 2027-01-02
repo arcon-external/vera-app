@@ -8,7 +8,7 @@ import {
   PreviewPurchaseOrderDraftLink,
   UpdatePurchaseOrderDraft,
 } from "@backend/backend/Quotation";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import type { CompanyUnitOption } from "../companyUnits";
 import { errorMessage } from "../errors";
 import type { CurrencyInfo } from "../format";
@@ -3728,15 +3728,13 @@ export function PurchaseOrderEditorPage({
     if (persistedRef.current !== null) return persistedRef.current;
     if (persisting.current !== null) return persisting.current;
     const promise = (async () => {
-      const created = await CreatePurchaseOrderBlankDraft(
-        new backend.PurchaseOrderBlankCreateInput({
-          ReceivedDate: current.header.receivedDate,
-          TaxZone: current.taxZone,
-          TaxType: current.taxType,
-          ServiceCategory: current.serviceCategory,
-          BusinessCategory: current.header.businessCategory,
-        })
-      );
+      const created = await CreatePurchaseOrderBlankDraft({
+        ReceivedDate: current.header.receivedDate,
+        TaxZone: current.taxZone,
+        TaxType: current.taxType,
+        ServiceCategory: current.serviceCategory,
+        BusinessCategory: current.header.businessCategory,
+      });
       dispatch({
         type: "created",
         orderId: created.ID,
@@ -3793,21 +3791,19 @@ export function PurchaseOrderEditorPage({
           return { kind: "error", message: result.error ?? "The draft is incomplete." };
         }
         const accept = lateAcceptance?.acceptPastValidity === true;
-        const answer = await UpdatePurchaseOrderDraft(
-          new backend.PurchaseOrderUpdateInput({
-            ...result.input,
-            ...(accept
-              ? {
-                  AcceptPastValidity: true,
-                  LateValidityNote: lateAcceptance?.lateValidityNote ?? "",
-                }
-              : {}),
-            ID: persisted.id,
-            ExpectedVersion: persisted.version,
-            Overwrite: false,
-            Items: result.input.Items.map((item) => new backend.PurchaseOrderItemInput(item)),
-          })
-        );
+        const answer = await UpdatePurchaseOrderDraft({
+          ...result.input,
+          ...(accept
+            ? {
+                AcceptPastValidity: true,
+                LateValidityNote: lateAcceptance?.lateValidityNote ?? "",
+              }
+            : {}),
+          ID: persisted.id,
+          ExpectedVersion: persisted.version,
+          Overwrite: false,
+          Items: result.input.Items.map((item) => ({ ...item })),
+        } as unknown as backend.PurchaseOrderUpdateInput);
         const outcome = writeOutcome(answer);
         if (outcome.kind === "saved") {
           adoptLateValidity(outcome.order);
@@ -3971,23 +3967,21 @@ export function PurchaseOrderEditorPage({
       if (plan.input === null) {
         throw new Error(plan.error ?? "The purchase order could not be linked.");
       }
-      const linkedAnswer = await LinkPurchaseOrderDraftSource(
-        new backend.PurchaseOrderDraftLinkInput({
-          ID: persistence.order.ID,
-          ExpectedVersion: persistence.order.Version,
-          TargetQuotationID: plan.input.TargetQuotationID,
-          TargetRevisionNumber: plan.input.TargetRevisionNumber,
-          Decisions: plan.input.Decisions,
-          AcknowledgedMissing: plan.input.AcknowledgedMissing,
-          AcknowledgedExtra: plan.input.AcknowledgedExtra,
-          TaxChoice: plan.input.TaxChoice,
-          AcceptPastValidity: acceptance?.acceptPastValidity === true,
-          LateValidityNote:
-            acceptance?.acceptPastValidity === true
-              ? acceptance.lateValidityNote
-              : lateValidityNote,
-        })
-      );
+      const linkedAnswer = await LinkPurchaseOrderDraftSource({
+        ID: persistence.order.ID,
+        ExpectedVersion: persistence.order.Version,
+        TargetQuotationID: plan.input.TargetQuotationID,
+        TargetRevisionNumber: plan.input.TargetRevisionNumber,
+        Decisions: plan.input.Decisions,
+        AcknowledgedMissing: plan.input.AcknowledgedMissing,
+        AcknowledgedExtra: plan.input.AcknowledgedExtra,
+        TaxChoice: plan.input.TaxChoice,
+        AcceptPastValidity: acceptance?.acceptPastValidity === true,
+        LateValidityNote:
+          acceptance?.acceptPastValidity === true
+            ? acceptance.lateValidityNote
+            : lateValidityNote,
+      } as unknown as backend.PurchaseOrderDraftLinkInput);
       const linked = writeOutcome(linkedAnswer);
       if (linked.kind === "expired") {
         onLinkTaxChoice?.(null);
@@ -4157,20 +4151,17 @@ export function PurchaseOrderEditorPage({
         ExpectedVersion: expectedVersion < 1 ? working.version : expectedVersion,
         Overwrite: overwrite,
       };
-      const items = payload.Items.map(
-        (item) => new backend.PurchaseOrderItemInput(item)
-      );
+      const items = payload.Items.map((item) => ({ ...item }));
       const answer = correcting
-        ? await CorrectPurchaseOrder(
-            new backend.PurchaseOrderCorrectionInput({
-              ...withoutSourceBasis(payload),
-              Reason: trimCorrectionReason(reason),
-              Items: items,
-            })
-          )
-        : await UpdatePurchaseOrderDraft(
-            new backend.PurchaseOrderUpdateInput({ ...payload, Items: items })
-          );
+        ? await CorrectPurchaseOrder({
+            ...withoutSourceBasis(payload),
+            Reason: trimCorrectionReason(reason),
+            Items: items,
+          } as unknown as backend.PurchaseOrderCorrectionInput)
+        : await UpdatePurchaseOrderDraft({
+            ...payload,
+            Items: items,
+          } as unknown as backend.PurchaseOrderUpdateInput);
       const outcome = writeOutcome(answer);
       if (outcome.kind === "saved") {
         adoptLateValidity(outcome.order);
@@ -4419,16 +4410,14 @@ export function PurchaseOrderEditorPage({
     };
     setFinalSaving(true);
     try {
-      const saved = await FinalizePurchaseOrder(
-        new backend.PurchaseOrderFinalizeInput({
-          ...result.input,
-          ...(acceptanceRequired
-            ? { AcceptPastValidity: true, LateValidityNote: acceptanceNote }
-            : {}),
-          ExpectedVersion: expectedVersion,
-          Overwrite: overwrite,
-        })
-      );
+      const saved = await FinalizePurchaseOrder({
+        ...result.input,
+        ...(acceptanceRequired
+          ? { AcceptPastValidity: true, LateValidityNote: acceptanceNote }
+          : {}),
+        ExpectedVersion: expectedVersion,
+        Overwrite: overwrite,
+      } as unknown as backend.PurchaseOrderFinalizeInput);
       const outcome = writeOutcome(saved);
       if (outcome.kind === "saved") {
         await waitForProgress();

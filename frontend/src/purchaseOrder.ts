@@ -18,6 +18,21 @@ import {
   validateAggregateLayout,
 } from "./poAggregate";
 import { legacyServiceCategory, legacyTaxType } from "./tax";
+import {
+  MAX_PAYMENT_TERMS_LENGTH,
+  validDateField,
+} from "./purchaseOrderLimits";
+import { purchaseOrderPpnBps } from "./purchaseOrderBlank";
+
+export {
+  blankPurchaseOrderDraft,
+  purchaseOrderPpnBps,
+  type BlankPurchaseOrderOptions,
+} from "./purchaseOrderBlank";
+export {
+  MAX_PAYMENT_TERMS_LENGTH,
+  validDateField,
+} from "./purchaseOrderLimits";
 
 export {
   MAX_DISCOUNT_PERCENT,
@@ -453,52 +468,6 @@ export function formatUnitPriceMinor(
   return formatMoney(currency, minor);
 }
 
-export function purchaseOrderPpnBps(
-  zone: string,
-  taxType: string,
-  serviceCategory: string,
-  legacyCategory: string
-): number | null {
-  let type = taxType;
-  let service = serviceCategory;
-  if (type === "") {
-    if (zone === "FTZ") {
-      if (legacyCategory !== "") return null;
-      type = "Goods";
-    } else {
-      const mapped = legacyPOToTaxType(legacyCategory);
-      if (mapped === null) return null;
-      type = mapped.taxType;
-      service = mapped.serviceCategory;
-    }
-  }
-  if (zone !== "FTZ" && zone !== "NonFTZ") return null;
-  if (type === "Goods") {
-    if (service !== "") return null;
-    return zone === "NonFTZ" ? 1100 : 0;
-  }
-  if (type === "Services") {
-    if (service !== "NonConstruction" && service !== "Construction") return null;
-    return 0;
-  }
-  return null;
-}
-
-function legacyPOToTaxType(
-  category: string
-): { taxType: string; serviceCategory: string } | null {
-  switch (category) {
-    case "SupplyOnly":
-      return { taxType: "Goods", serviceCategory: "" };
-    case "SupplyInstall":
-      return { taxType: "Services", serviceCategory: "NonConstruction" };
-    case "SupplyInstallConstruction":
-      return { taxType: "Services", serviceCategory: "Construction" };
-    default:
-      return null;
-  }
-}
-
 export function sourceStateOf(
   order: Pick<PurchaseOrderDTO, "SourceState" | "SourceMissing" | "QuotationID">
 ): PurchaseOrderSourceState {
@@ -519,81 +488,6 @@ export function printedTotalsKnownOf(
 ): boolean {
   if (order.PrintedTotalsKnown !== undefined) return order.PrintedTotalsKnown;
   return sourceStateOf(order) !== "never";
-}
-
-export interface BlankPurchaseOrderOptions {
-  currency: string;
-  taxZone: string;
-  taxType: string;
-  serviceCategory: string;
-  taxCategory?: string;
-  receivedDate: string;
-  paymentTerms?: string;
-  incoterms?: string;
-}
-
-export function blankPurchaseOrderDraft(
-  options: BlankPurchaseOrderOptions
-): PurchaseOrderDTO {
-  const taxCategory = options.taxCategory ?? "";
-  return {
-    PODate: null,
-    RequestedDeliveryDate: null,
-    UUID: "",
-    State: "draft",
-    QuoteNumber: "",
-    CustomerName: "",
-    BillingAddress: "",
-    DeliveryAddress: "",
-    ShipToCode: "",
-    ContactEmail: "",
-    ContactPhone: "",
-    PONumber: "",
-    ReceivedDate: options.receivedDate,
-    Incoterms: options.incoterms ?? "",
-    Currency: options.currency,
-    TaxZone: options.taxZone,
-    TaxType: options.taxType,
-    ServiceCategory: options.serviceCategory,
-    TaxCategory: taxCategory,
-    BusinessCategory: "",
-    AdjustmentReason: "",
-    CreatedAt: "",
-    UpdatedAt: "",
-    Items: [],
-    ID: 0,
-    QuotationID: 0,
-    SourceRevision: 0,
-    CustomerID: 0,
-    PaymentTerms: options.paymentTerms ?? "",
-    DiscountPercent: 0,
-    PpnBps:
-      purchaseOrderPpnBps(
-        options.taxZone,
-        options.taxType,
-        options.serviceCategory,
-        taxCategory
-      ) ?? 0,
-    SubtotalMinor: 0,
-    DiscountMinor: 0,
-    PpnMinor: 0,
-    AdjustmentMinor: 0,
-    GrandTotalMinor: 0,
-    PrintedSubtotalMinor: 0,
-    PrintedDiscountMinor: 0,
-    PrintedPpnMinor: 0,
-    PrintedGrandTotalMinor: 0,
-    SavedAt: null,
-    SavedBy: null,
-    PdfAbsentConfirmed: false,
-    SourceMissing: true,
-    SourceState: "never",
-    PrintedTotalsKnown: false,
-    ConfirmationNumber: null,
-    ConfirmationAssignedAt: null,
-    ConfirmationWarn: false,
-    Version: 0,
-  };
 }
 
 function isAdjustmentReasonWhitespace(codePoint: number): boolean {
@@ -752,30 +646,12 @@ export function calculatePurchaseOrder(
   };
 }
 
-export const MAX_PAYMENT_TERMS_LENGTH = 500;
-
 export const MAX_PARENT_DESCRIPTION_LENGTH = 500;
 export const MAX_DESCRIPTION_LINES = 50;
 export const MAX_DESCRIPTION_LINE_LENGTH = 500;
 
 export function characterCount(value: string): number {
   return Array.from(value).length;
-}
-
-export function validDateField(raw: string): boolean {
-  const text = raw.trim();
-  if (text === "") return true;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (!match) return false;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
 }
 
 function headerFromOrder(

@@ -3,6 +3,12 @@ import {
   type PurchaseOrderBusinessCategory,
 } from "./purchaseOrder";
 
+import {
+  PO_LIST_MAX_PAGE_SIZE,
+  PO_LIST_MIN_PAGE_SIZE,
+} from "./purchaseOrderLimits";
+export { PO_LIST_MAX_PAGE_SIZE, PO_LIST_MIN_PAGE_SIZE };
+
 export const PO_LIST_PAGE_SIZE = 15;
 
 const RECEIVED_MONTHS = [
@@ -37,9 +43,6 @@ export function formatReceivedDate(raw: string): string {
   }
   return `${day} ${RECEIVED_MONTHS[month - 1]} ${year}`;
 }
-
-export const PO_LIST_MIN_PAGE_SIZE = 1;
-export const PO_LIST_MAX_PAGE_SIZE = 100;
 
 export const PO_LIST_SEARCH_PAUSE_MS = 250;
 
