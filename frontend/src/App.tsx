@@ -3141,6 +3141,9 @@ function App() {
           onTutorialAction={() =>
             pushToast("info", TUTORIAL_PRACTICE_COPY)
           }
+          approvalRequired={approvalRequired}
+          userRole={user.Role}
+          onOpenApprovals={() => navigateFromShell("approvals")}
         />
         </div>
       ) : null}
@@ -3212,6 +3215,11 @@ function App() {
           customerPreview={customerPreview}
           breakdown={breakdown}
           quotationHTML={quotationHTML}
+          approvalRequired={approvalRequired}
+          userRole={user.Role}
+          sourceDraftId={activeDraftId > 0 ? activeDraftId : null}
+          draftRevisionKey={`${activeDraftId}:${draftSavedAt ?? ""}`}
+          onOpenApprovals={() => navigateFromShell("approvals")}
         />
       ) : null}
 

@@ -70,6 +70,11 @@ export interface QuotationCreateWorkspaceProps {
   customerPreview: CustomerPreview | null;
   breakdown: InternalBreakdown | null;
   quotationHTML: string | null;
+  approvalRequired?: boolean;
+  userRole?: string;
+  sourceDraftId?: number | null;
+  draftRevisionKey?: string;
+  onOpenApprovals?: () => void;
 }
 
 export function QuotationCreateWorkspace({
@@ -120,6 +125,11 @@ export function QuotationCreateWorkspace({
   customerPreview,
   breakdown,
   quotationHTML,
+  approvalRequired = false,
+  userRole = "",
+  sourceDraftId = null,
+  draftRevisionKey,
+  onOpenApprovals,
 }: QuotationCreateWorkspaceProps) {
   const quotationPricing = useMemo(
     () =>
@@ -327,6 +337,11 @@ export function QuotationCreateWorkspace({
           currency={liveEntry}
           internal={breakdown}
           quotationHTML={quotationHTML}
+          approvalRequired={approvalRequired}
+          userRole={userRole}
+          sourceDraftId={sourceDraftId}
+          draftRevisionKey={draftRevisionKey}
+          onOpenApprovals={onOpenApprovals}
         />
       ) : null}
     </div>
