@@ -386,22 +386,23 @@ func (a *AdminAPI) UpdateCompanyProfile(profile CompanyProfile) (CompanyProfile,
 		return CompanyProfile{}, err
 	}
 	var updated CompanyProfile
-	if err := client.Put("/v1/admin/company", map[string]string{
-		"legalName":    profile.LegalName,
-		"address":      profile.Address,
-		"phone":        profile.Phone,
-		"email":        profile.Email,
-		"taxId":        profile.TaxID,
-		"currency":     profile.Currency,
-		"canonicalUoM": profile.CanonicalUoM,
-		"themeQDeep":   profile.ThemeQDeep,
-		"themeQAccent": profile.ThemeQAccent,
-		"themeQSoft":   profile.ThemeQSoft,
-		"themeQInk":    profile.ThemeQInk,
-		"themePDeep":   profile.ThemePDeep,
-		"themePAccent": profile.ThemePAccent,
-		"themePSoft":   profile.ThemePSoft,
-		"themePInk":    profile.ThemePInk,
+	if err := client.Put("/v1/admin/company", map[string]any{
+		"legalName":        profile.LegalName,
+		"address":          profile.Address,
+		"phone":            profile.Phone,
+		"email":            profile.Email,
+		"taxId":            profile.TaxID,
+		"currency":         profile.Currency,
+		"canonicalUoM":     profile.CanonicalUoM,
+		"approvalRequired": profile.ApprovalRequired,
+		"themeQDeep":       profile.ThemeQDeep,
+		"themeQAccent":     profile.ThemeQAccent,
+		"themeQSoft":       profile.ThemeQSoft,
+		"themeQInk":        profile.ThemeQInk,
+		"themePDeep":       profile.ThemePDeep,
+		"themePAccent":     profile.ThemePAccent,
+		"themePSoft":       profile.ThemePSoft,
+		"themePInk":        profile.ThemePInk,
 	}, &updated); err != nil {
 		return CompanyProfile{}, err
 	}
