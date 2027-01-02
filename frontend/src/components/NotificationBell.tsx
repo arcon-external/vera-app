@@ -8,6 +8,7 @@ import {
 } from "@backend/backend/AuthAPI";
 import { backend } from "@backend/models";
 import { canReviewApprovals } from "../approvals";
+import { errorMessage } from "../errors";
 import { useToast } from "../toast";
 import { Badge, Button } from "./ui";
 import type { SignedInUser } from "./LoginPage";
@@ -74,6 +75,7 @@ export function NotificationBell({
   const [pending, setPending] = useState<PendingItem[]>([]);
   const [mine, setMine] = useState<OwnRequest[]>([]);
   const [approvalCount, setApprovalCount] = useState(0);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const seenDeletionRef = useRef<Set<number>>(loadSeen("deletion", user.ID));
   const seenEmailRef = useRef<Set<number>>(loadSeen("email", user.ID));
   const { pushToast } = useToast();
@@ -165,11 +167,15 @@ export function NotificationBell({
               : (queue?.requests ?? []).filter((row) => row.status === "pending")
                   .length;
           setApprovalCount(count);
-        } catch {
-          setApprovalCount(0);
+          setApprovalError(null);
+        } catch (error) {
+          setApprovalError(
+            errorMessage(error, "Could not load the approval queue.")
+          );
         }
       } else {
         setApprovalCount(0);
+        setApprovalError(null);
       }
     } catch {
     } finally {
@@ -258,6 +264,11 @@ export function NotificationBell({
                 <span>Review approvals ({approvalCount})</span>
                 <span aria-hidden="true">›</span>
               </button>
+              {approvalError !== null ? (
+                <p role="status" className="px-2 pt-1 text-caption text-danger-600">
+                  Approval queue unavailable: {approvalError}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {isAdmin ? (

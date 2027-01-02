@@ -348,6 +348,7 @@ export interface PurchaseOrderEditorViewProps {
   approvalRequired?: boolean;
   userRole?: string;
   onOpenApprovals?: () => void;
+  approvalRefreshNonce?: number;
 }
 
 export interface PurchaseOrderEditorPageProps {
@@ -414,6 +415,36 @@ function withoutSourceBasis(input: PurchaseOrderUpdateInput): Record<string, unk
   void TaxType;
   void ServiceCategory;
   return rest;
+}
+
+function approvalRevisionKey(
+  state: Pick<PurchaseOrderEditorState, "orderId" | "version">,
+  dirty: boolean,
+  refreshNonce: number
+): string {
+  return `${state.orderId}:${state.version}:${dirty ? "dirty" : "clean"}:${refreshNonce}`;
+}
+
+function isApprovalGateError(error: unknown): boolean {
+  const texts: string[] = [];
+  if (typeof error === "string") {
+    texts.push(error);
+  }
+  if (error instanceof Error) {
+    texts.push(error.message);
+  }
+  if (typeof error === "object" && error !== null) {
+    const record = error as Record<string, unknown>;
+    for (const key of ["code", "message", "error"]) {
+      const value = record[key];
+      if (typeof value === "string") texts.push(value);
+    }
+  }
+  return texts.some((text) =>
+    /\bapproval_[a-z0-9_]+\b|\bapproval (?:is|was) (?:required|pending|rejected|stale)\b/i.test(
+      text
+    )
+  );
 }
 
 export interface FinalSaveBlockerItem {
@@ -655,6 +686,7 @@ export function PurchaseOrderEditorView({
   approvalRequired = false,
   userRole = "",
   onOpenApprovals,
+  approvalRefreshNonce = 0,
 }: PurchaseOrderEditorViewProps) {
   const dirty = useMemo(() => isPurchaseOrderDirty(state), [state]);
   const correcting = mode === "correction";
@@ -2787,14 +2819,25 @@ export function PurchaseOrderEditorView({
             )}
 
             {approvalRequired && userRole === "staff" && !correcting ? (
-              <ApprovalStatusBar
-                documentType="purchase_order"
-                documentId={state.orderId > 0 ? state.orderId : null}
-                approvalRequired={approvalRequired}
-                userRole={userRole}
-                revisionKey={`${state.orderId}:${state.version}`}
-                onOpenApprovals={onOpenApprovals}
-              />
+              <>
+                {dirty ? (
+                  <StatusBanner tone="warning">
+                    Unsaved changes — save the draft to update the approval status.
+                  </StatusBanner>
+                ) : null}
+                <ApprovalStatusBar
+                  documentType="purchase_order"
+                  documentId={state.orderId > 0 ? state.orderId : null}
+                  approvalRequired={approvalRequired}
+                  userRole={userRole}
+                  revisionKey={approvalRevisionKey(
+                    state,
+                    dirty,
+                    approvalRefreshNonce
+                  )}
+                  onOpenApprovals={onOpenApprovals}
+                />
+              </>
             ) : null}
 
             {actionsInShell ? null : (
@@ -2857,6 +2900,7 @@ export function PurchaseOrderEditorView({
       approvalRequired,
       userRole,
       onOpenApprovals,
+      approvalRefreshNonce,
       sourceLess,
       finalSaving,
       gateUnresolvedCount,
@@ -3099,6 +3143,7 @@ export function PurchaseOrderEditorPage({
   const [documentConfirmed, setDocumentConfirmed] = useState(false);
   const [assignConfirmation, setAssignConfirmation] = useState(false);
   const [finalSaving, setFinalSaving] = useState(false);
+  const [approvalRefreshNonce, setApprovalRefreshNonce] = useState(0);
   const [reason, setReason] = useState("");
   const [conflict, setConflict] = useState<PurchaseOrderConflictDTO | null>(null);
   const [pendingWrite, setPendingWrite] = useState<"save" | "finalize">("save");
@@ -4161,6 +4206,9 @@ export function PurchaseOrderEditorPage({
         error: "The server answered without a saved record. Try again.",
       });
     } catch (error) {
+      if (isApprovalGateError(error)) {
+        setApprovalRefreshNonce((value) => value + 1);
+      }
       dispatch({ type: "saveFailed", error: errorMessage(error, "The purchase order could not be saved. Try again.") });
     }
   };
@@ -4419,6 +4467,9 @@ export function PurchaseOrderEditorPage({
         error: "The server answered without a saved record. Try again.",
       });
     } catch (error) {
+      if (isApprovalGateError(error)) {
+        setApprovalRefreshNonce((value) => value + 1);
+      }
       dispatch({
         type: "saveFailed",
         error: draftLinkRefusalMessage(
@@ -4502,14 +4553,25 @@ export function PurchaseOrderEditorPage({
       return (
         <>
           {approvalRequired && userRole === "staff" && !correcting ? (
-            <ApprovalStatusBar
-              documentType="purchase_order"
-              documentId={state.orderId > 0 ? state.orderId : null}
-              approvalRequired={approvalRequired}
-              userRole={userRole}
-              revisionKey={`${state.orderId}:${state.version}`}
-              onOpenApprovals={onOpenApprovals}
-            />
+            <>
+              {shellDirty ? (
+                <StatusBanner tone="warning">
+                  Unsaved changes — save the draft to update the approval status.
+                </StatusBanner>
+              ) : null}
+              <ApprovalStatusBar
+                documentType="purchase_order"
+                documentId={state.orderId > 0 ? state.orderId : null}
+                approvalRequired={approvalRequired}
+                userRole={userRole}
+                revisionKey={approvalRevisionKey(
+                  state,
+                  shellDirty,
+                  approvalRefreshNonce
+                )}
+                onOpenApprovals={onOpenApprovals}
+              />
+            </>
           ) : null}
           <PurchaseOrderFinalConfirmationView
             review={review}
@@ -4776,6 +4838,7 @@ export function PurchaseOrderEditorPage({
           approvalRequired={approvalRequired}
           userRole={userRole}
           onOpenApprovals={onOpenApprovals}
+          approvalRefreshNonce={approvalRefreshNonce}
         />
         </div>
         <aside
