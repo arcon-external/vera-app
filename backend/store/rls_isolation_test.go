@@ -459,6 +459,18 @@ func TestRLSSchemaCoverageAndSharedTables(t *testing.T) {
 			t.Errorf("runtime role has %s privilege on org_creation_keys; want none", privilege)
 		}
 	}
+	qualifiedKeysSeq := quoteIdentifier(handle.Schema) + ".org_creation_keys_id_seq"
+	for _, privilege := range []string{"USAGE", "SELECT"} {
+		var allowed bool
+		if err := conn.QueryRow(baseCtx, `
+			SELECT has_sequence_privilege($3::name, $1::text, $2::text)`,
+			qualifiedKeysSeq, privilege, testdb.AppRole).Scan(&allowed); err != nil {
+			t.Fatalf("check runtime role %s privilege on org_creation_keys_id_seq: %v", privilege, err)
+		}
+		if allowed {
+			t.Errorf("runtime role has %s privilege on org_creation_keys_id_seq; want none", privilege)
+		}
+	}
 	for name := range discovered {
 		if !tenantSet[name] && !sharedSet[name] {
 			t.Errorf("unclassified table %s in schema %s", name, handle.Schema)

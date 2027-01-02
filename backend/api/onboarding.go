@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -227,9 +228,12 @@ func (s *Server) createCompany(context echo.Context) error {
 	_ = s.database.TouchLogin(orgCtx, created.User.ID, now)
 	actorID := created.User.ID
 	_ = s.database.Audit(orgCtx, &actorID, "organization.create", &actorID, created.Organization.Name)
-	if s.orgObjects != nil && len(logoBytes) > 0 {
-		if key, err := OrgObjectKey(created.Organization.ID, "logo"); err == nil {
-			uploadOnboardingLogo(orgCtx, s.orgObjects, key, logoBytes, logoMime)
+	if objects := s.resolveOrgObjectStore(); objects != nil && len(logoBytes) > 0 {
+		key, keyErr := OrgObjectKey(created.Organization.ID, "logo")
+		if keyErr != nil {
+			fmt.Fprintf(os.Stderr, "onboarding logo upload failed for organization %s: %v\n", created.Organization.ID, keyErr)
+		} else if uploadErr := uploadOnboardingLogo(orgCtx, objects, key, logoBytes, logoMime); uploadErr != nil {
+			fmt.Fprintf(os.Stderr, "onboarding logo upload failed for organization %s: %v\n", created.Organization.ID, uploadErr)
 		}
 	}
 	return context.JSON(http.StatusCreated, map[string]any{
@@ -249,41 +253,42 @@ func (s *Server) createCompany(context echo.Context) error {
 	})
 }
 
-func uploadOnboardingLogo(ctx context.Context, objects orgObjectStore, key string, data []byte, mime string) {
+func uploadOnboardingLogo(ctx context.Context, objects orgObjectStore, key string, data []byte, mime string) error {
 	switch uploader := objects.(type) {
 	case interface {
 		PutObject(context.Context, string, []byte, string) error
 	}:
-		_ = uploader.PutObject(ctx, key, data, mime)
+		return uploader.PutObject(ctx, key, data, mime)
 	case interface {
 		UploadObject(context.Context, string, []byte, string) error
 	}:
-		_ = uploader.UploadObject(ctx, key, data, mime)
+		return uploader.UploadObject(ctx, key, data, mime)
 	case interface {
 		Put(context.Context, string, []byte, string) error
 	}:
-		_ = uploader.Put(ctx, key, data, mime)
+		return uploader.Put(ctx, key, data, mime)
 	case interface {
 		Upload(context.Context, string, []byte, string) error
 	}:
-		_ = uploader.Upload(ctx, key, data, mime)
+		return uploader.Upload(ctx, key, data, mime)
 	case interface {
 		PutObject(context.Context, string, []byte) error
 	}:
-		_ = uploader.PutObject(ctx, key, data)
+		return uploader.PutObject(ctx, key, data)
 	case interface {
 		UploadObject(context.Context, string, []byte) error
 	}:
-		_ = uploader.UploadObject(ctx, key, data)
+		return uploader.UploadObject(ctx, key, data)
 	case interface {
 		Put(context.Context, string, []byte) error
 	}:
-		_ = uploader.Put(ctx, key, data)
+		return uploader.Put(ctx, key, data)
 	case interface {
 		Upload(context.Context, string, []byte) error
 	}:
-		_ = uploader.Upload(ctx, key, data)
+		return uploader.Upload(ctx, key, data)
 	}
+	return fmt.Errorf("upload organization object: storage does not support uploads")
 }
 
 func (g *gcsOrgObjectStore) PutObject(ctx context.Context, key string, data []byte, mime string) error {
@@ -297,5 +302,5 @@ func (g *gcsOrgObjectStore) PutObject(ctx context.Context, key string, data []by
 	if err != nil {
 		return err
 	}
-	return client.upload(ctx, key, bytes.NewReader(data), int64(len(data)))
+	return client.upload(ctx, key, bytes.NewReader(data), int64(len(data)), mime)
 }

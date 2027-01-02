@@ -215,17 +215,24 @@ func (c *gcsClient) deletePrefix(ctx context.Context, prefix string) error {
 	return nil
 }
 
+func (s *Server) resolveOrgObjectStore() orgObjectStore {
+	if s.orgObjects != nil {
+		return s.orgObjects
+	}
+	if bucket := os.Getenv("VERA_ORG_BUCKET"); bucket != "" {
+		return &gcsOrgObjectStore{server: s, bucket: bucket}
+	}
+	return nil
+}
+
 func (s *Server) deleteOrgObjects(ctx context.Context, orgID string) error {
 	prefix, err := OrgObjectPrefix(orgID)
 	if err != nil {
 		return err
 	}
-	if s.orgObjects != nil {
-		return s.orgObjects.DeletePrefix(ctx, prefix)
+	store := s.resolveOrgObjectStore()
+	if store == nil {
+		return nil
 	}
-	if bucket := os.Getenv("VERA_ORG_BUCKET"); bucket != "" {
-		store := &gcsOrgObjectStore{server: s, bucket: bucket}
-		return store.DeletePrefix(ctx, prefix)
-	}
-	return nil
+	return store.DeletePrefix(ctx, prefix)
 }

@@ -482,7 +482,7 @@ func parseUploadRange(header string) (int64, error) {
 	return last + 1, nil
 }
 
-func (c *gcsClient) uploadChunk(ctx context.Context, client *http.Client, location string, chunk []byte, chunkStart, chunkEnd, total int64, final bool) error {
+func (c *gcsClient) uploadChunk(ctx context.Context, client *http.Client, location string, chunk []byte, chunkStart, chunkEnd, total int64, final bool, contentType string) error {
 	next := chunkStart
 	maxCommitted := chunkStart
 	noProgress := 0
@@ -502,7 +502,7 @@ func (c *gcsClient) uploadChunk(ctx context.Context, client *http.Client, locati
 				return nil, err
 			}
 			request.ContentLength = contentLength
-			request.Header.Set("Content-Type", "application/octet-stream")
+			request.Header.Set("Content-Type", contentType)
 			request.Header.Set("Content-Range", contentRange)
 			return request, nil
 		})
@@ -572,9 +572,13 @@ func (c *gcsClient) uploadChunk(ctx context.Context, client *http.Client, locati
 	return fmt.Errorf("upload snapshot: chunk %d-%d failed", chunkStart, chunkEnd-1)
 }
 
-func (c *gcsClient) upload(ctx context.Context, name string, body io.Reader, size int64) error {
+func (c *gcsClient) upload(ctx context.Context, name string, body io.Reader, size int64, contentType ...string) error {
 	if err := validateUploadSize(size); err != nil {
 		return err
+	}
+	mime := "application/octet-stream"
+	if len(contentType) > 0 && strings.TrimSpace(contentType[0]) != "" {
+		mime = strings.TrimSpace(contentType[0])
 	}
 	if body == nil {
 		body = bytes.NewReader(nil)
@@ -595,7 +599,7 @@ func (c *gcsClient) upload(ctx context.Context, name string, body io.Reader, siz
 		if err != nil {
 			return nil, err
 		}
-		request.Header.Set("X-Upload-Content-Type", "application/octet-stream")
+		request.Header.Set("X-Upload-Content-Type", mime)
 		request.Header.Set("X-Upload-Content-Length", strconv.FormatInt(size, 10))
 		return request, nil
 	})
@@ -624,7 +628,7 @@ func (c *gcsClient) upload(ctx context.Context, name string, body io.Reader, siz
 		}
 	}()
 	if size == 0 {
-		if err := c.uploadChunk(ctx, uploadClient, location, nil, 0, 0, 0, true); err != nil {
+		if err := c.uploadChunk(ctx, uploadClient, location, nil, 0, 0, 0, true, mime); err != nil {
 			return err
 		}
 		completed = true
@@ -652,7 +656,7 @@ func (c *gcsClient) upload(ctx context.Context, name string, body io.Reader, siz
 				return fmt.Errorf("upload snapshot: read body: %w", probeErr)
 			}
 		}
-		if err := c.uploadChunk(ctx, uploadClient, location, chunk, offset, chunkEnd, size, final); err != nil {
+		if err := c.uploadChunk(ctx, uploadClient, location, chunk, offset, chunkEnd, size, final, mime); err != nil {
 			return err
 		}
 		offset = chunkEnd

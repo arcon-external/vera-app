@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -296,6 +298,90 @@ func TestCreateCompanyHappyPath(t *testing.T) {
 	loginToken := doLogin(t, server, "admin@onboarding.test", "onboarding-password")
 	if loginToken == "" {
 		t.Fatal("created admin cannot sign in with the chosen password")
+	}
+}
+
+func TestCreateCompanyOnboardingLogoBucketMIME(t *testing.T) {
+	t.Setenv("VERA_PLATFORM_OPERATOR_TOKEN", "")
+	const bucket = "vera-onboarding-logo-bucket"
+	t.Setenv("VERA_ORG_BUCKET", bucket)
+	keyPEM := testServiceAccountKeyPEM(t)
+	tokenServer, _ := testTokenServer(t, "onboarding-token")
+	credentialsPath := writeTestServiceAccount(t, keyPEM, tokenServer.URL, "onboarding@vera.test")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credentialsPath)
+
+	var mu sync.Mutex
+	var uploadedName string
+	var uploadedMIME string
+	var chunkMIME string
+	var uploadedBody []byte
+	storageServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer onboarding-token" {
+			writer.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/upload/storage/v1/b/"+bucket+"/o":
+			if request.URL.Query().Get("uploadType") != "resumable" {
+				t.Errorf("uploadType = %q; want resumable", request.URL.Query().Get("uploadType"))
+			}
+			mu.Lock()
+			uploadedName = request.URL.Query().Get("name")
+			uploadedMIME = request.Header.Get("X-Upload-Content-Type")
+			mu.Unlock()
+			writer.Header().Set("Location", "/session/logo")
+			writer.WriteHeader(http.StatusOK)
+		case request.Method == http.MethodPut && request.URL.Path == "/session/logo":
+			body, err := io.ReadAll(request.Body)
+			if err != nil {
+				t.Errorf("read uploaded logo: %v", err)
+			}
+			mu.Lock()
+			chunkMIME = request.Header.Get("Content-Type")
+			uploadedBody = body
+			mu.Unlock()
+			writer.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected request %s %s", request.Method, request.URL.String())
+			writer.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer storageServer.Close()
+	previousBaseURL := gcsDefaultBaseURL
+	gcsDefaultBaseURL = storageServer.URL
+	t.Cleanup(func() { gcsDefaultBaseURL = previousBaseURL })
+
+	server, _ := testQuotationServer(t, "vera_api_create_company_logo_gcs")
+	server.SetPlatformOperatorToken("platform-secret")
+	_, creationKey := onboardingMintKey(t, server, "platform-secret", "Logo GCS", 24)
+
+	logo := []byte("\x89PNG\r\n\x1a\nlogo-gcs")
+	payload := onboardingCompanyPayload(creationKey, "PT Logo GCS", "logo-gcs@onboarding.test", "onboarding-password")
+	payload["logoBase64"] = base64.StdEncoding.EncodeToString(logo)
+	payload["logoMime"] = "image/png"
+	code, body := doJSON(t, server, http.MethodPost, "/v1/auth/create-company", "", payload)
+	if code != http.StatusCreated {
+		t.Fatalf("create company = %d (%v); want 201", code, body)
+	}
+	organization, _ := body["organization"].(map[string]any)
+	orgID := bodyString(organization, "id")
+	wantName, err := OrgObjectKey(orgID, "logo")
+	if err != nil {
+		t.Fatalf("org logo key: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if uploadedName != wantName {
+		t.Errorf("uploaded object = %q; want %q", uploadedName, wantName)
+	}
+	if uploadedMIME != "image/png" {
+		t.Errorf("upload control content type = %q; want image/png", uploadedMIME)
+	}
+	if chunkMIME != "image/png" {
+		t.Errorf("upload chunk content type = %q; want image/png", chunkMIME)
+	}
+	if !bytes.Equal(uploadedBody, logo) {
+		t.Errorf("uploaded body = %q; want %q", uploadedBody, logo)
 	}
 }
 

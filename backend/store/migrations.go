@@ -207,6 +207,17 @@ func grantRuntimePrivileges(ctx context.Context, conn *pgx.Conn, schema, role st
 		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %s TO %s", quotedSchema, quotedRole)); err != nil {
 		return fmt.Errorf("grant runtime sequence privileges: %w", err)
 	}
+	orgCreationKeysSeqExists, err := runtimeTableExists(ctx, conn, schema, "org_creation_keys_id_seq")
+	if err != nil {
+		return err
+	}
+	if orgCreationKeysSeqExists {
+		if _, err := conn.Exec(ctx, fmt.Sprintf(
+			"REVOKE ALL ON SEQUENCE %s.%s FROM %s",
+			quotedSchema, quoteIdentifier("org_creation_keys_id_seq"), quotedRole)); err != nil {
+			return fmt.Errorf("revoke runtime privileges on org_creation_keys_id_seq: %w", err)
+		}
+	}
 	if _, err := conn.Exec(ctx, fmt.Sprintf(
 		"REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA %s FROM %s", quotedSchema, quotedRole)); err != nil {
 		return fmt.Errorf("revoke runtime function privileges: %w", err)

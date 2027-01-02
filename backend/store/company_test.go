@@ -80,15 +80,25 @@ func TestUpdateCompanyGeneralWritesOnlyItsOwnColumns(t *testing.T) {
 	}
 
 	for name, profile := range map[string]CompanyProfile{
-		"empty name": {LegalName: "  "},
-		"bad email":  {LegalName: "PT X", Email: "not-an-email"},
-		"long phone": {LegalName: "PT X", Phone: strings.Repeat("1", 41)},
-		"long name":  {LegalName: strings.Repeat("X", 161)},
-		"bad code":   {LegalName: "PT X", Currency: "Rupiah"},
+		"empty name":     {LegalName: "  "},
+		"bad email":      {LegalName: "PT X", Email: "not-an-email"},
+		"long phone":     {LegalName: "PT X", Phone: strings.Repeat("1", 41)},
+		"long name":      {LegalName: strings.Repeat("X", 161)},
+		"long multibyte": {LegalName: strings.Repeat("é", 161)},
+		"bad code":       {LegalName: "PT X", Currency: "Rupiah"},
 	} {
 		if _, err := database.UpdateCompanyGeneral(ctx, profile); err == nil {
 			t.Errorf("%s accepted; want the same refusal the whole-record save gives", name)
 		}
+	}
+
+	multibyteName := strings.Repeat("é", 160)
+	updated, err = database.UpdateCompanyGeneral(ctx, CompanyProfile{LegalName: multibyteName})
+	if err != nil {
+		t.Fatalf("160 multibyte legal name rejected: %v", err)
+	}
+	if updated.LegalName != multibyteName {
+		t.Errorf("multibyte legal name = %q; want it stored intact", updated.LegalName)
 	}
 }
 

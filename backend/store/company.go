@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -120,7 +121,7 @@ func normalizeCompanyGeneral(profile CompanyProfile) (CompanyProfile, error) {
 	if profile.LegalName == "" {
 		return CompanyProfile{}, fmt.Errorf("company legal name is required")
 	}
-	if len(profile.LegalName) > 160 {
+	if utf8.RuneCountInString(profile.LegalName) > 160 {
 		return CompanyProfile{}, fmt.Errorf("company legal name is too long")
 	}
 	if profile.Email != "" && !validEmailFormat(profile.Email) {
