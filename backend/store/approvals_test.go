@@ -172,6 +172,24 @@ func TestApprovalCanonicalJSONHash(t *testing.T) {
 	}
 }
 
+func TestApprovalCanonicalJSONRejectsTrailingData(t *testing.T) {
+	for _, raw := range []string{`{"a":1}`, `{"a":1}   `} {
+		if _, err := HashCanonicalJSON(json.RawMessage(raw)); err != nil {
+			t.Errorf("hash valid JSON %q: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"a":1}garbage`,
+		`{"a":1}{"b":2}`,
+		`{"a":1} 1`,
+		`{"a":1},`,
+	} {
+		if _, err := HashCanonicalJSON(json.RawMessage(raw)); err == nil {
+			t.Errorf("hash JSON with trailing data %q succeeded; want error", raw)
+		}
+	}
+}
+
 func TestApprovalPurchaseOrderHashTracksCommercialEdits(t *testing.T) {
 	database := openTestSchema(t, "vera_approval_po_hash")
 	ctx := poContext(t, database)
@@ -623,6 +641,142 @@ func TestApprovalDecisionPermissions(t *testing.T) {
 	}
 	if adminApproved.DecidedBy == nil || *adminApproved.DecidedBy != admin.ID {
 		t.Errorf("admin approved request = %+v", adminApproved)
+	}
+}
+
+func TestApprovalDecisionStalesFinalizedPurchaseOrder(t *testing.T) {
+	database := openTestSchema(t, "vera_approval_decide_finalized")
+	ctx := poContext(t, database)
+	if _, err := database.SetCompanyApprovalRequired(ctx, true); err != nil {
+		t.Fatalf("enable approval required: %v", err)
+	}
+	staff := approvalTestUser(t, database, ctx, "finalized-staff@example.com", "Finalized Staff", "staff")
+	supervisor := approvalTestUser(t, database, ctx, "finalized-sup@example.com", "Finalized Supervisor", "supervisor")
+	team, err := database.CreateTeam(ctx, "Finalized Team")
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	approvalAddMember(t, database, ctx, team.ID, staff.ID, "member")
+	approvalAddMember(t, database, ctx, team.ID, supervisor.ID, "supervisor")
+	quotation := seedFinalizeQuotation(t, database, 2, "PT. Finalized While Pending", "Finalized while pending")
+	draft := createFinalizeDraft(t, database, ctx, staff, quotation)
+	edit := draftUpdate(draft, staff, draft.Items, nil)
+	edit.PONumber = "PO-FINALIZED-WHILE-PENDING"
+	edited, err := updateDraft(t, database, ctx, edit)
+	if err != nil {
+		t.Fatalf("edit draft: %v", err)
+	}
+	request, err := database.SubmitApprovalRequest(ctx, staff.ID, ApprovalDocPurchaseOrder, edited.ID, nil)
+	if err != nil {
+		t.Fatalf("submit approval request: %v", err)
+	}
+	if request.ContentHash != HashPurchaseOrder(edited) {
+		t.Fatalf("request content hash = %s; want %s", request.ContentHash, HashPurchaseOrder(edited))
+	}
+	if _, err := database.SetCompanyApprovalRequired(ctx, false); err != nil {
+		t.Fatalf("disable approval required: %v", err)
+	}
+	saved, err := database.FinalizePurchaseOrder(ctx, finalizeInput(edited, staff, "PO-FINALIZED-WHILE-PENDING"))
+	if err != nil {
+		t.Fatalf("finalize purchase order while pending: %v", err)
+	}
+	if saved.State != PurchaseOrderStateSaved {
+		t.Fatalf("saved state = %q; want saved", saved.State)
+	}
+	status, err := database.GetDocumentApprovalStatus(ctx, staff.ID, ApprovalDocPurchaseOrder, edited.ID)
+	if err != nil {
+		t.Fatalf("document status after finalize: %v", err)
+	}
+	if status.CurrentContentHash != request.ContentHash {
+		t.Fatalf("finalized hash = %s; want unchanged %s", status.CurrentContentHash, request.ContentHash)
+	}
+	pending, err := database.ListMyApprovalRequests(ctx, staff.ID, 0)
+	if err != nil {
+		t.Fatalf("list my approvals before stale decision: %v", err)
+	}
+	if got := approvalFindRequest(t, pending, request.ID); got.Status != ApprovalStatusPending {
+		t.Fatalf("request status after finalize = %q; want pending", got.Status)
+	}
+	if _, err := database.DecideApprovalRequest(ctx, request.ID, supervisor.ID, ApprovalStatusApproved, "late"); !errors.Is(err, ErrApprovalStale) {
+		t.Fatalf("decide finalized purchase order = %v; want ErrApprovalStale", err)
+	}
+	mine, err := database.ListMyApprovalRequests(ctx, staff.ID, 0)
+	if err != nil {
+		t.Fatalf("list my approvals after stale decision: %v", err)
+	}
+	stale := approvalFindRequest(t, mine, request.ID)
+	if stale.Status != ApprovalStatusStale || len(stale.Reviews) != 0 ||
+		stale.DecidedAt != nil || stale.DecidedBy != nil {
+		t.Errorf("stale finalized request = %+v; want stale with no decision or reviews", stale)
+	}
+	queue, err := database.ListApprovalQueue(ctx, supervisor.ID, false)
+	if err != nil || queue == nil || len(queue) != 0 {
+		t.Errorf("pending queue after stale decision = %#v, %v; want non-nil empty", queue, err)
+	}
+}
+
+func TestApprovalSubmitSupersedesPendingRequest(t *testing.T) {
+	database := openTestSchema(t, "vera_approval_supersede_pending")
+	ctx := poContext(t, database)
+	if _, err := database.SetCompanyApprovalRequired(ctx, true); err != nil {
+		t.Fatalf("enable approval required: %v", err)
+	}
+	staff := approvalTestUser(t, database, ctx, "supersede-staff@example.com", "Supersede Staff", "staff")
+	supervisor := approvalTestUser(t, database, ctx, "supersede-sup@example.com", "Supersede Supervisor", "supervisor")
+	team, err := database.CreateTeam(ctx, "Supersede Team")
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	approvalAddMember(t, database, ctx, team.ID, staff.ID, "member")
+	approvalAddMember(t, database, ctx, team.ID, supervisor.ID, "supervisor")
+	unsupervised, err := database.CreateTeam(ctx, "Supersede Unsupervised")
+	if err != nil {
+		t.Fatalf("create unsupervised team: %v", err)
+	}
+	approvalAddMember(t, database, ctx, unsupervised.ID, staff.ID, "member")
+	quotation := seedFinalizeQuotation(t, database, 2, "PT. Supersede Pending", "Supersede pending")
+	draft := createFinalizeDraft(t, database, ctx, staff, quotation)
+	first, err := database.SubmitApprovalRequest(ctx, staff.ID, ApprovalDocPurchaseOrder, draft.ID, nil)
+	if err != nil {
+		t.Fatalf("submit first request: %v", err)
+	}
+	if first.Status != ApprovalStatusPending {
+		t.Fatalf("first request = %+v; want pending", first)
+	}
+	if _, err := database.SubmitApprovalRequest(ctx, staff.ID, ApprovalDocPurchaseOrder, draft.ID, &unsupervised.ID); !errors.Is(err, ErrApprovalNoSupervisor) {
+		t.Fatalf("submit with unsupervised team = %v; want ErrApprovalNoSupervisor", err)
+	}
+	mine, err := database.ListMyApprovalRequests(ctx, staff.ID, 0)
+	if err != nil {
+		t.Fatalf("list my approvals after failed supersede: %v", err)
+	}
+	if got := approvalFindRequest(t, mine, first.ID); got.Status != ApprovalStatusPending {
+		t.Fatalf("first request status = %q after failed supersede; want pending", got.Status)
+	}
+	second, err := database.SubmitApprovalRequest(ctx, staff.ID, ApprovalDocPurchaseOrder, draft.ID, nil)
+	if err != nil {
+		t.Fatalf("submit second request: %v", err)
+	}
+	if second.ID <= first.ID || second.Status != ApprovalStatusPending ||
+		second.ContentHash != first.ContentHash || len(second.Reviews) != 0 {
+		t.Fatalf("second request = %+v; want newer pending request", second)
+	}
+	mine, err = database.ListMyApprovalRequests(ctx, staff.ID, 0)
+	if err != nil {
+		t.Fatalf("list my approvals after supersede: %v", err)
+	}
+	if got := approvalFindRequest(t, mine, first.ID); got.Status != ApprovalStatusStale || len(got.Reviews) != 0 {
+		t.Errorf("first request = %+v; want stale without reviews", got)
+	}
+	if got := approvalFindRequest(t, mine, second.ID); got.Status != ApprovalStatusPending || len(got.Reviews) != 0 {
+		t.Errorf("second request = %+v; want pending without reviews", got)
+	}
+	queue, err := database.ListApprovalQueue(ctx, supervisor.ID, false)
+	if err != nil {
+		t.Fatalf("list pending queue: %v", err)
+	}
+	if len(queue) != 1 || queue[0].ID != second.ID || queue[0].Status != ApprovalStatusPending {
+		t.Errorf("pending queue = %+v; want only the superseding request", queue)
 	}
 }
 

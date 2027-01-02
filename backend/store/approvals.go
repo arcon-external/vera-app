@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,6 +94,13 @@ func HashCanonicalJSON(raw json.RawMessage) (string, error) {
 	var value any
 	if err := decoder.Decode(&value); err != nil {
 		return "", fmt.Errorf("decode canonical json: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err != nil {
+			return "", fmt.Errorf("decode canonical json: %w", err)
+		}
+		return "", fmt.Errorf("decode canonical json: trailing data")
 	}
 	encoder := canonicalEncoder{buf: make([]byte, 0, len(raw)+len(raw)/4+32)}
 	if err := encoder.writeValue(value, 0); err != nil {
@@ -603,15 +611,22 @@ func (s *Store) SubmitApprovalRequest(
 	}
 	schema := s.configSchema()
 
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return ApprovalRequest{}, fmt.Errorf("begin approval request transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var contentHash, documentLabel string
 	switch docType {
 	case ApprovalDocQuotationDraft:
 		var label, subject, customerName string
 		var payload []byte
-		err := pool.QueryRow(ctx, fmt.Sprintf(`
+		err := tx.QueryRow(ctx, fmt.Sprintf(`
 			SELECT label, subject, customer_name, payload::text
 			FROM %s.quotation_drafts
-			WHERE id = $1 AND org_id = $2 AND user_id = $3`, schema),
+			WHERE id = $1 AND org_id = $2 AND user_id = $3
+			FOR UPDATE`, schema),
 			docID, org.ID, submitterID).Scan(&label, &subject, &customerName, &payload)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ApprovalRequest{}, ErrApprovalNotFound
@@ -625,7 +640,18 @@ func (s *Store) SubmitApprovalRequest(
 		}
 		documentLabel = DraftDisplayName(label, subject, customerName)
 	case ApprovalDocPurchaseOrder:
-		order, err := getPurchaseOrderForApproval(ctx, pool, schema, org.ID, docID)
+		var lockedID int64
+		err := tx.QueryRow(ctx, fmt.Sprintf(`
+			SELECT id FROM %s.purchase_orders
+			WHERE id = $1 AND org_id = $2 AND state = 'draft'
+			FOR UPDATE`, schema), docID, org.ID).Scan(&lockedID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ApprovalRequest{}, ErrApprovalNotFound
+		}
+		if err != nil {
+			return ApprovalRequest{}, fmt.Errorf("lock purchase order %d: %w", docID, err)
+		}
+		order, err := getPurchaseOrderForApproval(ctx, tx, schema, org.ID, docID)
 		if errors.Is(err, ErrPurchaseOrderNotFound) {
 			return ApprovalRequest{}, ErrApprovalNotFound
 		}
@@ -641,16 +667,10 @@ func (s *Store) SubmitApprovalRequest(
 		return ApprovalRequest{}, ErrApprovalInvalidDocument
 	}
 
-	resolvedTeamID, err := resolveApprovalTeam(ctx, pool, schema, org.ID, submitterID, teamID)
+	resolvedTeamID, err := resolveApprovalTeam(ctx, tx, schema, org.ID, submitterID, teamID)
 	if err != nil {
 		return ApprovalRequest{}, err
 	}
-
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return ApprovalRequest{}, fmt.Errorf("begin approval request transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, fmt.Sprintf(`
 		UPDATE %s.approval_requests
@@ -750,6 +770,7 @@ func (s *Store) DecideApprovalRequest(
 	}
 
 	var liveHash string
+	forceStale := false
 	switch documentType {
 	case ApprovalDocQuotationDraft:
 		hash, err := quotationDraftApprovalHash(ctx, tx, schema, org.ID, documentID, nil)
@@ -766,13 +787,15 @@ func (s *Store) DecideApprovalRequest(
 			liveHash = ""
 		} else if err != nil {
 			return ApprovalRequest{}, err
+		} else if order.State != PurchaseOrderStateDraft {
+			forceStale = true
 		} else {
 			liveHash = HashPurchaseOrder(order)
 		}
 	default:
 		return ApprovalRequest{}, ErrApprovalInvalidDocument
 	}
-	if liveHash == "" || liveHash != contentHash {
+	if forceStale || liveHash == "" || liveHash != contentHash {
 		if _, err := tx.Exec(ctx, fmt.Sprintf(`
 			UPDATE %s.approval_requests
 			SET status = 'stale'

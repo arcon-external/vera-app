@@ -6,7 +6,7 @@ import {
   MyDeletionRequests,
   MyEmailChangeRequests,
 } from "@backend/backend/AuthAPI";
-import { backend } from "@backend/models";
+import type { backend } from "@backend/models";
 import { canReviewApprovals } from "../approvals";
 import { errorMessage } from "../errors";
 import { useToast } from "../toast";
