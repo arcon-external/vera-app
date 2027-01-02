@@ -64,6 +64,7 @@ var rlsSharedTables = []string{
 	"organizations",
 	"tax_rates",
 	"signing_keys",
+	"org_creation_keys",
 	"schema_migrations",
 }
 
@@ -366,8 +367,8 @@ func TestRLSSchemaCoverageAndSharedTables(t *testing.T) {
 	if len(rlsTenantTables) != 43 {
 		t.Fatalf("tenant table list has %d entries; want 43", len(rlsTenantTables))
 	}
-	if len(rlsSharedTables) != 4 {
-		t.Fatalf("shared table list has %d entries; want 4", len(rlsSharedTables))
+	if len(rlsSharedTables) != 5 {
+		t.Fatalf("shared table list has %d entries; want 5", len(rlsSharedTables))
 	}
 	droppedTenantTables := map[string]bool{"purchase_order_extractions": true}
 
@@ -446,6 +447,18 @@ func TestRLSSchemaCoverageAndSharedTables(t *testing.T) {
 			t.Errorf("shared table %s policies = %d; want 0", table, policyCount)
 		}
 	}
+	qualifiedKeys := quoteIdentifier(handle.Schema) + ".org_creation_keys"
+	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+		var allowed bool
+		if err := conn.QueryRow(baseCtx, `
+			SELECT has_table_privilege($3::name, $1::text, $2::text)`,
+			qualifiedKeys, privilege, testdb.AppRole).Scan(&allowed); err != nil {
+			t.Fatalf("check runtime role %s privilege on org_creation_keys: %v", privilege, err)
+		}
+		if allowed {
+			t.Errorf("runtime role has %s privilege on org_creation_keys; want none", privilege)
+		}
+	}
 	for name := range discovered {
 		if !tenantSet[name] && !sharedSet[name] {
 			t.Errorf("unclassified table %s in schema %s", name, handle.Schema)
@@ -480,6 +493,10 @@ func TestMigration060IsIdempotent(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(baseCtx) }()
 		schema := quoteIdentifier(handle.Schema)
+		if _, err := tx.Exec(baseCtx, fmt.Sprintf(
+			"DROP TABLE IF EXISTS %s.org_creation_keys", schema)); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(baseCtx, fmt.Sprintf(
 			"DROP TABLE IF EXISTS %s.approval_reviews", schema)); err != nil {
 			return err
@@ -1013,6 +1030,24 @@ func TestRLSAppRoleDeniedSharedTableWrites(t *testing.T) {
 	_, err = conn.Exec(baseCtx, "UPDATE "+schema+".tax_rates SET rate_bps = 0")
 	if !isSQLState(t, err, "42501") {
 		t.Errorf("tax_rates update error = %v; want SQLSTATE 42501", err)
+	}
+	err = conn.QueryRow(baseCtx, "SELECT COUNT(*) FROM "+schema+".org_creation_keys").Scan(&count)
+	if !isSQLState(t, err, "42501") {
+		t.Errorf("org_creation_keys select error = %v; want SQLSTATE 42501", err)
+	}
+	_, err = conn.Exec(baseCtx, "UPDATE "+schema+".org_creation_keys SET label = 'Tampered'")
+	if !isSQLState(t, err, "42501") {
+		t.Errorf("org_creation_keys update error = %v; want SQLSTATE 42501", err)
+	}
+	_, err = conn.Exec(baseCtx, "DELETE FROM "+schema+".org_creation_keys")
+	if !isSQLState(t, err, "42501") {
+		t.Errorf("org_creation_keys delete error = %v; want SQLSTATE 42501", err)
+	}
+	_, err = conn.Exec(baseCtx, fmt.Sprintf(
+		"INSERT INTO %s.org_creation_keys (key_hash, key_prefix, expires_at) VALUES ('hash', 'vck_', NOW())",
+		schema))
+	if !isSQLState(t, err, "42501") {
+		t.Errorf("org_creation_keys insert error = %v; want SQLSTATE 42501", err)
 	}
 }
 
