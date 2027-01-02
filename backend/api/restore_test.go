@@ -225,7 +225,7 @@ func TestRestoreHappyPathRollsBackMarkerRow(t *testing.T) {
 	backupDir := t.TempDir()
 	server.SetBackupDir(backupDir)
 	server.SetDSN(database.DSN())
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	dumpPath := filepath.Join(t.TempDir(), "source.dump")
 	if out, err := exec.Command(pgDumpBin, "-Fc", "-f", dumpPath, "-d", database.DSN()).CombinedOutput(); err != nil {
@@ -381,7 +381,7 @@ func TestRestoreBenignWarningStillSucceeds(t *testing.T) {
 	server, database, token := adminTestSetup(t, "vera_api_restore_warn")
 	server.SetBackupDir(t.TempDir())
 	server.SetDSN(database.DSN())
-	ctx := context.Background()
+	ctx := testOrgCtx(t, database)
 
 	dumpPath := filepath.Join(t.TempDir(), "source.dump")
 	if out, err := exec.Command(pgDumpBin, "-Fc", "-f", dumpPath, "-d", database.DSN()).CombinedOutput(); err != nil {
