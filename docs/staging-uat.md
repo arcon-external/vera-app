@@ -15,34 +15,59 @@ Production data.
    string (normally `neondb`).
 3. Keep the production DSN untouched. Staging must use its own branch endpoint
    and its own credentials; never reuse the production connection string.
-4. Schema `vera` is created and migrated automatically by `veraserver` on
-   first start. The staging database needs at least one bootstrap admin on
-   first boot: set `VERA_BOOTSTRAP_ADMIN_EMAIL` and
-   `VERA_BOOTSTRAP_ADMIN_PASSWORD` on the first `vera-api-staging` revision,
-   then remove those variables after the first admin exists.
+4. Create a dedicated non-privileged runtime `LOGIN` role for row-level
+   security on the staging branch (replace `<strong-password>`):
 
-## 2. GCP Secret Manager
+   ```sql
+   CREATE ROLE vera_staging_app WITH LOGIN PASSWORD '<strong-password>'
+     NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;
+   ```
 
-Create two secrets in project `vera-app-508411` in `asia-southeast1`:
+   Keep the direct connection string for `vera_staging_app` as well (do not use
+   the `-pooler` endpoint). `veraserver` runs migrations with the owner DSN and
+   automatically replays least-privilege schema, table, sequence, and function
+   grants for the runtime role on startup.
+5. Schema `vera` is created and migrated automatically by `veraserver` on
+   first start. If branching from an empty database instead of production, the
+   staging database needs at least one bootstrap admin on first boot: set
+   `VERA_BOOTSTRAP_ADMIN_EMAIL` and `VERA_BOOTSTRAP_ADMIN_PASSWORD` on the
+   first `vera-api-staging` revision, then remove those variables after the
+   first admin exists.
+
+## 2. GCP Secret Manager and Storage
+
+Create four secrets in project `vera-app-508411` in `asia-southeast1`:
 
 | Secret name | Value |
 | --- | --- |
-| `vera-staging-postgres-dsn` | The confirmed Staging Neon branch direct DSN (append `pool_max_conns=4` if desired). |
+| `vera-staging-postgres-dsn` | The Staging Neon branch direct owner DSN (append `pool_max_conns=4` if desired). |
+| `vera-staging-postgres-app-dsn` | The Staging Neon branch direct DSN for the non-privileged `vera_staging_app` role (append `pool_max_conns=4` if desired). |
 | `vera-staging-signing-key` | A dedicated Ed25519 signing key for Staging. Do not reuse the Production signing key. |
+| `vera-staging-platform-token` | A dedicated random token for `/v1/platform/backup/*` calls in Staging. |
 
-Store a new version for each secret and grant the GitHub deploy service
-account (`github-deployer@vera-app-508411.iam.gserviceaccount.com`) secret
-accessor on both staging secrets and Cloud Run deploy rights on
-`vera-api-staging`. Staging deploys use the same Workload Identity Federation
-secrets as Production: `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT`.
+Create a private GCS bucket `vera-orgs-staging-508411` in `asia-southeast1`
+with uniform bucket-level access and public access prevention enabled, and
+grant `roles/storage.objectAdmin` to the Cloud Run runtime service account
+(`171860943410-compute@developer.gserviceaccount.com`).
+
+Store a new version for each secret and grant both the Cloud Run runtime
+service account (`171860943410-compute@developer.gserviceaccount.com`) and the
+GitHub deploy service account
+(`github-deployer@vera-app-508411.iam.gserviceaccount.com`) secret accessor on
+all four staging secrets, plus Cloud Run deploy rights on `vera-api-staging`.
+Staging deploys use the same Workload Identity Federation secrets as
+Production: `GCP_WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT`.
 
 The API service reads these exact environment variable names from Secret
 Manager:
 
 - `VERA_POSTGRES_DSN` ← `vera-staging-postgres-dsn:latest`
+- `VERA_POSTGRES_APP_DSN` ← `vera-staging-postgres-app-dsn:latest`
 - `VERA_SIGNING_KEY` ← `vera-staging-signing-key:latest`
+- `VERA_PLATFORM_OPERATOR_TOKEN` ← `vera-staging-platform-token:latest`
 
-The deploy also sets `VERA_ENV=staging`, `VERA_POSTGRES_SCHEMA=vera`, and
+The deploy also sets `VERA_ENV=staging`, `VERA_POSTGRES_SCHEMA=vera`,
+`VERA_ORG_BUCKET=vera-orgs-staging-508411`, `GOMEMLIMIT=400MiB`, and
 `VERA_PUBLIC_BASE_URL` from the repository variable `VERA_STAGING_API_URL`.
 With `VERA_ENV=staging`, `veraserver` requires `VERA_PUBLIC_BASE_URL` to be a
 non-empty `https` URL without credentials, query, or fragment; refuses
@@ -57,7 +82,7 @@ variables → Actions → Variables) with the public URL of the staging Cloud Ru
 service, for example:
 
 ```text
-https://vera-api-staging-<hash>-asia-southeast1.run.app
+https://vera-api-staging-171860943410.asia-southeast1.run.app
 ```
 
 This URL is the Cloud Run service URL you see after the first deploy. It must
